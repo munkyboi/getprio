@@ -27,11 +27,26 @@ function unavailable() {
 function notFound() {
   throw Object.assign(new Error("Image not found."), { statusCode: 404 });
 }
+function localVendorMediaStorageConfiguration(source = process.env) {
+  if (source.LOCAL_VENDOR_MEDIA_STORAGE_ENABLED !== "1" || source.LOCAL_API_PROFILE !== "core"
+    || !["development", "test"].includes(source.NODE_ENV)) return null;
+  try {
+    const database = new URL(source.DATABASE_URL);
+    const databaseName = decodeURIComponent(database.pathname.slice(1));
+    const origin = new URL(source.LOCAL_API_ORIGIN);
+    if (!["postgres:", "postgresql:"].includes(database.protocol)
+      || !["127.0.0.1", "localhost", "::1", "[::1]"].includes(database.hostname)
+      || database.port !== "55491" || database.search || database.hash
+      || !/^getprio_local_pool_demo_surfaces_core_[a-z0-9_]+$/u.test(databaseName)
+      || origin.protocol !== "http:" || !["127.0.0.1", "localhost", "[::1]"].includes(origin.hostname)
+      || origin.port !== "5091" || origin.username || origin.password || origin.search || origin.hash
+      || !["", "/"].includes(origin.pathname)) return null;
+    return { databaseName, publicOrigin: origin.origin };
+  } catch { return null; }
+}
 function localImageStorageEnabled() {
-  return (
-    process.env.LOCAL_IMAGE_STORAGE_ENABLED === "1" &&
-    Boolean(localPoolDemoConfiguration())
-  );
+  return process.env.LOCAL_IMAGE_STORAGE_ENABLED === "1"
+    && (Boolean(localPoolDemoConfiguration()) || Boolean(localVendorMediaStorageConfiguration()));
 }
 function rootFor(databaseName) {
   return path.join(
@@ -39,9 +54,10 @@ function rootFor(databaseName) {
     `getprio-local-images-${createHash("sha256").update(databaseName).digest("hex")}`,
   );
 }
-function publicBase() {
+function publicBase(vendorMedia = false) {
   try {
-    const url = new URL(process.env.SERVER_URL);
+    const localConfig = vendorMedia ? localVendorMediaStorageConfiguration() : null;
+    const url = new URL(localConfig?.publicOrigin || process.env.SERVER_URL);
     if (
       url.protocol !== "http:" ||
       !(
@@ -191,13 +207,35 @@ function createLocalImageStorage({ pool, assertSize = assertImageUploadSize }) {
     if (!(await readLocalPoolDemoScope(client, scope))) unavailable();
     return scope;
   }
+  async function resolveVendorMediaScope(client, { tenant, location }) {
+    const tenantId = String(tenant?._id || "");
+    const locationId = location?._id ? String(location._id) : null;
+    const locationSlug = String(location?.slug || "");
+    if (!/^\d+$/u.test(tenantId) || (locationId && !/^\d+$/u.test(locationId))
+      || locationSlug.length > 160 || (locationSlug && !/^[a-z0-9]+(?:-[a-z0-9]+)*$/u.test(locationSlug))) unavailable();
+    const rows = (await client.query(`SELECT t.id::text AS tenant_id,
+      CASE WHEN $2::bigint IS NULL THEN NULL ELSE l.id::text END AS location_id
+      FROM tenants t LEFT JOIN store_locations l ON l.tenant_id=t.id AND l.id=$2
+      AND ($3::text IS NULL OR l.slug=$3) WHERE t.id=$1`,
+      [tenantId, locationId, locationSlug || null])).rows;
+    if (rows.length !== 1 || (locationSlug && !locationId) || (locationId && rows[0].location_id !== locationId)) unavailable();
+    return { tenantId: String(rows[0].tenant_id), locationId: rows[0].location_id == null ? null : String(rows[0].location_id) };
+  }
+  async function readVendorMediaScope(client, { tenantId, locationId }) {
+    if (!/^\d+$/u.test(String(tenantId || "")) || (locationId != null && !/^\d+$/u.test(String(locationId)))) return false;
+    const rows = (await client.query(`SELECT t.id FROM tenants t
+      LEFT JOIN store_locations l ON l.tenant_id=t.id AND l.id=$2
+      WHERE t.id=$1 AND ($2::bigint IS NULL OR l.id IS NOT NULL)`, [tenantId, locationId])).rows;
+    return rows.length === 1;
+  }
   let writes = Promise.resolve();
-  async function scoped(callback) {
-    if (!localImageStorageEnabled()) return null;
+  async function scoped(callback, vendorMedia = false) {
+    const configuration = vendorMedia ? localVendorMediaStorageConfiguration() : localPoolDemoConfiguration();
+    if (process.env.LOCAL_IMAGE_STORAGE_ENABLED !== "1" || !configuration) return null;
     const client = await pool.connect();
     try {
       await client.query("BEGIN READ ONLY");
-      const result = await callback(client, localPoolDemoConfiguration());
+      const result = await callback(client, configuration);
       await client.query("COMMIT");
       return result;
     } catch (error) {
@@ -216,8 +254,9 @@ function createLocalImageStorage({ pool, assertSize = assertImageUploadSize }) {
     objectKey,
     contentType,
     body,
-  }, paymentQr = false) {
-    if (!localImageStorageEnabled()) return null;
+  }, paymentQr = false, vendorMedia = false) {
+    if (vendorMedia && !localVendorMediaStorageConfiguration()) return null;
+    if (!vendorMedia && !localPoolDemoConfiguration()) return null;
     if(paymentQr&&(user||booking||objectKey))unavailable();
     if (
       !Buffer.isBuffer(body) ||
@@ -232,11 +271,13 @@ function createLocalImageStorage({ pool, assertSize = assertImageUploadSize }) {
       );
     await assertSize(body.length);
     return scoped(async (client, configuration) => {
-      const scope = paymentQr
-        ? await resolvePaymentQrScope(client,{tenant,location,actorUserId})
-        : await resolveScope(client, {tenant,location,user,booking});
+      const scope = vendorMedia
+        ? await resolveVendorMediaScope(client, { tenant, location })
+        : paymentQr
+          ? await resolvePaymentQrScope(client,{tenant,location,actorUserId})
+          : await resolveScope(client, {tenant,location,user,booking});
       const root = rootFor(configuration.databaseName),
-        base = publicBase();
+        base = publicBase(vendorMedia);
       const perform = async () => {
         try {
           await privateRoot(root);
@@ -265,8 +306,9 @@ function createLocalImageStorage({ pool, assertSize = assertImageUploadSize }) {
         const metadata = {
           id,
           ...scope,
+          ...(vendorMedia ? { storage: "vendor-media" } : {}),
           visibility: booking ? "private" : "public",
-          actorUserId: user ? String(user._id) : null,
+          actorUserId: !vendorMedia && user ? String(user._id) : null,
           bookingId: booking ? String(booking._id) : null,
           objectKey: objectKey || `local-images/${id}`,
           contentType,
@@ -293,7 +335,7 @@ function createLocalImageStorage({ pool, assertSize = assertImageUploadSize }) {
       const result = writes.then(perform);
       writes = result.catch(() => {});
       return result;
-    });
+    }, vendorMedia);
   }
   async function store(input, paymentQr = false) {
     try {
@@ -303,9 +345,18 @@ function createLocalImageStorage({ pool, assertSize = assertImageUploadSize }) {
       unavailable();
     }
   }
+  async function storeVendorMedia(input) {
+    try {
+      return await storeUnchecked(input, false, true);
+    } catch (error) {
+      if (error.statusCode === 400 || error.statusCode === 403) throw error;
+      unavailable();
+    }
+  }
   async function read(id, access) {
     if (!/^[a-f0-9]{48}$/u.test(id)) notFound();
     if (!localImageStorageEnabled()) notFound();
+    const readVendorMedia = Boolean(localVendorMediaStorageConfiguration());
     try {
       return await scoped(async (client, configuration) => {
         const root = rootFor(configuration.databaseName);
@@ -322,8 +373,9 @@ function createLocalImageStorage({ pool, assertSize = assertImageUploadSize }) {
           metadata.sizeBytes < 1 ||
           metadata.sizeBytes > 8 * 1024 * 1024 ||
           !/^\d+$/u.test(metadata.tenantId) ||
-          !/^\d+$/u.test(metadata.locationId) ||
-          !(await readLocalPoolDemoScope(client, metadata))
+          (metadata.storage === "vendor-media"
+            ? (!readVendorMedia || (metadata.locationId != null && !/^\d+$/u.test(metadata.locationId)) || !(await readVendorMediaScope(client, metadata)))
+            : (!/^\d+$/u.test(metadata.locationId) || !(await readLocalPoolDemoScope(client, metadata))))
         )
           notFound();
         if (
@@ -375,7 +427,7 @@ function createLocalImageStorage({ pool, assertSize = assertImageUploadSize }) {
           contentType: metadata.contentType,
           extension: MIME.get(metadata.contentType),
         };
-      });
+      }, readVendorMedia);
     } catch {
       notFound();
     }
@@ -394,7 +446,7 @@ function createLocalImageStorage({ pool, assertSize = assertImageUploadSize }) {
     await read(id, access);
     return `${publicBase()}/api/local-image-assets/private/${id}?expires=${expires}&signature=${access.signature}`;
   }
-  return { store: input=>store(input,false), storePaymentQr:input=>store(input,true), read, proofAccess };
+  return { store: input=>store(input,false), storeVendorMedia, storePaymentQr:input=>store(input,true), read, proofAccess };
 }
 let instance;
 function defaultStorage() {
@@ -403,10 +455,12 @@ function defaultStorage() {
 }
 module.exports = {
   localImageStorageEnabled,
+  localVendorMediaStorageConfiguration,
   createLocalImageStorage,
   rootFor,
   storeLocalPaymentQr: (input) => defaultStorage().storePaymentQr(input),
   storeLocalImage: (input) => defaultStorage().store(input),
+  storeLocalVendorMediaImage: (input) => defaultStorage().storeVendorMedia(input),
   readLocalImage: (id, access) => defaultStorage().read(id, access),
   localProofAccess: (booking) => defaultStorage().proofAccess(booking),
 };
