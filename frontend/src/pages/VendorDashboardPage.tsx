@@ -23,6 +23,7 @@ import { TaskPage } from "../vendor/TaskPage";
 import { LocationsGrid } from "../vendor/LocationsGrid";
 import { linearQueueRecovery } from "../vendor/linearQueueErrors";
 import { PaymentQrImageField } from "../vendor/PaymentQrImageField";
+import { uploadVendorImage } from "../vendor/vendorImageUploads";
 import { QueueDetailsEditor } from "../vendor/QueueDetailsEditor";
 import { localPoolReadState, scopedLocalPoolData, localPoolDispatchSnapshot, hasExecutableLocalPlan, missingServicePlanGuidance } from "../vendor/localPoolState";
 import { Accordion, AccordionItem, AccordionTrigger, AccordionContent } from "../vendor/components/ui/accordion";
@@ -4991,12 +4992,14 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
     setBusyAction(`theme-upload:${assetType}`);
 
     try {
-      const data = await vendorDashboardOperations.uploadThemeAsset(
-        token,
-        selectedTenantSlug,
-        themeLocation.slug,
-        assetType,
-        file
+      const data = await uploadVendorImage(file, preparedFile =>
+        vendorDashboardOperations.uploadThemeAsset(
+          token,
+          selectedTenantSlug,
+          themeLocation.slug,
+          assetType,
+          preparedFile
+        )
       );
 
       if (!data.asset?.publicUrl) {
@@ -5021,7 +5024,9 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
     setError("");
     setBusyAction(`business-profile-upload:${assetType}`);
     try {
-      const data = await vendorDashboardOperations.uploadThemeAsset(token, selectedTenantSlug, "", assetType, file);
+      const data = await uploadVendorImage(file, preparedFile =>
+        vendorDashboardOperations.uploadThemeAsset(token, selectedTenantSlug, "", assetType, preparedFile)
+      );
       const field = assetType === "logo" ? "logoUrl" : "backgroundImageUrl";
       setBusinessProfileTheme((current) => ({ ...current, [field]: data.asset.publicUrl }));
       showSuccessNotification(
@@ -5067,7 +5072,9 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
     setBusyAction("location-image-upload");
 
     try {
-      const data = await vendorDashboardOperations.uploadLocationMedia(token, selectedTenantSlug, locationForm.slug, file);
+      const data = await uploadVendorImage(file, preparedFile =>
+        vendorDashboardOperations.uploadLocationMedia(token, selectedTenantSlug, locationForm.slug, preparedFile)
+      );
       if (!data.asset?.publicUrl) {
         throw new Error("Location image upload completed without a usable image URL.");
       }
@@ -5089,7 +5096,9 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
     setBusyAction("service-image-upload");
 
     try {
-      const data = await vendorDashboardOperations.uploadServiceMedia(token, selectedTenantSlug, selectedLocationSlug, file);
+      const data = await uploadVendorImage(file, preparedFile =>
+        vendorDashboardOperations.uploadServiceMedia(token, selectedTenantSlug, selectedLocationSlug, preparedFile)
+      );
       if (!data.asset?.publicUrl) {
         throw new Error("Service image upload completed without a usable image URL.");
       }
@@ -5102,7 +5111,7 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
     }
   }
 
-  async function uploadLocationPaymentQr(file: File | null) {
+  async function uploadLocationPaymentQr(file: File | null, onPrepared?: (image: Blob) => void) {
     if (!file || !token) {
       return false;
     }
@@ -5119,11 +5128,15 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
     setBusyAction("payment-qr-upload");
 
     try {
-      const data = await vendorDashboardOperations.uploadLocationPaymentQr(
-        token,
-        selectedTenantSlug,
-        locationSlug,
-        file
+      const data = await uploadVendorImage(
+        file,
+        preparedFile => vendorDashboardOperations.uploadLocationPaymentQr(
+          token,
+          selectedTenantSlug,
+          locationSlug,
+          preparedFile
+        ),
+        onPrepared
       );
       if (!data.asset?.publicUrl) {
         throw new Error("Payment QR upload completed without a usable image URL.");
@@ -5803,7 +5816,7 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
                   </div>
                 ) : (
                   <div className="ops-stack">
-                    <PaymentQrImageField url={locationForm.paymentQrImageUrl} file={paymentQrUploadFile} disabled={busyAction === "payment-qr-upload"} onFile={setPaymentQrUploadFile} onUpload={(file)=>uploadLocationPaymentQr(file)} />
+                    <PaymentQrImageField url={locationForm.paymentQrImageUrl} file={paymentQrUploadFile} disabled={busyAction === "payment-qr-upload"} onFile={setPaymentQrUploadFile} onUpload={(file, onPrepared)=>uploadLocationPaymentQr(file, onPrepared)} />
                   </div>
                 )}
               </div>
