@@ -4,6 +4,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs/promises");
 const {
   createLocalImageStorage,
+  localImageStorageEnabled,
   localVendorMediaStorageConfiguration,
   rootFor,
 } = require("../src/services/localImageStorage");
@@ -44,6 +45,7 @@ test("vendor media local storage is gated to loopback core and persists preview 
     databaseName,
     publicOrigin: "http://127.0.0.1:5091",
   });
+  assert.equal(localImageStorageEnabled(), true, "vendor-media configuration must enable the local image route without pool-demo mode");
   assert.equal(localVendorMediaStorageConfiguration({ ...process.env, NODE_ENV: "production" }), null);
   assert.equal(localVendorMediaStorageConfiguration({ ...process.env, LOCAL_API_ORIGIN: "https://vendor.example" }), null);
   assert.equal(localVendorMediaStorageConfiguration({ ...process.env, LOCAL_API_PROFILE: "sandbox" }), null);

@@ -20,6 +20,7 @@ import mobileTicketLinkRoutes from "./routes/mobileTicketLinkRoutes";
 import mobileTicketRoutes from "./routes/mobileTicketRoutes";
 import vendorRoutes from "./routes/vendorRoutes";
 import localPoolDemoScopeModule from "./services/localPoolDemoScope";
+const localImageStorageModule = createRequire(__filename)("./services/localImageStorage");
 import developerApiRoutes from "./routes/developerApiRoutes";
 import developerAuthRoutes from "./routes/developerAuthRoutes";
 import developerProjectRoutes from "./routes/developerProjectRoutes";
@@ -122,9 +123,12 @@ app.use("/api/vendor", vendorRoutes);
 if (localPoolDemoScopeModule.localPoolDemoConfiguration()) {
   const loadLocalRoute = createRequire(__filename);
   app.use("/api/vendor", loadLocalRoute("./routes/localResourceOperationsRoutes"));
-  if (process.env.LOCAL_IMAGE_STORAGE_ENABLED === "1") {
-    app.use("/api/local-image-assets", loadLocalRoute("./routes/localImageRoutes"));
-  }
+}
+if (localImageStorageModule.localImageStorageEnabled()) {
+  app.use(
+    "/api/local-image-assets",
+    createRequire(__filename)("./routes/localImageRoutes"),
+  );
 }
 app.use("/v1", developerApiRoutes);
 
