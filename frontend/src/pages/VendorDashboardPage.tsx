@@ -29,6 +29,7 @@ import { Accordion, AccordionItem, AccordionTrigger, AccordionContent } from "..
 import { ResourceDashboard } from "../vendor/ResourceDashboard";
 import { queueIntakeMode, queueWorkPresentation, legacyQueueWork, scopedResourceIds } from "../vendor/queueIntakeMode";
 import { useLocalPoolOperations, localPoolDemoClientEnabled as resourceQueueOptIn } from "../vendor/useLocalPoolOperations";
+import { canShowQueuePolicy } from "../vendor/queuePolicyVisibility";
 import { ManagedCollection } from "../vendor/ManagedCollection";
 import { draftUnloadHandler } from "../vendor/draftUnloadGuard";
 import { ActivationPanel, WorkspaceLoading, WorkspaceUnavailable } from "../vendor/WorkspaceAccessState";
@@ -1695,10 +1696,6 @@ function hasDualLocationCapacity(summary: { hasSharedLocationCapacity?: boolean;
   return Boolean(summary?.hasSharedLocationCapacity && summary?.hasServiceSpecificCapacity);
 }
 
-function canShowQueuePolicy(enabled: boolean, tenant: string, location: string): boolean {
-  return enabled && Boolean(tenant && location);
-}
-
 function hasReadyAvailability(data: unknown, error: unknown, catalogReady: boolean): boolean {
   return Boolean(data && !error && catalogReady);
 }
@@ -2144,6 +2141,7 @@ function getVendorQueueDispatch({
 }) {
   const resourceQueueEnabled = intakeMode === "resource";
   const resourceSetupAllowed=queueTypeConfiguration?.capabilities.resource===true;
+  const queuePolicyVisible = canShowQueuePolicy(resourceSetupAllowed, selectedTenantSlug, selectedLocationSlug);
   const resourceManagementEnabled = resourceQueueOptIn && intakeMode !== "loading" && Boolean(selectedTenantSlug&&selectedLocationSlug);
   const rawCounterTicket = selectCounterDispatch(snapshot, selectedTenantSlug, selectedLocationSlug, selectedCounterSlug).ticket;
   const workPresentation = queueWorkPresentation({resourceIntake:resourceQueueEnabled,managementAllowed:resourceManagementEnabled,resourceTicketIds:namedTicketIds,currentTicketId:rawCounterTicket?.id});
@@ -2151,7 +2149,7 @@ function getVendorQueueDispatch({
   const legacyCounterSnapshot = legacyQueueWork(snapshot,namedTicketIds);
   const dispatchSnapshot = workPresentation.resourceCounters ? localPoolDispatchSnapshot(snapshot, localPoolData) : snapshot;
   const {lane: selectedLane, ticket: selectedCalledTicket} = selectCounterDispatch(dispatchSnapshot, selectedTenantSlug, selectedLocationSlug, selectedCounterSlug);
-  return { resourceQueueEnabled, resourceSetupAllowed, resourceManagementEnabled, rawCounterTicket, workPresentation, managementReadPending, legacyCounterSnapshot, selectedLane, selectedCalledTicket };
+  return { resourceQueueEnabled, resourceSetupAllowed, queuePolicyVisible, resourceManagementEnabled, rawCounterTicket, workPresentation, managementReadPending, legacyCounterSnapshot, selectedLane, selectedCalledTicket };
 }
 
 function getVendorQueueDayStatus({
@@ -2501,7 +2499,7 @@ function VendorDashboardContent() {
   const { queueTypeQuery, queueTypeConfiguration, queueTypeBusy, setQueueTypeBusy, setQueueSetupRead, intakeMode } = useVendorQueueConfiguration({
     token, selectedTenantSlug, selectedLocationSlug, requiresMfaEnrollment, effectiveEntitlementsQuery, tenantPlan,
   });
-  const { resourceQueueEnabled, resourceSetupAllowed, resourceManagementEnabled, rawCounterTicket, workPresentation, managementReadPending, legacyCounterSnapshot, selectedLane, selectedCalledTicket } = getVendorQueueDispatch({
+  const { resourceQueueEnabled, resourceSetupAllowed, queuePolicyVisible, resourceManagementEnabled, rawCounterTicket, workPresentation, managementReadPending, legacyCounterSnapshot, selectedLane, selectedCalledTicket } = getVendorQueueDispatch({
     intakeMode, queueTypeConfiguration, selectedTenantSlug, selectedLocationSlug, selectedCounterSlug, snapshot, namedTicketIds, namedManagementRead, workflowManagementRead, localPoolScope, localPoolData,
   });
 
@@ -8078,7 +8076,7 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
               <ConfigTabsTrigger disabled={busy} value="catalog">
                 Service catalog
               </ConfigTabsTrigger>
-              {resourceSetupAllowed?<ConfigTabsTrigger disabled={busy} value="queue-policy">Queue policy</ConfigTabsTrigger>:null}
+              {queuePolicyVisible?<ConfigTabsTrigger disabled={busy} value="queue-policy">Queue policy</ConfigTabsTrigger>:null}
               {bookingSettingsAllowed && <><ConfigTabsTrigger disabled={busy} value="weekly">
                 Weekly availability
               </ConfigTabsTrigger>
@@ -8229,7 +8227,7 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
               </div>
             </ConfigTabsContent>
             </>}
-            {canShowQueuePolicy(resourceManagementEnabled, selectedTenantSlug, selectedLocationSlug)?<ConfigTabsContent value="queue-policy">
+            {queuePolicyVisible?<ConfigTabsContent value="queue-policy">
               <OperationQueryState loading={servicesQuery.isPending} error={servicesQuery.error} onRetry={()=>void servicesQuery.refetch()}/>
               <OperationQueryState loading={locationServicesQuery.isPending} error={locationServicesQuery.error} onRetry={()=>void locationServicesQuery.refetch()}/>
               <QueueServicePolicyEditor key={`${selectedTenantSlug}:${selectedLocationSlug}`} token={token} tenant={selectedTenantSlug} location={selectedLocationSlug} services={servicesQuery.data?.services || []} assignments={locationServicesQuery.data?.locationServices || []} locations={locations} servicesReady={catalogReady} assignmentsReady={assignmentsReady} canManage={resourceSetupAllowed&&(isOwner||isAdmin)} onBusy={value=>setBusyAction(value?'queue-service-policy':'')} onCloseForm={()=>unsavedForm.current.discardId('queue-service-policy')} onNotice={showSuccessNotification}/>
