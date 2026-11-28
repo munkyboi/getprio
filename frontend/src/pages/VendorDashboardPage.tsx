@@ -111,13 +111,10 @@ import {
   IconHomeStats,
   IconInfoCircle,
   IconMapPin,
-  IconPhoto,
   IconUserCircle,
   IconQrcode,
-  IconSparkles,
   IconTicket,
   IconX,
-  IconClock,
   IconSettings,
   IconMoon,
   IconSun,
@@ -128,7 +125,6 @@ import {
   ,IconPlayerPause
 } from "@tabler/icons-react";
 import { VendorToastProvider, VendorToastViewport, useVendorNotifications } from "../vendor/VendorToasts";
-import { getDay } from "date-fns";
 import { Navigate, NavLink, useLocation, useNavigate, useParams } from "react-router-dom";
 import type {
   BillingOverviewResponse,
@@ -928,48 +924,6 @@ function buildVendorShellProps({ workspace, canAdmin, items, businessName, locat
   return { workspace, canAdmin, items, businessName, locationName, publicVendorUrl, title, eyebrow, description };
 }
 
-function ThemeColorField({ name, label, value, onChange }: {
-  name: string;
-  label: string;
-  value: string;
-  onChange: (value: string) => void;
-}) {
-  return (
-    <div className="v:flex v:items-end v:gap-2">
-      <div className="v:flex-1">
-        <ConfigurationInput name={name} label={label} value={value} onChange={event => onChange(event.currentTarget.value)} />
-      </div>
-      <QueueInput type="color" className="v:w-12" aria-label={`Choose ${label.toLowerCase()} color`} value={value} onChange={event => onChange(event.currentTarget.value)} />
-    </div>
-  );
-}
-
-function ModalSection({
-  title,
-  description,
-  children
-}: {
-  title: string;
-  description: string;
-  children: React.ReactNode;
-}) {
-  return (
-    <QueueCard className="service-dialog__panel vendor-location-modal__section v:p-4">
-      <div className="v:flex v:flex-col v:gap-3">
-        <div>
-          <div className="v:flex v:flex-nowrap v:items-center v:gap-2">
-            <p className="service-dialog__label">{title}</p>
-          </div>
-          <p className="v:text-muted-foreground v:text-sm v:mt-1">
-            {description}
-          </p>
-        </div>
-        {children}
-      </div>
-    </QueueCard>
-  );
-}
-
 function buildServiceSlug(value: string) {
   const source = String(value || "").trim().toLowerCase();
   let normalizedSlug = "";
@@ -1556,11 +1510,6 @@ const publicBoardThemePresets: Record<string, PublicBoardThemeSettings> = {
 };
 
 const defaultPublicBoardTheme = publicBoardThemePresets.generic;
-const presetBackgroundImageUrls = new Set(
-  Object.values(publicBoardThemePresets)
-    .map((preset) => preset.pageBackgroundImageUrl)
-    .filter(Boolean)
-);
 
 type DashboardSection = "overview" | "queue" | "tenants" | "services" | "bookings" | "group-funded" | "staff" | "clients" | "history" | "reports" | "ratings" | "settings" | "account";
 type AccountTab = "subscription" | "billing" | "profile" | "security";
@@ -2381,14 +2330,10 @@ function VendorDashboardContent() {
   const [busyAction, setBusyAction] = useState("");
   const [planDialogOpen, setPlanDialogOpen] = useState(false);
   const [paidPlanDialogOnly, setPaidPlanDialogOnly] = useState(false);
-  const [themeDialogOpen, setThemeDialogOpen] = useState(false);
-  const [themeLocation, setThemeLocation] = useState<StoreLocationWithHours | null>(null);
-  const [themeForm, setThemeForm] = useState<PublicBoardThemeSettings>(defaultPublicBoardTheme);
   const [businessProfileTheme, setBusinessProfileTheme] = useState<PublicBoardThemeSettings>(defaultPublicBoardTheme);
   const [profilePreviewMode, setProfilePreviewMode] = useState<"light" | "dark">("light");
   const [profileBackgroundFile, setProfileBackgroundFile] = useState<File | null>(null);
   const [profileLogoFile, setProfileLogoFile] = useState<File | null>(null);
-  const [applyThemeToAllLocations, setApplyThemeToAllLocations] = useState(false);
   const [billingInterval, setBillingInterval] = useState<"monthly" | "annual">("monthly");
   const [billingPaymentMode, setBillingPaymentMode] = useState<"manual" | "automatic">("manual");
   const [selectedCounterSlug, setSelectedCounterSlug] = useState("");
@@ -4926,96 +4871,11 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
     }
   }
 
-  async function openThemeDialog(locationItem: StoreLocationWithHours) {
-    setThemeDialogOpen(true);
-    setThemeLocation(locationItem);
-    setApplyThemeToAllLocations(false);
-    setThemeForm(mergeTheme(snapshot?.publicBoardTheme?.theme));
-
-    if (!token || !selectedTenantSlug) {
-      return;
-    }
-
-    setBusyAction("theme-load");
-    try {
-      const data = await vendorDashboardOperations.getTheme(token, selectedTenantSlug, locationItem.slug);
-      setThemeForm(mergeTheme(data.theme));
-    } catch (themeError) {
-      setError(getErrorMessage(themeError));
-    } finally {
-      setBusyAction("");
-    }
-  }
-
-  function setThemeField<K extends keyof PublicBoardThemeSettings>(
-    field: K,
-    value: PublicBoardThemeSettings[K]
-  ) {
-    setThemeForm((current) => ({ ...current, [field]: value }));
-  }
-
   function setBusinessProfileThemeField<K extends keyof PublicBoardThemeSettings>(
     field: K,
     value: PublicBoardThemeSettings[K]
   ) {
     setBusinessProfileTheme((current) => ({ ...current, [field]: value }));
-  }
-
-  function applyThemePreset(presetId: string) {
-    const preset = publicBoardThemePresets[presetId] || publicBoardThemePresets.classic;
-    setThemeForm((current) => ({
-      ...preset,
-      heroTitle: current.heroTitle,
-      heroSubtitle: current.heroSubtitle,
-      logoUrl: current.logoUrl,
-      logoFit: current.logoFit || preset.logoFit,
-      backgroundImageUrl: current.backgroundImageUrl,
-      backgroundImageFit: current.backgroundImageFit || preset.backgroundImageFit,
-      pageBackgroundImageUrl:
-        current.pageBackgroundImageUrl && !presetBackgroundImageUrls.has(current.pageBackgroundImageUrl)
-          ? current.pageBackgroundImageUrl
-          : preset.pageBackgroundImageUrl,
-      pageBackgroundImageFit: current.pageBackgroundImageFit || preset.pageBackgroundImageFit
-    }));
-  }
-
-  async function uploadThemeAsset(
-    assetType: "background" | "logo",
-    file: File | null,
-    targetField: Extract<keyof PublicBoardThemeSettings, "backgroundImageUrl" | "pageBackgroundImageUrl" | "logoUrl"> = assetType === "logo" ? "logoUrl" : "backgroundImageUrl"
-  ) {
-    if (!file || !themeLocation || !token) {
-      return;
-    }
-
-    setError("");
-    setBusyAction(`theme-upload:${assetType}`);
-
-    try {
-      const data = await uploadVendorImage(file, preparedFile =>
-        vendorDashboardOperations.uploadThemeAsset(
-          token,
-          selectedTenantSlug,
-          themeLocation.slug,
-          assetType,
-          preparedFile
-        )
-      );
-
-      if (!data.asset?.publicUrl) {
-        throw new Error("Upload completed without a usable asset URL.");
-      }
-
-      setThemeField(targetField, data.asset.publicUrl);
-      showSuccessNotification(
-        `${assetType === "logo" ? "Logo" : "Background"} uploaded`,
-        "The image is ready to use in this public board theme."
-      );
-    } catch (uploadError) {
-      setError(getErrorMessage(uploadError));
-    } finally {
-      setBusyAction("");
-    }
   }
 
   async function uploadBusinessProfileAsset(assetType: "background" | "logo", file: File | null) {
@@ -5151,38 +5011,6 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
     } catch (uploadError) {
       setError(getErrorMessage(uploadError));
       return false;
-    } finally {
-      setBusyAction("");
-    }
-  }
-
-  async function handleSaveTheme() {
-    if (!themeLocation || !token) {
-      return;
-    }
-
-    setError("");
-    setBusyAction("theme-save");
-
-    try {
-      const data = await vendorDashboardOperations.saveTheme(token, selectedTenantSlug, themeLocation.slug, {
-        theme: themeForm,
-        applyToAllLocations: applyThemeToAllLocations
-      });
-      setThemeForm(mergeTheme(data.theme));
-      setSnapshot((current) =>
-        current && current.location?.slug === themeLocation.slug
-          ? { ...current, publicBoardTheme: data }
-          : current
-      );
-      showSuccessNotification(
-        "Theme saved",
-        applyThemeToAllLocations
-          ? "This theme now applies to all current and future locations."
-          : `${themeLocation.name} now uses the saved public board theme.`
-      );
-    } catch (saveError) {
-      setError(getErrorMessage(saveError));
     } finally {
       setBusyAction("");
     }
@@ -6484,373 +6312,6 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
       onChange={(change) => setWalkInForm((current) => ({ ...current, ...change }))} onClose={() => { unsavedForm.current.discardId("vendor-walk-in"); setWalkInDialogOpen(false); }} onSubmit={handleCreateWalkIn} />;
   }
 
-  function renderThemePreview() {
-    const previewLocation = themeLocation || selectedLocation;
-    const selectedTenant = user?.tenants.find((tenant) => tenant.slug === selectedTenantSlug);
-    const previewVendorName = settings.publicProfileDisplayName || snapshot?.tenant.name || selectedTenant?.name || "Public vendor";
-    const previewLocationLabel = previewLocation
-      ? [previewLocation.name, previewLocation.city, previewLocation.province].filter(Boolean).join(", ") ||
-        previewLocation.country ||
-        "Main location"
-      : "Main location";
-    const previewHoursLabel = formatPreviewHourRange(previewLocation, getDay(new Date()));
-    const themeStyle = {
-      "--vendor-theme-page-bg": themeForm.pageBackgroundColor,
-      "--vendor-theme-card-bg": themeForm.cardBackgroundColor,
-      "--vendor-theme-card-alpha": String(themeForm.cardAlpha),
-      "--vendor-theme-card-border": themeForm.cardBorderColor,
-      "--vendor-theme-header": themeForm.headerColor,
-      "--vendor-theme-subheader": themeForm.subheaderColor,
-      "--vendor-theme-body": themeForm.bodyColor,
-      "--vendor-theme-button-bg": themeForm.buttonBackgroundColor,
-      "--vendor-theme-button-text": themeForm.buttonTextColor,
-      "--vendor-theme-button-border": themeForm.buttonBorderColor,
-      "--vendor-theme-button-border-width": themeForm.presetId === "sports" ? "0px" : "1px",
-      "--vendor-theme-logo-bg": themeForm.cardBackgroundColor,
-      "--vendor-theme-logo-fit": themeForm.logoFit,
-      ...(themeForm.logoFit === "cover" ? { "--vendor-theme-logo-frame-padding": "0px" } : {}),
-      ...(themeForm.pageBackgroundImageUrl
-        ? {
-            "--vendor-theme-page-image": `url(${themeForm.pageBackgroundImageUrl})`,
-            "--vendor-theme-page-image-position": "center",
-            "--vendor-theme-page-image-repeat": "no-repeat",
-            "--vendor-theme-page-image-size": themeForm.pageBackgroundImageFit
-          }
-        : {})
-    } as CSSProperties;
-    const themedMediaStyle: CSSProperties | undefined = themeForm.backgroundImageUrl
-      ? {
-          backgroundImage: `linear-gradient(rgba(255,255,255,0.08), rgba(255,255,255,0.08)), url(${themeForm.backgroundImageUrl})`,
-          backgroundPosition: "center",
-          backgroundRepeat: "no-repeat",
-          backgroundSize: themeForm.backgroundImageFit
-        }
-      : undefined;
-    const heroQrTarget = previewLocation?.qrJoinUrl || "";
-
-    return (
-      <div className="vendor-profile-page v:flex v:flex-col v:gap-8" style={themeStyle}>
-        <div className="vendor-hero-shell v:p-5 v:md:p-8">
-          <div className="v:grid v:grid-cols-1 v:lg:grid-cols-2 v:gap-8 v:lg:gap-12">
-            <div className="v:flex v:flex-col v:gap-5 v:justify-center">
-              <div>
-                <div className="v:flex v:flex-wrap v:items-center v:gap-3">
-                  <QueueBadge className="vendor-theme-badge vendor-theme-badge-primary" variant="secondary">
-                    Generic Service Business
-                  </QueueBadge>
-                </div>
-                <div className="v:flex v:flex-col v:gap-3 v:mt-4">
-                  <h2 className="vendor-hero-title v:font-semibold v:text-2xl">
-                    {previewVendorName}
-                  </h2>
-                  {settings.publicProfileDescription ? <RichCampaignDescription className="vendor-hero-description" content={settings.publicProfileDescription} /> : null}
-                </div>
-              </div>
-
-              <div className="v:flex v:flex-col v:gap-2">
-                <div className="v:flex v:flex-nowrap v:items-center v:gap-2 v:text-muted-foreground">
-                  <IconMapPin size={18} />
-                  <p>{previewLocationLabel}</p>
-                </div>
-                <div className="v:flex v:flex-nowrap v:items-center v:gap-2 v:text-muted-foreground">
-                  <IconClock size={18} />
-                  <p>{previewHoursLabel}</p>
-                </div>
-              </div>
-
-              <div className="v:flex v:flex-wrap v:items-center v:gap-4">
-                <QueueButton className="vendor-theme-button" size="lg">
-                  <IconTicket size={18} />
-                  Join queue
-                </QueueButton>
-                <QueueButton className="vendor-theme-button vendor-theme-button-outline" size="lg" variant="outline">
-                  Start booking
-                </QueueButton>
-                <QueueButton className="vendor-theme-button vendor-theme-button-ghost" size="lg" variant="ghost">
-                  Contact vendor
-                </QueueButton>
-              </div>
-
-              <div className="vendor-trust-row v:flex v:flex-wrap v:items-center v:gap-5">
-                <div className="v:flex v:flex-nowrap v:items-center v:gap-2">
-                  <span className="vendor-theme-icon v:inline-flex v:size-8 v:items-center v:justify-center v:rounded-full">
-                    <IconSparkles size={16} />
-                  </span>
-                  <p className="v:text-sm v:font-bold">
-                    Verified public profile
-                  </p>
-                </div>
-                <div className="v:flex v:flex-nowrap v:items-center v:gap-2">
-                  <span className="vendor-theme-icon v:inline-flex v:size-8 v:items-center v:justify-center v:rounded-full">
-                    <IconClock size={16} />
-                  </span>
-                  <p className="v:text-sm v:font-bold">
-                    Same-day queue
-                  </p>
-                </div>
-                <div className="v:flex v:flex-nowrap v:items-center v:gap-2">
-                  <span className="vendor-theme-icon v:inline-flex v:size-8 v:items-center v:justify-center v:rounded-full">
-                    <IconCalendar size={16} />
-                  </span>
-                  <p className="v:text-sm v:font-bold">
-                    Book ahead
-                  </p>
-                </div>
-              </div>
-            </div>
-
-            <div className="vendor-hero-visual v:p-8" style={themedMediaStyle}>
-              <div className="vendor-hero-media-shell">
-                <div className="vendor-hero-media-slide vendor-hero-media-slide-logo is-active">
-                  {themeForm.logoUrl ? (
-                    <div className="vendor-profile-logo-frame">
-                      <img alt={`${previewVendorName} logo`} src={themeForm.logoUrl} />
-                    </div>
-                  ) : (
-                    <div className="vendor-empty-art" aria-label="Vendor image placeholder" role="img">
-                      <IconPhoto size={42} stroke={1.5} />
-                      <p className="v:text-muted-foreground v:text-sm v:font-bold v:mt-3">
-                        Vendor image placeholder
-                      </p>
-                    </div>
-                  )}
-                </div>
-
-                <div className="vendor-hero-media-slide vendor-hero-media-slide-qr">
-                  <div className="vendor-hero-qr-panel">
-                    <div className="vendor-hero-qr-code">
-                      {heroQrTarget ? (
-                        <StyledQRCode aria-label="Join queue QR code preview" value={heroQrTarget} />
-                      ) : (
-                        <QueueQrUnavailable />
-                      )}
-                    </div>
-                    <div className="vendor-hero-qr-copy">
-                      <p className="vendor-hero-qr-kicker">Scan to join</p>
-                      <p className="vendor-hero-qr-title v:font-black">
-                        Queue QR
-                      </p>
-                      <p className="v:text-muted-foreground v:text-sm">
-                        Scan this code to join the public queue for the selected branch.
-                      </p>
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              <div className="vendor-hero-status-card v:p-5">
-                <p className="v:font-extrabold">Public queue status</p>
-                <p className="v:text-muted-foreground v:text-sm">
-                  {previewLocation ? `${previewLocation.name} • ${previewHoursLabel}` : "Choose a branch to continue."}
-                </p>
-                <div className="v:grid v:grid-cols-2 v:gap-3 v:mt-4">
-                  <div className="prio-dashboard-tile">
-                    <p className="v:text-muted-foreground v:text-xs">
-                      Queue entry
-                    </p>
-                    <p className="prio-dashboard-number">Open</p>
-                  </div>
-                  <div className="prio-dashboard-tile">
-                    <p className="v:text-muted-foreground v:text-xs">
-                      Booking
-                    </p>
-                    <p className="v:font-extrabold">Available</p>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  function renderThemeDialog() {
-    const activePreset = publicBoardThemePresets[themeForm.presetId] || defaultPublicBoardTheme;
-    const presetBackgroundImageUrl = activePreset.pageBackgroundImageUrl;
-    const presetBackgroundEnabled = Boolean(
-      presetBackgroundImageUrl && themeForm.pageBackgroundImageUrl === presetBackgroundImageUrl
-    );
-
-    return (
-      <TaskDialog
-        className="theme-editor-modal v:sm:max-w-6xl"
-        opened={themeDialogOpen}
-        onClose={() => setThemeDialogOpen(false)}
-        title={`Setup theme${themeLocation ? `: ${themeLocation.name}` : ""}`}
-        footer={
-          <>
-            <QueueButton onClick={() => setThemeDialogOpen(false)} variant="outline">
-              Close
-            </QueueButton>
-            <QueueButton className="neura-primary-button" onClick={handleSaveTheme} disabled={busyAction === "theme-save"}>
-              {busyAction === "theme-save" ? "Saving..." : "Save theme"}
-            </QueueButton>
-          </>
-        }
-      >
-        <div className="theme-editor-modal__shell">
-          <div className="theme-editor-layout theme-editor-modal__main">
-          <div className="theme-editor-modal__editor">
-            <div className="v:flex v:flex-col v:gap-4">
-              <ModalSection
-                title="Preset"
-                description="Choose the role-based visual system used as the starting point for this public vendor page."
-              >
-                <ConfigurationSelect label="Theme preset"
-                  description="Changing this updates colors, button styling, and any built-in preset background."
-                  data={[
-                    { value: "generic", label: "Generic" },
-                    { value: "sports", label: "Sports and Recreation" },
-                    { value: "wellness", label: "Health and Wellness" },
-                    { value: "retail", label: "Retail and E-commerce" },
-                    { value: "food", label: "Food and Beverage" }
-                  ]}
-                  value={themeForm.presetId}
-                  onChange={(value) => value && applyThemePreset(value)} />
-              </ModalSection>
-
-              <ModalSection
-                title="Page background"
-                description="Controls the full-page artwork behind the public vendor profile."
-              >
-                <ConfigurationCheck checked={presetBackgroundEnabled}
-                  disabled={!presetBackgroundImageUrl}
-                  label="Use preset background image"
-                  description={
-                    presetBackgroundImageUrl
-                      ? "Uses the built-in page artwork for this preset. Untick to hide the preset artwork."
-                      : "This preset does not include a built-in background image."
-                  }
-                  onChange={(event) => {
-                    const checked = event.currentTarget.checked;
-                    setThemeForm((current) => ({
-                      ...current,
-                      pageBackgroundImageUrl: checked ? presetBackgroundImageUrl : "",
-                      pageBackgroundImageFit: checked ? activePreset.pageBackgroundImageFit : current.pageBackgroundImageFit
-                    }));
-                  }} />
-                <ConfigurationSelect name="pageBackgroundImageFit"
-                  label="Page background fit"
-                  description="Cover fills the page. Contain shows the full preset artwork."
-                  data={[
-                    { value: "cover", label: "Cover" },
-                    { value: "contain", label: "Contain" }
-                  ]}
-                  disabled={!themeForm.pageBackgroundImageUrl}
-                  value={themeForm.pageBackgroundImageFit}
-                  onChange={(value) => setThemeField("pageBackgroundImageFit", value === "contain" ? "contain" : "cover")} />
-                <div className="v:grid v:grid-cols-1 v:gap-4">
-                  <ConfigurationFile accept="image/png,image/jpeg,image/webp"
-                    label="Page background"
-                    description="Upload a custom full-page background when preset background is disabled."
-                    disabled={presetBackgroundEnabled || busyAction === "theme-upload:background"}
-                    onChange={(file) => uploadThemeAsset("background", file, "pageBackgroundImageUrl")} />
-                  <ConfigurationInput name="pageBackgroundImageUrl"
-                    label="Page background URL"
-                    description="Paste a hosted full-page background URL."
-                    disabled={presetBackgroundEnabled}
-                    value={themeForm.pageBackgroundImageUrl}
-                    onChange={(event) => setThemeField("pageBackgroundImageUrl", event.target.value)} />
-                </div>
-              </ModalSection>
-
-              <ModalSection
-                title="Profile media"
-                description="Set the profile logo and hero background shown inside the public vendor hero."
-              >
-                <div className="v:grid v:grid-cols-1 v:gap-4">
-                  <ConfigurationFile accept="image/png,image/jpeg,image/webp"
-                    label="Profile background"
-                    description="Upload a custom image for the hero visual area."
-                    disabled={busyAction === "theme-upload:background"}
-                    onChange={(file) => uploadThemeAsset("background", file)} />
-                  <ConfigurationSelect name="backgroundImageFit"
-                    label="Profile background fit"
-                    description="Cover fills the hero. Contain shows the full image."
-                    data={[
-                      { value: "cover", label: "Cover" },
-                      { value: "contain", label: "Contain" }
-                    ]}
-                    value={themeForm.backgroundImageFit}
-                    onChange={(value) => setThemeField("backgroundImageFit", value === "contain" ? "contain" : "cover")} />
-                </div>
-                <div className="v:grid v:grid-cols-1 v:gap-4">
-                  <ConfigurationInput name="backgroundImageUrl"
-                    label="Profile background URL"
-                    description="Paste a hosted image URL for the hero visual area."
-                    value={themeForm.backgroundImageUrl}
-                    onChange={(event) => setThemeField("backgroundImageUrl", event.target.value)} />
-                  <ConfigurationFile accept="image/png,image/jpeg,image/webp"
-                    label="Company logo"
-                    disabled={busyAction === "theme-upload:logo"}
-                    onChange={(file) => uploadThemeAsset("logo", file)} />
-                </div>
-                <div className="v:grid v:grid-cols-1 v:gap-4">
-                  <ConfigurationInput name="logoUrl"
-                    label="Logo URL"
-                    description="Paste a hosted logo URL when not uploading a file."
-                    value={themeForm.logoUrl}
-                    onChange={(event) => setThemeField("logoUrl", event.target.value)} />
-                  <ConfigurationSelect name="logoFit"
-                    label="Profile logo fit"
-                    description="Contain shows the full logo. Cover fills the circular frame."
-                    data={[
-                      { value: "contain", label: "Contain" },
-                      { value: "cover", label: "Cover" }
-                    ]}
-                    value={themeForm.logoFit}
-                    onChange={(value) => setThemeField("logoFit", value === "cover" ? "cover" : "contain")} />
-                </div>
-              </ModalSection>
-
-              <ModalSection
-                title="Colors"
-                description="Tune text, page, and action colors used across the public vendor page and preview states."
-              >
-                <div className="v:grid v:grid-cols-1 v:gap-4">
-                  <ThemeColorField name="pageBackgroundColor" label="Page background" value={themeForm.pageBackgroundColor} onChange={(value) => setThemeField("pageBackgroundColor", value)} />
-                  <ThemeColorField name="headerColor" label="Heading text" value={themeForm.headerColor} onChange={(value) => setThemeField("headerColor", value)} />
-                  <ThemeColorField name="subheaderColor" label="Accent text" value={themeForm.subheaderColor} onChange={(value) => setThemeField("subheaderColor", value)} />
-                  <ThemeColorField name="bodyColor" label="Body text" value={themeForm.bodyColor} onChange={(value) => setThemeField("bodyColor", value)} />
-                  <ThemeColorField name="buttonBackgroundColor" label="Button background" value={themeForm.buttonBackgroundColor} onChange={(value) => setThemeField("buttonBackgroundColor", value)} />
-                  <ThemeColorField name="buttonTextColor" label="Button text" value={themeForm.buttonTextColor} onChange={(value) => setThemeField("buttonTextColor", value)} />
-                </div>
-              </ModalSection>
-
-              <ModalSection
-                title="Cards and borders"
-                description="Controls the surfaces used by the hero, service cards, branch cards, and status panels."
-              >
-                <div className="v:grid v:grid-cols-1 v:gap-4">
-                  <ThemeColorField name="cardBackgroundColor" label="Card background" value={themeForm.cardBackgroundColor} onChange={(value) => setThemeField("cardBackgroundColor", value)} />
-                  <ThemeColorField name="cardBorderColor" label="Card border" value={themeForm.cardBorderColor} onChange={(value) => setThemeField("cardBorderColor", value)} />
-                  <ConfigurationNumber name="cardBorderSize" label="Border size" min={0} max={12} value={themeForm.cardBorderSize} onChange={(value) => setThemeField("cardBorderSize", Number(value) || 0)} />
-                  <ConfigurationNumber name="cardBorderRadius" label="Border radius" min={0} max={48} value={themeForm.cardBorderRadius} onChange={(value) => setThemeField("cardBorderRadius", Number(value) || 0)} />
-                </div>
-                <div>
-                  <ConfigurationInput label="Card opacity" type="range"
-                    min={0.15}
-                    max={1}
-                    step={0.05}
-                    value={themeForm.cardAlpha}
-                    onChange={(event) => setThemeField("cardAlpha", event.currentTarget.valueAsNumber)}
-                  />
-                </div>
-              </ModalSection>
-              <ConfigurationCheck name="applyThemeToAllLocations"
-                checked={applyThemeToAllLocations}
-                label="Apply to all current and future locations"
-                onChange={(event) => setApplyThemeToAllLocations(event.target.checked)} />
-            </div>
-          </div>
-          {renderThemePreview()}
-          </div>
-        </div>
-      </TaskDialog>
-    );
-  }
-
   const openLocationDialog = useCallback((locationItem?: StoreLocationWithHours, fromRoute = false) => {
     if (locationItem && !fromRoute) {
       const params = new URLSearchParams(location.search);
@@ -7176,7 +6637,7 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
                     />
                   ) : null}
                   <ManagedCollection key={`${selectedTenantSlug}:${selectedLocationSlug}`} items={locations} label="locations" searchText={(item) => [item.name,item.slug,item.city,item.province].filter(Boolean).join(" ")} statusOf={(item) => item.isActive ? "active" : "inactive"} statuses={[{value:"active",label:"Enabled"},{value:"inactive",label:"Disabled"}]}>{(visibleItems) => (
-                  <LocationsGrid items={visibleItems} selectedSlug={selectedLocationSlug} canManage={admin} busyAction={busyAction} errors={locationToggleErrors} onToggle={(item,enabled)=>void handleToggleLocationActive(item,enabled)} onEdit={item=>openLocationDialog(item)} onSelect={selectConfigurationLocation} onQr={item=>void handleRegenerateLocationQueueQr(item)} onTheme={effectiveEntitlements?.brandedQueuePages ? openThemeDialog : undefined} formatHours={formatStoreHourRange}/>
+                  <LocationsGrid items={visibleItems} selectedSlug={selectedLocationSlug} canManage={admin} busyAction={busyAction} errors={locationToggleErrors} onToggle={(item,enabled)=>void handleToggleLocationActive(item,enabled)} onEdit={item=>openLocationDialog(item)} onSelect={selectConfigurationLocation} onQr={item=>void handleRegenerateLocationQueueQr(item)} formatHours={formatStoreHourRange}/>
                   )}</ManagedCollection>
                 </>
               )}
@@ -9918,7 +9379,7 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
                   </ConfigurationSection>
                   <ConfigurationSection
                     title="Default profile media"
-                    description="Set the default logo and profile background. Location theme setup can override these values."
+                    description="Set the default logo and profile background used across your public profile."
                   >
                     <div className="config-related-fields profile-media-layout">
                       <FieldGroup>
@@ -11040,7 +10501,7 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
 
   const canLeaveFeature = createVendorLeaveGuard({
     isBusy: () => resourceConfigurationBusy || Boolean(busyAction) || boardScannerBusy || boardSettingsBusy || savingNotificationSettings || requestingBrowserPermission || accountProfileBusy || passwordBusy || mfaBusy || accountPanelBusy,
-    hasEdits: () => unsavedForm.current.hasEdits() || themeDialogOpen || accountDraftRef.current,
+    hasEdits: () => unsavedForm.current.hasEdits() || accountDraftRef.current,
     accountSecurity: () => currentSection === "account" && accountTab === "security",
     recoveryCodes: () => mfaRecoveryCodes.length,
     mfaSecret: () => mfaSecret,
@@ -11055,7 +10516,7 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
     setRemovingMfa(false); setRemovalPassword(""); setRemovalCode(""); setRemovalRecoveryCode(""); setRemovalAcknowledged(false);
     setLocationDialogOpen(false); setServiceDialogOpen(false); setCounterDialogOpen(false);
     setAvailabilityBlockDialogOpen(false); setAvailabilityExceptionDialogOpen(false);
-    setStaffDialogOpen(false); setRescheduleDialogOpen(false); setWalkInDialogOpen(false); setThemeDialogOpen(false);
+    setStaffDialogOpen(false); setRescheduleDialogOpen(false); setWalkInDialogOpen(false);
     },
   });
   const requestLocationLeave = (proceed: () => void) => {
@@ -11107,7 +10568,7 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
         selectedLocationSlug={selectedLocationSlug}
         locationOptions={locationOptions}
         disabled={Boolean(busyAction) || boardScannerBusy || boardSettingsBusy || savingNotificationSettings || requestingBrowserPermission || accountPanelBusy || accountProfileBusy || passwordBusy || mfaBusy}
-        onTenantChange={(value) => handleVendorTenantChange({ value, current: selectedTenantSlug, canLeaveFeature, target: activeTenants.find((tenant) => tenant.slug === value), reset: () => { setSnapshot(null); setLocations([]); setSelectedLocationSlug(""); setSelectedCounterSlug(""); setServices([]); setStaff([]); setServiceCounters([]); setVendorBookings([]); setClients(null); setHistory(null); setBilling(null); setLocationDialogOpen(false); setServiceDialogOpen(false); setAvailabilityBlockDialogOpen(false); setAvailabilityExceptionDialogOpen(false); setCounterDialogOpen(false); setStaffDialogOpen(false); setThemeDialogOpen(false); setRescheduleDialogOpen(false); setTicketScannerOpen(false); setScannerTarget(null); setBookingDetailOpen(false); setBookingDetailBooking(null); setBookingDetailModalId(null); setAvailabilityBlocks([]); setAvailabilityExceptions([]); setAvailabilitySummary(null); setBusinessProfileTheme(defaultPublicBoardTheme); setPlanDialogOpen(false); setThemeLocation(null); setConfirmAction(null); setWalkInDialogOpen(false); }, userId: user.id, currentSection, navigate, search: location.search, hash: location.hash, setSelectedTenantSlug })}
+        onTenantChange={(value) => handleVendorTenantChange({ value, current: selectedTenantSlug, canLeaveFeature, target: activeTenants.find((tenant) => tenant.slug === value), reset: () => { setSnapshot(null); setLocations([]); setSelectedLocationSlug(""); setSelectedCounterSlug(""); setServices([]); setStaff([]); setServiceCounters([]); setVendorBookings([]); setClients(null); setHistory(null); setBilling(null); setLocationDialogOpen(false); setServiceDialogOpen(false); setAvailabilityBlockDialogOpen(false); setAvailabilityExceptionDialogOpen(false); setCounterDialogOpen(false); setStaffDialogOpen(false); setRescheduleDialogOpen(false); setTicketScannerOpen(false); setScannerTarget(null); setBookingDetailOpen(false); setBookingDetailBooking(null); setBookingDetailModalId(null); setAvailabilityBlocks([]); setAvailabilityExceptions([]); setAvailabilitySummary(null); setBusinessProfileTheme(defaultPublicBoardTheme); setPlanDialogOpen(false); setConfirmAction(null); setWalkInDialogOpen(false); }, userId: user.id, currentSection, navigate, search: location.search, hash: location.hash, setSelectedTenantSlug })}
         onLocationChange={(value) => handleVendorLocationChange({ value, current: selectedLocationSlug, canLeaveFeature, reset: () => { setSnapshot(null); setServiceCounters([]); setVendorBookings([]); setBookingPagination(null); setClients(null); setHistory(null); setBookingDetailOpen(false); setBookingDetailBooking(null); setBookingDetailModalId(null); setAvailabilityBlocks([]); setAvailabilityExceptions([]); setAvailabilitySummary(null); setSelectedCounterSlug(""); }, setSelectedLocationSlug, locationSlug, navigate, pathname: location.pathname, search: location.search, hash: location.hash })}
       />}
       dialogs={<>
@@ -11121,7 +10582,6 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
       {renderRescheduleDialog()}
       {renderCounterDialog()}
       {renderStaffDialog()}
-      {renderThemeDialog()}
       <VendorToastViewport />
       {renderDashboardAlertOverlay()}
       {renderRescheduleBlockedModal()}

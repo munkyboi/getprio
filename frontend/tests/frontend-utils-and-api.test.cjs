@@ -1307,7 +1307,7 @@ test("vendor discovery uses a mobile-first search and card layout", () => {
   assert.match(source, /"--vendor-theme-logo-fit": "cover"/);
   assert.match(source, /"--vendor-theme-logo-frame-padding": "0px"/);
   assert.match(source, /style=\{\{ objectFit: "cover" \}\}/);
-  assert.match(dashboard, /themeForm\.logoFit === "cover" \? \{ "--vendor-theme-logo-frame-padding": "0px" \} : \{\}/);
+  assert.match(dashboard, /businessProfileTheme\.logoFit === "cover" \? "0px" : undefined/);
   assert.match(themeUtils, /theme\.logoFit === "cover" \? \{ "--vendor-theme-logo-frame-padding": "0px" \} : \{\}/);
   assert.match(styles, /\.vendor-card-logo-frame \{[\s\S]*?padding: var\(--vendor-theme-logo-frame-padding, 0\.6rem\);/);
   assert.match(styles, /\.vendor-card-logo-frame \{[\s\S]*?border: 6px solid var\(--vendor-theme-card-bg/);
@@ -2299,15 +2299,14 @@ test("generated QR codes render at high resolution", () => {
   assert.match(source, /canvas\.style\.width = `\$\{size\}px`/);
 });
 
-test("vendor dashboard preview uses the canonical location queue QR target", () => {
+test("vendor queue QR uses the canonical location target", () => {
   const dashboard = fs.readFileSync(
     path.join(path.resolve(__dirname, ".."), "src", "pages", "VendorDashboardPage.tsx"),
     "utf8"
   );
 
   assert.match(dashboard, /qrUrl: selectedLocation\?\.qrJoinUrl \|\| ""/);
-  assert.match(dashboard, /const heroQrTarget = previewLocation\?\.qrJoinUrl \|\| ""/);
-  assert.match(dashboard, /value=\{heroQrTarget\}/);
+  assert.match(dashboard, /<StyledQRCode size=\{160\} value=\{queueLinks\.qrUrl\}/);
   assert.doesNotMatch(
     dashboard,
     /<StyledQRCode[^>]+value=\{[^}]+ \|\| window\.location\.href\}/

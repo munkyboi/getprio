@@ -50,3 +50,12 @@ test('queue type features are separately editable from booking', () => {
   assert.ok(source.includes('["workflowQueue", "Workflow queue"]'))
   assert.ok(source.includes('["booking", "Bookings, schedules and payment settings"]'))
 })
+
+test("retired branding perks are hidden while other plan fields and stored compatibility values remain", () => {
+  assert.doesNotMatch(matrix, /\["branding", "Branded experience"\]|\["brandedQueuePages", "Branded queue pages"\]/)
+  assert.match(matrix, /\["queue", "Simple queue and service setup"\]/)
+  assert.match(matrix, /\["resourceQueue", "Resource queue"\]/)
+  assert.match(matrix, /\["workflowQueue", "Workflow queue"\]/)
+  assert.match(matrix, /\["booking", "Bookings, schedules and payment settings"\]/)
+  assert.match(matrix, /branding: current\.features\.branding, discovery: false, booking: false, campaigns: false, \.\.\.current\.features, \[key\]: checked/)
+})
