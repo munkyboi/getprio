@@ -77,6 +77,7 @@ import { Card as QueueCard, CardHeader as QueueCardHeader, CardTitle as QueueCar
   CardDescription as QueueCardDescription, CardContent as QueueCardContent } from "../vendor/components/ui/card";
 import { Alert as QueueAlert, AlertTitle as QueueAlertTitle, AlertDescription as QueueAlertDescription } from "../vendor/components/ui/alert";
 import { Table as QueueTable, TableHeader as QueueTableHeader, TableBody as QueueTableBody, TableRow as QueueTableRow, TableHead as QueueTableHead, TableCell as QueueTableCell } from "../vendor/components/ui/table";
+import { ScrollArea } from "../vendor/components/ui/scroll-area";
 import { createDirtyForms } from "../vendor/dirtyForms";
 import { VendorNavigationGuard } from "../vendor/navigationGuard";
 import { VendorWorkspaceShell } from "../vendor/VendorWorkspaceShell";
@@ -7823,6 +7824,7 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
               {bookingListQuery.isSuccess && (filteredBookings.length ? (
                 <>
                   <div className="ops-table">
+                    <ScrollArea className="booking-scroll-area" horizontal viewportProps={{ role: "region", "aria-label": "Booking requests table", tabIndex: 0 }}>
                     <QueueTable role="table" className="ops-data-table">
                       <QueueTableHeader role="rowgroup">
                         <QueueTableRow role="row">
@@ -8182,6 +8184,7 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
                         })}
                       </QueueTableBody>
                     </QueueTable>
+                    </ScrollArea>
                   </div>
                   {bookingPagination && bookingPagination.totalItems > 0 ? (
                     <div className="ops-row ops-between">

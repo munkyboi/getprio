@@ -294,6 +294,30 @@
 .ops-status-chips [data-slot=badge] { white-space: normal; overflow: visible; max-width: 100%; }
 .ops-table [data-slot=table-container] { overflow: visible; }
 
+/* The bookings table has one horizontal scroll owner at desktop widths. */
+.booking-scroll-area { min-width: 0; width: 100%; }
+.booking-scroll-area [data-slot="table-container"] { overflow: visible; }
+.booking-scroll-area [data-slot="scroll-area-viewport"] { padding-bottom: 16px; }
+.booking-scroll-area [data-slot="scroll-area-viewport"]:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+.booking-scroll-area [data-slot="scroll-area-scrollbar"][data-orientation="horizontal"] { display: flex; height: 12px; padding: 2px; background: var(--secondary); border-radius: 999px; }
+.booking-scroll-area [data-slot="scroll-area-scrollbar"][data-orientation="horizontal"] [data-slot="scroll-area-thumb"] { flex: none; height: 100%; min-width: 24px; background: var(--muted-foreground); border-radius: 999px; }
+@container operations-list (min-width: 901px) {
+  .booking-scroll-area .ops-data-table { min-width: 1420px; }
+  .booking-scroll-area .ops-data-table th,
+  .booking-scroll-area .ops-data-table td { overflow-wrap: normal; }
+  .booking-scroll-area .ops-data-table th,
+  .booking-scroll-area .ops-data-table td:nth-child(1),
+  .booking-scroll-area .ops-data-table td:nth-child(2),
+  .booking-scroll-area .ops-data-table td:nth-child(5),
+  .booking-scroll-area .ops-data-table td:nth-child(7),
+  .booking-scroll-area .ops-data-table td:nth-child(8) { white-space: nowrap; }
+  .booking-scroll-area .ops-data-table td:nth-child(3) { min-width: 190px; max-width: 250px; overflow-wrap: anywhere; }
+  .booking-scroll-area .ops-data-table td:nth-child(4) { min-width: 180px; }
+  .booking-scroll-area .ops-data-table td:nth-child(6) { min-width: 150px; }
+  .booking-scroll-area .ops-status-chips [data-slot=badge] { white-space: nowrap; }
+  .booking-scroll-area .ops-data-table td:nth-child(8) .ops-row { flex-wrap: nowrap; }
+}
+
 @media (max-width: 48em) {
   .queue-dialog-footer .ops-redundant-dismiss { display: none; }
 }
