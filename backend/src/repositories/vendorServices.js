@@ -15,6 +15,7 @@ const SERVICE_COLUMNS = `
   manual_payment_required,
   booking_capacity_scope,
   price_amount_cents,
+  pricing_basis,
   currency,
   price_display,
   is_active,
@@ -72,6 +73,7 @@ function mapVendorService(row) {
     manualPaymentRequired: Boolean(row.manual_payment_required),
     bookingCapacityScope: row.booking_capacity_scope || "service",
     priceAmountCents: Number(row.price_amount_cents),
+    pricingBasis: row.pricing_basis || "flat_per_booking",
     currency: row.currency || "PHP",
     priceDisplay: row.price_display || "",
     isActive: Boolean(row.is_active),
@@ -166,12 +168,13 @@ async function createService(data, options = {}) {
         manual_payment_required,
         booking_capacity_scope,
         price_amount_cents,
+        pricing_basis,
         currency,
         price_display,
         is_active,
         sort_order
       )
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
       RETURNING ${SERVICE_COLUMNS}
     `,
     [
@@ -188,6 +191,7 @@ async function createService(data, options = {}) {
       Boolean(data.manualPaymentRequired),
       data.bookingCapacityScope || "service",
       Number(data.priceAmountCents || 0),
+      data.pricingBasis || "flat_per_booking",
       data.currency || "PHP",
       data.priceDisplay || "",
       data.isActive !== false,
@@ -215,6 +219,7 @@ async function updateService(serviceId, changes, options = {}) {
     manualPaymentRequired: "manual_payment_required",
     bookingCapacityScope: "booking_capacity_scope",
     priceAmountCents: "price_amount_cents",
+    pricingBasis: "pricing_basis",
     currency: "currency",
     priceDisplay: "price_display",
     isActive: "is_active",

@@ -693,6 +693,11 @@ router.post("/bookings/resource-slots", asyncHandler(async(req,res)=>{
  const v4=require('../services/bookingSelectionServiceV4'),scope=await v4.resolvePublicScope(String(req.body.tenantSlug||''),String(req.body.locationSlug||''));
  res.json(await v4.slots(require('../config/db').pool,scope,req.body));
 }));
+router.post("/bookings/resource-quote", asyncHandler(async(req,res)=>{
+ const v4=require('../services/bookingSelectionServiceV4'),scope=await v4.resolvePublicScope(String(req.body.tenantSlug||''),String(req.body.locationSlug||''));
+ res.setHeader("Cache-Control","no-store");
+ res.json(await v4.quote(require('../config/db').pool,scope,req.body));
+}));
 
 router.get(
   "/bookings",

@@ -783,6 +783,16 @@ function snapshotBookingBundleItems(plan) {
     sortOrder: item.sortOrder
   }));
 }
+function applyQuotedBundlePrices(items,quote){
+ if(!quote)return items;
+ const byService=new Map(quote.lines.map(line=>[String(line.serviceId),line.amountCents]));
+ const priced=items.map(item=>({...item,priceAmountCents:byService.get(String(item.serviceId))}));
+ const total=priced.reduce((sum,item)=>sum+item.priceAmountCents,0);
+ if(priced.some(item=>!Number.isSafeInteger(item.priceAmountCents)||item.priceAmountCents<0)
+   ||!Number.isSafeInteger(total)||total!==quote.totalCents||priced.length!==quote.lines.length)
+   throw Object.assign(new Error('The booking price is unavailable. Review your choices.'),{statusCode:409,code:'BOOKING_PRICE_UNAVAILABLE'});
+ return priced;
+}
 
 async function evaluateComposedPlanAvailability({ tenant, location, availability, plan, excludeBookingId, client }) {
   const allocations = [];
@@ -1200,6 +1210,7 @@ async function createCustomerBooking({ user, body }) {
   const notifyBySms = Boolean(verifiedBooking.payload.notifyBySms);
 
   const initialSelectionCapture=isV4?await v4.capturePlan(db.pool,v4Scope,body):null;
+  const initialPriceQuote=isV4?await v4.quote(db.pool,v4Scope,body):null;
   if(initialSelectionCapture?.paymentRequired)assertManualPaymentDestinationAvailable({service:{manualPaymentRequired:true},location});
   const initialComposed=await loadComposedBookingPlan({tenant,location,items:requestedBundleItems,executionMode,resourceSelectionV4:isV4});
   const composedPlan = materializeComposedPlanAt({
@@ -1224,7 +1235,7 @@ async function createCustomerBooking({ user, body }) {
     error.statusCode = 409;
     throw error;
   }
-  const bookingBundleItems = snapshotBookingBundleItems(composedPlan);
+  const bookingBundleItems = applyQuotedBundlePrices(snapshotBookingBundleItems(composedPlan),initialPriceQuote);
 
   const smsFee = await bookingSmsAlertPaymentService.getBookingSmsFeeForTenant(tenant._id);
   let paidAdmission = false;
@@ -1263,9 +1274,14 @@ async function createCustomerBooking({ user, body }) {
     if(lockedVerification.otpId!==verifiedBooking.otpId)throw Object.assign(new Error('Please verify this booking again.'),{statusCode:409});
     await entitlementAdmissionService.admit({tenantId:tenant._id,featureKey:'booking',client,lockPolicy:true});
     const lockedSelectionCapture=isV4?await v4.capturePlan(client,v4Scope,body):null;
+    const lockedPriceQuote=isV4?await v4.quote(client,v4Scope,body):null;
+    if(isV4&&(!lockedVerification.payload.serverPriceQuote||v4.commandHash('quote',lockedPriceQuote)!==v4.commandHash('quote',lockedVerification.payload.serverPriceQuote)))
+      throw Object.assign(new Error('The service price changed. Review your booking and verify again.'),{statusCode:409,code:'BOOKING_PRICE_CHANGED'});
+    if(isV4&&v4.commandHash('quote',lockedPriceQuote)!==v4.commandHash('quote',initialPriceQuote))
+      throw Object.assign(new Error('The service price changed. Review your booking.'),{statusCode:409,code:'BOOKING_PRICE_CHANGED'});
     const lockedComposed=await loadComposedBookingPlan({tenant:lockedTenant,location:lockedLocation,items:requestedBundleItems,executionMode,client,resourceSelectionV4:isV4});
     const lockedPlan = materializeComposedPlanAt({plan:lockedSelectionCapture?applySelectionDurations(lockedComposed,lockedSelectionCapture):lockedComposed,scheduledStartAt});
-    const lockedItems = snapshotBookingBundleItems(lockedPlan);
+    const lockedItems = applyQuotedBundlePrices(snapshotBookingBundleItems(lockedPlan),lockedPriceQuote);
     if (JSON.stringify(lockedItems) !== JSON.stringify(bookingBundleItems)
       || lockedPlan.items.some((item, index) => Boolean(item.service.manualPaymentRequired) !== Boolean(composedPlan.items[index].service.manualPaymentRequired))) {
       const error = new Error("The selected services changed. Refresh the booking and choose your slot again.");
@@ -1326,7 +1342,7 @@ async function createCustomerBooking({ user, body }) {
       actorUserId: user._id,
       reason: "Service Booking created"
     }, { client });
-    if(isV4){await v4.persist(client,createdBooking,lockedSelectionCapture,String(user._id));createdBooking.selectionContractVersion=4;createdBooking.selectionRevision='1';createdBooking.serviceManualPaymentRequired=Boolean(lockedSelectionCapture.paymentRequired);}
+    if(isV4){lockedSelectionCapture.priceQuote=lockedPriceQuote;await v4.persist(client,createdBooking,lockedSelectionCapture,String(user._id));createdBooking.selectionContractVersion=4;createdBooking.selectionRevision='1';createdBooking.serviceManualPaymentRequired=Boolean(lockedSelectionCapture.paymentRequired);}
     else await bookingResourceReservationService.reserveCreatedBooking({ client, ledger, booking: createdBooking });
     await client.query(`UPDATE resource_ledger_scopes SET revision=revision+1
       WHERE tenant_id=$1 AND location_id=$2`, [tenant._id, location._id]);
@@ -2052,6 +2068,7 @@ module.exports = {
   _getCheckInWindowState: getCheckInWindowState,
   createComposedBookingPlan: loadComposedBookingPlan,
   materializeComposedBookingPlanAt: materializeComposedPlanAt,
+  applyQuotedBundlePrices,
   cancelCustomerBooking,
   assertServiceScheduleAvailability,
   assertComposedBookingPlanAt,

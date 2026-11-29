@@ -145,6 +145,38 @@ test("philippine phone normalization converts common international and local for
   assert.equal(normalizePhilippineMobileNumber("09171234567"), "09171234567");
 });
 
+test("verified V4 OTP retains its trusted server quote for booking submission", async () => {
+  const previousEnabled = process.env.BOOKING_SELECTION_V4_ENABLED;
+  process.env.BOOKING_SELECTION_V4_ENABLED = "1";
+  const serverPriceQuote = { contractVersion: 4, catalogVersion: "a".repeat(64), currency: "PHP", totalCents: 270000, lines: [] };
+  const bookingOtpService = requireWithMocks("../src/services/bookingOtpService.js", {
+    "../repositories/bookingOtps": {
+      findVerifiedTokenForUpdate: async () => ({
+        _id: "verified-v4", tenantId: "tenant-1", verifiedAt: new Date(),
+        expiresAt: new Date(Date.now() + 60000), consumedAt: null,
+        payload: {
+          tenantSlug: "demo", locationSlug: "main", serviceSlug: "court", scheduledStartAt: "2026-11-30T10:00:00.000Z",
+          selectionContractVersion: 4, catalogVersion: "a".repeat(64), serviceSelections: [{
+            serviceSelectionId: "service", serviceId: "27", resources: [{
+              resourceSelectionId: "court", resourceMemberId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+              quantity: 1, durationCount: 3, durationVersion: "b".repeat(64), extras: []
+            }]
+          }],
+          customerName: "Customer", customerEmail: "customer@example.com", serverPriceQuote
+        }
+      })
+    },
+  });
+  try {
+    const verified = await bookingOtpService.getVerifiedBookingPayload({ tenant: { _id: "tenant-1" }, token: "trusted-token" });
+    assert.deepEqual(verified.payload.serverPriceQuote, serverPriceQuote);
+    assert.equal(verified.payload.selectionContractVersion, 4);
+  } finally {
+    if (previousEnabled === undefined) delete process.env.BOOKING_SELECTION_V4_ENABLED;
+    else process.env.BOOKING_SELECTION_V4_ENABLED = previousEnabled;
+  }
+});
+
 test("booking OTP service rejects invalid payloads, resend cooldowns, and verification mismatches", async () => {
   const crypto = require("node:crypto");
   const originalRandomInt = crypto.randomInt;

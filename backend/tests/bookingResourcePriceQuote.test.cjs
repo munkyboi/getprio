@@ -1,0 +1,98 @@
+const test=require('node:test');
+const assert=require('node:assert/strict');
+const v4=require('../src/services/bookingSelectionServiceV4');
+const bookings=require('../src/services/bookingService');
+
+const scope={tenantId:'1',locationId:'2'};
+const selection=(extras=[])=>({catalogRevision:'a'.repeat(64),serviceSelections:[{
+  serviceId:'27',resources:[
+    {resourceSelectionId:'court-1',resourceMemberName:'Court 1',quantity:1,durationCount:3,extras},
+    {resourceSelectionId:'court-2',resourceMemberName:'Court 2',quantity:1,durationCount:3,extras:[]}
+  ]
+}]});
+const row=(id,unit_cents=45000,pricing_basis='per_selected_resource_duration_unit',currency='PHP')=>({id,unit_cents,pricing_basis,currency});
+const client=rows=>({query:async()=>({rows})});
+
+test('priced V4 booking charges each selected court for each duration unit',async()=>{
+ const quote=await v4.priceCapturedSelection(client([row('27')]),scope,selection());
+ assert.equal(quote.totalCents,270000);
+ assert.deepEqual(quote.lines[0].resources.map(item=>item.amountCents),[135000,135000]);
+});
+
+test('selection quote works before choosing a slot in parallel or back-to-back mode',async()=>{
+ const {createHash}=require('node:crypto');
+ const {loadModuleWithMocks}=require('./helpers/loadModuleWithMocks.cjs');
+ const service={id:'27',durationPolicy:{baseMinutes:60,revision:'1'},extras:[]};
+ const raw={catalogRevision:'a'.repeat(64),workflow:{mode:'linear'},services:[service]};
+ const captured=selection();
+ const pricingRow={id:'27',price_amount_cents:45000,location_price_amount_cents:null,currency:'PHP',pricing_basis:'per_selected_resource_duration_unit',service_updated_at:'a',location_updated_at:'a'};
+ const mocked=loadModuleWithMocks(require.resolve('../src/services/bookingSelectionServiceV4'),{
+  './queueSelectionCaptureV4':{readCatalog:async()=>raw,capture:async()=>captured}
+ });
+ const client={query:async sql=>{
+  if(sql.includes('AS unit_cents'))return{rows:[row('27')]};
+  if(sql.includes('AS pricing_basis'))return{rows:[pricingRow]};
+  throw Error(`Unexpected schedule or database query: ${sql}`);
+ }};
+ const previous=process.env.BOOKING_SELECTION_V4_ENABLED;process.env.BOOKING_SELECTION_V4_ENABLED='1';
+ try{
+  const catalogVersion=mocked.pricedVersion(raw.catalogRevision,[pricingRow]);
+  const durationVersion=createHash('sha256').update(JSON.stringify([service.id,service.durationPolicy])).digest('hex');
+  const body={selectionContractVersion:4,catalogVersion,bookingQuantity:1,serviceSelections:[{
+   serviceSelectionId:'service',serviceId:'27',resources:[{resourceSelectionId:'court-1',resourceMemberId:'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',quantity:1,durationCount:3,durationVersion,extras:[]}]
+  }]};
+  for(const executionMode of ['parallel','sequential']){
+   const quote=await mocked.quote(client,scope,{...body,executionMode});
+   assert.equal(quote.totalCents,270000);
+   assert.equal(quote.catalogVersion,catalogVersion);
+  }
+ }finally{if(previous===undefined)delete process.env.BOOKING_SELECTION_V4_ENABLED;else process.env.BOOKING_SELECTION_V4_ENABLED=previous;}
+});
+
+test('location-effective rate is used and opted-out service keeps flat price',async()=>{
+ const quote=await v4.priceCapturedSelection(client([row('27',50000,'flat_per_booking')]),scope,selection());
+ assert.equal(quote.totalCents,50000);
+});
+
+test('configured extras add quantity times duration count at their own service rate',async()=>{
+ const extra={extraSelectionId:'balls',serviceId:'28',quantity:2,durationCount:2};
+ const quote=await v4.priceCapturedSelection(client([row('27'),row('28',1000)]),scope,selection([extra]));
+ assert.equal(quote.totalCents,274000);
+ assert.equal(quote.lines[0].resources[0].extras[0].amountCents,4000);
+});
+
+test('missing, mixed-currency and oversized quotes fail without an amount',async()=>{
+ await assert.rejects(v4.priceCapturedSelection(client([]),scope,selection()),{code:'BOOKING_CATALOG_CHANGED'});
+ await assert.rejects(v4.priceCapturedSelection(client([row('27',2147483647)]),scope,selection()),{code:'BOOKING_PRICE_UNAVAILABLE'});
+ const extra={extraSelectionId:'balls',serviceId:'28',quantity:1,durationCount:1};
+ await assert.rejects(v4.priceCapturedSelection(client([row('27'),row('28',1000,'per_selected_resource_duration_unit','USD')]),scope,selection([extra])),{code:'BOOKING_PRICE_UNAVAILABLE'});
+ await assert.rejects(v4.priceCapturedSelection(client([row('27'),row('28',1000,'flat_per_booking')]),scope,selection([extra])),{code:'BOOKING_EXTRA_PRICE_UNSUPPORTED'});
+});
+
+test('catalog revision changes when a location overrides the price',()=>{
+ const first={id:'27',price_amount_cents:45000,location_price_amount_cents:null,currency:'PHP',pricing_basis:'per_selected_resource_duration_unit',service_updated_at:'a',location_updated_at:'a'};
+ const second={...first,location_price_amount_cents:50000,location_updated_at:'b'};
+ assert.notEqual(v4.pricedVersion('a'.repeat(64),[first]),v4.pricedVersion('a'.repeat(64),[second]));
+ assert.equal(v4.commandHash('quote',{a:1,b:2}),v4.commandHash('quote',{b:2,a:1}));
+});
+
+test('parallel booking detail uses pinned intervals and quote breakdown',()=>{
+ const snapshot={scheduledStartAt:'2026-11-30T10:00:00.000Z',scheduledEndAt:'2026-11-30T13:00:00.000Z',
+  priceQuote:{totalCents:270000,currency:'PHP'},captured:{serviceSelections:[{serviceName:'Court rental',resources:[
+   {resourceMemberName:'Court 1',quantity:1,durationCount:3,durationMinutes:180,extras:[{serviceName:'Balls',quantity:1,durationCount:1,durationMinutes:60}]},
+   {resourceMemberName:'Court 2',quantity:1,durationCount:3,durationMinutes:180,extras:[]}
+  ]}]}};
+ const detail=v4.display(snapshot);
+ assert.equal(detail.services[0].resources[0].scheduledEndAt,'2026-11-30T13:00:00.000Z');
+ assert.equal(detail.services[0].resources[0].extras[0].scheduledEndAt,'2026-11-30T11:00:00.000Z');
+ assert.equal(detail.priceQuote.totalCents,270000);
+});
+
+test('booking snapshot persists the quoted total, not the legacy flat amount',()=>{
+ const items=[{serviceId:'27',priceAmountCents:45000}];
+ const quote={totalCents:270000,lines:[{serviceId:'27',amountCents:270000}]};
+ assert.equal(bookings.applyQuotedBundlePrices(items,quote)[0].priceAmountCents,270000);
+ assert.equal(items[0].priceAmountCents,45000);
+ assert.deepEqual(bookings.applyQuotedBundlePrices(items,null),items);
+ assert.throws(()=>bookings.applyQuotedBundlePrices(items,{totalCents:270000,lines:[]}),{code:'BOOKING_PRICE_UNAVAILABLE'});
+});

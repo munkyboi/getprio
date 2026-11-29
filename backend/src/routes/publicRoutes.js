@@ -96,6 +96,7 @@ function formatPublicVendorService(service) {
     bookingQuantityMax: service.bookingQuantityMax ?? 24,
     manualPaymentRequired: service.manualPaymentRequired,
     priceAmountCents: service.priceAmountCents,
+    pricingBasis: service.pricingBasis,
     currency: service.currency,
     priceDisplay: service.priceDisplay
   };

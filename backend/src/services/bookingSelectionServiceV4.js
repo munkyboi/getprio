@@ -10,6 +10,18 @@ function enabled(){return process.env.BOOKING_SELECTION_V4_ENABLED==='1';}
 function assertEnabled(){if(!enabled())fail('BOOKING_V4_NOT_ENABLED','Resource bookings are not enabled for this location.');}
 function scopeOf(booking){return{tenantId:String(booking.tenantId),locationId:String(booking.locationId)};}
 function version(service){return createHash('sha256').update(JSON.stringify([service.id,service.durationPolicy])).digest('hex');}
+function pricedVersion(catalogRevision,rows){return createHash('sha256').update(JSON.stringify({catalogRevision,prices:rows.map(row=>[
+  row.id,row.price_amount_cents,row.location_price_amount_cents,row.currency,row.pricing_basis,row.service_updated_at,row.location_updated_at
+])})).digest('hex');}
+async function pricingRows(client,scope){
+ return(await client.query(`SELECT s.id::text,s.name,s.slug,s.manual_payment_required,s.price_amount_cents,
+   l.price_amount_cents AS location_price_amount_cents,s.currency,
+   COALESCE(to_jsonb(s)->>'pricing_basis','flat_per_booking') AS pricing_basis,
+   s.updated_at::text AS service_updated_at,l.updated_at::text AS location_updated_at
+   FROM vendor_services s JOIN location_services l ON(l.service_id,l.tenant_id)=(s.id,s.tenant_id)
+   WHERE s.tenant_id=$1 AND l.location_id=$2 AND s.is_active AND l.is_active ORDER BY s.id`,
+   [scope.tenantId,scope.locationId])).rows;
+}
 function serviceChoice(service){
  return {id:service.id,name:service.name,assignment:service.assignmentPolicy.mode,
    duration:{baseMinutes:service.durationPolicy.baseMinutes,minCount:service.durationPolicy.minCount,maxCount:service.durationPolicy.maxCount,
@@ -21,13 +33,15 @@ function serviceChoice(service){
 async function catalog(client,scope){
  assertEnabled();
  const raw=await captureV4.readCatalog(client,scope);
+ const prices=await pricingRows(client,scope);
+ const rates=new Map(prices.map(row=>[row.id,row]));
  const mapped=(await client.query(`SELECT s.id::text,s.name,s.slug,s.manual_payment_required FROM vendor_services s
  JOIN location_services l ON(l.service_id,l.tenant_id)=(s.id,s.tenant_id)
  JOIN service_resource_requirements r ON(r.service_id,r.tenant_id,r.location_id)=(s.id,s.tenant_id,l.location_id)
  WHERE s.tenant_id=$1 AND l.location_id=$2 AND s.is_active AND l.is_active`,[scope.tenantId,scope.locationId])).rows;
  const slugs=new Map(mapped.map(row=>[row.id,row]));
  if(raw.workflow.mode!=='linear')return{contractVersion:4,enabled:true,reasonCode:'BOOKING_WORKFLOW_UNSUPPORTED',resourceServiceIds:mapped.map(row=>row.id),resourceServiceSlugs:mapped.map(row=>row.slug),blockedServices:mapped.map(row=>({id:row.id,name:row.name})),services:[]};
- return{contractVersion:4,enabled:true,resourceServiceIds:mapped.map(row=>row.id),resourceServiceSlugs:mapped.map(row=>row.slug),blockedServices:mapped.filter(row=>!raw.services.some(service=>service.id===row.id)).map(row=>({id:row.id,name:row.name})),catalogVersion:raw.catalogRevision,services:raw.services.map(service=>({...serviceChoice(service),slug:slugs.get(service.id)?.slug,manualPaymentRequired:Boolean(slugs.get(service.id)?.manual_payment_required)}))};
+ return{contractVersion:4,enabled:true,resourceServiceIds:mapped.map(row=>row.id),resourceServiceSlugs:mapped.map(row=>row.slug),blockedServices:mapped.filter(row=>!raw.services.some(service=>service.id===row.id)).map(row=>({id:row.id,name:row.name})),catalogVersion:pricedVersion(raw.catalogRevision,prices),services:raw.services.map(service=>({...serviceChoice(service),slug:slugs.get(service.id)?.slug,manualPaymentRequired:Boolean(slugs.get(service.id)?.manual_payment_required),pricingBasis:rates.get(service.id)?.pricing_basis||'flat_per_booking',unitPriceAmountCents:rates.get(service.id)?.location_price_amount_cents??rates.get(service.id)?.price_amount_cents??null,currency:rates.get(service.id)?.currency||'PHP'}))};
 }
 async function configurationSummary(client,tenantId){
  const rows=(await client.query(`SELECT l.id::text,l.slug,r.service_id::text,p.tracking_enabled,to_jsonb(p)->>'archived_at' AS archived_at
@@ -75,7 +89,7 @@ async function publicDetails(client,booking){
  const record=await current(client,booking);if(!record)return null;
  let warning=null;try{await assertFrozenResources(client,booking,record.snapshot);await assertSchedule(client,scopeOf(booking),record.snapshot.captured.items,record.snapshot.scheduledStartAt,{allowPast:true});}
  catch(error){if(!['BOOKING_HOURS_UNAVAILABLE','BOOKING_DURATION_EXCEEDS_STORE_HOURS','BOOKING_TIME_UNAVAILABLE','BOOKING_RESOURCE_NEEDS_REVIEW'].includes(error.code))throw error;warning='The booking needs staff review. Its reserved resources are kept until staff reschedule or cancel it.';}
- return{...display(record.snapshot),warning,amountPendingConfirmation:true};
+ return{...display(record.snapshot),warning,amountPendingConfirmation:!record.snapshot.priceQuote};
 }
 function sanitizePublicSelections(input){
  if(!Array.isArray(input))fail('INVALID_BOOKING_SELECTION','Select services and resources.',400);
@@ -147,18 +161,81 @@ async function capturePlan(client,scope,body){
  assertEnabled();
  if(body.selectionContractVersion!==4||body.executionMode&&body.executionMode!=='parallel'||body.bookingQuantity&&body.bookingQuantity!==1)
    fail('UNSUPPORTED_BOOKING_SELECTION','Resource bookings use parallel selections and an independent duration count.',400);
- const raw=await captureV4.readCatalog(client,scope);
- if(raw.workflow.mode!=='linear')fail('BOOKING_WORKFLOW_UNSUPPORTED','Scheduled resource bookings currently require one simultaneous service stage.');
- if(body.catalogVersion!==raw.catalogRevision)fail('BOOKING_CATALOG_CHANGED','The service settings changed. Review your choices.');
- const selections=normalizePublicSelections(body.serviceSelections,raw);
- const captured=await captureV4.capture(client,scope,selections,raw.catalogRevision);
+ const {publicCatalogVersion,selections,captured}=await capturePricingSelection(client,scope,body);
  const schedule=await assertSchedule(client,scope,captured.items,body.scheduledStartAt);
  const paymentRows=(await client.query('SELECT id::text,manual_payment_required FROM vendor_services WHERE tenant_id=$1 AND id=ANY($2::bigint[])',[scope.tenantId,[...new Set(captured.items.map(item=>item.serviceId))]])).rows;
  if(paymentRows.length!==new Set(captured.items.map(item=>item.serviceId)).size)fail('BOOKING_CATALOG_CHANGED','The selected services changed.');
  const paymentRequired=paymentRows.some(row=>row.manual_payment_required);
  const start=instant(body.scheduledStartAt),end=new Date(start.getTime()+Math.max(...captured.items.map(item=>item.durationMinutes))*60000);
- return{contractVersion:4,paymentRequired,input:structuredClone(body.serviceSelections),internalSelections:selections,catalogVersion:body.catalogVersion,captured,
+ return{contractVersion:4,paymentRequired,input:structuredClone(body.serviceSelections),internalSelections:selections,catalogVersion:publicCatalogVersion,captured,
    scheduledStartAt:start.toISOString(),scheduledEndAt:end.toISOString(),...schedule};
+}
+async function capturePricingSelection(client,scope,body){
+ assertEnabled();
+ if(body.selectionContractVersion!==4||!['parallel','sequential'].includes(body.executionMode||'parallel')||body.bookingQuantity&&body.bookingQuantity!==1)
+   fail('UNSUPPORTED_BOOKING_SELECTION','Review the selected services and duration counts.',400);
+ const raw=await captureV4.readCatalog(client,scope);
+ if(raw.workflow.mode!=='linear')fail('BOOKING_WORKFLOW_UNSUPPORTED','Scheduled resource bookings currently require one simultaneous service stage.');
+ const publicCatalogVersion=pricedVersion(raw.catalogRevision,await pricingRows(client,scope));
+ if(body.catalogVersion!==publicCatalogVersion)fail('BOOKING_CATALOG_CHANGED','The service settings changed. Review your choices.');
+ const selections=normalizePublicSelections(body.serviceSelections,raw);
+ const captured=await captureV4.capture(client,scope,selections,raw.catalogRevision);
+ return{publicCatalogVersion,selections,captured};
+}
+const MAX_STORED_CENTS=2147483647;
+function checkedAmount(unitCents,quantity,count){
+ const amount=unitCents*quantity*count;
+ if(!Number.isSafeInteger(amount)||amount<0||amount>MAX_STORED_CENTS)fail('BOOKING_PRICE_UNAVAILABLE','The booking price is unavailable. Review your choices.',409);
+ return amount;
+}
+async function priceCapturedSelection(client,scope,captured){
+ const ids=[...new Set(captured.serviceSelections.flatMap(root=>[root.serviceId,...root.resources.flatMap(resource=>resource.extras.map(extra=>extra.serviceId))]))];
+ const rows=(await client.query(`SELECT s.id::text AS id,s.currency,
+   COALESCE((to_jsonb(l)->>'price_amount_cents')::integer,(to_jsonb(s)->>'price_amount_cents')::integer) AS unit_cents,
+   COALESCE(to_jsonb(s)->>'pricing_basis','flat_per_booking') AS pricing_basis
+   FROM vendor_services s JOIN location_services l ON (l.service_id,l.tenant_id)=(s.id,s.tenant_id)
+   WHERE s.tenant_id=$1 AND l.location_id=$2 AND s.id=ANY($3::bigint[]) AND s.is_active AND l.is_active`,
+   [scope.tenantId,scope.locationId,ids])).rows;
+ const rates=new Map(rows.map(row=>[String(row.id),row]));
+ if(rates.size!==ids.length)fail('BOOKING_CATALOG_CHANGED','The selected service prices changed. Review your choices.');
+ let currency=null,totalCents=0;
+ const lines=captured.serviceSelections.map(root=>{
+   const rate=rates.get(String(root.serviceId));
+   const unitCents=Number(rate.unit_cents);
+   if(!Number.isSafeInteger(unitCents)||unitCents<0||unitCents>MAX_STORED_CENTS||!rate.currency)fail('BOOKING_PRICE_UNAVAILABLE','The booking price is unavailable. Review your choices.');
+   if(currency&&currency!==rate.currency)fail('BOOKING_PRICE_CURRENCY_MISMATCH','Selected services use different currencies. Review your choices.');
+   currency=rate.currency;
+   const resources=root.resources.map(resource=>({
+     resourceSelectionId:resource.resourceSelectionId,resourceMemberName:resource.resourceMemberName||null,
+     quantity:resource.quantity,durationCount:resource.durationCount,
+     amountCents:rate.pricing_basis==='per_selected_resource_duration_unit'
+       ?checkedAmount(unitCents,resource.quantity,resource.durationCount):0,
+     extras:resource.extras.map(extra=>{
+       const extraRate=rates.get(String(extra.serviceId)),extraUnitCents=Number(extraRate.unit_cents);
+       if(extraRate.pricing_basis!=='per_selected_resource_duration_unit')fail('BOOKING_EXTRA_PRICE_UNSUPPORTED','An extra needs unit pricing before it can be booked.');
+       if(!Number.isSafeInteger(extraUnitCents)||extraUnitCents<0||extraUnitCents>MAX_STORED_CENTS||extraRate.currency!==currency)
+         fail('BOOKING_PRICE_UNAVAILABLE','The booking price is unavailable. Review your choices.');
+       return{extraSelectionId:extra.extraSelectionId,serviceId:extra.serviceId,quantity:extra.quantity,durationCount:extra.durationCount,
+         amountCents:checkedAmount(extraUnitCents,extra.quantity,extra.durationCount)};
+     })
+   }));
+   const rootCents=rate.pricing_basis==='per_selected_resource_duration_unit'
+     ?resources.reduce((sum,resource)=>sum+resource.amountCents,0):unitCents;
+   const extraCents=resources.flatMap(resource=>resource.extras).reduce((sum,extra)=>sum+extra.amountCents,0);
+   const amountCents=rootCents+extraCents;
+   if(!Number.isSafeInteger(amountCents)||amountCents>MAX_STORED_CENTS)fail('BOOKING_PRICE_UNAVAILABLE','The booking price is unavailable. Review your choices.');
+   totalCents+=amountCents;
+   if(!Number.isSafeInteger(totalCents)||totalCents>MAX_STORED_CENTS)fail('BOOKING_PRICE_UNAVAILABLE','The booking price is unavailable. Review your choices.');
+   return{serviceId:String(root.serviceId),pricingBasis:rate.pricing_basis,unitPriceAmountCents:unitCents,amountCents,resources};
+ });
+ return{contractVersion:4,catalogVersion:captured.catalogRevision,currency,totalCents,lines};
+}
+async function quote(client,scope,body){
+ const selection=await capturePricingSelection(client,scope,body);
+ const priced=await priceCapturedSelection(client,scope,selection.captured);
+ const currentRevision=pricedVersion((await captureV4.readCatalog(client,scope)).catalogRevision,await pricingRows(client,scope));
+ if(currentRevision!==selection.publicCatalogVersion)fail('BOOKING_CATALOG_CHANGED','The service prices changed. Review your choices.');
+ return{...priced,catalogVersion:selection.publicCatalogVersion};
 }
 async function current(client,booking,{lock=false}={}){
  if(booking.selectionContractVersion!==4)return null;
@@ -319,7 +396,15 @@ async function readReceipt(client,scope,actorUserId,operationKey,hash){
 async function writeReceipt(client,scope,actorUserId,operationKey,hash,result){
  await client.query('INSERT INTO booking_v4_command_receipts(tenant_id,location_id,actor_user_id,operation_key,payload_hash,result) VALUES($1,$2,$3,$4,$5,$6::jsonb)',[scope.tenantId,scope.locationId,actorUserId,commandKey(operationKey),hash,JSON.stringify(result)]);
 }
-function display(snapshot){return{contractVersion:4,scheduledStartAt:snapshot.scheduledStartAt,scheduledEndAt:snapshot.scheduledEndAt,
- services:snapshot.captured.serviceSelections.map(service=>({name:service.serviceName,resources:service.resources.map(resource=>({name:resource.resourceMemberName||service.serviceName,quantity:resource.quantity,durationCount:resource.durationCount,durationMinutes:resource.durationMinutes,
- extras:resource.extras.map(extra=>({name:extra.serviceName,quantity:extra.quantity,durationCount:extra.durationCount,durationMinutes:extra.durationMinutes}))}))}))};}
-module.exports={enabled,assertEnabled,catalog,configurationSummary,resolvePublicScope,slots,publicDetails,capturePlan,current,persist,assertPaymentVerified,confirm,cancel,assertSchedule,display,normalizePublicSelections,sanitizePublicSelections,assertVerifiedSelections,assertFrozenResources,assertCurrentProtection,linkedBooking,assertLinkedAdmission,convertChild,resolveChild,resolveUnstartedTicket,completeLinkedBooking,detachUnstartedForStaffResolution,reschedule,commandHash,commandKey,readReceipt,writeReceipt};
+function display(snapshot){
+ const start=new Date(snapshot.scheduledStartAt);
+ const interval=minutes=>({scheduledStartAt:start.toISOString(),scheduledEndAt:new Date(start.getTime()+minutes*60000).toISOString()});
+ return{contractVersion:4,scheduledStartAt:snapshot.scheduledStartAt,scheduledEndAt:snapshot.scheduledEndAt,
+  priceQuote:snapshot.priceQuote||null,
+  services:snapshot.captured.serviceSelections.map(service=>({name:service.serviceName,resources:service.resources.map(resource=>({
+   name:resource.resourceMemberName||service.serviceName,quantity:resource.quantity,durationCount:resource.durationCount,durationMinutes:resource.durationMinutes,
+   ...interval(resource.durationMinutes),
+   extras:resource.extras.map(extra=>({name:extra.serviceName,quantity:extra.quantity,durationCount:extra.durationCount,durationMinutes:extra.durationMinutes,...interval(extra.durationMinutes)}))
+  }))}))};
+}
+module.exports={enabled,assertEnabled,catalog,pricedVersion,configurationSummary,resolvePublicScope,slots,quote,priceCapturedSelection,publicDetails,capturePlan,current,persist,assertPaymentVerified,confirm,cancel,assertSchedule,display,normalizePublicSelections,sanitizePublicSelections,assertVerifiedSelections,assertFrozenResources,assertCurrentProtection,linkedBooking,assertLinkedAdmission,convertChild,resolveChild,resolveUnstartedTicket,completeLinkedBooking,detachUnstartedForStaffResolution,reschedule,commandHash,commandKey,readReceipt,writeReceipt};
