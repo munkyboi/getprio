@@ -28,7 +28,7 @@ import { QueueDetailsEditor } from "../vendor/QueueDetailsEditor";
 import { localPoolReadState, scopedLocalPoolData, localPoolDispatchSnapshot, hasExecutableLocalPlan, missingServicePlanGuidance } from "../vendor/localPoolState";
 import { Accordion, AccordionItem, AccordionTrigger, AccordionContent } from "../vendor/components/ui/accordion";
 import { ResourceDashboard } from "../vendor/ResourceDashboard";
-import { queueIntakeMode, queueWorkPresentation, legacyQueueWork, scopedResourceIds } from "../vendor/queueIntakeMode";
+import { queueIntakeMode, resourceQueueBlockReason, queueWorkPresentation, legacyQueueWork, scopedResourceIds } from "../vendor/queueIntakeMode";
 import { useLocalPoolOperations, localPoolDemoClientEnabled as resourceQueueOptIn } from "../vendor/useLocalPoolOperations";
 import { canShowQueuePolicy } from "../vendor/queuePolicyVisibility";
 import { ManagedCollection } from "../vendor/ManagedCollection";
@@ -1803,15 +1803,17 @@ function useVendorQueueConfiguration({
   },[token,selectedTenantSlug,selectedLocationSlug,refetchQueueType]);
   const [queueTypeBusy,setQueueTypeBusy]=useState(false);
   const [queueSetupRead,setQueueSetupRead] = useState<{scope:string;ready:boolean}>({scope:"",ready:false});
-  const intakeMode = queueIntakeMode({
+  const modeInput = {
     optedIn: resourceQueueOptIn, tenantSlug: selectedTenantSlug,
     entitlementTenantSlug: effectiveEntitlementsQuery.data?.clientTenantSlug,
     loaded: Boolean(effectiveEntitlementsQuery.data?.entitlements) && !effectiveEntitlementsQuery.isPlaceholderData,
     entitlements: effectiveEntitlementsQuery.data?.entitlements, plan: tenantPlan,
     queueType:queueTypeConfiguration,
     locationSlug:selectedLocationSlug, setup:queueSetupRead,
-  });
-  return { queueTypeQuery, queueTypeConfiguration, queueTypeBusy, setQueueTypeBusy, setQueueSetupRead, intakeMode };
+  };
+  const intakeMode = queueIntakeMode(modeInput);
+  const resourceBlockReason = resourceQueueBlockReason(modeInput);
+  return { queueTypeQuery, queueTypeConfiguration, queueTypeBusy, setQueueTypeBusy, setQueueSetupRead, intakeMode, resourceBlockReason };
 }
 
 function getVendorVisibleNavigation({
@@ -2107,7 +2109,7 @@ function getVendorQueueDispatch({
   const resourceQueueEnabled = intakeMode === "resource";
   const resourceSetupAllowed=queueTypeConfiguration?.capabilities.resource===true;
   const queuePolicyVisible = canShowQueuePolicy(resourceSetupAllowed, selectedTenantSlug, selectedLocationSlug);
-  const resourceManagementEnabled = resourceQueueOptIn && intakeMode !== "loading" && Boolean(selectedTenantSlug&&selectedLocationSlug);
+  const resourceManagementEnabled = (resourceQueueOptIn || queueTypeConfiguration?.type === "resource") && intakeMode !== "loading" && Boolean(selectedTenantSlug&&selectedLocationSlug);
   const rawCounterTicket = selectCounterDispatch(snapshot, selectedTenantSlug, selectedLocationSlug, selectedCounterSlug).ticket;
   const workPresentation = queueWorkPresentation({resourceIntake:resourceQueueEnabled,managementAllowed:resourceManagementEnabled,resourceTicketIds:namedTicketIds,currentTicketId:rawCounterTicket?.id});
   const managementReadPending = resourceManagementEnabled && !resourceQueueEnabled && (namedManagementRead.scope !== localPoolScope || !namedManagementRead.ready || workflowManagementRead.scope !== localPoolScope || !workflowManagementRead.ready);
@@ -2469,7 +2471,7 @@ function VendorDashboardContent() {
   const { dashboardBootstrapQuery, billingOverviewQuery, periodUsageQuery, effectiveEntitlementsQuery, activeSubscription, currentPlan, effectiveEntitlements, tenantPlan, bookingSettingsAllowed } = useVendorAccessQueries({
     token, selectedTenantSlug, selectedLocationSlug, locationQuery, isOwner, isAdmin, requiresMfaEnrollment, selectedTenantRole, currentSection, accountTab, user,
   });
-  const { queueTypeQuery, queueTypeConfiguration, queueTypeBusy, setQueueTypeBusy, setQueueSetupRead, intakeMode } = useVendorQueueConfiguration({
+  const { queueTypeQuery, queueTypeConfiguration, queueTypeBusy, setQueueTypeBusy, setQueueSetupRead, intakeMode, resourceBlockReason } = useVendorQueueConfiguration({
     token, selectedTenantSlug, selectedLocationSlug, requiresMfaEnrollment, effectiveEntitlementsQuery, tenantPlan,
   });
   const { resourceQueueEnabled, resourceSetupAllowed, queuePolicyVisible, resourceManagementEnabled, rawCounterTicket, workPresentation, managementReadPending, legacyCounterSnapshot, selectedLane, selectedCalledTicket } = getVendorQueueDispatch({
@@ -5983,7 +5985,7 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
                   </QueueButton>
                 </> : null}
               </div>
-              {(intakeMode === "workflow" && !rawCounterTicket) || scopedResourceIds(localPoolScope,workflowInventory).includes(rawCounterTicket?.id||"") ? <p className="ops-muted">Use the station actions in Workflow journeys below.</p> : workPresentation.resourceCounters ? <CounterQueueControls token={token} tenant={selectedTenantSlug} location={selectedLocationSlug} counterSlug={selectedCounterSlug} busy={queueActionBusy||ticketScannerOpen} onScan={command=>{setTicketScannerError("");setScannerTarget({ticketId:command.ticketId,ticketNumber:command.ticketNumber,counterSlug:command.counterSlug,tenantSlug:selectedTenantSlug,locationQuery});setTicketScannerOpen(true);}}/> : <VendorQueueCurrentActions
+              {resourceBlockReason ? <p className="ops-muted" role="status">Resource queue intake is unavailable. Review the reason below; existing service requests can still be managed.</p> : (intakeMode === "workflow" && !rawCounterTicket) || scopedResourceIds(localPoolScope,workflowInventory).includes(rawCounterTicket?.id||"") ? <p className="ops-muted">Use the station actions in Workflow journeys below.</p> : workPresentation.resourceCounters ? <CounterQueueControls token={token} tenant={selectedTenantSlug} location={selectedLocationSlug} counterSlug={selectedCounterSlug} busy={queueActionBusy||ticketScannerOpen} onScan={command=>{setTicketScannerError("");setScannerTarget({ticketId:command.ticketId,ticketNumber:command.ticketNumber,counterSlug:command.counterSlug,tenantSlug:selectedTenantSlug,locationQuery});setTicketScannerOpen(true);}}/> : <VendorQueueCurrentActions
                 ticket={activeTicket}
                 busy={queueActionBusy}
                 locked={Boolean(queueActionBusy || workPresentation.currentResource)}
@@ -6028,7 +6030,10 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
           </QueueCardContent>
         </QueueCard>
         {!resourceQueueEnabled ? <LiveQueueSummary snapshot={snapshot} /> : null}
-        {intakeMode==='blocked'?<OperationAlert color="orange" title="New requests need review">This location’s selected queue type is unavailable or needs setup. Existing requests can still be resolved below.</OperationAlert>:null}
+        {resourceBlockReason ? <OperationAlert color="orange" title="Resource queue needs attention">
+          {resourceBlockReason === "preview" ? "This local Vendor build does not have resource queue intake enabled. Existing service requests can still be managed below." : resourceBlockReason === "capability" ? "Resource queue access is unavailable for this business. Existing service requests can still be managed below." : "No service is ready for resource queue intake at this location. Existing service requests can still be managed below."}
+          {resourceBlockReason === "setup" && resourceSetupAllowed && (isOwner || isAdmin) && visibleNavItems.some(item=>item.section==="services") ? <OperationButton variant="outline" onClick={()=>{if(!canLeaveFeature())return;setServicesTab("queue-policy");navigate(workspacePath("services","administration",location.search));}}>Review queue setup</OperationButton> : null}
+        </OperationAlert> : intakeMode==='blocked'?<OperationAlert color="orange" title="New requests need review">This location’s selected queue type is unavailable or needs setup. Existing requests can still be resolved below.</OperationAlert>:null}
         <VendorQueueManagementPanels
           enabled={Boolean(resourceManagementEnabled && selectedTenantSlug && selectedLocationSlug)}
           workflowPanel={<WorkflowQueuePanel key={`workflow:${localPoolScope}`} token={token} tenant={selectedTenantSlug} location={selectedLocationSlug} counterSlug={selectedCounterSlug} onEditForm={form=>unsavedForm.current.mark(form)} onClean={id=>unsavedForm.current.discardId(id)} onBusy={busy=>setBusyAction(busy?"workflow-command":"")} allowNew={intakeMode==='workflow'} onTicketIds={(ids,scope)=>{if(scope===localPoolScopeRef.current)setWorkflowInventory({scope,ids});}} onManagementReady={(ready,scope)=>{if(scope===localPoolScopeRef.current)setWorkflowManagementRead({scope,ready});}}/>}
@@ -6047,7 +6052,7 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
           onRefresh={() => { void Promise.all([queueLifecycleSnapshotQuery.refetch(), resourceQueueEnabled ? localPoolQuery.refetch() : Promise.resolve()]); }}
         />
         {resourceQueueEnabled && localPoolData?.reconciliation.required ? <OperationAlert color="red" title="Resource records need review">Refresh and reconcile these records before starting more work. Active sessions continue to hold capacity.</OperationAlert> : null}
-        {!resourceQueueEnabled && <CounterTickets
+        {!resourceQueueEnabled && !resourceBlockReason && <CounterTickets
           onEdit={openQueueDetails}
           snapshot={legacyCounterSnapshot}
           selectedTicketId={activeTicket?.id}

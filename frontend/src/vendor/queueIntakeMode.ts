@@ -21,6 +21,14 @@ export function queueIntakeMode(input: ModeInput): "loading" | "legacy" | "resou
   return input.optedIn && input.setup?.scope === `${input.tenantSlug}:${input.locationSlug}` && input.setup.ready ? "resource" : "blocked";
 }
 
+/** A selected resource queue remains a resource queue when local intake is unavailable. */
+export function resourceQueueBlockReason(input: ModeInput): "capability" | "preview" | "setup" | null {
+  if (queueIntakeMode(input) !== "blocked" || input.queueType?.type !== "resource") return null;
+  if (!input.queueType.capabilities.resource) return "capability";
+  if (!input.optedIn) return "preview";
+  return "setup";
+}
+
 export function queueWorkPresentation({resourceIntake, managementAllowed, resourceTicketIds, currentTicketId}: {
   resourceIntake: boolean; managementAllowed: boolean; resourceTicketIds: string[]; currentTicketId?: string | null;
 }) {
