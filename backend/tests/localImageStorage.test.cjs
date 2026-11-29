@@ -412,6 +412,52 @@ test('dedicated QR draft scope stores real bytes for same-tenant new/unmarked lo
  }finally{await fs.rm(root,{recursive:true,force:true});}
 });
 
+test('payment QR uses authorized vendor-media storage when core runtime has no pool-demo mode', async (t) => {
+ const {runInNewContext}=require('node:vm'),{createRequire}=require('node:module');
+ const file=require.resolve('../src/services/localImageStorage'),real=createRequire(file);
+ const name=`getprio_local_pool_demo_surfaces_core_${process.pid}_qr_vendor_media`;
+ const root=require('../src/services/localImageStorage').rootFor(name);
+ const keys=['NODE_ENV','LOCAL_API_PROFILE','LOCAL_API_ORIGIN','DATABASE_URL','LOCAL_IMAGE_STORAGE_ENABLED','LOCAL_VENDOR_MEDIA_STORAGE_ENABLED','LOCAL_POOL_DEMO_ENABLED'];
+ const previous=Object.fromEntries(keys.map(key=>[key,process.env[key]]));
+ t.after(async()=>{await fs.rm(root,{recursive:true,force:true});for(const key of keys){if(previous[key]===undefined)delete process.env[key];else process.env[key]=previous[key];}});
+ const state={transactions:false,authScopes:[]};
+ const client={query:async(sql,args=[])=>{
+  if(sql==='BEGIN READ ONLY'){state.transactions=true;return {rows:[]};}
+  if(sql==='COMMIT'||sql==='ROLLBACK'){state.transactions=false;return {rows:[]};}
+  if(sql.includes('FROM tenants t')){
+   const tenantId=String(args[0]),locationId=args[1]==null?null:String(args[1]),slug=args[2];
+   if(tenantId!=='9')return {rows:[]};
+   if(locationId==null)return {rows:[{tenant_id:'9',location_id:null}]};
+   if(locationId==='11'&&(!slug||slug==='main'))return {rows:[{tenant_id:'9',location_id:'11'}]};
+   return {rows:[]};
+  }
+  throw Error('Unexpected query');
+ },release(){}};
+ const module={exports:{}};
+ runInNewContext(await fs.readFile(file,'utf8'),{module,exports:module.exports,Buffer,URL,process:{env:{
+  NODE_ENV:'development',LOCAL_API_PROFILE:'core',LOCAL_API_ORIGIN:'http://127.0.0.1:5091',
+  DATABASE_URL:`postgres://local:local@127.0.0.1:55491/${name}`,LOCAL_IMAGE_STORAGE_ENABLED:'1',
+  LOCAL_VENDOR_MEDIA_STORAGE_ENABLED:'1',
+ },getuid:()=>process.getuid()},require:dep=>dep==='./localPoolDemoScope'?{localPoolDemoConfiguration:()=>null,readLocalPoolDemoScope:async()=>false}:dep==='./imageUploadPolicy'?{assertImageUploadSize:async()=>{}}:dep==='./vendorQueueTransactionService'?{readAuthorizedVendorQueueActor:async(_client,scope,permission)=>{
+  assert.equal(state.transactions,true);assert.equal(permission,'tenant.location.manage');
+  assert.equal(scope.tenantId,'9');assert.equal(scope.actorUserId,'5');state.authScopes.push(scope.locationId);return {tenantMemberships:[{role:'owner'}]};
+ }}:real(dep)},{filename:file});
+ const storage=module.exports.createLocalImageStorage({pool:{connect:async()=>client},assertSize:async()=>{}});
+ const input={tenant:{_id:'9'},location:{_id:'11',slug:'main'},actorUserId:'5',contentType:'image/png',body:png};
+ const asset=await storage.storePaymentQr(input);
+ assert.match(asset.publicUrl,/^http:\/\/127\.0\.0\.1:5091\/api\/local-image-assets\/[a-f0-9]{48}$/u);
+ const id=asset.publicUrl.split('/').at(-1),metadata=JSON.parse(await fs.readFile(path.join(root,`${id}.json`),'utf8'));
+ assert.equal(metadata.storage,'vendor-media');assert.equal(metadata.tenantId,'9');assert.equal(metadata.locationId,'11');
+ assert.equal(metadata.assetPurpose,'location-payment-qr');assert.equal(metadata.requestedLocationSlug,'main');
+ assert.deepEqual(Buffer.from((await storage.read(id)).body),png);
+ const draft=await storage.storePaymentQr({...input,location:{slug:'new-location'}});
+ const draftId=draft.publicUrl.split('/').at(-1),draftMetadata=JSON.parse(await fs.readFile(path.join(root,`${draftId}.json`),'utf8'));
+ assert.equal(draftMetadata.locationId,null);assert.equal(draftMetadata.requestedLocationSlug,'new-location');
+ assert.deepEqual(Buffer.from((await storage.read(draftId)).body),png);
+ assert.deepEqual(state.authScopes,['11',null]);
+ assert.equal(process.env.LOCAL_POOL_DEMO_ENABLED,undefined);
+});
+
 test('both QR upload routes pass authenticated actor; upload service forwards it only to local QR adapter',async()=>{
  const {readFileSync}=require('node:fs'),{loadModuleWithMocks}=require('./helpers/loadModuleWithMocks.cjs');
  const source=readFileSync(require.resolve('../src/routes/vendorRoutes'),'utf8');
