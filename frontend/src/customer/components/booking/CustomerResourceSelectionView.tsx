@@ -40,6 +40,7 @@ function Choice({
 }
 function Count({
   label,
+  accessibleLabel = label,
   value,
   min,
   max,
@@ -48,6 +49,7 @@ function Count({
   onChange,
 }: {
   label: string;
+  accessibleLabel?: string;
   value: number;
   min: number;
   max: number;
@@ -57,9 +59,9 @@ function Count({
 }) {
   return (
     <div className="booking-service-units"><span>{label}</span><div className="booking-unit-counter">
-      <Button variant="ghost" size="icon" aria-label={`Decrease ${label}`} disabled={disabled || value <= min} onClick={() => onChange(Math.max(min, value-step))}>−</Button>
-      <output aria-label={label}>{value}</output>
-      <Button variant="ghost" size="icon" aria-label={`Increase ${label}`} disabled={disabled || value >= max} onClick={() => onChange(Math.min(max, value+step))}>+</Button>
+      <Button type="button" variant="ghost" size="icon" aria-label={`Decrease ${accessibleLabel}`} disabled={disabled || value <= min} onClick={() => onChange(Math.max(min, value-step))}>−</Button>
+      <output aria-label={accessibleLabel}>{value}</output>
+      <Button type="button" variant="ghost" size="icon" aria-label={`Increase ${accessibleLabel}`} disabled={disabled || value >= max} onClick={() => onChange(Math.min(max, value+step))}>+</Button>
     </div></div>
   );
 }
@@ -74,10 +76,12 @@ export function CustomerResourceSelectionView({
     v: number,
     change: (n: number) => void,
     label = "Duration count",
+    accessibleLabel = label,
   ) => s.duration.minCount === 1 && s.duration.maxCount === 1 ? null : (
     <div className="customer-resource-duration">
         <Count
           label={label}
+          accessibleLabel={accessibleLabel}
           value={v}
           min={s.duration.minCount}
           max={s.duration.maxCount}
@@ -140,34 +144,49 @@ export function CustomerResourceSelectionView({
                 <FieldLegend>Choose staff, rooms, or equipment</FieldLegend>
                 {s.resources
                   .filter((r) => r.enabled)
-                  .map((r) => (
-                    <Choice
-                      key={r.id}
-                      label={r.name}
-                      checked={root.resources.some(
-                        (v) => v.resourceMemberId === r.id,
-                      )}
-                      disabled={m.disabled}
-                      onChange={(checked) =>
-                        m.selectMembers(
+                  .map((r) => {
+                    const selectedResource = root.resources.find(
+                      (v) => v.resourceMemberId === r.id,
+                    );
+                    return (
+                      <div className="customer-resource-member-row" key={r.id}>
+                        <Choice
+                          label={r.name}
+                          checked={Boolean(selectedResource)}
+                          disabled={m.disabled}
+                          onChange={(checked) =>
+                            m.selectMembers(
+                              s,
+                              checked
+                                ? [
+                                    ...root.resources.map(
+                                      (v) => v.resourceMemberId!,
+                                    ),
+                                    r.id,
+                                  ]
+                                : root.resources
+                                    .map((v) => v.resourceMemberId!)
+                                    .filter((id) => id !== r.id),
+                            )
+                          }
+                        />
+                        {selectedResource ? duration(
                           s,
-                          checked
-                            ? [
-                                ...root.resources.map(
-                                  (v) => v.resourceMemberId!,
-                                ),
-                                r.id,
-                              ]
-                            : root.resources
-                                .map((v) => v.resourceMemberId!)
-                                .filter((id) => id !== r.id),
-                        )
-                      }
-                    />
-                  ))}
+                          selectedResource.durationCount,
+                          (n) => m.updateResource(
+                            s.id,
+                            selectedResource.resourceSelectionId,
+                            { ...selectedResource, durationCount: n },
+                          ),
+                          "Duration count",
+                          `${r.name} duration count`,
+                        ) : null}
+                      </div>
+                    );
+                  })}
               </FieldSet>
             ) : null}
-            {root?.resources.map((resource) => (
+            {(s.assignment !== "named" || s.extras.length > 0) ? root?.resources.map((resource) => (
               <div
                 key={resource.resourceSelectionId}
                 className="customer-resource-leaf"
@@ -176,7 +195,7 @@ export function CustomerResourceSelectionView({
                   {s.resources.find((r) => r.id === resource.resourceMemberId)
                     ?.name || s.name}
                 </h3> : null}
-                <div className="customer-resource-controls">
+                {s.assignment !== "named" ? <div className="customer-resource-controls">
                   {s.assignment === "automatic" ? (
                     <Count
                       label="Quantity"
@@ -198,7 +217,7 @@ export function CustomerResourceSelectionView({
                       durationCount: n,
                     }),
                   )}
-                </div>
+                </div> : null}
                 {s.extras.map((option) => {
                   const extra = m.catalog.services.find(
                     (v) => v.id === option.serviceId,
@@ -292,7 +311,7 @@ export function CustomerResourceSelectionView({
                   );
                 })}
               </div>
-            ))}
+            )) : null}
           </Card>
         );
       })}
