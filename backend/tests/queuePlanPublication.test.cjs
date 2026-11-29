@@ -208,6 +208,7 @@ test(
         "20261017_queue_selection_drafts.sql",
         "20261017_queue_selection_input_version.sql",
         "20261017_queue_plan_publication.sql",
+        "20261130_vendor_queue_draft_execution_mode.sql",
       ])
         await pool.query(
           fs.readFileSync(
@@ -4574,9 +4575,11 @@ test(
           {resourceSelectionId:'seq-root-one',resourceMemberId:null,quantity:1,durationCount:1,durationPolicyRevision:rootPolicy.durationPolicy.revision,extras:[{extraSelectionId:'seq-extra-one',serviceId:'10001',quantity:1,durationCount:1,durationPolicyRevision:extraPolicy.durationPolicy.revision,resourceMemberIds:[namedExtraMembers[0].id]}]},
           {resourceSelectionId:'seq-root-two',resourceMemberId:null,quantity:1,durationCount:1,durationPolicyRevision:rootPolicy.durationPolicy.revision,extras:[]},
         ]}];
-        const created=await transaction({permission:'tenant.queue.operate'},client=>drafts.command(client,scope,{action:'create',operationKey:randomUUID(),body:{contractVersion:4,customer:{name:'Sequential ledger verification'},catalogRevision:currentCatalog.catalogRevision,serviceSelections:sequentialInput}}));
+        const created=await transaction({permission:'tenant.queue.operate'},client=>drafts.command(client,scope,{action:'create',operationKey:randomUUID(),body:{contractVersion:4,executionMode:'sequential',customer:{name:'Sequential ledger verification'},catalogRevision:currentCatalog.catalogRevision,serviceSelections:sequentialInput}}));
+        assert.equal(created.plan.executionMode,'sequential');
         const published=(await service.publish(context,{draftId:created.plan.id,operationKey:randomUUID(),body:{expectedPlanRevision:'1',expectedCatalogRevision:currentCatalog.catalogRevision}})).plan;
-        await pool.query("UPDATE ticket_service_plans SET execution_mode='sequential' WHERE ticket_id=$1",[published.ticketId]);
+        assert.equal(published.executionMode,'sequential');
+        assert.equal((await pool.query('SELECT execution_mode FROM ticket_service_plans WHERE ticket_id=$1',[published.ticketId])).rows[0].execution_mode,'sequential');
         await transaction({permission:'tenant.queue.operate'},client=>client.query("UPDATE tickets SET status='called' WHERE id=$1",[published.ticketId]));
         const reservation=await transaction({permission:'tenant.queue.operate'},client=>nestedLedger.reserve(client,['1','10'],published.ticketId));
         const protectedProjection=await transaction({permission:'tenant.queue.operate'},async client=>{

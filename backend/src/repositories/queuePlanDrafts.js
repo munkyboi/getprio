@@ -28,6 +28,7 @@ function validateDraft(body) {
           "catalogRevision",
           "serviceSelections",
           "contractVersion",
+          "executionMode",
         ].includes(key),
     )
   ) {
@@ -36,6 +37,9 @@ function validateDraft(body) {
   const { lines = [], notes = "", customer = {} } = body;
   if (body.contractVersion !== undefined && body.contractVersion !== 4)
     fail("INVALID_PLAN", "Unsupported input contract version.", 400);
+  if (Object.hasOwn(body, "executionMode") &&
+    (body.contractVersion !== 4 || !["parallel", "sequential"].includes(body.executionMode)))
+    fail("INVALID_PLAN", "Execution mode requires a version 4 resource request.", 400);
   if (
     body.contractVersion === 4 &&
     !Object.hasOwn(body, "serviceSelections") &&
@@ -127,6 +131,7 @@ function validateDraft(body) {
         ? 4
         : 3
       : null,
+    executionMode: body.contractVersion === 4 ? body.executionMode || "parallel" : "parallel",
   };
 }
 function dto(row) {
@@ -164,6 +169,7 @@ function dto(row) {
   if (nested) {
     delete result.lines;
     result.serviceSelections = row.service_selections;
+    if (result.contractVersion === 4) result.executionMode = row.execution_mode || "parallel";
     result.quote = {
       status: "unavailable",
       reasonCode: "SERVICE_PRICING_NOT_CONFIGURED",
@@ -180,7 +186,7 @@ async function find(client, scope, draftId, lock = false, includeDiscarded = fal
   )
     fail("INVALID_PLAN", "Plan not found.", 404);
   const result = await client.query(
-    `SELECT id,revision::text,state,customer,lines,notes,catalog_revision,service_selections,selection_contract_version,published_ticket_id::text,updated_at
+    `SELECT id,revision::text,state,customer,lines,notes,catalog_revision,service_selections,selection_contract_version,execution_mode,published_ticket_id::text,updated_at
     FROM queue_plan_drafts WHERE tenant_id=$1 AND location_id=$2 AND id=$3${lock ? " FOR UPDATE" : ""}`,
     [scope.tenantId, scope.locationId, draftId],
   );
@@ -201,7 +207,7 @@ async function command(
     fail("INVALID_PLAN", "Idempotency-Key is required.", 400);
   if (!["create", "update"].includes(action))
     fail("INVALID_PLAN", "Unsupported draft command.", 400);
-  let data = validateDraft(body);
+  let data = action === "create" ? validateDraft(body) : null;
   const hash = createHash("sha256")
     .update(JSON.stringify(canonical({ action, draftId, body })))
     .digest("hex");
@@ -235,8 +241,8 @@ async function command(
   if (action === "create") {
     if(beforeCreate)await beforeCreate();
     const result = await client.query(
-      `INSERT INTO queue_plan_drafts(id,tenant_id,location_id,created_by_user_id,customer,lines,notes,catalog_revision,service_selections,selection_contract_version)
-      VALUES($1,$2,$3,$4,$5::jsonb,$6::jsonb,$7,$8,$9::jsonb,$10) RETURNING *,revision::text`,
+      `INSERT INTO queue_plan_drafts(id,tenant_id,location_id,created_by_user_id,customer,lines,notes,catalog_revision,service_selections,selection_contract_version,execution_mode)
+      VALUES($1,$2,$3,$4,$5::jsonb,$6::jsonb,$7,$8,$9::jsonb,$10,$11) RETURNING *,revision::text`,
       [
         randomUUID(),
         scope.tenantId,
@@ -248,6 +254,7 @@ async function command(
         data.catalogRevision,
         data.serviceSelections ? JSON.stringify(data.serviceSelections) : null,
         data.selectionContractVersion,
+        data.executionMode,
       ],
     );
     row = result.rows[0];
@@ -280,10 +287,11 @@ async function command(
       notes: row.notes,
       catalogRevision: row.catalog_revision,
       ...(row.selection_contract_version === 4 ? { contractVersion: 4 } : {}),
+      ...(row.selection_contract_version === 4 ? { executionMode: row.execution_mode || "parallel" } : {}),
       ...body,
     });
     const result = await client.query(
-      `UPDATE queue_plan_drafts SET revision=revision+1,customer=$4::jsonb,lines=$5::jsonb,notes=$6,catalog_revision=$7,service_selections=$8::jsonb,updated_at=clock_timestamp()
+      `UPDATE queue_plan_drafts SET revision=revision+1,customer=$4::jsonb,lines=$5::jsonb,notes=$6,catalog_revision=$7,service_selections=$8::jsonb,execution_mode=$9,updated_at=clock_timestamp()
       WHERE tenant_id=$1 AND location_id=$2 AND id=$3 RETURNING *,revision::text`,
       [
         scope.tenantId,
@@ -294,6 +302,7 @@ async function command(
         data.notes,
         data.catalogRevision,
         data.serviceSelections ? JSON.stringify(data.serviceSelections) : null,
+        data.executionMode,
       ],
     );
     row = result.rows[0];
@@ -340,7 +349,7 @@ async function list(client, scope, cursor = null, state = "draft") {
     if (!after) fail("INVALID_PLAN", "Invalid plan cursor.", 400);
   }
   const result = await client.query(
-    `SELECT id,revision::text,state,customer,lines,notes,catalog_revision,service_selections,selection_contract_version,published_ticket_id::text,updated_at
+    `SELECT id,revision::text,state,customer,lines,notes,catalog_revision,service_selections,selection_contract_version,execution_mode,published_ticket_id::text,updated_at
     FROM queue_plan_drafts WHERE tenant_id=$1 AND location_id=$2 AND
       (($4='draft' AND state='draft') OR($4='active' AND state='published' AND EXISTS(SELECT 1 FROM tickets t
         WHERE t.id=queue_plan_drafts.published_ticket_id AND t.tenant_id=$1 AND t.location_id=$2

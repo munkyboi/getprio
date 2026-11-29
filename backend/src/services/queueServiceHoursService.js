@@ -81,8 +81,8 @@ function assertFits(window,minutes) {
   }
   return window;
 }
-async function assertPlanFits(client,scope,items,workflow) {
-  const minutes=durationMinutes(items,workflow);
+async function assertPlanFits(client,scope,items,workflow,executionMode='parallel') {
+  const minutes=durationMinutes(items,workflow,executionMode);
   return assertFits(await readWindow(client,scope),minutes);
 }
 function provenance(items) {

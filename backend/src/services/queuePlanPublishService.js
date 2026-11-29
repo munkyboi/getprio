@@ -107,6 +107,7 @@ async function publish(context, { draftId, operationKey, body }) {
       drafts.validateDraft({
         ...(nested?{serviceSelections:draft.service_selections}:{lines:draft.lines}),
         ...(draft.selection_contract_version===4?{contractVersion:4}:{}),
+        ...(draft.selection_contract_version===4?{executionMode:draft.execution_mode}:{}),
         customer: draft.customer,
         notes: draft.notes,
       });
@@ -120,6 +121,8 @@ async function publish(context, { draftId, operationKey, body }) {
         );
       const execution=await require('./queueTypeService').execution(client,scope);
       if(execution.type==='simple')fail('QUEUE_TYPE_ADMISSION_REQUIRED','Simple Queue uses the walk-in form.');
+      const executionMode=draft.selection_contract_version===4?draft.execution_mode||'parallel':'parallel';
+      if(executionMode==='sequential'&&execution.type!=='resource')fail('QUEUE_TYPE_ADMISSION_REQUIRED','Back-to-back execution requires Resource Queue.');
       await require('./queueTypeService').assertAdmission(client,scope,execution.type);
       const definition=await workflows.read(client,scope,{initialize:true});
       const workflow = execution.type==='workflow' ? definition : await workflows.readVersion(client,scope,'1');
@@ -141,7 +144,7 @@ async function publish(context, { draftId, operationKey, body }) {
         items,
       );
       if (captured?.contractVersion === 4) {
-        await serviceHours.assertPlanFits(client,scope,items,workflow);
+        await serviceHours.assertPlanFits(client,scope,items,workflow,executionMode);
         serviceHours.tagItems(items);
       }
       await maintenance.assertNewIntake({ client });
@@ -233,7 +236,7 @@ async function publish(context, { draftId, operationKey, body }) {
       await client.query(
         `INSERT INTO ticket_service_plans(ticket_id,tenant_id,location_id,source,execution_mode,items,
       created_by_user_id,contract_version,stage_id,stage_attempt_id,workflow_mode,workflow_configuration_revision,current_station_id,current_station_counter_ids,service_selections)
-      VALUES($1,$2,$3,'staff_selection','parallel',$4::jsonb,$5,$12,$6,$7,$8,$9,$10,$11::jsonb,$13::jsonb)`,
+      VALUES($1,$2,$3,'staff_selection',$14,$4::jsonb,$5,$12,$6,$7,$8,$9,$10,$11::jsonb,$13::jsonb)`,
         [
           ticket._id,
           scope.tenantId,
@@ -250,6 +253,7 @@ async function publish(context, { draftId, operationKey, body }) {
             : null,
           nested?captured.contractVersion:2,
           captured?JSON.stringify(captured.serviceSelections):null,
+          executionMode,
         ],
       );
       await client.query(

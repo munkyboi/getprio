@@ -19,6 +19,7 @@ async function decorate(client,scope,context,plan){
   assertPublicTextFieldsAllowed({'Customer name':plan.customer.name,Notes:plan.notes});
   const execution=await queueTypes.execution(client,scope,{lock:false});
   if(execution.type==='simple')blocked('QUEUE_TYPE_ADMISSION_REQUIRED','Simple Queue uses the walk-in form. This saved draft remains available for review.');
+  if(plan.contractVersion===4&&plan.executionMode==='sequential'&&execution.type!=='resource')blocked('QUEUE_TYPE_ADMISSION_REQUIRED','Back-to-back execution requires Resource Queue.');
   await queueTypes.assertAdmission(client,scope,execution.type);
   const workflow=execution.type==='workflow'?await workflows.read(client,scope):await workflows.readVersion(client,scope,'1');
   if(execution.type==='workflow'&&(workflow.mode!=='multi_station'||workflow.stages.length<2||new Set(workflow.stages.map(stage=>stage.stationId)).size<2))blocked('QUEUE_TYPE_NOT_READY','Configure the station journey before publishing.');
@@ -26,7 +27,7 @@ async function decorate(client,scope,context,plan){
   let captured;
   if(plan.contractVersion===2){const items=await captureLines(client,scope,plan.lines,plan.catalogRevision,{allowStagePools:workflow.mode==='multi_station',workflow});await assignStages(client,scope,workflow,items);}
   else captured=await captures[plan.contractVersion].capture(client,scope,plan.serviceSelections,plan.catalogRevision,{workflowOverride:workflow});
-  if(plan.contractVersion===4)await serviceHours.assertPlanFits(client,scope,captured.items,captured.workflow);
+  if(plan.contractVersion===4)await serviceHours.assertPlanFits(client,scope,captured.items,captured.workflow,plan.executionMode||'parallel');
   await maintenance.assertNewIntake({client});
   await entitlements.admit({tenantId:scope.tenantId,featureKey:'queue',client});
   const policy=(await client.query('SELECT l.is_active,l.queue_lifecycle_mode,l.timezone,t.is_active AS tenant_active,t.auto_pause_enabled,t.auto_pause_threshold FROM store_locations l JOIN tenants t ON t.id=l.tenant_id WHERE l.tenant_id=$1 AND l.id=$2',[scope.tenantId,scope.locationId])).rows[0];

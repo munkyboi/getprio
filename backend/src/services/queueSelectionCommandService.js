@@ -53,7 +53,7 @@ async function amend(client, { scope, ticket, p, stage, body, draft }) {
     { workflowOverride: workflow },
   );
   if(p.contract_version===4&&serviceHours.provenance(p.items)==='enforced'){
-    await serviceHours.assertPlanFits(client,scope,captured.items,workflow);
+    await serviceHours.assertPlanFits(client,scope,captured.items,workflow,p.execution_mode||'parallel');
     serviceHours.tagItems(captured.items);
   }
   await require("./queueTypeService").assertAmendment(client,scope,p.items,captured.items,p.workflow_mode);
