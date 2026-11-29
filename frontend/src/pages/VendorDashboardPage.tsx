@@ -1615,23 +1615,31 @@ function formatBytes(sizeBytes: number | null): string {
   return `${(sizeBytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-function getBookingBadgeColor(status: VendorBookingSummary["status"]): "gray" | "red" | "yellow" | "orange" | "teal" | "blue" {
-  switch (status) {
-    case "pending":
-      return "yellow";
-    case "confirmed":
-      return "teal";
-    case "rescheduled":
-      return "blue";
+function getBookingStatusBadgeVariant(booking: VendorBookingSummary) {
+  if (booking.expiredAt || booking.noShowAt) return "destructive" as const;
+  switch (booking.status) {
+    case "confirmed": return "success" as const;
+    case "pending": return "warning" as const;
+    case "rescheduled": return "info" as const;
     case "canceled":
-      return "red";
-    case "disputed":
-      return "orange";
-    case "completed":
-    case "reviewed":
-    default:
-      return "gray";
+    case "missed":
+    case "unfulfilled": return "destructive" as const;
+    case "disputed": return "warning" as const;
+    default: return "secondary" as const;
   }
+}
+
+function getBookingPaymentBadgeVariant(booking: VendorBookingSummary) {
+  if (booking.paymentStatus === "paid" || booking.paymentVerifiedAt) return "success" as const;
+  if (booking.paymentRejectedAt || booking.paymentStatus === "failed") return "destructive" as const;
+  if (booking.paymentStatus === "pending") return "warning" as const;
+  return "secondary" as const;
+}
+
+function canRescheduleVendorBookingDetail(booking: VendorBookingSummary, canAdminBookings: boolean) {
+  return canAdminBookings &&
+    (booking.status === "pending" || booking.status === "confirmed" || booking.status === "rescheduled") &&
+    !booking.checkedInAt && !booking.linkedTicket && !booking.noShowAt && !booking.expiredAt;
 }
 
 function isCheckedInBookingTicket(ticket: {
@@ -8103,12 +8111,12 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
                               <QueueTableCell role="cell" data-label="Status">
                                 <div className="ops-stack">
                                   <div className="ops-row ops-status-chips">
-                                    <QueueBadge variant={getBookingBadgeColor(booking.status) === "red" ? "destructive" : "outline"}>
+                                    <QueueBadge variant={getBookingStatusBadgeVariant(booking)}>
                                       {hasExpired ? "expired" : booking.status}
                                     </QueueBadge>
                                     {booking.checkedInAt ||
                                     booking.linkedTicket ? (
-                                      <QueueBadge variant="outline">
+                                      <QueueBadge variant="success">
                                         Checked in
                                       </QueueBadge>
                                     ) : null}
@@ -8118,12 +8126,12 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
                                       </QueueBadge>
                                     ) : null}
                                     {hasExpired ? (
-                                      <QueueBadge variant="outline">
+                                      <QueueBadge variant="warning">
                                         Pending timeout
                                       </QueueBadge>
                                     ) : null}
                                     {!manualPaymentRequired ? (
-                                      <QueueBadge variant="outline">No manual payment</QueueBadge>
+                                      <QueueBadge variant="secondary">No manual payment</QueueBadge>
                                     ) : null}
                                   </div>
                                   {booking.linkedTicket ? (
@@ -8140,7 +8148,7 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
                               </QueueTableCell>
                               <QueueTableCell role="cell" data-label="Payment">
                                 <div className="ops-stack">
-                                  <QueueBadge variant="outline">
+                                  <QueueBadge variant={getBookingPaymentBadgeVariant(booking)}>
                                     {booking.paymentStatus}
                                   </QueueBadge>
                                   <p className="ops-muted">
@@ -10128,9 +10136,7 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
                         Check in customer
                       </OperationButton>
                     ) : null}
-                    {canAdminBookings &&
-                    detailCheckInState?.isAwaitingCheckIn &&
-                    detailCheckInState.isLate ? (
+                    {canRescheduleVendorBookingDetail(detailBooking, canAdminBookings) ? (
                       <OperationButton
                         leftSection={<IconCalendar size={18} />}
                         disabled={
@@ -10163,13 +10169,6 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
                           variant="default"
                         >
                           Confirm
-                        </OperationButton>
-                        <OperationButton
-                          disabled={detailPaymentGateActive}
-                          onClick={() => openRescheduleDialog(detailBooking)}
-                          variant="outline"
-                        >
-                          Reschedule
                         </OperationButton>
                         <OperationButton
                           disabled={
@@ -10233,22 +10232,22 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
                     </p>
                   </div>
                   <div className="ops-row">
-                    <QueueBadge variant="outline">
+                    <QueueBadge variant={getBookingStatusBadgeVariant(detailBooking)}>
                       {detailBookingExpired ? "expired" : detailBooking.status}
                     </QueueBadge>
                     {detailManualPaymentRequired ? (
-                      <QueueBadge variant="outline">
+                      <QueueBadge variant={getBookingPaymentBadgeVariant(detailBooking)}>
                         {detailPaymentVerified
                           ? "Payment verified"
                           : "Payment review needed"}
                       </QueueBadge>
                     ) : (
-                      <QueueBadge variant="outline">
+                      <QueueBadge variant="secondary">
                         No manual payment required
                       </QueueBadge>
                     )}
                     {detailBookingExpired ? (
-                      <QueueBadge variant="outline">Pending timeout</QueueBadge>
+                      <QueueBadge variant="warning">Pending timeout</QueueBadge>
                     ) : null}
                   </div>
                 </div>
@@ -10364,7 +10363,7 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
                         </p>
 
                         {detailBooking.paymentVerifiedAt ? (
-                          <QueueBadge variant="outline">
+                          <QueueBadge variant="success">
                             Verified{" "}
                             {formatDateTime(detailBooking.paymentVerifiedAt)}
                           </QueueBadge>
