@@ -126,6 +126,7 @@ import {
 } from "@tabler/icons-react";
 import { VendorToastProvider, VendorToastViewport, useVendorNotifications } from "../vendor/VendorToasts";
 import { Navigate, NavLink, useLocation, useNavigate, useParams } from "react-router-dom";
+import { readBookingListRoute, writeBookingListRoute } from "../vendor/booking/bookingListRoute";
 import type {
   BillingOverviewResponse,
   CreateWalkInTicketRequest,
@@ -263,18 +264,20 @@ function getVendorDashboardWorkspaceRedirect({ currentSection, effectiveEntitlem
   return null;
 }
 
-function getVendorDashboardPageMetadata({ requiresMfaEnrollment, routeServiceSlug, routedService, serviceDialogOpen, serviceForm, servicesQuery, locationSlug, routedLocation, currentSection, navItems, dashboardSectionDescriptions }: {
-  requiresMfaEnrollment: boolean; routeServiceSlug?: string; routedService?: { name: string }; serviceDialogOpen: boolean; serviceForm: { name?: string }; servicesQuery: { isPending: boolean }; locationSlug?: string; routedLocation?: { name: string }; currentSection: DashboardSection; navItems: ReadonlyArray<{ section: string; label: string }>; dashboardSectionDescriptions: Record<string, string>;
+function getVendorDashboardPageMetadata({ requiresMfaEnrollment, routeServiceSlug, routedService, serviceDialogOpen, serviceForm, servicesQuery, locationSlug, routedLocation, bookingId, bookingReference, currentSection, navItems, dashboardSectionDescriptions }: {
+  requiresMfaEnrollment: boolean; routeServiceSlug?: string; routedService?: { name: string }; serviceDialogOpen: boolean; serviceForm: { name?: string }; servicesQuery: { isPending: boolean }; locationSlug?: string; routedLocation?: { name: string }; bookingId?: string; bookingReference?: string; currentSection: DashboardSection; navItems: ReadonlyArray<{ section: string; label: string }>; dashboardSectionDescriptions: Record<string, string>;
 }) {
   const serviceTitle = routedService ? `Service: ${serviceDialogOpen ? serviceForm.name || "New service" : routedService.name}` : servicesQuery.isPending ? "Loading service" : "Service unavailable";
   let title = navItems.find((item) => item.section === currentSection)?.label || "Account";
   if (currentSection === "queue") title = "Live queue";
   if (locationSlug) title = routedLocation ? `Edit ${routedLocation.name}` : "Location unavailable";
   if (routeServiceSlug) title = serviceTitle;
+  if (bookingId) title = bookingReference || "Booking details";
   if (requiresMfaEnrollment) title = "Secure your account";
   let description = dashboardSectionDescriptions[currentSection] || "Manage your vendor workspace.";
   if (locationSlug) description = "Set the branch details, payment options and operating hours customers see.";
   if (routeServiceSlug) description = "Set the service details, duration and locations.";
+  if (bookingId) description = "Review the request, payment evidence, schedule, and booking actions.";
   if (requiresMfaEnrollment) description = "Set up an authenticator to continue to your vendor workspace. Your sign-in session remains active during setup.";
   return { title, description };
 }
@@ -317,13 +320,15 @@ function requestVendorEditorLeave({ hasEdits, saveDraft, setLeaveAction, proceed
   } else if (canLeaveFeature(true)) proceed();
 }
 
-function getVendorDashboardBreadcrumbs(routeServiceSlug: string | undefined, locationSlug: string | undefined, requiresMfaEnrollment: boolean, pageTitle: string, search: string) {
+function getVendorDashboardBreadcrumbs(routeServiceSlug: string | undefined, locationSlug: string | undefined, bookingId: string | undefined, requiresMfaEnrollment: boolean, pageTitle: string, search: string) {
+  if (bookingId && !requiresMfaEnrollment) return [{ label: "Operations", href: workspacePath("bookings", "operations", search) }, { label: "Bookings", href: workspacePath("bookings", "operations", search) }, { label: pageTitle }];
   if (routeServiceSlug && !requiresMfaEnrollment) return [{ label: "Administration", href: workspacePath("services", "administration", search) }, { label: "Services", href: workspacePath("services", "administration", search) }, { label: pageTitle }];
   if (locationSlug && !requiresMfaEnrollment) return [{ label: "Administration", href: workspacePath("tenants", "administration", search) }, { label: "Locations", href: workspacePath("tenants", "administration", search) }, { label: pageTitle }];
   return undefined;
 }
 
-function getVendorDashboardHeaderAction({ routeServiceSlug, locationSlug, requiresMfaEnrollment, busyAction, requestServiceLeave, requestLocationLeave, navigate, search }: { routeServiceSlug?: string; locationSlug?: string; requiresMfaEnrollment: boolean; busyAction: string; requestServiceLeave: (proceed: () => void) => void; requestLocationLeave: (proceed: () => void) => void; navigate: ReturnType<typeof useNavigate>; search: string }) {
+function getVendorDashboardHeaderAction({ routeServiceSlug, locationSlug, bookingId, requiresMfaEnrollment, busyAction, canLeaveFeature, requestServiceLeave, requestLocationLeave, navigate, search }: { routeServiceSlug?: string; locationSlug?: string; bookingId?: string; requiresMfaEnrollment: boolean; busyAction: string; canLeaveFeature: () => boolean; requestServiceLeave: (proceed: () => void) => void; requestLocationLeave: (proceed: () => void) => void; navigate: ReturnType<typeof useNavigate>; search: string }) {
+  if (bookingId && !requiresMfaEnrollment) return <OperationButton variant="outline" disabled={Boolean(busyAction)} onClick={() => { if (canLeaveFeature()) navigate(workspacePath("bookings", "operations", search)); }}><IconArrowLeft data-icon="inline-start" aria-hidden="true" />Back to bookings</OperationButton>;
   if (routeServiceSlug && !requiresMfaEnrollment) return <OperationButton variant="outline" disabled={Boolean(busyAction)} onClick={() => requestServiceLeave(() => navigate(workspacePath("services", "administration", search)))}><IconArrowLeft data-icon="inline-start" aria-hidden="true" />Back to services</OperationButton>;
   if (locationSlug && !requiresMfaEnrollment) return <OperationButton variant="outline" disabled={Boolean(busyAction)} onClick={() => requestLocationLeave(() => navigate(workspacePath("tenants", "administration", search)))}><IconArrowLeft data-icon="inline-start" aria-hidden="true" />Back to locations</OperationButton>;
   return undefined;
@@ -827,8 +832,9 @@ function createVendorLeaveGuard(state: { isBusy: () => boolean; hasEdits: () => 
   };
 }
 
-function resolveVendorDashboardSection({ routeServiceSlug, locationSlug, section }: { routeServiceSlug?: string; locationSlug?: string; section?: string }): DashboardSection {
+function resolveVendorDashboardSection({ routeServiceSlug, locationSlug, bookingId, section }: { routeServiceSlug?: string; locationSlug?: string; bookingId?: string; section?: string }): DashboardSection {
   if (routeServiceSlug) return "services";
+  if (bookingId) return "bookings";
   if (locationSlug || section === "locations") return "tenants";
   if (section && dashboardSections.has(section)) return section as DashboardSection;
   return "queue";
@@ -838,9 +844,9 @@ function isInvalidVendorDashboardSection(section?: string): boolean {
   return Boolean(section && section !== "locations" && !dashboardSections.has(section));
 }
 
-function useVendorDashboardRouteState(section?: string, locationSlug?: string, routeServiceSlug?: string) {
+function useVendorDashboardRouteState(section?: string, locationSlug?: string, routeServiceSlug?: string, bookingId?: string) {
   return {
-    currentSection: resolveVendorDashboardSection({ routeServiceSlug, locationSlug, section }),
+    currentSection: resolveVendorDashboardSection({ routeServiceSlug, locationSlug, bookingId, section }),
     invalidSection: isInvalidVendorDashboardSection(section),
   };
 }
@@ -851,7 +857,7 @@ function useVendorDashboardMemberships(user: ReturnType<typeof useAuth>["user"])
 
 function useVendorDashboardRouting() {
   const auth = useAuth();
-  const params = useParams<{ section: string; locationSlug: string; routeServiceSlug: string }>();
+  const params = useParams<{ section: string; locationSlug: string; routeServiceSlug: string; bookingId: string }>();
   const location = useLocation();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -2154,9 +2160,9 @@ function VendorDashboardContent() {
   const showInfoNotification = useCallback((title: string, message: string) => {
     notifications.show({color: "blue", icon: <IconInfoCircle size={18} />, title, message});
   }, [notifications]);
-  const { token, user, loading, logout, refreshUser, changePassword, section, locationSlug, routeServiceSlug, location, navigate, queryClient } = useVendorDashboardRouting();
+  const { token, user, loading, logout, refreshUser, changePassword, section, locationSlug, routeServiceSlug, bookingId, location, navigate, queryClient } = useVendorDashboardRouting();
   const boardApprovalReturn = queueBoardReturnPath(location.search);
-  const { currentSection, invalidSection } = useVendorDashboardRouteState(section, locationSlug, routeServiceSlug);
+  const { currentSection, invalidSection } = useVendorDashboardRouteState(section, locationSlug, routeServiceSlug, bookingId);
   // `/dashboard/locations` is the public route alias for the internal
   // `tenants` section. Keep it valid long enough for currentSection to render
   // the Administration view instead of falling back to Live queue.
@@ -2295,8 +2301,8 @@ function VendorDashboardContent() {
   const dismissedQueueAlertIdsRef = useRef<Set<string>>(new Set());
   const previousQueueDayRef = useRef<QueueDaySyncState | null>(null);
   const localQueueDayUpdateRef = useRef<LocalQueueDayUpdate | null>(null);
-  const [bookingDetailModalId, setBookingDetailModalId] = useState<string | null>(null);
-  const [bookingDetailOpen, setBookingDetailOpen] = useState(false);
+  const [bookingDetailModalId, setBookingDetailModalId] = useState<string | null>(bookingId || null);
+  const [bookingDetailOpen, setBookingDetailOpen] = useState(Boolean(bookingId));
   const [bookingDetailRetry, setBookingDetailRetry] = useState(0);
   const [bookingCheckInNow, setBookingCheckInNow] = useState(Date.now);
   useEffect(() => {
@@ -2312,8 +2318,18 @@ function VendorDashboardContent() {
   function openBookingDetail(bookingId: string) {
     setError("");
     setPaymentRejectionReason("");
-    setBookingDetailModalId(bookingId);
-    setBookingDetailOpen(true);
+    const search = writeBookingListRoute(location.search, {
+      search: bookingSearch,
+      status: bookingStatusFilter,
+      hideNonActive: hideNonActiveBookings,
+      from: bookingDateRange[0],
+      to: bookingDateRange[1],
+      page: bookingPage,
+    });
+    if (currentSection === "bookings" && !bookingDetailOpen) {
+      window.history.replaceState(window.history.state, "", `${location.pathname}${search}${location.hash}`);
+    }
+    navigate(`/dashboard/bookings/${encodeURIComponent(bookingId)}${search}${location.hash}`);
   }
 
 
@@ -2369,11 +2385,12 @@ function VendorDashboardContent() {
   const [historySearch, setHistorySearch] = useState("");
   const [historySort, setHistorySort] = useState<HistorySort>("updatedDesc");
   const [historyPage, setHistoryPage] = useState(1);
-  const [bookingSearch, setBookingSearch] = useState("");
-  const [bookingStatusFilter, setBookingStatusFilter] = useState<BookingStatusFilter>("all");
-  const [hideNonActiveBookings, setHideNonActiveBookings] = useState(false);
-  const [bookingDateRange, setBookingDateRange] = useState<[Date | null, Date | null]>([null, null]);
-  const [bookingPage, setBookingPage] = useState(1);
+  const initialBookingListRoute = useRef(readBookingListRoute(location.search)).current;
+  const [bookingSearch, setBookingSearch] = useState(initialBookingListRoute.search);
+  const [bookingStatusFilter, setBookingStatusFilter] = useState<BookingStatusFilter>(initialBookingListRoute.status);
+  const [hideNonActiveBookings, setHideNonActiveBookings] = useState(initialBookingListRoute.hideNonActive);
+  const [bookingDateRange, setBookingDateRange] = useState<[Date | null, Date | null]>([initialBookingListRoute.from, initialBookingListRoute.to]);
+  const [bookingPage, setBookingPage] = useState(initialBookingListRoute.page);
   const [bookingPagination, setBookingPagination] = useState<PaginationMetadata | null>(null);
 
   const [rescheduleDialogOpen, setRescheduleDialogOpen] = useState(false);
@@ -3630,9 +3647,20 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
     setHistoryPage(1);
   }, [historySearch, historySort, history]);
 
+  const bookingFiltersMounted = useRef(false);
   useEffect(() => {
+    if (!bookingFiltersMounted.current) {
+      bookingFiltersMounted.current = true;
+      return;
+    }
     setBookingPage(1);
-  }, [bookingSearch, bookingStatusFilter, hideNonActiveBookings, bookingDateRange, selectedTenantSlug, selectedLocationSlug]);
+  }, [bookingSearch, bookingStatusFilter, hideNonActiveBookings, bookingDateRange]);
+  const previousBookingContext = useRef({ tenant: selectedTenantSlug, location: selectedLocationSlug });
+  useEffect(() => {
+    const previous = previousBookingContext.current;
+    if (previous.tenant && (previous.tenant !== selectedTenantSlug || previous.location && previous.location !== selectedLocationSlug)) setBookingPage(1);
+    previousBookingContext.current = { tenant: selectedTenantSlug, location: selectedLocationSlug };
+  }, [selectedTenantSlug, selectedLocationSlug]);
 
   async function runAction(
     actionName: string,
@@ -9981,6 +10009,52 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
         title: "New booking"
       })),
     ];
+    return (
+      <>
+        {overlayAlerts.length && !bookingDetailOpen && !rescheduleDialogOpen && !rescheduleBlockModalOpen && !locationDialogOpen && !counterDialogOpen && !resourceConfigurationDialogOpen && !serviceDialogOpen && !availabilityBlockDialogOpen && !availabilityExceptionDialogOpen && !staffDialogOpen && !confirmAction ? (
+          <OperationalAlerts alerts={overlayAlerts} onDismiss={(alert) => {
+            if (alert.kind === "queue") clearQueueAlert(alert.id);
+            else clearBookingAlert(alert.id);
+          }} onOpen={(alert) => {
+            if (alert.kind === "queue") {
+              clearQueueAlert(alert.id);
+              navigate("/dashboard/queue");
+              return;
+            }
+            openBookingDetail(alert.id);
+            clearBookingAlert(alert.id);
+          }} />
+        ) : null}
+
+
+        <QueueConfirmation
+          cancelLabel={editingSettings ? "Keep editing" : "Cancel"}
+          eyebrow={editingSettings ? "" : undefined}
+          opened={Boolean(confirmAction)}
+          title={confirmAction?.title || ""}
+          description={confirmAction?.description || ""}
+          confirmLabel={confirmAction?.confirmLabel || "Confirm"}
+          confirmColor={confirmAction?.confirmColor || "red"}
+          loading={confirmBusy}
+          {...(currentSection === "staff" ? { eyebrow: "STAFF ACCESS", error } : {})}
+          onClose={closeConfirmAction}
+          onConfirm={async () => {
+            const action = confirmAction;
+            if (!action) {
+              return;
+            }
+            try {
+              await action.onConfirm();
+              closeConfirmAction();
+            } catch (actionError) { setError(getErrorMessage(actionError)); }
+          }}
+        />
+
+      </>
+    );
+  }
+
+  function renderBookingDetailPage() {
     const detailBooking = bookingDetailBooking;
     const detailPaymentReviewable = Boolean(
       canAdminBookings && detailBooking?.paymentProof &&
@@ -10003,27 +10077,11 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
       setBookingDetailBooking(null);
       setBookingDetailError("");
       setPaymentRejectionReason("");
-
+      navigate(workspacePath("bookings", "operations", location.search, location.hash));
     };
 
     return (
-      <>
-        {overlayAlerts.length && !bookingDetailOpen && !rescheduleDialogOpen && !rescheduleBlockModalOpen && !locationDialogOpen && !counterDialogOpen && !resourceConfigurationDialogOpen && !serviceDialogOpen && !availabilityBlockDialogOpen && !availabilityExceptionDialogOpen && !staffDialogOpen && !confirmAction ? (
-          <OperationalAlerts alerts={overlayAlerts} onDismiss={(alert) => {
-            if (alert.kind === "queue") clearQueueAlert(alert.id);
-            else clearBookingAlert(alert.id);
-          }} onOpen={(alert) => {
-            if (alert.kind === "queue") {
-              clearQueueAlert(alert.id);
-              navigate("/dashboard/queue");
-              return;
-            }
-            openBookingDetail(alert.id);
-            clearBookingAlert(alert.id);
-          }} />
-        ) : null}
-
-        <TaskDialog
+        <TaskPage
           opened={bookingDetailOpen}
           onClose={() => {
             if (canLeaveFeature()) closeBookingDetailModal();
@@ -10033,26 +10091,17 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
           title={detailBooking ? detailBooking.reference : "Loading booking"}
           footer={
             <OperationScope busy={Boolean(busyAction)}>
-              {detailBooking?.resourceSelection?<div className="space-y-2">{detailBooking.resourceSelection.warning?<OperationAlert color="yellow">{detailBooking.resourceSelection.warning}</OperationAlert>:null}{detailBooking.resourceSelection.services.map((service,index)=><div key={index}><p className="font-semibold">{service.name}</p>{service.resources.map((resource,i)=><p key={i} className="text-sm">{resource.name} · {resource.quantity} × {resource.durationMinutes} minutes{resource.extras.map(extra=>` · ${extra.name}: ${extra.quantity} × ${extra.durationMinutes} minutes`).join('')}</p>)}</div>)}</div>:null}
               {detailBooking && !bookingDetailLoading && !bookingDetailError ? (
-                <div className="ops-row ops-between">
-                  <OperationButton
-                    onClick={() => {
-                      if (canLeaveFeature()) closeBookingDetailModal();
-                    }}
-                    variant="outline"
-                    className="ops-redundant-dismiss"
-                  >
-                    Close
-                  </OperationButton>
+                <div className="ops-row">
                   <div className="ops-row">
                     <OperationButton
                       onClick={() => {
                         if (!canLeaveFeature()) return;
-                        setBookingStatusFilter("pending");
-                        setBookingDateRange([null, null]);
-                        closeBookingDetailModal();
-                        navigate("/dashboard/bookings");
+                        const pendingSearch = writeBookingListRoute(location.search, {
+                          search: "", status: "pending", hideNonActive: false,
+                          from: null, to: null, page: 1,
+                        });
+                        navigate(workspacePath("bookings", "operations", pendingSearch, location.hash));
                       }}
                       variant="outline"
                     >
@@ -10156,7 +10205,7 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
                   onClick={closeBookingDetailModal}
                   variant="outline"
                 >
-                  Close
+                  Back to bookings
                 </OperationButton>
               )}
             </OperationScope>
@@ -10426,6 +10475,26 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
                   </div>
                 </div>
 
+                {detailBooking.resourceSelection ? (
+                  <section className="ops-detail-panel" aria-label="Booked service details">
+                    <p className="vendor-eyebrow">Booked service details</p>
+                    {detailBooking.resourceSelection.warning ? <OperationAlert color="yellow">{detailBooking.resourceSelection.warning}</OperationAlert> : null}
+                    <div className="ops-stack">
+                      {detailBooking.resourceSelection.services.map((service, index) => (
+                        <div key={`${service.name}-${index}`} className="ops-stack">
+                          <p className="ops-strong">{service.name}</p>
+                          {service.resources.map((resource, resourceIndex) => (
+                            <p key={`${resource.name}-${resourceIndex}`} className="ops-muted">
+                              {resource.name} · {resource.quantity} × {resource.durationMinutes} minutes
+                              {resource.extras.map((extra) => ` · ${extra.name}: ${extra.quantity} × ${extra.durationMinutes} minutes`).join("")}
+                            </p>
+                          ))}
+                        </div>
+                      ))}
+                    </div>
+                  </section>
+                ) : null}
+
                 {detailBooking.notes &&
                 detailBooking.notes !==
                   "Group-funded booking approved by vendor." ? (
@@ -10447,31 +10516,7 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
               </div>
             ) : null}
           </OperationScope>
-        </TaskDialog>
-        <QueueConfirmation
-          cancelLabel={editingSettings ? "Keep editing" : "Cancel"}
-          eyebrow={editingSettings ? "" : undefined}
-          opened={Boolean(confirmAction)}
-          title={confirmAction?.title || ""}
-          description={confirmAction?.description || ""}
-          confirmLabel={confirmAction?.confirmLabel || "Confirm"}
-          confirmColor={confirmAction?.confirmColor || "red"}
-          loading={confirmBusy}
-          {...(currentSection === "staff" ? { eyebrow: "STAFF ACCESS", error } : {})}
-          onClose={closeConfirmAction}
-          onConfirm={async () => {
-            const action = confirmAction;
-            if (!action) {
-              return;
-            }
-            try {
-              await action.onConfirm();
-              closeConfirmAction();
-            } catch (actionError) { setError(getErrorMessage(actionError)); }
-          }}
-        />
-
-      </>
+        </TaskPage>
     );
   }
 
@@ -10489,7 +10534,7 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
     }
     const simpleSections: Record<string, () => React.ReactNode> = {
       queue: () => <VendorQueueRenderer render={renderQueuePage} />,
-      bookings: renderBookingsPage,
+      bookings: bookingId ? renderBookingDetailPage : renderBookingsPage,
       clients: renderClientsPage,
       staff: renderStaffPage,
       history: renderHistoryPage,
@@ -10557,12 +10602,12 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
   const routedEditors = resolveVendorEditors(locationSlug, routeServiceSlug, locations, services, dashboardBootstrapQuery.data?.locationsResponse.locations.map(item => item.id) || [], servicesQuery.data?.services.map(item => item.id) || []);
   const routedLocation = routedEditors.location;
   const routedService = routedEditors.service;
-  const { title: pageTitle, description: pageDescription } = getVendorDashboardPageMetadata({ requiresMfaEnrollment, routeServiceSlug, routedService, serviceDialogOpen, serviceForm, servicesQuery, locationSlug, routedLocation, currentSection, navItems, dashboardSectionDescriptions });
+  const { title: pageTitle, description: pageDescription } = getVendorDashboardPageMetadata({ requiresMfaEnrollment, routeServiceSlug, routedService, serviceDialogOpen, serviceForm, servicesQuery, locationSlug, routedLocation, bookingId, bookingReference: bookingDetailBooking?.reference, currentSection, navItems, dashboardSectionDescriptions });
   return (
     <VendorWorkspaceShell
-      {...buildVendorShellProps({ workspace, canAdmin: canSwitchWorkspace, items: workspaceNavItems, businessName: activeTenants.find((tenant) => tenant.slug === selectedTenantSlug)?.name || "Your business", locationName: selectedLocation?.name || "", publicVendorUrl: selectedTenantSlug ? appUrl("customer", `/vendors/${selectedTenantSlug}`) : undefined, title: pageTitle, eyebrow: routeServiceSlug && !requiresMfaEnrollment ? "SERVICE EDITOR" : undefined, description: pageDescription })}
-      breadcrumbs={getVendorDashboardBreadcrumbs(routeServiceSlug, locationSlug, requiresMfaEnrollment, pageTitle, location.search)}
-      headerAction={getVendorDashboardHeaderAction({ routeServiceSlug, locationSlug, requiresMfaEnrollment, busyAction, requestServiceLeave, requestLocationLeave, navigate, search: location.search })}
+      {...buildVendorShellProps({ workspace, canAdmin: canSwitchWorkspace, items: workspaceNavItems, businessName: activeTenants.find((tenant) => tenant.slug === selectedTenantSlug)?.name || "Your business", locationName: selectedLocation?.name || "", publicVendorUrl: selectedTenantSlug ? appUrl("customer", `/vendors/${selectedTenantSlug}`) : undefined, title: pageTitle, eyebrow: routeServiceSlug && !requiresMfaEnrollment ? "SERVICE EDITOR" : bookingId ? "BOOKING DETAILS" : undefined, description: pageDescription })}
+      breadcrumbs={getVendorDashboardBreadcrumbs(routeServiceSlug, locationSlug, bookingId, requiresMfaEnrollment, pageTitle, location.search)}
+      headerAction={getVendorDashboardHeaderAction({ routeServiceSlug, locationSlug, bookingId, requiresMfaEnrollment, busyAction, canLeaveFeature, requestServiceLeave, requestLocationLeave, navigate, search: location.search })}
       name={user.name || "Vendor"} role={selectedTenantRole || "Vendor"} plan={activeSubscription?.planName || tenantPlan?.planName || "No active plan"}
       onBeforeNavigate={canLeaveFeature} onEdit={(form) => unsavedForm.current.mark(form)}
       onWorkspace={switchWorkspace} onLogout={() => handleVendorLogout(canLeaveFeature, logout)} search={location.search} hash={location.hash}
