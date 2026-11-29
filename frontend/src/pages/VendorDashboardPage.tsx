@@ -173,7 +173,7 @@ import StyledQRCode, { getStyledQRCodeCanvas } from "../components/StyledQRCode"
 
 import VendorQueueLifecycleTray from "../vendor/QueueLifecycleTray";
 import VendorCapacityPanel from "../components/VendorCapacityPanel";
-import TicketScannerModal from "../components/TicketScannerModal";
+import TicketScannerModal, { isExpiredArrivalPassError } from "../components/TicketScannerModal";
 import * as vendorDashboardBookings from "../api/vendorDashboardBookings";
 import * as vendorDashboardQueue from "../api/vendorDashboardQueue";
 import * as vendorDashboardCatalog from "../api/vendorDashboardCatalog";
@@ -2362,6 +2362,7 @@ function VendorDashboardContent() {
   const [queueView, setQueueView] = useState<QueueView>("current");
   const [ticketScannerOpen, setTicketScannerOpen] = useState(false);
   const [ticketScannerError, setTicketScannerError] = useState("");
+  const [expiredPassRetryKey, setExpiredPassRetryKey] = useState(0);
   const [clientsSearch, setClientsSearch] = useState("");
   const [clientsSort, setClientsSort] = useState<ClientSort>("latestVisitDesc");
   const [clientsPage, setClientsPage] = useState(1);
@@ -3691,7 +3692,12 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
       showSuccessNotification("Customer confirmed", "The ticket is valid. You can now choose whether to serve the customer.");
       return true;
     } catch (confirmError) {
-      setTicketScannerError(getErrorMessage(confirmError));
+      if (isExpiredArrivalPassError(confirmError)) {
+        setTicketScannerError("That arrival pass expired or is no longer available. Ask the customer to show the current pass, then scan or enter it again.");
+        setExpiredPassRetryKey(current => current + 1);
+      } else {
+        setTicketScannerError(getErrorMessage(confirmError));
+      }
       return false;
     } finally {
       setBusyAction("");
@@ -10589,6 +10595,7 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
       {renderWalkInDialog()}
       <TicketScannerModal
         error={ticketScannerError}
+        expiredPassRetryKey={expiredPassRetryKey}
         loading={busyAction === "confirm-current"}
         onClose={() => {
           if (busyAction !== "confirm-current") {
