@@ -917,22 +917,34 @@ router.get(
     res.setHeader("Connection", "keep-alive");
     res.flushHeaders();
 
-    const writeSnapshot = async (snapshot) => {
-      const payload = lookupCode
-        ? await queueJourneyProjection.attach(withoutStaffServiceTiming(await getQueueSnapshot(tenant, { lookupCode, location })),authorizedJourneyTicket)
-        : formatPublicQueueSnapshot(
-            snapshot || (await getQueueSnapshot(tenant, { location }))
-          );
-      res.write(`data: ${JSON.stringify(payload)}\n\n`);
+    let closed = false;
+    let sending = false;
+    let pending = false;
+    const writeSnapshot = async () => {
+      if (closed) return;
+      if (sending) { pending = true; return; }
+      sending = true;
+      try {
+        const payload = lookupCode
+          ? await queueJourneyProjection.attach(withoutStaffServiceTiming(await getQueueSnapshot(tenant, { lookupCode, location })),authorizedJourneyTicket)
+          : formatPublicQueueSnapshot(await getQueueSnapshot(tenant, { location }));
+        if (!closed) res.write(`data: ${JSON.stringify(payload)}\n\n`);
+      } finally {
+        sending = false;
+        if (pending && !closed) {
+          pending = false;
+          void writeSnapshot().catch(console.error);
+        }
+      }
     };
 
     await writeSnapshot();
 
     const unsubscribe = queueEvents.subscribe(
       tenant.slug,
-      async (snapshot) => {
+      async () => {
         try {
-          await writeSnapshot(snapshot);
+          await writeSnapshot();
         } catch (error) {
           console.error(error);
         }
@@ -943,9 +955,14 @@ router.get(
     const heartbeat = setInterval(() => {
       res.write(`event: heartbeat\ndata: ${Date.now()}\n\n`);
     }, 25000);
+    // LISTEN/NOTIFY reconnects automatically; this bounded read also covers
+    // a notification lost while the database connection was unavailable.
+    const recovery = setInterval(() => { void writeSnapshot().catch(console.error); }, 15000);
 
     req.on("close", () => {
+      closed = true;
       clearInterval(heartbeat);
+      clearInterval(recovery);
       unsubscribe();
       res.end();
     });
