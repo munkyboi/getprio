@@ -253,7 +253,7 @@ async function current(client,booking,{lock=false}={}){
 }
 async function persist(client,booking,inputSnapshot,actorUserId,revision='1'){
  const snapshot=structuredClone(inputSnapshot);
- const workflow=await require('./queueWorkflowService').read(client,scopeOf(booking),{initialize:true});
+ const workflow=await require('./queueSelectionCapture').readEffectiveWorkflow(client,scopeOf(booking),{initialize:true});
  if(workflow.configurationRevision!==snapshot.captured.workflow.configurationRevision)fail('BOOKING_CATALOG_CHANGED','The service workflow changed. Review your choices.');
  for(const item of snapshot.captured.items){const root=snapshot.captured.serviceSelections.find(root=>root.serviceSelectionId===item.serviceSelectionId);const bookingItem=booking.bundleItems?.find(child=>child.serviceId===root.serviceId);
    if(!bookingItem)fail('BOOKING_CAPTURE_MISSING','The booking service lineage needs reconciliation.');

@@ -53,3 +53,32 @@ test('booking command hash preserves canonical UTF-16 key order for existing rec
  const expected=createHash('sha256').update(JSON.stringify(oldCanonical({action:'amend',body}))).digest('hex');
  assert.equal(v4.commandHash('amend',body),expected);
 });
+
+test('V4 booking persistence compares the effective resource workflow, not an unrelated saved workflow revision',async()=>{
+ const queries=[];
+ const client={query:async(sql)=>{
+   queries.push(sql);
+   if(sql.includes('FROM queue_workflow_configurations h'))return{rows:[{revision:'4',mode:'multi_station',stations:[],stages:[],execution_type:'resource'}]};
+   if(sql.includes('FROM queue_workflow_versions WHERE'))return{rows:[{revision:'1',mode:'linear',stations:[],stages:[]}]};
+   return{rows:[]};
+ }};
+ const start='2026-12-01T10:00:00.000Z',end='2026-12-01T13:00:00.000Z';
+ const snapshot={scheduledStartAt:start,scheduledEndAt:end,captured:{workflow:{configurationRevision:'1',mode:'linear'},serviceSelections:[{serviceSelectionId:'service',serviceId:'1'}],items:[{serviceSelectionId:'service',selectionId:'court',serviceId:'1',resource:{poolId:'2',totalUnits:1},resourceMemberId:member,resourceMemberRevision:'1',durationMinutes:180,scheduledStartAt:start,scheduledEndAt:end}]}};
+ const booking={_id:'9',tenantId:'7',locationId:'8',bundleItems:[{id:'10',serviceId:'1'}]};
+ await v4.persist(client,booking,snapshot,'11');
+ assert.ok(queries.some(sql=>sql.includes('FROM queue_workflow_versions WHERE')));
+ assert.ok(queries.some(sql=>sql.includes('INSERT INTO booking_v4_selection_versions')));
+ assert.equal(snapshot.captured.items[0].bookingId,undefined);
+});
+
+test('V4 booking persistence still rejects a changed active workflow revision',async()=>{
+ const queries=[];
+ const client={query:async(sql)=>{
+   queries.push(sql);
+   if(sql.includes('FROM queue_workflow_configurations h'))return{rows:[{revision:'5',mode:'linear',stations:[],stages:[],execution_type:'workflow'}]};
+   return{rows:[]};
+ }};
+ const snapshot={scheduledStartAt:'2026-12-01T10:00:00.000Z',scheduledEndAt:'2026-12-01T11:00:00.000Z',captured:{workflow:{configurationRevision:'4',mode:'linear'},serviceSelections:[],items:[]}};
+ await assert.rejects(v4.persist(client,{_id:'9',tenantId:'7',locationId:'8',bundleItems:[]},snapshot,'11'),{code:'BOOKING_CATALOG_CHANGED',message:'The service workflow changed. Review your choices.'});
+ assert.ok(!queries.some(sql=>sql.includes('INSERT INTO booking_v4_selection_versions')));
+});
