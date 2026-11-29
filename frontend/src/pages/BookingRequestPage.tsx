@@ -1,8 +1,8 @@
 import BookingSelectionEditorV4, { type BookingSelectionPresentationModel } from "../components/BookingSelectionEditorV4";
-import type {BookingCatalogV4,BookingServiceSelectionV4} from "@shared/bookingSelectionV4";
+import type {BookingCatalogV4,BookingResourcePriceQuoteV4,BookingServiceSelectionV4} from "@shared/bookingSelectionV4";
 import {API_BASE_URL} from "../api/client";
 import { OtpInputField } from "../components/OtpInputField";
-import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import {
   Accordion,
   Alert,
@@ -66,6 +66,107 @@ function getDefaultBookingDate() {
   return formatDateInputValue(addDays(new Date(), 1));
 }
 
+type ResourceBookingQuoteState =
+  | { status: "idle"; key: "" }
+  | { status: "loading"; key: string }
+  | { status: "error"; key: string; message: string; code?: string }
+  | { status: "ready"; key: string; quote: BookingResourcePriceQuoteV4 };
+
+export function createResourceBookingQuoteKey({tenantSlug,locationSlug,catalogVersion,serviceSelections,executionMode}:{tenantSlug:string;locationSlug:string;catalogVersion:string;serviceSelections:BookingServiceSelectionV4[];executionMode:"parallel"|"sequential"}):string {
+  return JSON.stringify([tenantSlug,locationSlug,catalogVersion,executionMode,serviceSelections]);
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+export function isValidResourceBookingPriceQuote(value: unknown, catalogVersion: string, serviceIds: string[]): value is BookingResourcePriceQuoteV4 {
+  if (!isRecord(value) || value.contractVersion !== 4 || value.catalogVersion !== catalogVersion
+    || typeof value.currency !== "string" || !value.currency.trim()
+    || typeof value.totalCents !== "number" || !Number.isSafeInteger(value.totalCents) || value.totalCents < 0
+    || !Array.isArray(value.lines) || value.lines.length !== serviceIds.length) return false;
+  try {
+    new Intl.NumberFormat("en-PH", { style: "currency", currency: value.currency });
+  } catch {
+    return false;
+  }
+  const requested = new Set(serviceIds);
+  if (requested.size !== serviceIds.length) return false;
+  const received = new Set<string>();
+  let total = 0;
+  for (const line of value.lines) {
+    if (!isRecord(line) || typeof line.serviceId !== "string" || !requested.has(line.serviceId) || received.has(line.serviceId)
+      || !["flat_per_booking", "per_selected_resource_duration_unit"].includes(String(line.pricingBasis))
+      || typeof line.unitPriceAmountCents !== "number" || !Number.isSafeInteger(line.unitPriceAmountCents) || line.unitPriceAmountCents < 0
+      || typeof line.amountCents !== "number" || !Number.isSafeInteger(line.amountCents) || line.amountCents < 0
+      || !Array.isArray(line.resources)) return false;
+    received.add(line.serviceId);
+    total += line.amountCents;
+    for (const resource of line.resources) {
+      if (!isRecord(resource) || typeof resource.amountCents !== "number" || !Number.isSafeInteger(resource.amountCents) || resource.amountCents < 0
+        || !Array.isArray(resource.extras) || resource.extras.some(extra => !isRecord(extra) || typeof extra.amountCents !== "number" || !Number.isSafeInteger(extra.amountCents) || extra.amountCents < 0)) return false;
+    }
+  }
+  return received.size === requested.size && Number.isSafeInteger(total) && total === value.totalCents;
+}
+
+export function isCompleteCustomerBookingSelection(
+  catalog: BookingCatalogV4 | null,
+  selections: BookingServiceSelectionV4[],
+): boolean {
+  if (!catalog?.enabled || !selections.length) return false;
+  return selections.every((root) => {
+    const service = catalog.services.find((item) => item.id === root.serviceId);
+    if (!service?.resourceReady || !root.resources.length) return false;
+    return root.resources.every((selection) => {
+      if (!Array.isArray(selection.extras)) return false;
+      if (service.assignment === "named" &&
+          (!selection.resourceMemberId || !service.resources.some((member) => member.enabled && member.id === selection.resourceMemberId))) return false;
+      return service.extras.filter((extra) => extra.required).every((required) => {
+        const selected = selection.extras.find((extra) => extra.serviceId === required.serviceId);
+        if (!selected) return false;
+        const extraService = catalog.services.find((item) => item.id === required.serviceId);
+        if (!extraService?.resourceReady) return false;
+        if (extraService.assignment !== "named") return true;
+        const selectedMemberIds = selected.resourceMemberIds || [];
+        return selectedMemberIds.length === selected.quantity &&
+          new Set(selectedMemberIds).size === selectedMemberIds.length &&
+          selectedMemberIds.every((id) => extraService.resources.some((member) => member.enabled && member.id === id));
+      });
+    });
+  });
+}
+
+export function isIncompleteSelectionResponse(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const candidate = error as { code?: unknown; message?: unknown };
+  return candidate.code === "INVALID_SELECTION_PLAN" &&
+    typeof candidate.message === "string" &&
+    candidate.message === "Each service needs a valid selection identity and resource selections.";
+}
+
+export function canRequestCustomerBookingSlots(
+  resourceMode: boolean,
+  catalog: BookingCatalogV4 | null,
+  selections: BookingServiceSelectionV4[],
+): boolean {
+  return !resourceMode || isCompleteCustomerBookingSelection(catalog, selections);
+}
+
+export function getCustomerBookingFlowAvailability(
+  catalog: BookingCatalogV4 | null,
+  services: ReadonlyArray<{ slug: string }>,
+) {
+  const hasResourceServices = Boolean(catalog?.enabled && catalog.resourceServiceIds?.length);
+  const ordinaryServices = services.filter((service) =>
+    !catalog?.enabled || !catalog.resourceServiceSlugs?.includes(service.slug),
+  );
+  return {
+    showTabs: hasResourceServices && ordinaryServices.length > 0,
+    resourceOnly: hasResourceServices && ordinaryServices.length === 0,
+  };
+}
+
 function getBookingQuantityLabel(service: PublicVendorProfile["services"][number]) {
   return service.bookingQuantityLabel || "Units";
 }
@@ -101,6 +202,7 @@ function formatPaymentAmount(amountCents: number, currency: string) {
     minimumFractionDigits: 2
   }).format(amountCents / 100);
 }
+
 
 function getPendingStorageKey(tenantSlug: string) {
   return `getprio:booking:${tenantSlug}:pending`;
@@ -186,7 +288,16 @@ export interface BookingRequestPresentationModel {
   selectServices: (values: string[]) => void;
   resourceMode: boolean;
   resourceBooking: boolean;
+  showBookingTypeTabs: boolean;
   resourceCatalog: BookingCatalogV4 | null;
+  resourceQuoteStatus: "idle" | "loading" | "ready" | "error";
+  resourceQuoteRows: Array<{serviceId:string;serviceName:string;amountCents:number|null;currency:string}>;
+  resourceQuoteTotalCents: number | null;
+  resourceQuoteCurrency: string;
+  resourceQuoteError: string;
+  retryResourceQuote: () => void;
+  resourceSelectionIncomplete: boolean;
+  resourceSelectionError: string;
   catalogError: string;
   retryResourceCatalog: () => void;
   resourceEditor: ReactNode;
@@ -196,6 +307,11 @@ export interface BookingRequestPresentationModel {
   updateServiceQuantity: (service: PublicVendorService, quantity: number) => void;
   executionMode: "parallel" | "sequential";
   changeExecutionMode: (value: "parallel" | "sequential") => void;
+  resourceExecutionMode: "parallel" | "sequential";
+  changeResourceExecutionMode: (value: "parallel" | "sequential") => void;
+  resourceSelectionCount: number;
+  resourceVisitDurationMinutes: number;
+  resourceScheduleSegments: Array<{label:string;startsAt:string;endsAt:string}>;
   bundleVisitDurationMinutes: number;
   selectedBundleServices: PublicVendorService[];
   bookingDate: string;
@@ -249,6 +365,7 @@ export default function BookingRequestPage({ renderPresentation, renderResourceS
   const [selectedBundleServiceSlugs, setSelectedBundleServiceSlugs] = useState<string[]>(serviceSlug ? [serviceSlug] : []);
   const [bundleQuantities, setBundleQuantities] = useState<Record<string, number>>({});
   const [executionMode, setExecutionMode] = useState<"parallel" | "sequential">("parallel");
+  const [resourceExecutionMode, setResourceExecutionMode] = useState<"parallel" | "sequential">("parallel");
   const [locationServices, setLocationServices] = useState<Array<PublicVendorService & { capacity: number }>>([]);
   const [bookingDate, setBookingDate] = useState(getDefaultBookingDate);
   const [bookingQuantity, setBookingQuantity] = useState(1);
@@ -274,19 +391,83 @@ export default function BookingRequestPage({ renderPresentation, renderResourceS
   const [resourceCatalog,setResourceCatalog]=useState<BookingCatalogV4|null>(null);
   const [resourceSelections,setResourceSelections]=useState<BookingServiceSelectionV4[]>([]);
   const [resourceBooking,setResourceBooking]=useState(false);
+  const resourceBookingChoiceRef=useRef<{scopeKey:string;resources:boolean}|null>(null);
   const [resourceRefresh,setResourceRefresh]=useState(0);
   const [catalogRetry,setCatalogRetry]=useState(0);
   const [catalogError,setCatalogError]=useState("");
+  const [resourceSelectionError,setResourceSelectionError]=useState("");
   const [resourceRequestKey]=useState(()=>crypto.randomUUID());
-  const resourceMode=resourceCatalog?.enabled===true&&resourceBooking&&Boolean(resourceCatalog.resourceServiceIds?.length);
+  const bookingFlowAvailability=getCustomerBookingFlowAvailability(resourceCatalog,locationServices);
+  const hasResourceBookingServices=Boolean(resourceCatalog?.enabled&&resourceCatalog.resourceServiceIds?.length);
+  const showBookingTypeTabs=bookingFlowAvailability.showTabs;
+  const effectiveResourceBooking=Boolean(hasResourceBookingServices&&(resourceBooking||bookingFlowAvailability.resourceOnly));
+  const resourceMode=Boolean(hasResourceBookingServices&&effectiveResourceBooking);
+  const resourceSelectionComplete=isCompleteCustomerBookingSelection(resourceCatalog,resourceSelections);
+  const resourceSelectionIncomplete=Boolean(resourceMode&&resourceSelections.length&&!resourceSelectionComplete);
   const resourceCatalogVersion=resourceCatalog?.catalogVersion;
   const resourcePayload=useMemo(()=>resourceMode?{selectionContractVersion:4 as const,catalogVersion:resourceCatalogVersion!,serviceSelections:resourceSelections,requestKey:resourceRequestKey}:{} ,[resourceMode,resourceCatalogVersion,resourceSelections,resourceRequestKey]);
+  const resourceQuoteRequestKey = resourceMode && vendor && selectedLocationSlug && resourceCatalogVersion && resourceSelectionComplete
+    ? createResourceBookingQuoteKey({tenantSlug:vendor.slug,locationSlug:selectedLocationSlug,catalogVersion:resourceCatalogVersion,serviceSelections:resourceSelections,executionMode:resourceExecutionMode})
+    : "";
+  const [resourceQuoteRetry,setResourceQuoteRetry]=useState(0);
+  const [resourceQuoteState,setResourceQuoteState]=useState<ResourceBookingQuoteState>({status:"idle",key:""});
+  const currentResourceQuote = resourceQuoteState.status === "ready" && resourceQuoteState.key === resourceQuoteRequestKey
+    ? resourceQuoteState.quote
+    : null;
+  const resourceQuoteStatus = resourceQuoteRequestKey
+    ? resourceQuoteState.key === resourceQuoteRequestKey ? resourceQuoteState.status : "loading"
+    : "idle";
+  const selectedResourceQuoteRows = resourceSelections.map(root => {
+    const service=resourceCatalog?.services.find(item=>item.id===root.serviceId);
+    const line=currentResourceQuote?.lines.find(item=>item.serviceId===root.serviceId);
+    return {serviceId:root.serviceId,serviceName:service?.name||"Selected service",amountCents:line?.amountCents??null,currency:currentResourceQuote?.currency||"PHP"};
+  });
+  const resourceQuoteError = resourceQuoteStatus === "error" && resourceQuoteState.status === "error" && resourceQuoteState.key === resourceQuoteRequestKey
+    ? resourceQuoteState.message
+    : "";
 
   useEffect(() => {
-    if (serviceSlug && resourceCatalog?.resourceServiceSlugs?.includes(serviceSlug)) {
-      setResourceBooking(true);
+    if (!resourceQuoteRequestKey || !resourceMode || !token || !vendor || !resourceCatalogVersion || bookingId) {
+      setResourceQuoteState({status:"idle",key:""});
+      return undefined;
     }
-  }, [resourceCatalog, serviceSlug]);
+    const controller = new AbortController();
+    setResourceQuoteState({status:"loading",key:resourceQuoteRequestKey});
+    void apiRequest<BookingResourcePriceQuoteV4>("/account/bookings/resource-quote",{
+      method:"POST",token,signal:controller.signal,
+      body:{...resourcePayload,tenantSlug:vendor.slug,locationSlug:selectedLocationSlug,executionMode:resourceExecutionMode,bookingQuantity:1}
+    }).then(quote => {
+      if (controller.signal.aborted) return;
+      if (!isValidResourceBookingPriceQuote(quote,resourceCatalogVersion,resourceSelections.map(root=>root.serviceId))) {
+        setResourceQuoteState({status:"error",key:resourceQuoteRequestKey,message:"The current price could not be confirmed. Review your selections or contact the vendor."});
+        return;
+      }
+      setResourceQuoteState({status:"ready",key:resourceQuoteRequestKey,quote});
+    }).catch(quoteError => {
+      if (controller.signal.aborted) return;
+      const code=typeof quoteError==="object"&&quoteError!==null&&"code" in quoteError&&typeof quoteError.code==="string"?quoteError.code:undefined;
+      const message=code==="BOOKING_CATALOG_CHANGED"
+        ? "Service settings changed. Refresh the service list and review your selections."
+        : code==="BOOKING_PRICE_UNAVAILABLE"||code==="BOOKING_PRICE_CURRENCY_MISMATCH"
+          ? "The vendor has not configured a price for this selection yet. Contact the vendor before booking."
+          : getErrorMessage(quoteError,"Could not calculate the current price. Try again.");
+      setResourceQuoteState({status:"error",key:resourceQuoteRequestKey,message,code});
+    });
+    return () => controller.abort();
+  },[resourceQuoteRequestKey,resourceMode,token,vendor,resourceCatalogVersion,bookingId,resourcePayload,selectedLocationSlug,resourceExecutionMode,resourceSelections,resourceQuoteRetry]);
+
+  const resourceBookingScopeKey=`${vendor?.slug||tenantSlug}:${selectedLocationSlug}`;
+  useEffect(() => {
+    if (!resourceCatalog) return;
+    const available=resourceCatalog.enabled&&Boolean(resourceCatalog.resourceServiceIds?.length);
+    const explicitChoice=resourceBookingChoiceRef.current;
+    if(explicitChoice?.scopeKey===resourceBookingScopeKey){
+      setResourceBooking(explicitChoice.resources&&available);
+      return;
+    }
+    resourceBookingChoiceRef.current=null;
+    setResourceBooking(available);
+  }, [resourceCatalog, resourceBookingScopeKey]);
   const [slotsLoading, setSlotsLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [proofSubmitting, setProofSubmitting] = useState(false);
@@ -306,6 +487,7 @@ export default function BookingRequestPage({ renderPresentation, renderResourceS
     return()=>{controller.abort();events.close();window.clearInterval(timer);};
   },[token,vendor,selectedLocationSlug,bookingId,catalogRetry]);
   const changeResourceSelections=(next:BookingServiceSelectionV4[])=>{
+    setResourceSelectionError("");
     setResourceSelections(next);setExecutionMode('parallel');setBookingQuantity(1);
     const slugs=next.map(root=>resourceCatalog?.services.find(service=>service.id===root.serviceId)?.slug||'').filter(Boolean);
     setSelectedBundleServiceSlugs(slugs);setSelectedServiceSlug(slugs[0]||'');setSelectedSlotStartAt('');
@@ -319,13 +501,8 @@ export default function BookingRequestPage({ renderPresentation, renderResourceS
 
   useEffect(() => {
     if (!bookingId || !token) return;
-    if (submittedBookingMatches) {
-      setSubmittedBookingLoading(false);
-      return;
-    }
     const controller = new AbortController();
     setSubmittedBookingLoading(true);
-    setBooking(null);
     setError("");
     apiRequest<CustomerBookingDetailResponse>(`/account/bookings/${encodeURIComponent(bookingId)}`, {
       token, signal: controller.signal
@@ -336,18 +513,17 @@ export default function BookingRequestPage({ renderPresentation, renderResourceS
       setSelectedLocationSlug(data.booking.locationSlug);
     }).catch((loadError) => {
       if (!controller.signal.aborted) {
-        setBooking(null);
         setError(getErrorMessage(loadError));
       }
     }).finally(() => {
       if (!controller.signal.aborted) setSubmittedBookingLoading(false);
     });
     return () => controller.abort();
-  }, [bookingId, submittedBookingMatches, tenantSlug, token]);
+  }, [bookingId, tenantSlug, token]);
 
   useEffect(() => {
     if (booking && !bookingId) {
-      navigate(`/vendors/${encodeURIComponent(booking.tenantSlug)}/bookings/${encodeURIComponent(booking.id)}`, { replace: true });
+      navigate(`/lists/bookings/${encodeURIComponent(booking.id)}`, { replace: true });
     }
   }, [booking, bookingId, navigate]);
 
@@ -546,6 +722,14 @@ export default function BookingRequestPage({ renderPresentation, renderResourceS
   useEffect(() => {
     if (bookingId || !vendor || !selectedLocationSlug || !selectedServiceSlug || !bookingDate || booking) {
       setSlots([]);
+      setSlotsLoading(false);
+      return;
+    }
+
+    if (!canRequestCustomerBookingSlots(resourceMode, resourceCatalog, resourceSelections)) {
+      setSlots([]);
+      setSlotsLoading(false);
+      setSelectedSlotStartAt("");
       return;
     }
 
@@ -558,7 +742,7 @@ export default function BookingRequestPage({ renderPresentation, renderResourceS
       bookingQuantity: getBundleItemQuantity(service)
     }));
     const request = resourceMode
-      ? apiRequest<{slots:BookingSlotSummary[]}>("/account/bookings/resource-slots",{method:"POST",token,signal:controller.signal,body:{...resourcePayload,tenantSlug:vendor.slug,locationSlug:selectedLocationSlug,date:formatDateInputValue(bookingDate),executionMode:'parallel',bookingQuantity:1}})
+      ? apiRequest<{slots:BookingSlotSummary[]}> ("/account/bookings/resource-slots",{method:"POST",token,signal:controller.signal,body:{...resourcePayload,tenantSlug:vendor.slug,locationSlug:selectedLocationSlug,date:formatDateInputValue(bookingDate),executionMode:resourceExecutionMode,bookingQuantity:1}})
       : requestedItems.length > 1
       ? apiRequest<{ slots: BookingSlotSummary[] }>(
           `/public/vendors/${vendor.slug}/locations/${selectedLocationSlug}/composed-slots`,
@@ -587,7 +771,11 @@ export default function BookingRequestPage({ renderPresentation, renderResourceS
           return;
         }
         setSlots([]);
-        setError(getErrorMessage(slotError));
+        if (isIncompleteSelectionResponse(slotError)) {
+          setResourceSelectionError("Finish selecting staff, rooms, or equipment for each service, including required add-ons, to see available times.");
+        } else {
+          setError(getErrorMessage(slotError));
+        }
       })
       .finally(() => {
         if (!controller.signal.aborted) {
@@ -596,7 +784,7 @@ export default function BookingRequestPage({ renderPresentation, renderResourceS
       });
 
     return () => controller.abort();
-  }, [booking, bookingId, bookingDate, executionMode, getBundleItemQuantity, quantityForRequest, selectedBundleServices, selectedLocationSlug, selectedServiceSlug, vendor, resourceMode, resourcePayload, resourceSelections, resourceRefresh, token]);
+  }, [booking, bookingId, bookingDate, executionMode, resourceExecutionMode, getBundleItemQuantity, quantityForRequest, selectedBundleServices, selectedLocationSlug, selectedServiceSlug, vendor, resourceMode, resourceCatalog, resourcePayload, resourceSelections, resourceRefresh, token]);
 
   const loadSubmittedBooking = useCallback(async () => {
     if (!token || !booking) {
@@ -654,7 +842,32 @@ export default function BookingRequestPage({ renderPresentation, renderResourceS
     const duration = service.durationMinutes * getBundleItemQuantity(service);
     return executionMode === "sequential" ? total + duration : Math.max(total, duration);
   }, 0);
-  const slotPickerLabel = resourceMode?"Available start times for your selected resources":`Available start times — ${formatDuration(bundleVisitDurationMinutes || selectedService?.durationMinutes || 0)} booking`;
+  const resourceDurations = resourceSelections.flatMap(root => {
+    const service = resourceCatalog?.services.find(item => item.id === root.serviceId);
+    return service ? root.resources.map(resource => service.duration.baseMinutes * resource.durationCount) : [];
+  });
+  const resourceSelectionCount = resourceDurations.length;
+  const resourceVisitDurationMinutes = resourceDurations.length
+    ? resourceExecutionMode === "sequential"
+      ? resourceDurations.reduce((total, duration) => total + duration, 0)
+      : Math.max(...resourceDurations)
+    : 0;
+  let resourceScheduleCursor = selectedSlot ? toTimestamp(selectedSlot.startAt) : Number.NaN;
+  const resourceScheduleSegments = resourceMode && Number.isFinite(resourceScheduleCursor)
+    ? resourceSelections.flatMap(root => {
+      const service = resourceCatalog?.services.find(item => item.id === root.serviceId);
+      if (!service) return [];
+      return root.resources.map(resource => {
+        const duration = service.duration.baseMinutes * resource.durationCount;
+        const start = resourceExecutionMode === "sequential" ? resourceScheduleCursor : toTimestamp(selectedSlot!.startAt);
+        const end = start + duration * 60000;
+        if (resourceExecutionMode === "sequential") resourceScheduleCursor = end;
+        const member = service.resources.find(item => item.id === resource.resourceMemberId);
+        return {label: `${service.name} · ${member?.name || service.name}`, startsAt: new Date(start).toISOString(), endsAt: new Date(end).toISOString()};
+      });
+    })
+    : [];
+  const slotPickerLabel = resourceMode?"Available start times for your selected services":`Available start times — ${formatDuration(bundleVisitDurationMinutes || selectedService?.durationMinutes || 0)} booking`;
   const unavailableSlotResourceLabel = selectedBundleServices.length === 1
     ? selectedBundleServices[0]?.name || "This service"
     : "A selected service";
@@ -707,7 +920,7 @@ export default function BookingRequestPage({ renderPresentation, renderResourceS
       scheduledStartAt: String(selectedSlot.startAt),
       ...resourcePayload,
       bookingQuantity: resourceMode?1:quantityForRequest,
-      executionMode:resourceMode?"parallel":executionMode,
+      executionMode:resourceMode?resourceExecutionMode:executionMode,
       bundleItems: resourceMode?resourceSelections.map(root=>({serviceSlug:resourceCatalog!.services.find(service=>service.id===root.serviceId)!.slug,bookingQuantity:1})):selectedBundleServices.map((service) => ({
         serviceSlug: service.slug,
         bookingQuantity: getBundleItemQuantity(service)
@@ -766,6 +979,10 @@ export default function BookingRequestPage({ renderPresentation, renderResourceS
   async function handleSubmit(event?: FormEvent<HTMLFormElement>) {
     event?.preventDefault();
     if (submitting) return;
+    if (resourceMode && !currentResourceQuote) {
+      setError("Wait for the current service price before continuing.");
+      return;
+    }
     if (!vendor || !selectedServiceSlug || !selectedLocationSlug || !selectedSlot || !token) {
       setError("Select an available booking slot.");
       return;
@@ -789,7 +1006,7 @@ export default function BookingRequestPage({ renderPresentation, renderResourceS
               serviceSlug: selectedServiceSlug,
               scheduledStartAt: String(selectedSlot.startAt),
               bookingQuantity: resourceMode?1:quantityForRequest,
-              executionMode:resourceMode?"parallel":executionMode,
+              executionMode:resourceMode?resourceExecutionMode:executionMode,
               bundleItems: resourceMode?resourceSelections.map(root=>({serviceSlug:resourceCatalog!.services.find(service=>service.id===root.serviceId)!.slug,bookingQuantity:1})):selectedBundleServices.map((service) => ({
                 serviceSlug: service.slug,
                 bookingQuantity: getBundleItemQuantity(service)
@@ -911,7 +1128,7 @@ export default function BookingRequestPage({ renderPresentation, renderResourceS
       backToVendorPath: `/vendors/${tenantSlug}${selectedLocationSlug ? `?location=${encodeURIComponent(selectedLocationSlug)}` : ""}`,
       vendor, locationOptions, selectedLocationSlug, setSelectedLocationSlug: (value) => {
         if (value === selectedLocationSlug || otp || submitting) return;
-        setResourceSelections([]); setResourceCatalog(null); setLocationServices([]);
+        setResourceSelections([]); setResourceCatalog(null); setLocationServices([]); setResourceSelectionError("");
         setError("");
         setSelectedBundleServiceSlugs([]); setSelectedServiceSlug(""); setSelectedSlotStartAt(""); setSlots([]);
         setSelectedLocationSlug(value);
@@ -924,17 +1141,30 @@ export default function BookingRequestPage({ renderPresentation, renderResourceS
         setSelectedServiceSlug(values[0]);
         setSelectedSlotStartAt("");
       },
-      resourceMode, resourceBooking, resourceCatalog, catalogError,
-      retryResourceCatalog: () => { setCatalogError(""); setError(""); setCatalogRetry(value => value + 1); },
-      resourceEditor: resourceMode ? <BookingSelectionEditorV4 renderPresentation={renderResourceSelection} catalog={resourceCatalog!} value={resourceSelections} onChange={changeResourceSelections} disabled={Boolean(otp) || submitting} /> : null,
+      resourceMode, resourceBooking: effectiveResourceBooking, showBookingTypeTabs, resourceCatalog, catalogError,
+      resourceQuoteStatus, resourceQuoteRows:selectedResourceQuoteRows,
+      resourceQuoteTotalCents:currentResourceQuote?.totalCents??null,
+      resourceQuoteCurrency:currentResourceQuote?.currency||"PHP",resourceQuoteError,
+      retryResourceQuote:()=>{
+        if(resourceQuoteState.status==="error"&&resourceQuoteState.key===resourceQuoteRequestKey&&resourceQuoteState.code==="BOOKING_CATALOG_CHANGED")setCatalogRetry(value=>value+1);
+        setResourceQuoteRetry(value=>value+1);
+      },
+      resourceSelectionIncomplete, resourceSelectionError,
+      retryResourceCatalog: () => { setCatalogError(""); setResourceSelectionError(""); setError(""); setCatalogRetry(value => value + 1); },
+      resourceEditor: resourceMode ? <BookingSelectionEditorV4 renderPresentation={renderResourceSelection} catalog={resourceCatalog!} value={resourceSelections} onChange={changeResourceSelections} executionMode={resourceExecutionMode} disabled={Boolean(otp) || submitting} /> : null,
       changeBookingType: (resources) => {
         if (otp || submitting) return;
-        setResourceBooking(resources); setSelectedSlotStartAt('');
+        resourceBookingChoiceRef.current={scopeKey:resourceBookingScopeKey,resources};
+        setResourceSelectionError(""); setResourceBooking(resources); setSelectedSlotStartAt('');
         setSelectedBundleServiceSlugs([]); setSelectedServiceSlug('');
       },
       getBundleItemQuantity, getBundleItemBounds, updateServiceQuantity,
       executionMode,
       changeExecutionMode: (value) => { setExecutionMode(value); setSelectedSlotStartAt(""); },
+      resourceExecutionMode,
+      changeResourceExecutionMode: (value) => { setResourceExecutionMode(value); setSelectedSlotStartAt(""); },
+      resourceSelectionCount,
+      resourceVisitDurationMinutes, resourceScheduleSegments,
       bundleVisitDurationMinutes, selectedBundleServices,
       bookingDate, setBookingDate, slots, slotsLoading, selectedSlot,
       selectedSlotStartAt, setSelectedSlotStartAt, slotPickerLabel, slotIntervalLabel,
@@ -1011,8 +1241,8 @@ export default function BookingRequestPage({ renderPresentation, renderResourceS
                             required
                             value={selectedLocationSlug}
                           />
-                          {resourceCatalog?.enabled&&resourceCatalog.resourceServiceIds?.length?<SegmentedControl aria-label="Booking type" disabled={Boolean(otp)} value={resourceBooking?'resources':'ordinary'} data={[{label:'Resource booking',value:'resources'},{label:'Other services',value:'ordinary'}]} onChange={value=>{setResourceBooking(value==='resources');setSelectedSlotStartAt('');setSelectedBundleServiceSlugs([]);setSelectedServiceSlug('');}}/>:null}
-                          {resourceMode?<BookingSelectionEditorV4 catalog={resourceCatalog!} value={resourceSelections} onChange={changeResourceSelections} disabled={Boolean(otp)}/>:<>
+                          {showBookingTypeTabs?<SegmentedControl aria-label="Booking type" disabled={Boolean(otp)} value={effectiveResourceBooking?'resources':'ordinary'} data={[{label:'Services',value:'resources'},{label:'Other services',value:'ordinary'}]} onChange={value=>{setResourceSelectionError("");setResourceBooking(value==='resources');setSelectedSlotStartAt('');setSelectedBundleServiceSlugs([]);setSelectedServiceSlug('');}}/>:null}
+                          {resourceMode?<BookingSelectionEditorV4 catalog={resourceCatalog!} value={resourceSelections} onChange={changeResourceSelections} executionMode={resourceExecutionMode} disabled={Boolean(otp)}/>:<>
                           <div>
                             <Text fw={600} size="sm">Services</Text>
                             <Text c="dimmed" size="sm">Choose one service, or combine services for the same visit.</Text>
@@ -1098,7 +1328,7 @@ export default function BookingRequestPage({ renderPresentation, renderResourceS
                         </Stack>
                       </Card>
 
-                      {resourceMode&&selectedSlotStartAt&&!selectedSlot&&!slotsLoading?<Alert color="yellow">Your selected time no longer fits the current hours or resource availability. Your resources and duration counts are kept. Please choose another start time.</Alert>:null}
+                      {resourceMode&&selectedSlotStartAt&&!selectedSlot&&!slotsLoading?<Alert color="yellow">Your selected time no longer fits the current hours or service availability. Your service and duration choices are kept. Please choose another start time.</Alert>:null}
                       <DatePickerInput
                         className="booking-schedule-field booking-schedule-field--date"
                         clearable={false}

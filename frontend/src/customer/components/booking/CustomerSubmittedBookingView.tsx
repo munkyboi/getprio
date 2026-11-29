@@ -20,6 +20,33 @@ import {
 import { Alert, Button, Card, Input } from "../ui";
 import { CustomerPage, StatusBadge } from "../account/CustomerPage";
 
+const pendingPriceLabel = "Vendor will confirm the price";
+export function formatSubmittedBookingPrice(cents: unknown, currency = "PHP") {
+  if (typeof cents !== "number" || !Number.isSafeInteger(cents) || cents < 0) return pendingPriceLabel;
+  try {
+    return new Intl.NumberFormat("en-PH", { style: "currency", currency }).format(cents / 100);
+  } catch {
+    return pendingPriceLabel;
+  }
+}
+export function formatSubmittedBookingLinesTotal(
+  lines: Array<{ priceAmountCents: number | null; currency?: string }>,
+) {
+  if (!lines.length || lines.some(line => typeof line.priceAmountCents !== "number" || !Number.isSafeInteger(line.priceAmountCents) || line.priceAmountCents < 0)) return pendingPriceLabel;
+  const currency = lines[0].currency || "PHP";
+  if (lines.some(line => (line.currency || "PHP") !== currency)) return pendingPriceLabel;
+  return formatSubmittedBookingPrice(lines.reduce((total, line) => total + (line.priceAmountCents ?? 0), 0), currency);
+}
+export function formatSubmittedManualPaymentAmount(amountCents: unknown, currency = "PHP") {
+  if (typeof amountCents !== "number" || !Number.isSafeInteger(amountCents) || amountCents < 0) return "Confirm the amount with the vendor";
+  return formatSubmittedBookingPrice(amountCents, currency);
+}
+function formatSelectedDuration(minutes: number) {
+  if (!Number.isSafeInteger(minutes) || minutes <= 0) return "Duration unavailable";
+  const hours = Math.floor(minutes / 60);
+  const remainingMinutes = minutes % 60;
+  return [hours ? `${hours} ${hours === 1 ? "hour" : "hours"}` : "", remainingMinutes ? `${remainingMinutes} ${remainingMinutes === 1 ? "minute" : "minutes"}` : ""].filter(Boolean).join(" ");
+}
 function SubmittedServiceThumbnail({ imageUrl, name }: { imageUrl?: string; name: string }) {
   const [open, setOpen] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -104,6 +131,30 @@ function SubmittedProofViewer({ bookingId }: { bookingId: string }) {
     </ControlledDrawer>
   </>;
 }
+type SubmittedSelectionDisplayV4 = NonNullable<NonNullable<BookingRequestPresentationModel["booking"]>["resourceSelection"]>;
+function SubmittedSelectionDetails({ selection, bookingStartAt, executionMode }: {
+  selection: SubmittedSelectionDisplayV4;
+  bookingStartAt: string | Date;
+  executionMode?: string;
+}) {
+  return <section className="booking-detail-group customer-booking-selection-details"><h3>Selected details</h3>
+    {selection.warning ? <Alert data-intent="warning">{selection.warning}</Alert> : null}
+    {selection.services.map((service, serviceIndex) => <div className="customer-booking-selection-service" key={`${service.name}-${serviceIndex}`}>
+      <strong>{service.name}</strong>
+      {service.resources.map((item, itemIndex) => {
+        const startAt = new Date(bookingStartAt);
+        const endAt = new Date(startAt.getTime() + item.durationMinutes * 60000);
+        const hasParallelInterval = executionMode === "parallel" && Number.isFinite(startAt.getTime()) && Number.isFinite(endAt.getTime());
+        return <div className="customer-booking-resource-detail" key={itemIndex}>
+          <strong>{item.name === service.name ? service.name : item.name}</strong>
+          <p>{item.quantity} selected · {formatSelectedDuration(item.durationMinutes)}</p>
+          {hasParallelInterval ? <p>Scheduled: {formatBookingScheduleTimeRange(startAt, endAt)}</p> : null}
+          {item.extras.map((extra, extraIndex) => <p key={extraIndex}>{extra.name} · {extra.quantity} selected · {formatSelectedDuration(extra.durationMinutes)}</p>)}
+        </div>;
+      })}
+    </div>)}
+  </section>;
+}
 export function CustomerSubmittedBookingView({
   model: m,
 }: {
@@ -145,7 +196,13 @@ export function CustomerSubmittedBookingView({
   const activeBranding = branding && branding.generation === generation && branding.bookingId === bookingId && branding.tenantSlug === tenantSlug && branding.locationSlug === locationSlug ? branding : null;
   const destination = b.manualPaymentDestination;
   const isGroupFundedBooking = b.bookingPaymentSource === "group_funded" || Boolean(b.groupFundedBookingId || b.groupFundedCampaign);
-  const lines = b.bundleItems?.length ? b.bundleItems : [{id:b.id,serviceName:b.serviceName,bookingQuantity:b.bookingQuantity,scheduledStartAt:b.scheduledStartAt,scheduledEndAt:b.scheduledEndAt,priceAmountCents:b.servicePriceAmountCents,currency:b.serviceCurrency,imageUrl:undefined}];
+  const isV4Booking = b.selectionContractVersion === 4 || Boolean(b.resourceSelection);
+  const lines = b.bundleItems?.length ? b.bundleItems : [{id:b.id,serviceName:b.serviceName,bookingQuantity:b.bookingQuantity,scheduledStartAt:b.scheduledStartAt,scheduledEndAt:b.scheduledEndAt,priceAmountCents:isV4Booking ? null : b.servicePriceAmountCents,currency:b.serviceCurrency,imageUrl:undefined}];
+  const bookingPriceDisplay = isV4Booking
+    ? b.bundleItems?.length
+      ? formatSubmittedBookingLinesTotal(b.bundleItems)
+      : pendingPriceLabel
+    : formatSubmittedBookingPrice(b.servicePriceAmountCents, b.serviceCurrency);
   return (
     <CustomerPage
       title="Booking details"
@@ -177,9 +234,10 @@ export function CustomerSubmittedBookingView({
           <div className="customer-detail-hero-wrap"><BusinessMedia name={b.tenantName} theme={branding && branding.generation === generation && branding.bookingId === bookingId && branding.tenantSlug === tenantSlug && branding.locationSlug === locationSlug ? branding.theme : null} /><div className="customer-detail-hero-actions"><Button variant="ghost" size="icon" aria-label="Contact vendor" onClick={() => setContactFor(`${generation}:${bookingId}:${tenantSlug}:${locationSlug}`)}><Mail aria-hidden="true" /></Button><Button variant="ghost" render={<Link to={`/vendors/${encodeURIComponent(b.tenantSlug)}?location=${encodeURIComponent(b.locationSlug)}`} />}>View vendor</Button></div></div>
           <CardHeader data-slot="card-header"><h2>{b.reference}</h2><div className="booking-detail-badges"><StatusBadge status={b.status} /><StatusBadge status={b.paymentStatus} /></div></CardHeader>
           <CardContent data-slot="card-content"><div className="booking-detail-vendor"><MapPin /><div><strong>{b.tenantName}</strong><p>{b.locationName}</p></div></div>
-          <div className="booking-detail-schedule"><div className="customer-action-row"><CalendarDays /><strong>{formatBookingScheduleDate(b.scheduledStartAt)}</strong></div><p>{formatBookingScheduleTimeRange(b.scheduledStartAt,b.scheduledEndAt)}</p><div className="booking-detail-schedule-meta"><span>{b.serviceName}</span><strong>{b.resourceSelection ? "Amount confirmed by vendor" : new Intl.NumberFormat("en-PH", {style:"currency",currency:b.serviceCurrency || "PHP"}).format(b.servicePriceAmountCents/100)}</strong></div></div></CardContent>
+          <div className="booking-detail-schedule"><div className="customer-action-row"><CalendarDays /><strong>{formatBookingScheduleDate(b.scheduledStartAt)}</strong></div><p>{formatBookingScheduleTimeRange(b.scheduledStartAt,b.scheduledEndAt)}</p><div className="booking-detail-schedule-meta"><span>{b.serviceName}</span><strong>{bookingPriceDisplay}</strong></div></div></CardContent>
         </div><div className="booking-detail-seam" aria-hidden="true" />
-        <section className="booking-detail-group"><h3>Booked services</h3>{lines.map(line => <div className="booking-detail-service" key={line.id} tabIndex={-1}><SubmittedServiceThumbnail key={`${line.id}:${line.imageUrl || ''}`} imageUrl={line.imageUrl} name={line.serviceName} /><div className="booking-detail-service-copy"><strong>{line.serviceName}</strong><p>{formatBookingScheduleTimeRange(line.scheduledStartAt,line.scheduledEndAt)}</p><p className="booking-detail-service-price">{b.resourceSelection ? "Amount confirmed by vendor" : new Intl.NumberFormat("en-PH", {style:"currency",currency:line.currency || "PHP"}).format(line.priceAmountCents/100)}</p></div><StatusBadge status={`×${line.bookingQuantity}`} /></div>)}</section>
+        <section className="booking-detail-group"><h3>Booked services</h3>{lines.map(line => <div className="booking-detail-service" key={line.id} tabIndex={-1}><SubmittedServiceThumbnail key={`${line.id}:${line.imageUrl || ''}`} imageUrl={line.imageUrl} name={line.serviceName} /><div className="booking-detail-service-copy"><strong>{line.serviceName}</strong><p>{formatBookingScheduleTimeRange(line.scheduledStartAt,line.scheduledEndAt)}</p><p className="booking-detail-service-price">{formatSubmittedBookingPrice(line.priceAmountCents,line.currency || "PHP")}</p></div><StatusBadge status={`×${line.bookingQuantity}`} /></div>)}</section>
+        {isV4Booking && b.resourceSelection ? <SubmittedSelectionDetails selection={b.resourceSelection} bookingStartAt={b.scheduledStartAt} executionMode={b.executionMode} /> : null}
       <div className="booking-detail-seam" aria-hidden="true" />
       {isGroupFundedBooking ? <section className="booking-detail-group booking-detail-visit"><h3>Your payment</h3><StatusBadge status={b.paymentStatus} /><p>Contact the organizer for contribution or refund details.</p></section> : m.requiresPaymentProof ? (
         <section className="booking-detail-group booking-detail-visit">
@@ -201,7 +259,7 @@ export function CustomerSubmittedBookingView({
                   <h3>{destination.methodLabel}</h3>
                   {destination.qrImageUrl ? (
                     <img
-                      className="customer-service-preview"
+                      className="customer-service-preview customer-payment-qr"
                       src={destination.qrImageUrl}
                       alt="Vendor payment QR"
                     />
@@ -212,12 +270,7 @@ export function CustomerSubmittedBookingView({
                     {destination.accountIdentifierDisplay}
                   </p>
                   <strong>
-                    {destination.amountCents === null
-                      ? "Confirm the amount with the vendor"
-                      : new Intl.NumberFormat("en-PH", {
-                          style: "currency",
-                          currency: destination.currency,
-                        }).format(destination.amountCents / 100)}
+                    {formatSubmittedManualPaymentAmount(destination.amountCents, destination.currency)}
                   </strong>
                 </>
               ) : (

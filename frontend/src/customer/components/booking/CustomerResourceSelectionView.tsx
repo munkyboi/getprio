@@ -103,7 +103,7 @@ export function CustomerResourceSelectionView({
       ) : null}
       {m.catalog.blockedServices?.map((s) => (
         <Alert data-intent="warning" key={s.id}>
-          {s.name} needs resource and duration setup. Please contact the vendor.
+          {s.name} needs staff, space, or equipment availability setup. Please contact the vendor.
         </Alert>
       ))}
 
@@ -132,12 +132,12 @@ export function CustomerResourceSelectionView({
             </div>
             {!s.resourceReady ? (
               <p>
-                This service needs resource setup. Please contact the vendor.
+                This service needs staff, space, or equipment availability setup. Please contact the vendor.
               </p>
             ) : null}
             {root && s.assignment === "named" ? (
               <FieldSet className="customer-resource-members">
-                <FieldLegend>Choose resources</FieldLegend>
+                <FieldLegend>Choose staff, rooms, or equipment</FieldLegend>
                 {s.resources
                   .filter((r) => r.enabled)
                   .map((r) => (
@@ -226,7 +226,7 @@ export function CustomerResourceSelectionView({
                         <>
                           {extra.assignment === "named" ? (
                             <FieldSet>
-                              <FieldLegend>{extra.name} resources</FieldLegend>
+                              <FieldLegend>Choose {extra.name} staff, rooms, or equipment</FieldLegend>
                               {extra.resources
                                 .filter((r) => r.enabled)
                                 .map((r) => (
@@ -297,8 +297,8 @@ export function CustomerResourceSelectionView({
         );
       })}
       <p>
-        Amount confirmed by vendor. Required payment proof is still checked
-        before confirmation.
+        The price for these service and duration selections will be confirmed
+        by the vendor before payment. Any required payment proof is reviewed separately.
       </p>
     </div>
   );

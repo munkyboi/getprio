@@ -147,7 +147,7 @@ export interface CustomerBookingDetailPresentationModel {
  cancellationAllowed:boolean; proofSubmissionAllowed:boolean; isGroupFundedBooking:boolean;
  linkedQueuePath:string; checkInActionLabel:string; customerArrivalAvailable:boolean;
  totalBookingHoursLabel:string; bookingTotalFeeDisplay:string;
- services:Array<{serviceName:string;serviceSlug:string;bookingQuantity:number;scheduledStartAt:string|Date;scheduledEndAt:string|Date;priceAmountCents:number;currency:string;imageUrl:string}>;
+ services:Array<{serviceName:string;serviceSlug:string;bookingQuantity:number;scheduledStartAt:string|Date;scheduledEndAt:string|Date;priceAmountCents:number|null;currency:string;imageUrl:string}>;
  reason:string; setReason:Dispatch<SetStateAction<string>>; cancelModalOpen:boolean;setCancelModalOpen:Dispatch<SetStateAction<boolean>>;handleCancel:(event?:FormEvent<HTMLFormElement>)=>Promise<void>;
  paymentReference:string;setPaymentReference:Dispatch<SetStateAction<string>>; paymentProofFile:File|null;setPaymentProofFile:Dispatch<SetStateAction<File|null>>;handleSubmitPaymentProof:()=>Promise<void>;
  proofModalOpen:boolean;setProofModalOpen:Dispatch<SetStateAction<boolean>>;proofAccessUrl:string;handleViewPaymentProof:()=>Promise<void>;
@@ -516,6 +516,7 @@ function OwnedBookingDetail({renderPresentation,renderUnavailable,renderLoading}
     : booking.bundleItems?.length
       ? booking.bundleItems
       : [];
+  const isV4Booking = booking.selectionContractVersion === 4 || Boolean(booking.resourceSelection);
   const bookingServiceItems = bookingBundleItems.length
     ? bookingBundleItems
     : [{
@@ -524,7 +525,9 @@ function OwnedBookingDetail({renderPresentation,renderUnavailable,renderLoading}
         scheduledStartAt: booking.scheduledStartAt,
         scheduledEndAt: booking.scheduledEndAt,
         serviceSlug: booking.serviceSlug,
-        priceAmountCents: Number(booking.servicePriceAmountCents || 0) * Number(booking.bookingQuantity || 1),
+        priceAmountCents: isV4Booking
+          ? null
+          : Number(booking.servicePriceAmountCents || 0) * Number(booking.bookingQuantity || 1),
         currency: booking.serviceCurrency
       }];
   const bookingServiceItemsWithImages = bookingServiceItems.map((item) => ({
@@ -567,7 +570,7 @@ function OwnedBookingDetail({renderPresentation,renderUnavailable,renderLoading}
   const bookingTotalFeeCents = groupFundedCampaign
     ? fundingTargetAmountCents
     : bookingServiceItems.reduce((total, item) => total + Number(item.priceAmountCents || 0), 0);
-  const bookingTotalFeeDisplay = booking.resourceSelection?"Amount confirmed by vendor":formatPaymentAmount(
+  const bookingTotalFeeDisplay = isV4Booking?"Amount confirmed by vendor":formatPaymentAmount(
     bookingTotalFeeCents,
     groupFundedCampaign?.currency || booking.serviceCurrency
   );
@@ -660,7 +663,7 @@ function OwnedBookingDetail({renderPresentation,renderUnavailable,renderLoading}
                             <Badge variant="light">x{item.bookingQuantity}</Badge>
                           </Group>
                           <Text c="dimmed" size="sm">
-                            {formatBookingScheduleTimeRange(item.scheduledStartAt, item.scheduledEndAt)} · {booking.resourceSelection?"Amount confirmed by vendor":formatPaymentAmount(item.priceAmountCents, item.currency)}
+                            {formatBookingScheduleTimeRange(item.scheduledStartAt, item.scheduledEndAt)} · {item.priceAmountCents === null ? "Vendor will confirm the price" : formatPaymentAmount(item.priceAmountCents, item.currency)}
                           </Text>
                         </Stack>
                       </Group>
