@@ -10,6 +10,8 @@ const ticketBarcodeService = require("../services/ticketBarcodeService");
 const tenantRepository = require("../repositories/tenants");
 const userRepository = require("../repositories/users");
 const bookingService = require("../services/bookingService");
+const bookingSelectionServiceV4 = require("../services/bookingSelectionServiceV4");
+const { pool: dbPool } = require("../config/db");
 
 const ratingService = require("../services/ratingService");
 const passwordResetService = require("../services/passwordResetService");
@@ -205,7 +207,8 @@ function formatManualPaymentDestination(booking) {
     return null;
   }
 
-  const bundleItems = Array.isArray(booking.bundleItems) && booking.bundleItems.length
+  const hasPersistedBundle = Array.isArray(booking.bundleItems) && booking.bundleItems.length > 0;
+  const bundleItems = hasPersistedBundle
     ? booking.bundleItems
     : [{
         priceAmountCents: Number(booking.servicePriceAmountCents || 0) * Number(booking.bookingQuantity || 1),
@@ -220,14 +223,23 @@ function formatManualPaymentDestination(booking) {
     return null;
   }
 
+  const hasKnownAmount = bundleItems.length > 0 && bundleItems.every((item) => {
+    const amount = Number(item.priceAmountCents);
+    return item.priceAmountCents !== null && item.priceAmountCents !== undefined && item.priceAmountCents !== ""
+      && Number.isSafeInteger(amount) && amount >= 0;
+  });
+  const amountCents = booking.selectionContractVersion === 4
+    ? (hasPersistedBundle && hasKnownAmount ? bundleItems.reduce((total, item) => total + Number(item.priceAmountCents), 0) : null)
+    : bundleItems.reduce((total, item) => total + Number(item.priceAmountCents || 0), 0);
+
   return {
     methodLabel: booking.locationPaymentMethodLabel,
     ...(isBankTransfer ? { bankName: booking.locationPaymentBankName || "" } : {}),
     accountDisplayName: booking.locationPaymentAccountDisplayName,
     accountIdentifierDisplay: booking.locationPaymentAccountIdentifierDisplay,
     qrImageUrl: isBankTransfer ? "" : booking.locationPaymentQrImageUrl,
-    amountCents: booking.selectionContractVersion===4 ? null : bundleItems.reduce((total, item) => total + Number(item.priceAmountCents || 0), 0),
-    amountPendingConfirmation: booking.selectionContractVersion===4,
+    amountCents,
+    amountPendingConfirmation: booking.selectionContractVersion === 4 && amountCents === null,
     currency: booking.serviceCurrency || "PHP",
     unitPriceDisplay: booking.servicePriceDisplay
   };
@@ -724,7 +736,7 @@ router.get(
 
     res.json({ booking: { ...formatCustomerBooking(booking),
       customerName: booking.customerName || "", customerEmail: booking.customerEmail || "", customerPhone: booking.customerPhone || "",
-      resourceSelection: await require('../services/bookingSelectionServiceV4').publicDetails(require('../config/db').pool,booking), organizerCampaign: null } });
+      resourceSelection: await bookingSelectionServiceV4.publicDetails(dbPool, booking), organizerCampaign: null } });
   })
 );
 
