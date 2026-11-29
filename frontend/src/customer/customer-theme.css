@@ -3027,6 +3027,34 @@ html[data-customer-theme="dark"] .customer-empty-light {
   max-width: 100%;
   height: auto;
 }
+.customer-compact-dialog .customer-arrival-pass {
+  min-width: 0;
+  align-items: center;
+  text-align: center;
+}
+.customer-compact-dialog .customer-arrival-pass .ticket-page-arrival-qr {
+  display: flex;
+  justify-content: center;
+  width: 100%;
+  min-width: 0;
+}
+.customer-compact-dialog .customer-arrival-pass .ticket-page-arrival-qr img {
+  display: block;
+  width: min(100%, 344px);
+  height: auto;
+  aspect-ratio: 1;
+  object-fit: contain;
+}
+.customer-compact-dialog .customer-arrival-pass-code {
+  max-width: 100%;
+  margin: 0;
+  overflow-wrap: anywhere;
+  font: 500 13px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+.customer-compact-dialog .customer-arrival-pass-refresh {
+  margin: 0;
+  color: var(--muted);
+}
 .customer-explore-filterbar {
   display: flex;
   justify-content: space-between;
