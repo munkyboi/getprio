@@ -14,6 +14,12 @@ function queueMetadata(snapshot) {
     queueDay: snapshot.queueDay, queueIntake: snapshot.queueIntake,
     emailQuotaPolicy: snapshot.emailQuotaPolicy,
     stats: { ...snapshot.stats, currentTicketNumber: null },
+    activeResourceService: {
+      activeCount: Number.isSafeInteger(snapshot.activeResourceService?.activeCount) && snapshot.activeResourceService.activeCount >= 0
+        ? snapshot.activeResourceService.activeCount : 0,
+      requestLabel: typeof snapshot.activeResourceService?.requestLabel === "string"
+        ? snapshot.activeResourceService.requestLabel : null
+    },
     usage: {}, current: null, calledTickets: [], nextUp: [], overflow: [], recovery: [], history: [], focusTicket: null };
 }
 function boardSnapshot(snapshot) {

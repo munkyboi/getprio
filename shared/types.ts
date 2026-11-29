@@ -1532,6 +1532,7 @@ export interface QueueSnapshot {
   queueDay: QueueDayStatus;
   queueIntake: QueueIntakeStatus;
   stats: QueueStats;
+  activeResourceService?: { activeCount: number; requestLabel: string | null };
   current: QueueCurrentTicket | null;
   nextUp: QueueListTicket[];
   overflow: QueueOverflowTicket[];
