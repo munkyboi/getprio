@@ -154,12 +154,12 @@ export function BookingDetailsView({
         </Alert>
       ) : null}
       {m.linkedQueuePath ? (
-        <Alert data-intent="success">
+        <Alert data-intent={m.linkedQueueStatus?.key === "confirmed" || m.linkedQueueStatus?.key === "in_service" ? "success" : m.linkedQueueStatus?.key === "called" ? "warning" : "info"} role="status" aria-live="polite">
           <IconInfoCircle />
           <div>
-            <strong>You&apos;re checked in</strong>
+            <strong>{m.linkedQueueStatus?.label || "Queue ticket linked"}</strong>
             <p>
-              Your booking is linked to a queue ticket.{" "}
+              {m.linkedQueueStatus?.message || "Open your linked ticket to see its current queue status."}{" "}
               <Link to={m.linkedQueuePath}>Open linked queue ticket</Link>
             </p>
           </div>

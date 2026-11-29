@@ -1,5 +1,6 @@
 import {currentJourneyStage,journeyStageLabels,type QueueJourneyProgress} from "../../../shared/queueJourneyProgress";
 import { getBookingEmailStatus, needsEmailDeliveryFallback } from "../utils/ticketEmailStatus";
+import { customerArrivalPassAvailable } from "../customer/utils/customerTicketStatus";
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import {
   Alert,
@@ -430,29 +431,35 @@ export default function JoinedQueuePage({renderPresentation,renderUnavailable,re
       : `/public/tenant/${tenantSlugValue}`;
     const query = `?lookupCode=${encodeURIComponent(lookupCode)}`;
     let active = true;
+    let requestId = 0;
 
     setSnapshot(null);
 
-    const loadSnapshot = () =>
-      apiRequest<QueueSnapshot>(`${basePath}/queue${query}`, { token })
+    const loadSnapshot = () => {
+      const currentRequest = ++requestId;
+      return apiRequest<QueueSnapshot>(`${basePath}/queue${query}`, { token })
         .then((data) => {
-          if (active) {
+          if (active && currentRequest === requestId) {
             setSnapshot(data);
             setError("");
             setResponseStatus(null);
           }
         })
         .catch((loadError) => {
-          if (active) {
+          if (active && currentRequest === requestId) {
             setSnapshot(null);
             setError(getErrorMessage(loadError));
             setResponseStatus(loadError instanceof ApiError ? loadError.status : null);
           }
         });
+    };
 
     void loadSnapshot();
 
     const eventSource = new EventSource(`${API_BASE_URL}${basePath}/stream`);
+    eventSource.onopen = () => {
+      void loadSnapshot();
+    };
     eventSource.onmessage = () => {
       void loadSnapshot();
     };
@@ -462,8 +469,21 @@ export default function JoinedQueuePage({renderPresentation,renderUnavailable,re
       }
     };
 
+    // Queue changes may come from another local API process. Recheck while visible,
+    // even if this process's event stream is still connected.
+    const pollId = window.setInterval(() => {
+      if (!document.hidden) void loadSnapshot();
+    }, 10000);
+    const refreshOnVisibility = () => {
+      if (!document.hidden) void loadSnapshot();
+    };
+    document.addEventListener("visibilitychange", refreshOnVisibility);
+
     return () => {
       active = false;
+      requestId += 1;
+      window.clearInterval(pollId);
+      document.removeEventListener("visibilitychange", refreshOnVisibility);
       eventSource.close();
     };
   }, [
@@ -691,9 +711,11 @@ export default function JoinedQueuePage({renderPresentation,renderUnavailable,re
 
   const focusTicket = snapshot?.focusTicket;
   let ticketBarcode = renderArrivalStatus ? renderArrivalStatus(error || "Loading ticket arrival details…") : <Text ta="center" c="dimmed" size="sm">{error || "Loading ticket arrival details…"}</Text>;
-  if (focusTicket) ticketBarcode = <TicketBarcode value={focusTicket.lookupCode} />;
-  if (focusTicket?.barcodeRotationRequired && ["waiting", "called", "skipped", "pending_carry_over"].includes(focusTicket.status) &&
-      !focusTicket.customerConfirmedAt && !focusTicket.serviceStartedAt && !focusTicket.serviceEndedAt && !focusTicket.serviceOutcome) {
+  if (focusTicket && !customerArrivalPassAvailable(focusTicket)) {
+    ticketBarcode = renderArrivalStatus ? renderArrivalStatus("Your arrival pass is no longer needed.") : <Text ta="center" c="dimmed" size="sm">Your arrival pass is no longer needed.</Text>;
+  }
+  if (focusTicket && customerArrivalPassAvailable(focusTicket) && !focusTicket.barcodeRotationRequired) ticketBarcode = <TicketBarcode value={focusTicket.lookupCode} />;
+  if (focusTicket?.barcodeRotationRequired && customerArrivalPassAvailable(focusTicket)) {
     ticketBarcode = token ? <RotatingTicketBarcode key={`${focusTicket.id}:${token}`} ticketId={focusTicket.id} token={token} renderPresentation={renderArrivalCode} /> :
       renderArrivalStatus ? renderArrivalStatus("Sign in to the ticket owner’s account to display its current arrival QR code.") : <Text ta="center" size="sm">Sign in to the ticket owner’s account to display its current arrival QR code.</Text>;
   }

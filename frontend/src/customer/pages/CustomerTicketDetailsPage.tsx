@@ -1,4 +1,4 @@
-import { customerTicketStatus } from "../utils/customerTicketStatus";
+import { customerArrivalPassAvailable, customerArrivalPassShouldClose, customerTicketStatus } from "../utils/customerTicketStatus";
 import { CustomerArrivalCode, CustomerArrivalStatus } from "../components/CustomerFallbackPresentations";
 import { CardHeader, CardTitle, CardDescription, Separator, CardContent } from "../components/ui";
 import { Field, FieldLabel } from "../components/shadcn/field";
@@ -44,37 +44,36 @@ function TicketView({ model: m }: { model: JoinedQueuePresentationModel }) {
   }, [m.queueRatingOpen, m.queueRatingComment]);
   const s = m.snapshot,
     t = s?.focusTicket;
-  const [qrTicket, setQrTicket] = useState<{ id: string; wasConfirmed: boolean } | null>(null);
+  const [qrTicket, setQrTicket] = useState<string | null>(null);
   const qrTrigger = useRef<HTMLElement | null>(null);
   const refreshButton = useRef<HTMLButtonElement | null>(null);
   const statusAnchor = useRef<HTMLDivElement | null>(null);
+  const arrivalPassAvailable = customerArrivalPassAvailable(t);
   const openQr = () => {
-    if (!t?.id) return;
-    setQrTicket({ id: String(t.id), wasConfirmed: Boolean(t.customerConfirmedAt) });
+    if (!t?.id || !arrivalPassAvailable) return;
+    setQrTicket(String(t.id));
     qrTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setQr(true);
   };
   useEffect(() => {
-    const opened = qrTicket;
-    if (qr && opened && t && String(t.id) === opened.id && (t.status === "skipped" || (!opened.wasConfirmed && t.customerConfirmedAt))) {
+    if (qr && customerArrivalPassShouldClose(qrTicket, t)) {
       setQrTicket(null);
       setQr(false);
       window.requestAnimationFrame(() => {
-        if (t.status === "skipped") statusAnchor.current?.focus();
-        else if (qrTrigger.current?.isConnected) qrTrigger.current.focus();
+        if (qrTrigger.current instanceof HTMLButtonElement && qrTrigger.current.isConnected && !qrTrigger.current.disabled) qrTrigger.current.focus();
         else if (refreshButton.current && !refreshButton.current.disabled) refreshButton.current.focus();
         else statusAnchor.current?.focus();
       });
     }
-  }, [qr, qrTicket, t, t?.id, t?.status, t?.customerConfirmedAt]);
+  }, [qr, qrTicket, t]);
   const theme =
     s?.businessProfileTheme?.theme || s?.publicBoardTheme?.theme || null;
   const completed = t?.status === "served" || t?.serviceOutcome === "completed";
-  const confirmed = Boolean(t?.status === "called" && t.customerConfirmedAt);
+  const ticketStatus = customerTicketStatus(t);
+  const confirmed = ticketStatus.key === "confirmed";
   const skipped = t?.status === "skipped";
   const served = t?.status === "served" || skipped;
   const reviewLength = Array.from(m.queueRatingComment).length;
-  const ticketStatus = customerTicketStatus(t);
   const liveWait = t?.status === "pending_carry_over" || t?.status === "skipped" ? null : t?.estimatedWaitMinutes;
   const displayWait = served ? null : liveWait;
   const rows = [
@@ -150,12 +149,12 @@ function TicketView({ model: m }: { model: JoinedQueuePresentationModel }) {
               {m.canJoinAgain ? <Button variant="outline" render={<Link to={m.joinPath} />}>Join again</Button> : <Button variant="outline" disabled>Join again</Button>}
               <Button disabled={!m.customerAuthenticated || !m.queueRatingStatus?.eligible || Boolean(m.queueRatingStatus.rating)} onClick={() => m.setQueueRatingOpen(true)}><IconStar />Rate vendor</Button>
             </> : m.canCancelTicket ? <Button variant="outline" onClick={() => m.setCancelConfirmOpen(true)}>Cancel ticket</Button> : null}
-            {served ? null : confirmed ? (m.canJoinAgain ? <Button variant="outline" render={<Link to={m.joinPath} />}>Join again</Button> : <Button variant="outline" disabled>Join again</Button>) : t && ["waiting", "called", "skipped", "pending_carry_over"].includes(t.status) ? <Button onClick={openQr}><IconQrcode />Show QR pass</Button> : null}
+            {served ? null : confirmed ? (m.canJoinAgain ? <Button variant="outline" render={<Link to={m.joinPath} />}>Join again</Button> : <Button variant="outline" disabled>Join again</Button>) : t && ["waiting", "called", "pending_carry_over"].includes(t.status) ? <Button disabled={!arrivalPassAvailable} onClick={openQr}><IconQrcode />Show QR pass</Button> : null}
           </div> : null}
           <CustomerDialog
             title="Your arrival pass"
-            open={qr && Boolean(t && qrTicket?.id === String(t.id))}
-            onOpenChange={setQr}
+            open={qr && arrivalPassAvailable && Boolean(t && qrTicket === String(t.id))}
+            onOpenChange={(open) => { setQr(open); if (!open) setQrTicket(null); }}
           >
             {m.ticketBarcode}
           </CustomerDialog>
