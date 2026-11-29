@@ -49,6 +49,44 @@ test('selection quote works before choosing a slot in parallel or back-to-back m
  }finally{if(previous===undefined)delete process.env.BOOKING_SELECTION_V4_ENABLED;else process.env.BOOKING_SELECTION_V4_ENABLED=previous;}
 });
 
+test('back-to-back capture validates priced catalog and pins each court interval',async()=>{
+ const {createHash}=require('node:crypto');
+ const {loadModuleWithMocks}=require('./helpers/loadModuleWithMocks.cjs');
+ const service={id:'27',durationPolicy:{baseMinutes:60,revision:'1'},extras:[]};
+ const raw={catalogRevision:'a'.repeat(64),workflow:{mode:'linear'},services:[service]};
+ const pricingRow={id:'27',price_amount_cents:45000,location_price_amount_cents:null,currency:'PHP',pricing_basis:'per_selected_resource_duration_unit',service_updated_at:'a',location_updated_at:'a'};
+ const captured={items:[
+  {selectionId:'court-1',selectionKind:'resource',serviceSelectionId:'service',serviceId:'27',durationMinutes:180},
+  {selectionId:'court-2',selectionKind:'resource',serviceSelectionId:'service',serviceId:'27',durationMinutes:180}],
+  serviceSelections:[{serviceSelectionId:'service',serviceId:'27',serviceName:'Court rental',resources:[]}]};
+ const mocked=loadModuleWithMocks(require.resolve('../src/services/bookingSelectionServiceV4'),{
+  './queueSelectionCaptureV4':{readCatalog:async()=>raw,capture:async()=>structuredClone(captured)}
+ });
+ const hours=Array.from({length:7},(_,weekday)=>({weekday,opensAt:'00:00:00',closesAt:'23:59:59',isClosed:false}));
+ const client={query:async sql=>{
+  if(sql.includes('AS pricing_basis'))return{rows:[pricingRow]};
+  if(sql.includes('SELECT timezone,is_active'))return{rows:[{timezone:'UTC',is_active:true,observed_at:'2029-11-29T00:00:00.000Z'}]};
+  if(sql.includes('FROM store_hours'))return{rows:hours};
+  if(sql.includes('vendor_availability_exceptions')||sql.includes('vendor_availability_blocks'))return{rows:[]};
+  if(sql.includes('SELECT id::text,manual_payment_required'))return{rows:[{id:'27',manual_payment_required:true}]};
+  throw Error(`Unexpected query: ${sql}`);
+ }};
+ const durationVersion=createHash('sha256').update(JSON.stringify([service.id,service.durationPolicy])).digest('hex');
+ const body={selectionContractVersion:4,executionMode:'sequential',scheduledStartAt:'2030-11-30T10:00:00.000Z',bookingQuantity:1,
+  catalogVersion:mocked.pricedVersion(raw.catalogRevision,[pricingRow]),serviceSelections:[{serviceSelectionId:'service',serviceId:'27',resources:
+   ['court-1','court-2'].map(resourceSelectionId=>({resourceSelectionId,resourceMemberId:'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',quantity:1,durationCount:3,durationVersion,extras:[]}))}]};
+ const previous=process.env.BOOKING_SELECTION_V4_ENABLED;process.env.BOOKING_SELECTION_V4_ENABLED='1';
+ try{
+  const plan=await mocked.capturePlan(client,scope,body);
+  assert.equal(plan.catalogVersion,body.catalogVersion);
+  assert.equal(plan.executionMode,'sequential');
+  assert.equal(plan.paymentRequired,true);
+  assert.equal(plan.scheduledEndAt,'2030-11-30T16:00:00.000Z');
+  assert.equal(plan.captured.items[1].scheduledStartAt,'2030-11-30T13:00:00.000Z');
+  await assert.rejects(mocked.capturePlan(client,scope,{...body,catalogVersion:raw.catalogRevision}),{code:'BOOKING_CATALOG_CHANGED'});
+ }finally{if(previous===undefined)delete process.env.BOOKING_SELECTION_V4_ENABLED;else process.env.BOOKING_SELECTION_V4_ENABLED=previous;}
+});
+
 test('location-effective rate is used and opted-out service keeps flat price',async()=>{
  const quote=await v4.priceCapturedSelection(client([row('27',50000,'flat_per_booking')]),scope,selection());
  assert.equal(quote.totalCents,50000);
@@ -85,6 +123,21 @@ test('parallel booking detail uses pinned intervals and quote breakdown',()=>{
  const detail=v4.display(snapshot);
  assert.equal(detail.services[0].resources[0].scheduledEndAt,'2026-11-30T13:00:00.000Z');
  assert.equal(detail.services[0].resources[0].extras[0].scheduledEndAt,'2026-11-30T11:00:00.000Z');
+ assert.equal(detail.priceQuote.totalCents,270000);
+});
+
+test('back-to-back booking detail keeps each court interval and priced quote',()=>{
+ const snapshot={executionMode:'sequential',scheduledStartAt:'2026-11-30T10:00:00.000Z',scheduledEndAt:'2026-11-30T16:00:00.000Z',
+  priceQuote:{totalCents:270000,currency:'PHP'},captured:{items:[
+   {selectionId:'court-1',scheduledStartAt:'2026-11-30T10:00:00.000Z',scheduledEndAt:'2026-11-30T13:00:00.000Z'},
+   {selectionId:'court-2',scheduledStartAt:'2026-11-30T13:00:00.000Z',scheduledEndAt:'2026-11-30T16:00:00.000Z'}],
+   serviceSelections:[{serviceName:'Court rental',resources:[
+    {resourceSelectionId:'court-1',resourceMemberName:'Court 1',quantity:1,durationCount:3,durationMinutes:180,extras:[]},
+    {resourceSelectionId:'court-2',resourceMemberName:'Court 2',quantity:1,durationCount:3,durationMinutes:180,extras:[]}]}]}};
+ const detail=v4.display(snapshot);
+ assert.equal(detail.executionMode,'sequential');
+ assert.equal(detail.services[0].resources[1].scheduledStartAt,'2026-11-30T13:00:00.000Z');
+ assert.equal(detail.services[0].resources[1].scheduledEndAt,'2026-11-30T16:00:00.000Z');
  assert.equal(detail.priceQuote.totalCents,270000);
 });
 

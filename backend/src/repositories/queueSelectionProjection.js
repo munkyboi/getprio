@@ -2,7 +2,7 @@ async function read(client, scope, draft, options = {}) {
   const row = (
     await client.query(
       `SELECT t.id::text,t.ticket_number,t.status,t.service_started_at,t.service_ended_at,t.service_outcome,
-    p.items,p.stage_id,p.contract_version,p.revision::text,p.ticket_revision::text,p.service_selections,p.workflow_mode,p.workflow_configuration_revision::text,p.stage_attempt_id,p.resource_wait,p.created_at,clock_timestamp() AS observed_at
+    p.items,p.stage_id,p.contract_version,p.execution_mode,p.revision::text,p.ticket_revision::text,p.service_selections,p.workflow_mode,p.workflow_configuration_revision::text,p.stage_attempt_id,p.resource_wait,p.created_at,clock_timestamp() AS observed_at
     FROM tickets t JOIN ticket_service_plans p ON(p.ticket_id,p.tenant_id,p.location_id)=(t.id,t.tenant_id,t.location_id)
     WHERE t.tenant_id=$1 AND t.location_id=$2 AND t.id=$3 AND p.contract_version IN(3,4)`,
       [scope.tenantId, scope.locationId, draft.published_ticket_id],
@@ -209,6 +209,7 @@ async function read(client, scope, draft, options = {}) {
   return {
     serviceHoursEligibility,
     contractVersion: row.contract_version,
+    executionMode: row.execution_mode || 'parallel',
     id: draft.id,
     draftId: draft.id,
     ticketId: row.id,

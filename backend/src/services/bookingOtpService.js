@@ -74,7 +74,7 @@ function sanitizeBookingPayload(payload) {
   if (payload.selectionContractVersion === 4) {
     const selections = require('./bookingSelectionServiceV4');
     selections.assertEnabled();
-    if (sanitized.executionMode !== 'parallel' || sanitized.bookingQuantity !== 1 || typeof payload.catalogVersion !== 'string' || !/^[a-f0-9]{64}$/u.test(payload.catalogVersion)) {
+    if (sanitized.bookingQuantity !== 1 || typeof payload.catalogVersion !== 'string' || !/^[a-f0-9]{64}$/u.test(payload.catalogVersion)) {
       throw Object.assign(new Error('Review the resource booking configuration.'), {statusCode:400,code:'INVALID_BOOKING_SELECTION'});
     }
     sanitized.selectionContractVersion=4;

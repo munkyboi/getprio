@@ -748,9 +748,13 @@ function selectedBookingItems(booking) {
 
 function applySelectionDurations(plan,snapshot){
   const roots=snapshot.captured.serviceSelections;
-  if(plan.executionMode!=='parallel'||roots.length!==plan.items.length||plan.items.some((item,index)=>String(item.service._id)!==roots[index].serviceId))
+  if(roots.length!==plan.items.length||plan.items.some((item,index)=>String(item.service._id)!==roots[index].serviceId))
     throw Object.assign(new Error('The selected resources must match the booking services in order.'),{statusCode:400,code:'BOOKING_SELECTION_SERVICE_MISMATCH'});
-  return{...plan,items:plan.items.map((item,index)=>({...item,bookingQuantity:1,durationMinutes:Math.max(...snapshot.captured.items.filter(leaf=>leaf.serviceSelectionId===roots[index].serviceSelectionId&&leaf.selectionKind==='resource').map(leaf=>leaf.durationMinutes))}))};
+  const executionMode=snapshot.executionMode||plan.executionMode;
+  return{...plan,executionMode,items:plan.items.map((item,index)=>{const resources=snapshot.captured.items.filter(leaf=>leaf.serviceSelectionId===roots[index].serviceSelectionId&&leaf.selectionKind==='resource');
+    if(!resources.length)throw Object.assign(new Error('The selected resources must match the booking services in order.'),{statusCode:400,code:'BOOKING_SELECTION_SERVICE_MISMATCH'});
+    const durations=resources.map(leaf=>leaf.durationMinutes);
+    return{...item,bookingQuantity:1,durationMinutes:executionMode==='sequential'?durations.reduce((sum,duration)=>sum+duration,0):Math.max(...durations)};})};
 }
 function materializeComposedPlanAt({ plan, scheduledStartAt }) {
   let cursorAt = new Date(scheduledStartAt);

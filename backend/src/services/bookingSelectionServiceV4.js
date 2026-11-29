@@ -78,16 +78,18 @@ async function slots(client,scope,body,booking=null){
  for(let at=start.getTime();at<end.getTime();at+=30*60000){
    const scheduledStartAt=new Date(at).toISOString();
    try{const snapshot=frozen?frozen.snapshot:await capturePlan(client,scope,{...body,scheduledStartAt});
-     if(frozen){await assertFrozenResources(client,booking,snapshot);await assertSchedule(client,scope,snapshot.captured.items,scheduledStartAt);}
-     await future.assertFutureAdmission(client,scope,snapshot.captured.items,scheduledStartAt,{lockPools:false,...(frozen?{excludeBookingId:booking?._id,excludeSelectionRevision:frozen.revision}:{})});
-     result.push({startAt:scheduledStartAt,endAt:new Date(at+Math.max(...snapshot.captured.items.map(item=>item.durationMinutes))*60000).toISOString(),remainingCapacity:1,isAvailable:true});
+     const executionMode=snapshot.executionMode||'parallel';
+     if(frozen){await assertFrozenResources(client,booking,snapshot);await assertSchedule(client,scope,snapshot.captured.items,scheduledStartAt,{executionMode});}
+     await future.assertFutureAdmission(client,scope,snapshot.captured.items,scheduledStartAt,{executionMode,lockPools:false,...(frozen?{excludeBookingId:booking?._id,excludeSelectionRevision:frozen.revision}:{})});
+     const intervals=future.scheduledIntervals(snapshot.captured.items,scheduledStartAt,executionMode);
+     result.push({startAt:scheduledStartAt,endAt:new Date(Math.max(...intervals.map(interval=>interval.endsAt.getTime()))).toISOString(),remainingCapacity:1,isAvailable:true});
    }catch(error){if(!['INVALID_BOOKING_START','BOOKING_DURATION_EXCEEDS_STORE_HOURS','BOOKING_TIME_UNAVAILABLE','BOOKING_RESOURCE_CONFLICT'].includes(error.code))throw error;}
  }
  return{slots:result,provisional:true};
 }
 async function publicDetails(client,booking){
  const record=await current(client,booking);if(!record)return null;
- let warning=null;try{await assertFrozenResources(client,booking,record.snapshot);await assertSchedule(client,scopeOf(booking),record.snapshot.captured.items,record.snapshot.scheduledStartAt,{allowPast:true});}
+ let warning=null;try{await assertFrozenResources(client,booking,record.snapshot);await assertSchedule(client,scopeOf(booking),record.snapshot.captured.items,record.snapshot.scheduledStartAt,{allowPast:true,executionMode:record.snapshot.executionMode||'parallel'});}
  catch(error){if(!['BOOKING_HOURS_UNAVAILABLE','BOOKING_DURATION_EXCEEDS_STORE_HOURS','BOOKING_TIME_UNAVAILABLE','BOOKING_RESOURCE_NEEDS_REVIEW'].includes(error.code))throw error;warning='The booking needs staff review. Its reserved resources are kept until staff reschedule or cancel it.';}
  return{...display(record.snapshot),warning,amountPendingConfirmation:!record.snapshot.priceQuote};
 }
@@ -133,16 +135,18 @@ function ruleInterval(rule,date,timezone){
  return{start:time.localDateTimeToInstant({...date,hour:sh,minute:sm},timezone),end:time.localDateTimeToInstant({...localDate(date,rule.ends_next_day?1:0),hour:eh,minute:em},timezone)};
 }
 function covers(intervals,start,end){let cursor=start.getTime();for(const interval of intervals.sort((a,b)=>a.start-b.start)){if(interval.start.getTime()>cursor)break;cursor=Math.max(cursor,interval.end.getTime());if(cursor>=end.getTime())return true;}return false;}
-async function assertSchedule(client,scope,items,scheduledStartAt,{allowPast=false}={}){
- const start=instant(scheduledStartAt);
+async function assertSchedule(client,scope,items,scheduledStartAt,{allowPast=false,executionMode='parallel'}={}){
+ const intervals=future.scheduledIntervals(items,scheduledStartAt,executionMode);
+ const intervalById=new Map(intervals.map(interval=>[interval.selectionId,interval]));
  const location=(await client.query('SELECT timezone,is_active,clock_timestamp() AS observed_at FROM store_locations WHERE tenant_id=$1 AND id=$2',[scope.tenantId,scope.locationId])).rows[0];
  if(!location?.is_active||!isValidTimeZone(location.timezone))fail('BOOKING_HOURS_UNAVAILABLE','The location hours could not be verified.');
- if(!allowPast&&start<=new Date(location.observed_at))fail('INVALID_BOOKING_START','Choose a future booking time.',400);
  const hours=(await client.query('SELECT weekday,opens_at::text AS "opensAt",closes_at::text AS "closesAt",is_closed AS "isClosed" FROM store_hours WHERE location_id=$1 ORDER BY weekday,opens_at,id',[scope.locationId])).rows;
  for(const item of items){
-   const end=new Date(start.getTime()+item.durationMinutes*60000),interval=time.resolveEffectiveStoreInterval({now:start,timezone:location.timezone,hours});
+   const {startsAt:itemStart,endsAt:itemEnd}=intervalById.get(item.selectionId);
+   if(!allowPast&&itemStart<=new Date(location.observed_at))fail('INVALID_BOOKING_START','Choose a future booking time.',400);
+   const end=itemEnd,interval=time.resolveEffectiveStoreInterval({now:itemStart,timezone:location.timezone,hours});
    if(!interval||end>interval.closesAt)fail('BOOKING_DURATION_EXCEEDS_STORE_HOURS','Choose a time and duration that finish before closing.');
-   const dates=[localDate(time.getZonedParts(start,location.timezone),-1),localDate(time.getZonedParts(start,location.timezone)),localDate(time.getZonedParts(end,location.timezone))];
+   const dates=[localDate(time.getZonedParts(itemStart,location.timezone),-1),localDate(time.getZonedParts(itemStart,location.timezone)),localDate(time.getZonedParts(end,location.timezone))];
    const uniqueDates=[...new Map(dates.map(date=>[time.formatBusinessDate(date),date])).values()];
    const exceptions=(await client.query(`SELECT exception_date::text,starts_at::text,ends_at::text,is_available FROM vendor_availability_exceptions
      WHERE tenant_id=$1 AND location_id=$2 AND (service_id IS NULL OR service_id=$3) AND exception_date=ANY($4::date[])`,
@@ -151,23 +155,27 @@ async function assertSchedule(client,scope,items,scheduledStartAt,{allowPast=fal
      WHERE tenant_id=$1 AND location_id=$2 AND (service_id IS NULL OR service_id=$3) AND is_active`,[scope.tenantId,scope.locationId,item.serviceId])).rows;
    const positive=[],negative=[];
    for(const date of uniqueDates)for(const rule of exceptions.filter(row=>row.exception_date===time.formatBusinessDate(date))){const interval=ruleInterval(rule,date,location.timezone);(rule.is_available?positive:negative).push(interval);}
-   if(negative.some(interval=>interval.start<end&&interval.end>start))fail('BOOKING_TIME_UNAVAILABLE','This service is unavailable during the selected time.');
+   if(negative.some(interval=>interval.start<end&&interval.end>itemStart))fail('BOOKING_TIME_UNAVAILABLE','This service is unavailable during the selected time.');
    if(blocks.length){const allowed=[...positive];for(const date of uniqueDates)for(const block of blocks.filter(row=>row.weekday===date.weekday))allowed.push(ruleInterval(block,date,location.timezone));
-     if(!covers(allowed,start,end))fail('BOOKING_TIME_UNAVAILABLE','Choose a time within this service’s booking schedule.');}
+     if(!covers(allowed,itemStart,end))fail('BOOKING_TIME_UNAVAILABLE','Choose a time within this service’s booking schedule.');}
  }
  return{timezone:location.timezone,hours,observedAt:new Date(location.observed_at).toISOString()};
 }
 async function capturePlan(client,scope,body){
  assertEnabled();
- if(body.selectionContractVersion!==4||body.executionMode&&body.executionMode!=='parallel'||body.bookingQuantity&&body.bookingQuantity!==1)
-   fail('UNSUPPORTED_BOOKING_SELECTION','Resource bookings use parallel selections and an independent duration count.',400);
+ const executionMode=body.executionMode==null?'parallel':body.executionMode;
+ if(body.selectionContractVersion!==4||!['parallel','sequential'].includes(executionMode)||body.bookingQuantity&&body.bookingQuantity!==1)
+   fail('UNSUPPORTED_BOOKING_SELECTION','Choose parallel or back-to-back scheduling for resource bookings.',400);
  const {publicCatalogVersion,selections,captured}=await capturePricingSelection(client,scope,body);
- const schedule=await assertSchedule(client,scope,captured.items,body.scheduledStartAt);
+ const intervals=future.scheduledIntervals(captured.items,body.scheduledStartAt,executionMode);
+ const intervalById=new Map(intervals.map(interval=>[interval.selectionId,interval]));
+ captured.items=captured.items.map(item=>({...item,scheduledStartAt:intervalById.get(item.selectionId).startsAt.toISOString(),scheduledEndAt:intervalById.get(item.selectionId).endsAt.toISOString()}));
+ const schedule=await assertSchedule(client,scope,captured.items,body.scheduledStartAt,{executionMode});
  const paymentRows=(await client.query('SELECT id::text,manual_payment_required FROM vendor_services WHERE tenant_id=$1 AND id=ANY($2::bigint[])',[scope.tenantId,[...new Set(captured.items.map(item=>item.serviceId))]])).rows;
  if(paymentRows.length!==new Set(captured.items.map(item=>item.serviceId)).size)fail('BOOKING_CATALOG_CHANGED','The selected services changed.');
  const paymentRequired=paymentRows.some(row=>row.manual_payment_required);
- const start=instant(body.scheduledStartAt),end=new Date(start.getTime()+Math.max(...captured.items.map(item=>item.durationMinutes))*60000);
- return{contractVersion:4,paymentRequired,input:structuredClone(body.serviceSelections),internalSelections:selections,catalogVersion:publicCatalogVersion,captured,
+ const start=instant(body.scheduledStartAt),end=new Date(Math.max(...intervals.map(interval=>interval.endsAt.getTime())));
+ return{contractVersion:4,paymentRequired,input:structuredClone(body.serviceSelections),internalSelections:selections,catalogVersion:publicCatalogVersion,captured,executionMode,
    scheduledStartAt:start.toISOString(),scheduledEndAt:end.toISOString(),...schedule};
 }
 async function capturePricingSelection(client,scope,body){
@@ -253,7 +261,7 @@ async function persist(client,booking,inputSnapshot,actorUserId,revision='1'){
  await client.query(`INSERT INTO booking_v4_selection_versions(booking_id,revision,tenant_id,location_id,scheduled_start_at,scheduled_end_at,snapshot,actor_user_id)
  VALUES($1,$2,$3,$4,$5,$6,$7::jsonb,$8)`,[booking._id,revision,booking.tenantId,booking.locationId,snapshot.scheduledStartAt,snapshot.scheduledEndAt,JSON.stringify(snapshot),actorUserId]);
  for(const item of snapshot.captured.items)await client.query(`INSERT INTO booking_v4_selection_leaves(booking_id,selection_revision,selection_id,tenant_id,location_id,service_id,pool_id,resource_member_id,resource_member_revision,units,duration_minutes,starts_at,ends_at,snapshot)
- VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14::jsonb)`,[booking._id,revision,item.selectionId,booking.tenantId,booking.locationId,item.serviceId,item.resource.poolId,item.resourceMemberId||null,item.resourceMemberRevision||null,item.resource.totalUnits,item.durationMinutes,snapshot.scheduledStartAt,new Date(instant(snapshot.scheduledStartAt).getTime()+item.durationMinutes*60000),JSON.stringify(item)]);
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14::jsonb)`,[booking._id,revision,item.selectionId,booking.tenantId,booking.locationId,item.serviceId,item.resource.poolId,item.resourceMemberId||null,item.resourceMemberRevision||null,item.resource.totalUnits,item.durationMinutes,item.scheduledStartAt||snapshot.scheduledStartAt,item.scheduledEndAt||new Date(instant(snapshot.scheduledStartAt).getTime()+item.durationMinutes*60000),JSON.stringify(item)]);
  await client.query('UPDATE bookings SET selection_contract_version=4,selection_revision=$2,selection_payment_required=$3 WHERE id=$1',[booking._id,revision,Boolean(snapshot.paymentRequired)]);
 }
 async function assertFrozenResources(client,booking,snapshot){
@@ -287,13 +295,13 @@ async function confirm(client,booking){
  const record=await current(client,booking,{lock:true});if(!record)return;
  const snapshot=record.snapshot,scope=scopeOf(booking);
  await assertFrozenResources(client,booking,snapshot);
- await assertSchedule(client,scope,snapshot.captured.items,snapshot.scheduledStartAt);
+ await assertSchedule(client,scope,snapshot.captured.items,snapshot.scheduledStartAt,{executionMode:snapshot.executionMode||'parallel'});
  const existing=(await client.query('SELECT selection_id,state FROM booking_v4_reservations WHERE booking_id=$1 AND selection_revision=$2 ORDER BY selection_id FOR UPDATE',[booking._id,record.revision])).rows;
  if(existing.length){if(existing.length!==snapshot.captured.items.length||existing.some(row=>row.state!=='protected'||!snapshot.captured.items.some(item=>item.selectionId===row.selection_id)))fail('BOOKING_RESERVATION_INCONSISTENT','This booking needs resource reconciliation.');return;}
- await future.assertFutureAdmission(client,scope,snapshot.captured.items,snapshot.scheduledStartAt);
+ await future.assertFutureAdmission(client,scope,snapshot.captured.items,snapshot.scheduledStartAt,{executionMode:snapshot.executionMode||'parallel'});
  for(const item of snapshot.captured.items)await client.query(`INSERT INTO booking_v4_reservations(booking_id,selection_revision,selection_id,tenant_id,location_id,pool_id,resource_member_id,units,starts_at,ends_at)
  VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,[booking._id,record.revision,item.selectionId,scope.tenantId,scope.locationId,item.resource.poolId,item.resourceMemberId||null,item.resource.totalUnits,
- snapshot.scheduledStartAt,new Date(instant(snapshot.scheduledStartAt).getTime()+item.durationMinutes*60000)]);
+ item.scheduledStartAt||snapshot.scheduledStartAt,item.scheduledEndAt||new Date(instant(snapshot.scheduledStartAt).getTime()+item.durationMinutes*60000)]);
 }
 async function cancel(client,booking,reason){
  const record=await current(client,booking,{lock:true});if(!record)return;
@@ -317,7 +325,7 @@ async function assertLinkedAdmission(client,scope,ticketId,{required=false}={}){
  if(new Date(observed)<instant(record.snapshot.scheduledStartAt))fail('BOOKING_NOT_STARTED','This booking can be called when its scheduled time begins.');
  assertPaymentVerified(booking);
  await assertFrozenResources(client,booking,record.snapshot);
- await assertSchedule(client,scope,record.snapshot.captured.items,record.snapshot.scheduledStartAt,{allowPast:true});
+ await assertSchedule(client,scope,record.snapshot.captured.items,record.snapshot.scheduledStartAt,{allowPast:true,executionMode:record.snapshot.executionMode||'parallel'});
  return{booking,record};
 }
 async function convertChild(client,scope,ticketId,selectionId,allocationId){
@@ -371,17 +379,22 @@ async function reschedule(client,booking,scheduledStartAt,actorUserId){
  const record=await current(client,booking,{lock:true});if(!record)fail('BOOKING_CAPTURE_MISSING','The booking resource selections are missing.');
  const scope=scopeOf(booking),snapshot=structuredClone(record.snapshot),start=instant(scheduledStartAt);
  await assertFrozenResources(client,booking,snapshot);
- const schedule=await assertSchedule(client,scope,snapshot.captured.items,start.toISOString());
+ const executionMode=snapshot.executionMode||'parallel';
+ const intervals=future.scheduledIntervals(snapshot.captured.items,start.toISOString(),executionMode),intervalById=new Map(intervals.map(interval=>[interval.selectionId,interval]));
+ snapshot.captured.items=snapshot.captured.items.map(item=>({...item,scheduledStartAt:intervalById.get(item.selectionId).startsAt.toISOString(),scheduledEndAt:intervalById.get(item.selectionId).endsAt.toISOString()}));
+ const schedule=await assertSchedule(client,scope,snapshot.captured.items,start.toISOString(),{executionMode});
  const wasConfirmed=['confirmed','rescheduled'].includes(booking.status);
- if(wasConfirmed)await future.assertFutureAdmission(client,scope,snapshot.captured.items,start,{excludeBookingId:booking._id,excludeSelectionRevision:record.revision});
- const end=new Date(start.getTime()+Math.max(...snapshot.captured.items.map(item=>item.durationMinutes))*60000);
+ if(wasConfirmed)await future.assertFutureAdmission(client,scope,snapshot.captured.items,start,{executionMode,excludeBookingId:booking._id,excludeSelectionRevision:record.revision});
+ const end=new Date(Math.max(...intervals.map(interval=>interval.endsAt.getTime())));
  Object.assign(snapshot,{scheduledStartAt:start.toISOString(),scheduledEndAt:end.toISOString(),...schedule});
  await cancel(client,booking,'staff_rescheduled');
  const revision=String(BigInt(record.revision)+1n);
  await persist(client,booking,snapshot,actorUserId,revision);
  const repository=require('../repositories/bookings');
  if(booking.bundleItems?.length)await repository.updateBookingBundleItemIntervals(booking._id,{tenantId:booking.tenantId,locationId:booking.locationId,
-   items:booking.bundleItems.map(item=>{const root=snapshot.captured.serviceSelections.find(root=>root.serviceId===item.serviceId),minutes=Math.max(...snapshot.captured.items.filter(leaf=>leaf.serviceSelectionId===root.serviceSelectionId&&leaf.selectionKind==='resource').map(leaf=>leaf.durationMinutes));return{id:item.id,startsAt:start.toISOString(),endsAt:new Date(start.getTime()+minutes*60000).toISOString()};})},{client});
+   items:booking.bundleItems.map(item=>{const root=snapshot.captured.serviceSelections.find(root=>root.serviceId===item.serviceId),leaves=snapshot.captured.items.filter(leaf=>leaf.serviceSelectionId===root.serviceSelectionId&&leaf.selectionKind==='resource');
+     const starts=leaves.map(leaf=>new Date(leaf.scheduledStartAt).getTime()),ends=leaves.map(leaf=>new Date(leaf.scheduledEndAt).getTime());
+     return{id:item.id,startsAt:new Date(Math.min(...starts)).toISOString(),endsAt:new Date(Math.max(...ends)).toISOString()};})},{client});
  const updated=await repository.updateBooking(booking._id,{scheduledStartAt:start.toISOString(),scheduledEndAt:end.toISOString(),status:wasConfirmed?'rescheduled':'pending'},{client,requireUnarrived:true});
  if(wasConfirmed)await confirm(client,updated);
  return updated;
@@ -399,12 +412,15 @@ async function writeReceipt(client,scope,actorUserId,operationKey,hash,result){
 function display(snapshot){
  const start=new Date(snapshot.scheduledStartAt);
  const interval=minutes=>({scheduledStartAt:start.toISOString(),scheduledEndAt:new Date(start.getTime()+minutes*60000).toISOString()});
- return{contractVersion:4,scheduledStartAt:snapshot.scheduledStartAt,scheduledEndAt:snapshot.scheduledEndAt,
+ const bySelection=new Map((snapshot.captured.items||[]).map(item=>[item.selectionId,item]));
+ const pinned=(id,minutes)=>{const item=bySelection.get(id);return item?.scheduledStartAt&&item?.scheduledEndAt?
+  {scheduledStartAt:item.scheduledStartAt,scheduledEndAt:item.scheduledEndAt}:interval(minutes);};
+ return{contractVersion:4,executionMode:snapshot.executionMode||'parallel',scheduledStartAt:snapshot.scheduledStartAt,scheduledEndAt:snapshot.scheduledEndAt,
   priceQuote:snapshot.priceQuote||null,
   services:snapshot.captured.serviceSelections.map(service=>({name:service.serviceName,resources:service.resources.map(resource=>({
    name:resource.resourceMemberName||service.serviceName,quantity:resource.quantity,durationCount:resource.durationCount,durationMinutes:resource.durationMinutes,
-   ...interval(resource.durationMinutes),
-   extras:resource.extras.map(extra=>({name:extra.serviceName,quantity:extra.quantity,durationCount:extra.durationCount,durationMinutes:extra.durationMinutes,...interval(extra.durationMinutes)}))
+   ...pinned(resource.resourceSelectionId,resource.durationMinutes),
+   extras:resource.extras.map(extra=>({name:extra.serviceName,quantity:extra.quantity,durationCount:extra.durationCount,durationMinutes:extra.durationMinutes,...pinned(extra.extraSelectionId,extra.durationMinutes)}))
   }))}))};
 }
 module.exports={enabled,assertEnabled,catalog,pricedVersion,configurationSummary,resolvePublicScope,slots,quote,priceCapturedSelection,publicDetails,capturePlan,current,persist,assertPaymentVerified,confirm,cancel,assertSchedule,display,normalizePublicSelections,sanitizePublicSelections,assertVerifiedSelections,assertFrozenResources,assertCurrentProtection,linkedBooking,assertLinkedAdmission,convertChild,resolveChild,resolveUnstartedTicket,completeLinkedBooking,detachUnstartedForStaffResolution,reschedule,commandHash,commandKey,readReceipt,writeReceipt};

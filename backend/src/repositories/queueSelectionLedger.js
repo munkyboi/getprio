@@ -1,5 +1,5 @@
 const serviceHours = require("../services/queueServiceHoursService");
-const { randomUUID } = require("node:crypto");
+const { createHash, randomUUID } = require("node:crypto");
 
 function fail(code, message) {
   throw Object.assign(new Error(message), { code, statusCode: 409 });
@@ -30,6 +30,9 @@ async function load(client, scope, ticketId) {
       [...scope, ticketId, p.revision, p.stage_attempt_id],
     )
   ).rows;
+  const orderedSelectionIds = (p.items || []).map((item) => item.selectionId || item.lineId);
+  const order = new Map(orderedSelectionIds.map((id, index) => [id, index]));
+  children.sort((a, b) => (order.get(a.selection_id) ?? Number.MAX_SAFE_INTEGER) - (order.get(b.selection_id) ?? Number.MAX_SAFE_INTEGER));
   const pools = new Map();
   for (const poolId of [
     ...new Set(children.map((c) => String(c.pool_id))),
@@ -92,7 +95,7 @@ async function validateDemand(client, scope, state, children) {
   }
 }
 
-async function capacity(client, scope, state, child, excludedGroup = null) {
+async function capacity(client, scope, state, child, excludedGroup = null, scheduledStart = null) {
   function unavailable(message) {
     const parent = state.children.find(
       (c) => c.selection_id === child.parent_executed_selection_id,
@@ -110,7 +113,7 @@ async function capacity(client, scope, state, child, excludedGroup = null) {
       },
     });
   }
-  const start = state.p.observed_at,
+  const start = scheduledStart || state.p.observed_at,
     end = new Date(start.getTime() + child.duration_minutes * 60000);
   const active = (
     await client.query(
@@ -182,7 +185,7 @@ async function reserveState(client, scope, ticketId, state, retry = false) {
       "INVALID_STATE",
       "The called counter is not a permitted station lane.",
     );
-  const old = (
+  const old = retry ? [] : (
     await client.query(
       `SELECT * FROM queue_reservation_groups WHERE tenant_id=$1 AND location_id=$2
     AND ticket_id=$3 AND stage_attempt_id=$4 AND execution_model='nested' AND state='protected' FOR UPDATE`,
@@ -202,8 +205,13 @@ async function reserveState(client, scope, ticketId, state, retry = false) {
   if (children.some((c) => c.state !== "waiting"))
     fail("INVALID_STATE", "Every selected child must be waiting.");
   await validateDemand(client, scope, state, children);
-  const id = randomUUID(),
-    expiresAt = new Date(p.observed_at.getTime() + 300000);
+  const id = randomUUID();
+  const sequential = p.execution_mode === 'sequential';
+  const roots = children.filter((child) => child.selection_kind === 'resource');
+  const protectedMinutes = sequential
+    ? roots.reduce((sum, root) => sum + root.duration_minutes, 0)
+    : Math.max(...roots.map((root) => root.duration_minutes));
+  const expiresAt = new Date(p.observed_at.getTime() + protectedMinutes * 60000 + 300000);
   const attempt = (
     await client.query(
       `SELECT count(*)::int+1 AS n FROM queue_reservation_groups
@@ -225,8 +233,17 @@ async function reserveState(client, scope, ticketId, state, retry = false) {
     ],
   );
   const members = [];
+  let cursor = p.observed_at;
+  const rootStarts = new Map();
   for (const child of children) {
-    const end = await capacity(client, scope, state, child);
+    const childStart = !sequential ? p.observed_at : child.selection_kind === 'resource'
+      ? cursor
+      : rootStarts.get(child.parent_executed_selection_id);
+    if (!childStart) fail('INVALID_STATE','The selected extra has no ordered parent resource.');
+    // Include overlapping sibling reservations in this group when checking
+    // capacity. In parallel mode they share a start and consume capacity
+    // together; back-to-back siblings naturally do not overlap by interval.
+    const end = await capacity(client, scope, state, child, null, childStart);
     const row = (
       await client.query(
         `INSERT INTO resource_ledger_reservations(tenant_id,location_id,ticket_id,pool_id,
@@ -240,7 +257,7 @@ async function reserveState(client, scope, ticketId, state, retry = false) {
           child.snapshot.resource.poolRevision,
           child.snapshot.resource.requirementRevision,
           child.units,
-          p.observed_at,
+          childStart,
           end,
           id,
           child.selection_id,
@@ -260,6 +277,10 @@ async function reserveState(client, scope, ticketId, state, retry = false) {
       "UPDATE queue_child_attempts SET state='protected',revision=revision+1 WHERE id=$1",
       [child.id],
     );
+    if (sequential && child.selection_kind === 'resource') {
+      rootStarts.set(child.selection_id, childStart);
+      cursor = new Date(childStart.getTime() + child.duration_minutes * 60000);
+    }
   }
   await client.query(
     "UPDATE queue_reservation_groups SET expected_members=$2::jsonb WHERE id=$1",
@@ -289,13 +310,14 @@ async function allocateState(
   reservationGroupId,
   state,
   retry = false,
+  sequentialAdvance = false,
 ) {
   const { p, children } = state;
-  // Bind final hours admission to the exact server timestamp recorded below.
-  await serviceHours.assertLedgerPlanFits(client,scope,p,children,{retry});
+  const sequential = p.execution_mode === 'sequential';
+  if (!sequentialAdvance) await serviceHours.assertLedgerPlanFits(client,scope,p,children,{retry});
   if (
     p.status !== "called" ||
-    (!retry && p.stage_started_at) ||
+    (!retry && !sequentialAdvance && p.stage_started_at) ||
     (p.join_channel !== "vendor" && !p.customer_confirmed_at)
   )
     fail("INVALID_STATE", "A confirmed, unstarted called stage is required.");
@@ -309,7 +331,7 @@ async function allocateState(
   if (
     !group ||
     group.state !== "protected" ||
-    group.expires_at <= p.observed_at ||
+    (!p.stage_started_at && group.expires_at <= p.observed_at) ||
     String(group.plan_revision) !== p.revision
   )
     fail(
@@ -324,22 +346,19 @@ async function allocateState(
       [group.id, ...scope],
     )
   ).rows;
+  const identityMatches = children.length === group.expected_members.length &&
+    children.every((c) => reservations.some((r) => group.expected_members.some((m) =>
+      m.childAttemptId === c.id && m.reservationId === r.id && r.child_attempt_id === c.id)));
+  const roots = children.filter((child) => child.selection_kind === 'resource');
+  let selectedRoot = null;
+  if (sequential) selectedRoot = roots.find((root) => root.state === 'protected') || null;
+  const targetChildren = sequential && selectedRoot
+    ? children.filter((child) => child.id === selectedRoot.id || child.parent_executed_selection_id === selectedRoot.selection_id)
+    : children;
   if (
-    !children.length ||
-    children.length !== reservations.length ||
-    group.expected_members.length !== children.length ||
-    children.some(
-      (c) =>
-        c.state !== "protected" ||
-        !reservations.some(
-          (r) =>
-            r.child_attempt_id === c.id &&
-            r.state === "protected" &&
-            group.expected_members.some(
-              (m) => m.childAttemptId === c.id && m.reservationId === r.id,
-            ),
-        ),
-    )
+    !children.length || !identityMatches || group.expected_members.length !== reservations.length ||
+    !targetChildren.length || targetChildren.some((c) => c.state !== "protected" || !reservations.some((r) =>
+      r.child_attempt_id === c.id && r.state === "protected" && group.expected_members.some((m) => m.childAttemptId === c.id && m.reservationId === r.id)))
   )
     fail(
       "STALE_REVISION",
@@ -352,8 +371,11 @@ async function allocateState(
     stage_attempt_id,expected_members,started_at) VALUES($1,$2,$3,$4,$5,$6,'[]',$7)`,
     [id, ...scope, ticketId, group.id, p.stage_attempt_id, p.observed_at],
   );
-  for (const child of children) {
-    const end = await capacity(client, scope, state, child, group.id),
+  if (sequentialAdvance && selectedRoot) {
+    serviceHours.assertFits(await serviceHours.readWindow(client,{tenantId:String(scope[0]),locationId:String(scope[1])},{observedAt:p.observed_at}),selectedRoot.duration_minutes);
+  }
+  for (const child of targetChildren) {
+    const end = await capacity(client, scope, state, child, group.id, p.observed_at),
       binding = reservations.find((r) => r.child_attempt_id === child.id);
     const row = (
       await client.query(
@@ -398,10 +420,21 @@ async function allocateState(
     "UPDATE queue_allocation_groups SET expected_members=$2::jsonb WHERE id=$1",
     [id, JSON.stringify(members)],
   );
-  await client.query(
-    "UPDATE queue_reservation_groups SET state='converted' WHERE id=$1",
-    [group.id],
-  );
+  if (sequential) {
+    const remaining = (await client.query(
+      "SELECT id::text,child_attempt_id::text FROM resource_ledger_reservations WHERE group_id=$1 AND state='protected'",
+      [group.id],
+    )).rows;
+    const remainingIds = new Set(remaining.flatMap(row => [row.id, row.child_attempt_id]));
+    const expected = group.expected_members.filter(member =>
+      remainingIds.has(member.reservationId) && remainingIds.has(member.childAttemptId));
+    await client.query("UPDATE queue_reservation_groups SET expected_members=$2::jsonb,state=$3 WHERE id=$1",[
+      group.id,JSON.stringify(expected),remaining.length?'protected':'converted',
+    ]);
+  } else {
+    const remainingProtected = (await client.query("SELECT 1 FROM resource_ledger_reservations WHERE group_id=$1 AND state='protected' LIMIT 1",[group.id])).rows.length;
+    if (!remainingProtected) await client.query("UPDATE queue_reservation_groups SET state='converted' WHERE id=$1",[group.id]);
+  }
   await client.query(
     "UPDATE queue_stage_attempts SET state='in_service',started_at=COALESCE(started_at,$2),revision=revision+1 WHERE id=$1",
     [p.stage_attempt_id, p.observed_at],
@@ -562,13 +595,96 @@ async function releaseChild(client, scope, ticketId, body) {
       "UPDATE queue_stage_attempts SET state='completed',ended_at=$2,revision=revision+1 WHERE id=$1",
       [p.stage_attempt_id, p.observed_at],
     );
+  let nextResource = null;
+  if (p.execution_mode === 'sequential' && body.outcome === 'completed' && child.selection_kind === 'resource') {
+    const refreshed = await load(client, scope, ticketId);
+    const nextRoot = refreshed.children.find((candidate) => candidate.selection_kind === 'resource' && candidate.state === 'protected');
+    if (nextRoot) {
+      const nextChildren=refreshed.children.filter(candidate=>candidate.id===nextRoot.id||candidate.parent_executed_selection_id===nextRoot.selection_id);
+      const binding=(await client.query("SELECT group_id::text FROM resource_ledger_reservations WHERE tenant_id=$1 AND location_id=$2 AND ticket_id=$3 AND child_attempt_id=$4 AND state='protected' FOR UPDATE",
+        [...scope,ticketId,nextRoot.id])).rows[0];
+      if(!binding)fail('RESERVATION_EXPIRED','The next back-to-back resource lost its protection.');
+      const nextGroupId=await splitSequentialReservation(client,scope,ticketId,p,binding.group_id,nextChildren);
+      refreshed.children=nextChildren;
+      nextResource = await allocateState(client,scope,ticketId,nextGroupId,refreshed,false,true);
+    }
+  }
   return {
     allocationGroupId: group.id,
     allocationId: allocations.find((a) => a.child_attempt_id === child.id).id,
     resolutionState: resolution,
     stageCompleted,
     endedAt: p.observed_at,
+    ...(nextResource ? { nextResource } : {}),
   };
+}
+
+function stableSequentialReservationId(ticketId, stageAttemptId, sourceGroupId, childAttemptId) {
+  const bytes = createHash("sha1")
+    .update(`getprio:sequential-reservation:${ticketId}:${stageAttemptId}:${sourceGroupId}:${childAttemptId}`)
+    .digest()
+    .subarray(0, 16);
+  bytes[6] = (bytes[6] & 0x0f) | 0x50;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = bytes.toString("hex");
+  return `${hex.slice(0,8)}-${hex.slice(8,12)}-${hex.slice(12,16)}-${hex.slice(16,20)}-${hex.slice(20)}`;
+}
+
+async function splitSequentialReservation(client, scope, ticketId, plan, sourceGroupId, targetChildren) {
+  const targetIds = new Set(targetChildren.map(child => child.id));
+  const existing = (await client.query(
+    "SELECT * FROM queue_reservation_groups WHERE id=$1 AND tenant_id=$2 AND location_id=$3 AND ticket_id=$4 AND stage_attempt_id=$5 AND execution_model='nested' FOR UPDATE",
+    [stableSequentialReservationId(ticketId,plan.stage_attempt_id,sourceGroupId,targetChildren.find(child=>child.selection_kind==='resource').id),...scope,ticketId,plan.stage_attempt_id],
+  )).rows[0];
+  if (existing) {
+    const rows = (await client.query(
+      "SELECT id::text,child_attempt_id::text,state FROM resource_ledger_reservations WHERE group_id=$1 AND state='protected' FOR UPDATE",
+      [existing.id],
+    )).rows;
+    const expected = existing.expected_members;
+    if (rows.length !== targetIds.size || expected.length !== targetIds.size || targetChildren.some(child =>
+      !rows.some(row=>row.child_attempt_id===child.id) || !expected.some(member=>member.childAttemptId===child.id)))
+      fail('STALE_REVISION','The next resource protection changed before sequential Start.');
+    return existing.id;
+  }
+  const source = (await client.query(
+    "SELECT * FROM queue_reservation_groups WHERE id=$1 AND tenant_id=$2 AND location_id=$3 AND ticket_id=$4 AND stage_attempt_id=$5 AND execution_model='nested' AND state='protected' FOR UPDATE",
+    [sourceGroupId,...scope,ticketId,plan.stage_attempt_id],
+  )).rows[0];
+  if (!source) fail('RESERVATION_EXPIRED','The next back-to-back resource lost its protection.');
+  const reservations = (await client.query(
+    "SELECT id::text,child_attempt_id::text,state FROM resource_ledger_reservations WHERE group_id=$1 AND child_attempt_id=ANY($2::uuid[]) AND state='protected' ORDER BY id FOR UPDATE",
+    [source.id,[...targetIds]],
+  )).rows;
+  const members = source.expected_members.filter(member=>targetIds.has(member.childAttemptId));
+  if (reservations.length!==targetIds.size || members.length!==targetIds.size || targetChildren.some(child=>
+    !members.some(member=>member.childAttemptId===child.id&&reservations.some(row=>row.id===member.reservationId&&row.child_attempt_id===child.id))))
+    fail('RESERVATION_EXPIRED','The next back-to-back resource lost its protection.');
+  const root=targetChildren.find(child=>child.selection_kind==='resource');
+  const id=stableSequentialReservationId(ticketId,plan.stage_attempt_id,source.id,root.id);
+  const attempt=(await client.query(
+    "SELECT count(*)::int+1 AS n FROM queue_reservation_groups WHERE tenant_id=$1 AND location_id=$2 AND ticket_id=$3 AND stage_attempt_id=$4 AND execution_model='nested'",
+    [...scope,ticketId,plan.stage_attempt_id],
+  )).rows[0].n;
+  await client.query(
+    `INSERT INTO queue_reservation_groups(id,tenant_id,location_id,ticket_id,plan_revision,stage_attempt_id,state,expected_members,expires_at,attempt,execution_model)
+     VALUES($1,$2,$3,$4,$5,$6,'protected',$7::jsonb,$8,$9,'nested')`,
+    [id,...scope,ticketId,plan.revision,plan.stage_attempt_id,JSON.stringify(members),source.expires_at,attempt],
+  );
+  await client.query(
+    "UPDATE resource_ledger_reservations SET group_id=$2 WHERE group_id=$1 AND child_attempt_id=ANY($3::uuid[]) AND state='protected'",
+    [source.id,id,[...targetIds]],
+  );
+  const remaining=(await client.query(
+    "SELECT id::text,child_attempt_id::text FROM resource_ledger_reservations WHERE group_id=$1 AND state='protected'",
+    [source.id],
+  )).rows;
+  const remainingIds=new Set(remaining.flatMap(row=>[row.id,row.child_attempt_id]));
+  const remainingMembers=source.expected_members.filter(member=>remainingIds.has(member.reservationId)&&remainingIds.has(member.childAttemptId));
+  await client.query("UPDATE queue_reservation_groups SET expected_members=$2::jsonb,state=$3 WHERE id=$1",[
+    source.id,JSON.stringify(remainingMembers),remaining.length?'protected':'converted',
+  ]);
+  return id;
 }
 
 /**

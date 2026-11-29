@@ -27,6 +27,11 @@ test('missing/closed hours close admission and invalid timezone is unavailable',
 test('parallel resources use max duration; quantity and contained extras never multiply or sum elapsed time',()=>{
  const items=[resource('one',30,{quantity:99}),resource('two',45,{quantity:8}),{selectionId:'extra',selectionKind:'extra',parentResourceSelectionId:'one',serviceSelectionId:'service-one',serviceId:'unmapped-extra',durationMinutes:20}];
  assert.equal(hours.durationMinutes(items,{mode:'linear',stages:[]}),45);
+ assert.equal(hours.durationMinutes(items,{mode:'linear',stages:[]},'sequential'),75);
+});
+test('sequential resource services add durations while extras remain inside their parent interval',()=>{
+ const items=[resource('one',60),{selectionId:'extra-one',selectionKind:'extra',parentResourceSelectionId:'one',serviceSelectionId:'service-one',serviceId:'extra',durationMinutes:20},resource('two',30)];
+ assert.equal(hours.durationMinutes(items,{mode:'linear',stages:[]},'sequential'),90);
 });
 test('ordered selected stages sum their parallel maxima; extras inherit root stage rather than own service mapping',()=>{
  const workflow={mode:'multi_station',stages:[{stageId:'a',serviceIds:['one','two']},{stageId:'unused',serviceIds:['unused']},{stageId:'b',serviceIds:['three']}]};
