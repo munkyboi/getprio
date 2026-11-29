@@ -20,7 +20,9 @@ function ScrollArea({
         className="v:size-full v:rounded-[inherit] v:transition-[color,box-shadow] v:outline-none v:focus-visible:ring-[3px] v:focus-visible:ring-ring/50 v:focus-visible:outline-1"
         {...viewportProps}
       >
-        {children}
+        <ScrollAreaPrimitive.Content data-slot="scroll-area-content">
+          {children}
+        </ScrollAreaPrimitive.Content>
       </ScrollAreaPrimitive.Viewport>
       <ScrollBar orientation={horizontal ? "horizontal" : "vertical"} />
       <ScrollAreaPrimitive.Corner />
