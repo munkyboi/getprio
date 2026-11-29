@@ -29,6 +29,7 @@ import { useRef, useState, useEffect } from "react";
 import { RequestSteps, requestSteps, type RequestStep } from "./RequestSteps";
 import { TaskDialog, QueueConfirmation } from "./TaskDialog";
 import { Button } from "./components/ui/button";
+import { ToggleGroup, ToggleGroupItem } from "./components/ui/toggle-group";
 import {
   ConfigurationCheck,
   ConfigurationInput,
@@ -74,12 +75,30 @@ export function requestReviewDuration(
     : "Duration not set";
 }
 export interface NamedQueueFormDraft {
+  executionMode: "parallel" | "sequential";
   customerName: string;
   customerEmail: string;
   customerPhone: string;
   notes: string;
   catalogRevision: string | null;
   selections: NamedQueueServiceDraft[];
+}
+export function reorderRequestSelection(rows: NamedQueueServiceDraft[], serviceId: string, resourceId: string | null, direction: -1 | 1): NamedQueueServiceDraft[] {
+  const serviceIndex = rows.findIndex(row => row.serviceSelectionId === serviceId);
+  if (serviceIndex < 0) return rows;
+  if (resourceId === null) {
+    const target = serviceIndex + direction;
+    if (target < 0 || target >= rows.length) return rows;
+    const next = [...rows];
+    [next[serviceIndex], next[target]] = [next[target], next[serviceIndex]];
+    return next;
+  }
+  const resourceIndex = rows[serviceIndex].courts.findIndex(resource => resource.courtSelectionId === resourceId);
+  const target = resourceIndex + direction;
+  if (resourceIndex < 0 || target < 0 || target >= rows[serviceIndex].courts.length) return rows;
+  const courts = [...rows[serviceIndex].courts];
+  [courts[resourceIndex], courts[target]] = [courts[target], courts[resourceIndex]];
+  return rows.map((row, index) => index === serviceIndex ? {...row, courts} : row);
 }
 export interface ResourceCatalogItem {
   poolId?: string;
@@ -422,7 +441,7 @@ export function NamedQueuePlanDialog({
   const selectedPolicies = selectedResources.flatMap(item => item.policy ? [item.policy] : []);
   const currentCounts = new Set(selectedResources.map(item => item.resource.durationCount || ""));
   const durationCount = currentCounts.size === 1 ? [...currentCounts][0] : "";
-  const hoursFit = v4Options && !hoursReadFailed ? requestDurationFit(draft.selections,v4Options,hoursRequestStartedAt,Math.max(durationNow,hoursRequestStartedAt ?? durationNow)) : undefined;
+  const hoursFit = v4Options && !hoursReadFailed ? requestDurationFit(draft.selections,v4Options,hoursRequestStartedAt,Math.max(durationNow,hoursRequestStartedAt ?? durationNow),draft.executionMode) : undefined;
   const durationBounds = hoursFit?.state === "open" ? hoursFit.countBounds : null;
   const durationIssue = selectedResources.some(item=>!item.policy || item.resource.durationPolicyRevision!==item.policy.revision)
     ? "Duration policies changed. Review the selected resources before continuing."
@@ -454,6 +473,12 @@ export function NamedQueuePlanDialog({
       })),
       catalogRevision: null,
     });
+    setAgreement(false);
+    setValidation("");
+  };
+  const reorderSelection = (serviceId: string, resourceId: string | null, direction: -1 | 1) => {
+    if (busy || uncertain || mode === "amend") return;
+    setDraft(current => ({...current, selections: reorderRequestSelection(current.selections, serviceId, resourceId, direction), catalogRevision: null}));
     setAgreement(false);
     setValidation("");
   };
@@ -790,15 +815,38 @@ export function NamedQueuePlanDialog({
                       <ResourceSetupPanel setup={v4Options.resourceSetup} poolFilter={effectiveResourceFilter} onReviewSetup={onReviewQueueSetup} managementActions={managementActions}/>
                     </aside>
                     <div className="service-selection-form-column">
+                  {v4Options.workflow.mode === "linear" ? <div className="request-execution-mode">
+                    <strong id="request-execution-mode-label">How should these services run?</strong>
+                    <ToggleGroup aria-labelledby="request-execution-mode-label" variant="outline" value={[draft.executionMode]} onValueChange={(values) => {
+                      const next = values.find((value): value is "parallel" | "sequential" => value === "parallel" || value === "sequential");
+                      if (!next || next === draft.executionMode || mode === "amend") return;
+                      setDraft({...draft, executionMode: next, catalogRevision: null});
+                      setAgreement(false);
+                      setValidation("");
+                    }}>
+                      <ToggleGroupItem value="parallel" disabled={busy || uncertain || mode === "amend"}>In parallel</ToggleGroupItem>
+                      <ToggleGroupItem value="sequential" disabled={busy || uncertain || mode === "amend"}>Back-to-back</ToggleGroupItem>
+                    </ToggleGroup>
+                    <span className="ops-muted">{draft.executionMode === "sequential" ? "Selected resources run one after another in the order below. Move them before saving if needed." : "Selected resources start together. The longest selection sets the request duration."}{mode === "amend" ? " Scheduling is locked after publication." : ""}</span>
+                  </div> : null}
                   <div className="service-current-request-heading"><div><strong>Order</strong><span className="ops-muted">Selected resources</span></div><span className="service-request-count">{draft.selections.reduce((count, service) => count + service.courts.length, 0)} item{draft.selections.reduce((count, service) => count + service.courts.length, 0) === 1 ? "" : "s"}</span></div>
                   <div className="service-order-items">
-                    {draft.selections.flatMap((selection) => { const policy = selection.directResource ? v4Options.services.flatMap((service) => service.extras).find((extra) => extra.serviceId === selection.serviceId) : v4Options.services.find((service) => service.id === selection.serviceId); return selection.courts.map((resource) => ({ policy, resource, selectionId: selection.serviceSelectionId, selection })); }).map(({ policy, resource, selectionId, selection }) => { const catalogItem = catalogItems.find((item) => (item.extraServiceId ? item.extraServiceId === selection.serviceId : item.serviceId === selection.serviceId) && (item.assignmentMode === "automatic" ? resource.resourceMemberId === null : item.id === resource.resourceMemberId)); const pooled = catalogItem?.assignmentMode === "automatic" || (!resource.resourceMemberId && policy?.assignmentPolicy?.mode === "automatic"); const orderAvailability = catalogItem ? availabilityFor(catalogItem, resource.courtSelectionId) : undefined; const orderUnavailable = catalogItem?.active === false || (mode === "amend" && orderAvailability?.state === "unavailable"); const orderTone = availabilityIntent(orderAvailability?.reasonCode); const name = catalogItem?.name || (pooled ? policy?.name : policy?.resourceMembers.find((member) => member.id === resource.resourceMemberId)?.name) || "Selected resource"; const quantityMin = policy?.quantityMin ?? 1; const configuredQuantityMax = policy?.quantityMax ?? quantityMin; const availableUnits = pooled && catalogItem ? pooledAvailabilityUnits(catalogItem) : undefined; const quantityMax = mode === "draft" || availableUnits == null ? configuredQuantityMax : Math.min(configuredQuantityMax, Math.max(quantityMin, availableUnits)); const quantity = Number(resource.resourceQuantity || quantityMin); return <div className={`service-order-item${orderUnavailable ? ` is-unavailable is-${orderTone}` : ""}`} key={resource.courtSelectionId}><div><strong>{name}</strong><span className="ops-muted">{catalogItem?.category || policy?.labels?.resources || "Resource"}</span>{orderUnavailable ? <span className="service-order-item-warning">Selected resource unavailable</span> : null}</div><div className="service-order-item-meta">{pooled ? <div className="service-order-stepper" aria-label={`${name} quantity`}><Button type="button" variant="ghost" size="icon" aria-label={`Decrease ${name} quantity`} disabled={busy || uncertain || quantity <= quantityMin} onClick={() => updateResourceQuantity(selectionId, resource.courtSelectionId, Math.max(quantityMin, quantity - 1))}>−</Button><span aria-live="polite">{quantity}</span><Button type="button" variant="ghost" size="icon" aria-label={`Increase ${name} quantity`} disabled={busy || uncertain || quantity >= quantityMax} onClick={() => updateResourceQuantity(selectionId, resource.courtSelectionId, Math.min(quantityMax, quantity + 1))}>+</Button></div> : null}<span className="service-order-duration">{resource.durationCount || "1"} × {resource.durationBaseMinutes || policy?.durationPolicy?.baseMinutes || catalogItem?.durationBaseMinutes || 1} min</span><Button type="button" variant="ghost" size="icon" aria-label={`Remove ${name}`} disabled={busy || uncertain} onClick={() => removeResourceCard(selectionId, resource.courtSelectionId)}>×</Button></div></div>; })}
+                    {draft.selections.flatMap((selection, serviceIndex) => { const policy = selection.directResource ? v4Options.services.flatMap((service) => service.extras).find((extra) => extra.serviceId === selection.serviceId) : v4Options.services.find((service) => service.id === selection.serviceId); return selection.courts.map((resource, resourceIndex) => ({ policy, resource, selectionId: selection.serviceSelectionId, selection, serviceIndex, resourceIndex })); }).map(({ policy, resource, selectionId, selection, serviceIndex, resourceIndex }, itemIndex) => { const catalogItem = catalogItems.find((item) => (item.extraServiceId ? item.extraServiceId === selection.serviceId : item.serviceId === selection.serviceId) && (item.assignmentMode === "automatic" ? resource.resourceMemberId === null : item.id === resource.resourceMemberId)); const pooled = catalogItem?.assignmentMode === "automatic" || (!resource.resourceMemberId && policy?.assignmentPolicy?.mode === "automatic"); const orderAvailability = catalogItem ? availabilityFor(catalogItem, resource.courtSelectionId) : undefined; const orderUnavailable = catalogItem?.active === false || (mode === "amend" && orderAvailability?.state === "unavailable"); const orderTone = availabilityIntent(orderAvailability?.reasonCode); const name = catalogItem?.name || (pooled ? policy?.name : policy?.resourceMembers.find((member) => member.id === resource.resourceMemberId)?.name) || "Selected resource"; const quantityMin = policy?.quantityMin ?? 1; const configuredQuantityMax = policy?.quantityMax ?? quantityMin; const availableUnits = pooled && catalogItem ? pooledAvailabilityUnits(catalogItem) : undefined; const quantityMax = mode === "draft" || availableUnits == null ? configuredQuantityMax : Math.min(configuredQuantityMax, Math.max(quantityMin, availableUnits)); const quantity = Number(resource.resourceQuantity || quantityMin); return <div className={`service-order-item${orderUnavailable ? ` is-unavailable is-${orderTone}` : ""}`} key={resource.courtSelectionId}><div><strong>{draft.executionMode === "sequential" ? `${itemIndex + 1}. ` : ""}{name}</strong><span className="ops-muted">{catalogItem?.category || policy?.labels?.resources || "Resource"}</span>{orderUnavailable ? <span className="service-order-item-warning">Selected resource unavailable</span> : null}</div>{draft.executionMode === "sequential" && mode === "draft" ? <div className="service-order-controls">
+  {resourceIndex === 0 && draft.selections.length > 1 ? <span className="service-order-move-pair" aria-label={`Move ${policy?.name || name} service group`}><span className="ops-muted">Service</span>
+    <Button type="button" variant="outline" size="icon" aria-label={`Move ${policy?.name || name} service group up`} disabled={busy || uncertain || serviceIndex === 0} onClick={() => reorderSelection(selectionId, null, -1)}>↑</Button>
+    <Button type="button" variant="outline" size="icon" aria-label={`Move ${policy?.name || name} service group down`} disabled={busy || uncertain || serviceIndex === draft.selections.length - 1} onClick={() => reorderSelection(selectionId, null, 1)}>↓</Button>
+  </span> : null}
+  {selection.courts.length > 1 ? <span className="service-order-move-pair" aria-label={`Move ${name}`}><span className="ops-muted">Resource</span>
+    <Button type="button" variant="outline" size="icon" aria-label={`Move ${name} up`} disabled={busy || uncertain || resourceIndex === 0} onClick={() => reorderSelection(selectionId, resource.courtSelectionId, -1)}>↑</Button>
+    <Button type="button" variant="outline" size="icon" aria-label={`Move ${name} down`} disabled={busy || uncertain || resourceIndex === selection.courts.length - 1} onClick={() => reorderSelection(selectionId, resource.courtSelectionId, 1)}>↓</Button>
+  </span> : null}
+</div> : null}<div className="service-order-item-meta">{pooled ? <div className="service-order-stepper" aria-label={`${name} quantity`}><Button type="button" variant="ghost" size="icon" aria-label={`Decrease ${name} quantity`} disabled={busy || uncertain || quantity <= quantityMin} onClick={() => updateResourceQuantity(selectionId, resource.courtSelectionId, Math.max(quantityMin, quantity - 1))}>−</Button><span aria-live="polite">{quantity}</span><Button type="button" variant="ghost" size="icon" aria-label={`Increase ${name} quantity`} disabled={busy || uncertain || quantity >= quantityMax} onClick={() => updateResourceQuantity(selectionId, resource.courtSelectionId, Math.min(quantityMax, quantity + 1))}>+</Button></div> : null}<span className="service-order-duration">{resource.durationCount || "1"} × {resource.durationBaseMinutes || policy?.durationPolicy?.baseMinutes || catalogItem?.durationBaseMinutes || 1} min</span><Button type="button" variant="ghost" size="icon" aria-label={`Remove ${name}`} disabled={busy || uncertain} onClick={() => removeResourceCard(selectionId, resource.courtSelectionId)}>×</Button></div></div>; })}
                     {!draft.selections.some((selection) => selection.courts.length) ? <p className="ops-muted">Click a resource card to add it to the order.</p> : null}
                   </div>
                   <div className="service-order-footer">
                     {durationPolicy ? <div className="request-duration-control"><QueueDurationCount label="Duration count" value={durationCount} policy={durationPolicy} capturedRevision={durationPolicy.revision}
                       disabled={busy || uncertain} onChange={updateDurationCount} withStepper bounds={durationBounds} validationIssue={durationIssue}
-                      inputSuffix="per resource" totalLabel={!durationIssue && hoursFit?.state === "open" && Number.isFinite(hoursFit.duration) ? <><strong>{durationTotalLabel(hoursFit.duration)}</strong><span className="ops-muted">Earliest-start duration · parallel resources run together</span></> : currentCounts.size > 1 ? "Selected resources have different counts. Enter a count to update them together." : "Review each resource's duration below."}
+                      inputSuffix="per resource" totalLabel={!durationIssue && hoursFit?.state === "open" && Number.isFinite(hoursFit.duration) ? <><strong>{durationTotalLabel(hoursFit.duration)}</strong><span className="ops-muted">{draft.executionMode === "sequential" ? "Earliest-start duration · each resource runs after the previous one" : "Earliest-start duration · parallel resources run together"}</span></> : currentCounts.size > 1 ? "Selected resources have different counts. Enter a count to update them together." : "Review each resource's duration below."}
                       summaryAction={onRefreshPolicies ? <DurationHoursRefresh disabled={busy || uncertain} onRefresh={onRefreshPolicies} /> : undefined}/></div> : null}
                     <div className="service-order-total"><span className="ops-muted">Total due</span><strong>Configured at call</strong><span className="ops-muted">Pricing is not configured for this local preview.</span></div>
                   </div>
@@ -844,6 +892,7 @@ export function NamedQueuePlanDialog({
                 </p>
                 <FieldSet variant="outlined">
                   <FieldLegend>Review request</FieldLegend>
+                  {v4Options?.workflow.mode === "linear" ? <FieldDescription>Services run {draft.executionMode === "sequential" ? "back-to-back in the order shown" : "in parallel"}{hoursFit?.state === "open" && Number.isFinite(hoursFit.duration) ? ` · ${durationTotalLabel(hoursFit.duration)}` : ""}.</FieldDescription> : null}
                   <FieldDescription>
                     {
                       draft.selections.filter((service) =>

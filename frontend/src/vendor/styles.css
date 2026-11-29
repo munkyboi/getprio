@@ -642,6 +642,10 @@
 .resource-availability.is-unavailable { color:var(--destructive); }
 .resource-availability-reason { color:var(--muted-foreground); display:block; font-size:.7rem; line-height:1.25; margin-top:.15rem; }
 .service-selection-form-column { min-width:0; min-height:100%; align-self:stretch; display:flex; flex-direction:column; box-sizing:border-box; border:1px solid var(--border); border-radius:14px; padding:16px 16px 0; background:transparent; overflow:clip; }
+.request-execution-mode { display:grid; gap:10px; margin-block-end:20px; }
+.request-execution-mode [data-slot="toggle-group"] { width:100%; }
+.request-execution-mode [data-slot="toggle-group-item"] { flex:1; min-height:44px; white-space:normal; }
+.request-execution-mode > .ops-muted { line-height:1.4; }
 .service-current-request-heading { display:flex; align-items:flex-start; justify-content:space-between; gap:12px; margin-block-end:16px; }
 .service-current-request-heading > div { display:flex; flex-direction:column; gap:3px; }
 .service-request-count { border:1px solid var(--border); border-radius:999px; padding:4px 9px; font-size:.75rem; color:var(--muted-foreground); white-space:nowrap; }
@@ -653,6 +657,10 @@
 .service-order-item-warning { color:var(--status-warning-foreground); font-size:.75rem; font-weight:500; }
 .service-order-item.is-error .service-order-item-warning { color:var(--destructive); }
 .service-order-item-meta { grid-column:1/-1; display:flex; align-items:center; justify-content:space-between; gap:10px; min-width:0; padding-block-start:8px; }
+.service-order-controls { grid-column:1/-1; display:flex; flex-wrap:wrap; gap:8px; }
+.service-order-move-pair { display:inline-flex; align-items:center; gap:4px; }
+.service-order-move-pair > .ops-muted { font-size:.75rem; margin-inline-end:4px; }
+.service-order-move-pair [data-slot="button"] { min-width:44px; min-height:44px; }
 .service-order-item-meta > [data-slot="button"]:last-child { position:absolute; inset-block-start:8px; inset-inline-end:8px; }
 .service-order-stepper { display:inline-flex; align-items:center; gap:2px; border:1px solid var(--border); border-radius:999px; padding:2px 4px; color:var(--foreground); }
 .service-order-stepper > span { min-width:1.5rem; text-align:center; font-variant-numeric:tabular-nums; }
