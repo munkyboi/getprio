@@ -7815,7 +7815,7 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
                         setHideNonActiveBookings(false);
                         setBookingDateRange([null, null]);
                       }}
-                      variant="ghost"
+                      variant="outline"
                     >
                       Clear filters
                     </OperationButton>
@@ -7832,17 +7832,22 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
               {bookingListQuery.isSuccess && (filteredBookings.length ? (
                 <>
                   <div className="ops-table">
-                    <ScrollArea className="booking-scroll-area" horizontal viewportProps={{ role: "region", "aria-label": "Booking requests table", tabIndex: 0 }}>
+                    <ScrollArea className="booking-scroll-area" horizontal viewportProps={{
+                      role: "region",
+                      "aria-label": "Booking requests table",
+                      tabIndex: 0,
+                      onScroll: (event) => {
+                        event.currentTarget.dataset.scrolled = event.currentTarget.scrollLeft > 1 ? "true" : "false";
+                      },
+                    }}>
                     <QueueTable role="table" className="ops-data-table">
                       <QueueTableHeader role="rowgroup">
                         <QueueTableRow role="row">
                           <QueueTableHead role="columnheader" scope="col">ID</QueueTableHead>
                           <QueueTableHead role="columnheader" scope="col">Reference</QueueTableHead>
-                          <QueueTableHead role="columnheader" scope="col">Customer</QueueTableHead>
-                          <QueueTableHead role="columnheader" scope="col">Service</QueueTableHead>
+                          <QueueTableHead role="columnheader" scope="col">Customer Name</QueueTableHead>
                           <QueueTableHead role="columnheader" scope="col">Schedule</QueueTableHead>
-                          <QueueTableHead role="columnheader" scope="col">Status</QueueTableHead>
-                          <QueueTableHead role="columnheader" scope="col">Payment</QueueTableHead>
+                          <QueueTableHead role="columnheader" scope="col">Status and Payment</QueueTableHead>
                           <QueueTableHead role="columnheader" scope="col">Actions</QueueTableHead>
                         </QueueTableRow>
                       </QueueTableHeader>
@@ -7860,42 +7865,6 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
                             bookingCheckInNow,
                           );
                           const hasExpired = Boolean(booking.expiredAt);
-                          const bookingBundleItems = booking.bundleItems || [];
-                          const displayedServiceItems =
-                            bookingBundleItems.length
-                              ? bookingBundleItems
-                              : [
-                                  {
-                                    serviceName: booking.serviceName,
-                                    bookingQuantity: booking.bookingQuantity,
-                                    priceAmountCents:
-                                      booking.servicePriceAmountCents,
-                                    currency: booking.serviceCurrency,
-                                    scheduledStartAt: booking.scheduledStartAt,
-                                    scheduledEndAt: booking.scheduledEndAt,
-                                  },
-                                ];
-                          const primaryServiceItem = displayedServiceItems[0];
-                          const additionalServiceCount = Math.max(
-                            displayedServiceItems.length - 1,
-                            0,
-                          );
-                          const executionModeLabel =
-                            booking.executionMode === "sequential"
-                              ? "Back-to-back"
-                              : "Together";
-                          const displayedTotalCents = displayedServiceItems.reduce(
-                                  (total, item) =>
-                                    total + Number(item.priceAmountCents || 0),
-                                  0,
-                                );
-                          let bookingProofLabel = "No manual payment";
-                          if (manualPaymentRequired) {
-                            bookingProofLabel =
-                              booking.hasPaymentProof || booking.paymentProof
-                                ? "Proof submitted"
-                                : "Proof required";
-                          }
                           const canReviewBookingPayment =
                             canAdminBookings &&
                             paymentReviewPending &&
@@ -8035,125 +8004,43 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
                             >
                               <QueueTableCell role="cell" data-label="ID">{booking.id}</QueueTableCell>
                               <QueueTableCell role="cell" data-label="Reference">
-                                <div className="ops-stack">
-                                  <OperationButton
-                                    onClick={() => {
-                                      openBookingDetail(booking.id);
-                                    }}
-                                    variant="ghost"
-                                  >
-                                    {booking.reference}
-                                  </OperationButton>
-                                  <p className="ops-muted">
-                                    Requested{" "}
-                                    {formatDateTime(booking.createdAt)}
-                                  </p>
-                                </div>
+                                <OperationButton
+                                  onClick={() => {
+                                    openBookingDetail(booking.id);
+                                  }}
+                                  variant="ghost"
+                                >
+                                  {booking.reference}
+                                </OperationButton>
                               </QueueTableCell>
-                              <QueueTableCell role="cell" data-label="Customer">
-                                <div className="ops-stack">
-                                  <p className="ops-strong">
-                                    {booking.customerName}
-                                  </p>
-                                  <p className="ops-muted">
-                                    {booking.customerEmail ||
-                                      booking.customerPhone ||
-                                      "No contact details"}
-                                  </p>
-                                </div>
-                              </QueueTableCell>
-                              <QueueTableCell role="cell" data-label="Service">
-                                <div className="ops-stack">
-                                  <div className="ops-row">
-                                    <p className="ops-strong">
-                                      {primaryServiceItem.serviceName}
-                                    </p>
-                                  </div>
-                                  <p className="ops-muted">
-                                    Quantity{" "}
-                                    {primaryServiceItem.bookingQuantity}
-                                    {additionalServiceCount
-                                      ? ` · +${additionalServiceCount} service${additionalServiceCount === 1 ? "" : "s"}`
-                                      : ""}
-                                  </p>
-                                  <p className="ops-muted">
-                                    {displayedServiceItems.length > 1
-                                      ? `${executionModeLabel} bundle · `
-                                      : ""}
-                                    {formatMoney(
-                                      displayedTotalCents,
-                                      primaryServiceItem.currency ||
-                                        booking.serviceCurrency,
-                                    )}
-                                  </p>
-                                </div>
+                              <QueueTableCell role="cell" data-label="Customer Name">
+                                <p className="ops-strong">{booking.customerName}</p>
                               </QueueTableCell>
                               <QueueTableCell role="cell" data-label="Schedule">
                                 <div className="ops-stack">
-                                  <p>
-                                    {formatBookingScheduleDateTime(
-                                      booking.scheduledStartAt,
-                                    )}
-                                  </p>
+                                  <p>{formatDate(booking.scheduledStartAt)}</p>
                                   <p className="ops-muted">
-                                    Ends{" "}
-                                    {formatBookingScheduleDateTime(
+                                    {formatBookingScheduleTimeRange(
+                                      booking.scheduledStartAt,
                                       booking.scheduledEndAt,
                                     )}
                                   </p>
-                                  {displayedServiceItems.length > 1 ? (
-                                    <p className="ops-muted">
-                                      {executionModeLabel} services
-                                    </p>
-                                  ) : null}
                                 </div>
                               </QueueTableCell>
-                              <QueueTableCell role="cell" data-label="Status">
-                                <div className="ops-stack">
-                                  <div className="ops-row ops-status-chips">
-                                    <QueueBadge variant={getBookingStatusBadgeVariant(booking)}>
-                                      {hasExpired ? "expired" : booking.status}
-                                    </QueueBadge>
-                                    {booking.checkedInAt ||
-                                    booking.linkedTicket ? (
-                                      <QueueBadge variant="success">
-                                        Checked in
-                                      </QueueBadge>
-                                    ) : null}
-                                    {booking.noShowAt ? (
-                                      <QueueBadge variant="destructive">
-                                        No-show
-                                      </QueueBadge>
-                                    ) : null}
-                                    {hasExpired ? (
-                                      <QueueBadge variant="warning">
-                                        Pending timeout
-                                      </QueueBadge>
-                                    ) : null}
-                                    {!manualPaymentRequired ? (
-                                      <QueueBadge variant="secondary">No manual payment</QueueBadge>
-                                    ) : null}
-                                  </div>
-                                  {booking.linkedTicket ? (
-                                    <p className="ops-muted">
-                                      Ticket {booking.linkedTicket.ticketNumber}
-                                    </p>
-                                  ) : null}
-                                  {hasExpired && booking.expirationReason ? (
-                                    <p className="ops-muted">
-                                      {booking.expirationReason}
-                                    </p>
-                                  ) : null}
-                                </div>
-                              </QueueTableCell>
-                              <QueueTableCell role="cell" data-label="Payment">
-                                <div className="ops-stack">
-                                  <QueueBadge variant={getBookingPaymentBadgeVariant(booking)}>
-                                    {booking.paymentStatus}
+                              <QueueTableCell role="cell" data-label="Status and Payment">
+                                <div className="ops-row ops-status-chips">
+                                  <QueueBadge variant={getBookingStatusBadgeVariant(booking)}>
+                                    {hasExpired ? "expired" : booking.status}
                                   </QueueBadge>
-                                  <p className="ops-muted">
-                                    {bookingProofLabel}
-                                  </p>
+                                  <QueueBadge variant={manualPaymentRequired ? getBookingPaymentBadgeVariant(booking) : "secondary"}>
+                                    {manualPaymentRequired ? booking.paymentStatus : "No manual payment"}
+                                  </QueueBadge>
+                                  {booking.checkedInAt || booking.linkedTicket ? (
+                                    <QueueBadge variant="success">Checked in</QueueBadge>
+                                  ) : null}
+                                  {booking.noShowAt ? (
+                                    <QueueBadge variant="destructive">No-show</QueueBadge>
+                                  ) : null}
                                 </div>
                               </QueueTableCell>
                               <QueueTableCell role="cell" data-label="Actions">
@@ -10103,7 +9990,7 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
           footer={
             <OperationScope busy={Boolean(busyAction)}>
               {detailBooking && !bookingDetailLoading && !bookingDetailError ? (
-                <div className="ops-row">
+                <div className="ops-row booking-detail-footer-actions">
                   <div className="ops-row">
                     <OperationButton
                       onClick={() => {
