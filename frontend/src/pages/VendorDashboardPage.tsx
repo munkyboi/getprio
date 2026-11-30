@@ -37,6 +37,7 @@ import { ActivationPanel, WorkspaceLoading, WorkspaceUnavailable } from "../vend
 import { VendorAuthLayout } from "../vendor/VendorAuthLayout";
 import { OperationalAlerts } from "../vendor/OperationalAlerts";
 import { servedTicketIntervals } from "../vendor/reportState";
+import { VendorReportsSummary } from "../vendor/VendorReportsSummary";
 import { AccountPresentation, discardAccountTask } from "../vendor/AccountPresentation";
 import { Card as AccountCard, Stack as AccountStack, Group as AccountGroup, SimpleGrid as AccountGrid, Text as AccountText, Title as AccountTitle, Alert as AccountAlert, Badge as AccountBadge, Button as AccountButton, TextInput as AccountInput, PasswordInput as AccountPassword } from "../vendor/AccountFields";
 import { queueSettingsPayload, tenantSettingsFromSnapshot } from "../vendor/settingsState";
@@ -1567,7 +1568,7 @@ const dashboardSectionDescriptions: Partial<Record<DashboardSection, string>> = 
   staff: "Manage workspace access, roles, and operating status for your team.",
   clients: "Review recent customer activity and returning queue visitors.",
   history: "Inspect completed ticket activity and export queue records.",
-  reports: "Track queue usage, service pace, and plan consumption over time.",
+  reports: "Review historical queue and booking activity, today's queue, and billing usage.",
   settings: "Adjust the business profile, queue behavior, and operational notifications for this workspace.",
   account: "Manage your vendor account profile, security, subscription, and billing access."
 };
@@ -8681,6 +8682,7 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
   function renderReportsPage() {
     const ready = !dashboardBootstrapQuery.error && snapshot?.tenant.slug === selectedTenantSlug && snapshot?.location?.slug === selectedLocationSlug;
     return <div className="config-page">
+      {selectedLocation && token ? <VendorReportsSummary key={`${selectedTenantSlug}:${selectedLocation.slug}`} token={token} tenantSlug={selectedTenantSlug} locationSlug={selectedLocation.slug} locationName={selectedLocation.name} timezone={selectedLocation.timezone || platformDefaultTimezone} /> : <p role="status" className="ops-muted">Loading report location…</p>}
       <div className="ops-list-heading"><div><h2 className="account-panel-title">Today at {selectedLocation?.name || "this location"}</h2><p className="ops-muted">Current queue activity for the selected location.</p></div></div>
       {!ready || !snapshot ? <OperationQueryState loading={!dashboardBootstrapQuery.error} error={dashboardBootstrapQuery.error} onRetry={()=>void dashboardBootstrapQuery.refetch()} /> : <div className="ops-grid report-metrics"><OperationMetric label="Waiting tickets" value={snapshot.stats.waitingCount} detail="At the selected location" /><OperationMetric label="Tickets served today" value={ticketUsage} detail="At the selected location" /><OperationMetric label="Estimated wait" value={`${snapshot.stats.estimatedWaitMinutes} min`} detail="Current queue estimate" /><OperationMetric label="Called ticket" value={selectedCalledTicket?.ticketNumber || "—"} detail={selectedCalledTicket?.customerName || "No called ticket for the selected counter"} /></div>}
       <div className="report-detail-grid">
