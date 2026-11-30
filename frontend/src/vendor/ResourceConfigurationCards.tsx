@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { useId, useState, type ReactNode } from "react";
 import {
   IconEdit,
   IconTrash,
@@ -61,6 +61,7 @@ export function ResourcePoolsGrid({
   onMembers,
   onArchive,
   onDelete,
+  activationForPool,
 }: {
   data: ResourceConfiguration;
   items: ResourceConfiguration["pools"];
@@ -69,6 +70,7 @@ export function ResourcePoolsGrid({
   onMembers?: (id: string) => void;
   onArchive?: (id: string) => void;
   onDelete?: (id: string) => void;
+  activationForPool?: (id: string) => ReactNode;
 }) {
   return (
     <EntityGrid label="Resource pools">
@@ -168,11 +170,10 @@ export function ResourcePoolsGrid({
             </p>
           ) : (
             <p className="ops-muted">
-              {pool.deletion
-                ? "Configured capacity is not live availability."
-                : "Resource tracking is not available for activation."}
+              Configured capacity is not live availability.
             </p>
           )}
+          {!pool.archived_at ? activationForPool?.(pool.id) : null}
           {pool.deletion ? (
             <>
               {pool.deletion.allowed ? <p>{pool.deletion.message}</p> : null}

@@ -1,4 +1,4 @@
-// Explicit local/staging capability; no fixture markers or production rollout.
+// Activation remains off unless explicitly enabled for this environment and scope.
 const db=require('../config/db');
 const ledger=require('../repositories/resourceLedger');
 const receipts=require('../repositories/queueCommandReceipt');
@@ -11,9 +11,31 @@ const events=require('./queueEvents');
 const reason=(code,message)=>({code,message});
 function fail(block,statusCode=409){throw Object.assign(new Error(block.message),{code:block.code,statusCode});}
 const unavailable=()=>reason('VENDOR_ACTIVATION_UNAVAILABLE','Resource activation is unavailable in this environment.');
-function enabled(source=process.env){return source.VENDOR_RESOURCE_ACTIVATION_ENABLED==='1'&&['development','test'].includes(source.NODE_ENV)&&source.LOCAL_API_PROFILE==='core';}
+function productionScopes(source){
+ const raw=source.VENDOR_RESOURCE_ACTIVATION_PRODUCTION_SCOPES;
+ if(typeof raw!=='string'||!raw||raw.length>1024)return null;
+ const entries=raw.split(',');
+ if(entries.length>20)return null;
+ const scopes=new Set();
+ for(const entry of entries){
+  const match=/^([1-9]\d{0,18}):([1-9]\d{0,18})$/u.exec(entry);
+  if(!match||BigInt(match[1])>9223372036854775807n||BigInt(match[2])>9223372036854775807n||scopes.has(entry))return null;
+  scopes.add(entry);
+ }
+ return scopes;
+}
+function enabled(source=process.env){
+ if(source.VENDOR_RESOURCE_ACTIVATION_ENABLED!=='1')return false;
+ if(['development','test'].includes(source.NODE_ENV))return source.LOCAL_API_PROFILE==='core';
+ return source.NODE_ENV==='production'&&(source.API_ENVIRONMENT||'production')==='production'&&productionScopes(source)!==null;
+}
+function scopeEnabled(scope,source=process.env){
+ if(!enabled(source))return false;
+ if(source.NODE_ENV!=='production')return true;
+ return productionScopes(source)?.has(`${scope.tenantId}:${scope.locationId}`)===true;
+}
 async function capability(client,scope){
- if(!enabled()||!await authorize(client,scope))return false;
+ if(!scopeEnabled(scope)||!await authorize(client,scope))return false;
  const row=(await client.query(`SELECT to_regclass('public.queue_plan_command_receipts') IS NOT NULL AS receipts,
    to_regclass('public.security_audit_events') IS NOT NULL AS audit_ready,
    NOT EXISTS(SELECT 1 FROM pg_constraint WHERE conrelid='public.location_resource_pools'::regclass AND conname='resource_pools_tracking_disabled_check') AS tracking_supported`)).rows[0];
@@ -61,7 +83,7 @@ async function authorize(client,scope){
 }
 async function activate(scope,poolId,body,operationKey,readConfiguration){
  if(typeof poolId!=='string'||!/^[1-9]\d{0,18}$/u.test(poolId)||BigInt(poolId)>9223372036854775807n||!body||Object.keys(body).some(key=>!['expectedPoolRevision','configurationVersion'].includes(key))||typeof body.expectedPoolRevision!=='string'||!/^[1-9]\d{0,18}$/u.test(body.expectedPoolRevision)||typeof body.configurationVersion!=='string'||!/^[a-f0-9]{64}$/u.test(body.configurationVersion))fail(reason('INVALID_COMMAND','Refresh the resource revision and configuration before enabling tracking.'),400);
- if(!enabled())fail(unavailable(),404);
+ if(!scopeEnabled(scope))fail(unavailable(),404);
  let actor,changed=false,tenantSlug;
  const result=await ledger.withScopeTransaction({pool:db.pool,...scope,locationKeyShareCompatible:true,authorize:async(client,locked)=>{actor=await authorize(client,locked);return Boolean(actor);}},async client=>{
    await require('./queueTypeService').assertConfiguration(client,scope);
@@ -86,4 +108,4 @@ async function activate(scope,poolId,body,operationKey,readConfiguration){
  if(changed&&tenantSlug)events.publish(tenantSlug,{type:'queue-plans-updated',locationId:String(scope.locationId)},{locationId:scope.locationId});
  return result;
 }
-module.exports={describe,activate,configured,capability,blocker,enabled};
+module.exports={describe,activate,configured,capability,blocker,enabled,scopeEnabled};
