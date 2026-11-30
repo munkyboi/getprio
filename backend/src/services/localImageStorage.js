@@ -52,9 +52,28 @@ function localCustomerProofReadConfiguration(source = process.env) {
     ? { databaseName: vendorConfiguration.databaseName, publicOrigin: vendorConfiguration.publicOrigin }
     : null;
 }
+function localCustomerProofStorageConfiguration(source = process.env) {
+  if (source.LOCAL_CUSTOMER_PROOF_STORAGE_ENABLED !== "1" || source.LOCAL_IMAGE_STORAGE_ENABLED !== "1"
+    || source.LOCAL_API_PROFILE !== "core"
+    || !["development", "test"].includes(source.NODE_ENV)) return null;
+  try {
+    const database = new URL(source.DATABASE_URL);
+    const databaseName = decodeURIComponent(database.pathname.slice(1));
+    const origin = new URL(source.LOCAL_API_ORIGIN);
+    if (!["postgres:", "postgresql:"].includes(database.protocol)
+      || !["127.0.0.1", "localhost", "::1", "[::1]"].includes(database.hostname)
+      || database.port !== "55491" || database.search || database.hash
+      || !/^getprio_local_pool_demo_surfaces_core_[a-z0-9_]+$/u.test(databaseName)
+      || origin.protocol !== "http:" || !["127.0.0.1", "localhost", "[::1]"].includes(origin.hostname)
+      || origin.port !== "5095" || origin.username || origin.password || origin.search || origin.hash
+      || !["", "/"].includes(origin.pathname)) return null;
+    return { databaseName, publicOrigin: origin.origin };
+  } catch { return null; }
+}
 function localImageStorageEnabled() {
   return process.env.LOCAL_IMAGE_STORAGE_ENABLED === "1"
-    && (Boolean(localPoolDemoConfiguration()) || Boolean(localVendorMediaStorageConfiguration()));
+    && (Boolean(localPoolDemoConfiguration()) || Boolean(localVendorMediaStorageConfiguration())
+      || Boolean(localCustomerProofStorageConfiguration()));
 }
 function rootFor(databaseName) {
   return path.join(
@@ -68,9 +87,10 @@ function rootForCustomerProof(databaseName) {
     `getprio-customer-payment-proofs-5095-${createHash("sha256").update(databaseName).digest("hex")}`,
   );
 }
-function publicBase(vendorMedia = false) {
+function publicBase(vendorMedia = false, customerProof = false) {
   try {
-    const localConfig = vendorMedia ? localVendorMediaStorageConfiguration() : null;
+    const localConfig = customerProof ? localCustomerProofStorageConfiguration()
+      : vendorMedia ? localVendorMediaStorageConfiguration() : null;
     const url = new URL(localConfig?.publicOrigin || process.env.SERVER_URL);
     if (
       url.protocol !== "http:" ||
@@ -256,9 +276,31 @@ function createLocalImageStorage({ pool, assertSize = assertImageUploadSize }) {
       WHERE t.id=$1 AND ($2::bigint IS NULL OR l.id IS NOT NULL)`, [tenantId, locationId])).rows;
     return rows.length === 1;
   }
+  async function resolveCustomerProofScope(client, { booking, objectKey }) {
+    const configuration = localCustomerProofStorageConfiguration();
+    const identity = (await client.query(`SELECT current_database() AS database_name,
+      host(inet_server_addr()) AS server_address, inet_server_port()::text AS server_port`)).rows[0];
+    if (!configuration || identity?.database_name !== configuration.databaseName
+      || !["127.0.0.1", "::1"].includes(identity?.server_address) || identity?.server_port !== "55491") unavailable();
+    const tenantId = String(booking?.tenantId || "");
+    const locationId = String(booking?.locationId || "");
+    const bookingId = String(booking?._id || "");
+    const customerUserId = String(booking?.customerUserId || "");
+    const key = String(objectKey || "");
+    if (![tenantId, locationId, bookingId, customerUserId].every((value) => /^\d+$/u.test(value))
+      || !key.startsWith(`payment-proofs/tenants/${tenantId}/bookings/${bookingId}/`)
+      || !/^payment-proofs\/tenants\/\d+\/bookings\/\d+\/\d+-[a-f0-9]{20}\.(?:jpg|png|webp)$/u.test(key)) unavailable();
+    const rows = (await client.query(`SELECT tenant_id::text, location_id::text, customer_user_id::text
+      FROM bookings WHERE id=$1 AND tenant_id=$2 AND location_id=$3 AND customer_user_id=$4`,
+    [bookingId, tenantId, locationId, customerUserId])).rows;
+    if (rows.length !== 1 || rows[0].tenant_id !== tenantId || rows[0].location_id !== locationId
+      || rows[0].customer_user_id !== customerUserId) unavailable();
+    return { tenantId, locationId, customerUserId, bookingId };
+  }
   let writes = Promise.resolve();
-  async function scoped(callback, vendorMedia = false) {
-    const configuration = vendorMedia ? localVendorMediaStorageConfiguration() : localPoolDemoConfiguration();
+  async function scoped(callback, vendorMedia = false, customerProof = false) {
+    const configuration = customerProof ? localCustomerProofStorageConfiguration()
+      : vendorMedia ? localVendorMediaStorageConfiguration() : localPoolDemoConfiguration();
     if (process.env.LOCAL_IMAGE_STORAGE_ENABLED !== "1" || !configuration) return null;
     const client = await pool.connect();
     try {
@@ -282,9 +324,10 @@ function createLocalImageStorage({ pool, assertSize = assertImageUploadSize }) {
     objectKey,
     contentType,
     body,
-  }, paymentQr = false, vendorMedia = false) {
+  }, paymentQr = false, vendorMedia = false, customerProof = false) {
     if (vendorMedia && !localVendorMediaStorageConfiguration()) return null;
-    if (!vendorMedia && !localPoolDemoConfiguration()) return null;
+    if (customerProof && !localCustomerProofStorageConfiguration()) return null;
+    if (!vendorMedia && !customerProof && !localPoolDemoConfiguration()) return null;
     if(paymentQr&&(user||booking||objectKey))unavailable();
     if (
       !Buffer.isBuffer(body) ||
@@ -303,11 +346,13 @@ function createLocalImageStorage({ pool, assertSize = assertImageUploadSize }) {
         ? paymentQr
           ? await resolveVendorPaymentQrScope(client, { tenant, location, actorUserId })
           : await resolveVendorMediaScope(client, { tenant, location })
+        : customerProof
+          ? await resolveCustomerProofScope(client, { booking, objectKey })
         : paymentQr
           ? await resolvePaymentQrScope(client,{tenant,location,actorUserId})
           : await resolveScope(client, {tenant,location,user,booking});
-      const root = rootFor(configuration.databaseName),
-        base = publicBase(vendorMedia);
+      const root = customerProof ? rootForCustomerProof(configuration.databaseName) : rootFor(configuration.databaseName),
+        base = publicBase(vendorMedia, customerProof);
       const perform = async () => {
         try {
           await privateRoot(root);
@@ -337,6 +382,7 @@ function createLocalImageStorage({ pool, assertSize = assertImageUploadSize }) {
           id,
           ...scope,
           ...(vendorMedia ? { storage: "vendor-media" } : {}),
+          ...(customerProof ? { storage: "customer-payment-proof", customerUserId: scope.customerUserId } : {}),
           visibility: booking ? "private" : "public",
           actorUserId: !vendorMedia && user ? String(user._id) : null,
           bookingId: booking ? String(booking._id) : null,
@@ -365,7 +411,7 @@ function createLocalImageStorage({ pool, assertSize = assertImageUploadSize }) {
       const result = writes.then(perform);
       writes = result.catch(() => {});
       return result;
-    }, vendorMedia);
+    }, vendorMedia, customerProof);
   }
   async function store(input, paymentQr = false) {
     try {
@@ -379,6 +425,14 @@ function createLocalImageStorage({ pool, assertSize = assertImageUploadSize }) {
     try {
       return await storeUnchecked(input, false, true);
     } catch (error) {
+      if (error.statusCode === 400 || error.statusCode === 403) throw error;
+      unavailable();
+    }
+  }
+  async function storeCustomerProof(input) {
+    if (process.env.LOCAL_CUSTOMER_PROOF_STORAGE_ENABLED === "1" && !localCustomerProofStorageConfiguration()) unavailable();
+    try { return await storeUnchecked(input, false, false, true); }
+    catch (error) {
       if (error.statusCode === 400 || error.statusCode === 403) throw error;
       unavailable();
     }
@@ -518,7 +572,7 @@ function createLocalImageStorage({ pool, assertSize = assertImageUploadSize }) {
     const customerProof = Boolean(localCustomerProofReadConfiguration());
     return `${publicBase(customerProof)}/api/local-image-assets/private/${id}?expires=${expires}&signature=${access.signature}`;
   }
-  return { store: input=>store(input,false), storeVendorMedia, storePaymentQr:input=>store(input,true), read, proofAccess };
+  return { store: input=>store(input,false), storeVendorMedia, storePaymentQr:input=>store(input,true), storeCustomerProof, read, proofAccess };
 }
 let instance;
 function defaultStorage() {
@@ -529,11 +583,13 @@ module.exports = {
   localImageStorageEnabled,
   localVendorMediaStorageConfiguration,
   localCustomerProofReadConfiguration,
+  localCustomerProofStorageConfiguration,
   createLocalImageStorage,
   rootFor,
   rootForCustomerProof,
   storeLocalPaymentQr: (input) => defaultStorage().storePaymentQr(input),
   storeLocalImage: (input) => defaultStorage().store(input),
+  storeLocalCustomerProof: (input) => defaultStorage().storeCustomerProof(input),
   storeLocalVendorMediaImage: (input) => defaultStorage().storeVendorMedia(input),
   readLocalImage: (id, access) => defaultStorage().read(id, access),
   localProofAccess: (booking) => defaultStorage().proofAccess(booking),
