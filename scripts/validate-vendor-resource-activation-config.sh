@@ -12,7 +12,7 @@ case "${enabled}" in
     fi
     ;;
   1)
-    if [[ -z "${scopes}" || "${#scopes}" -gt 64 || "${scopes}" == ,* || "${scopes}" == *, ]]; then
+    if [[ -z "${scopes}" || "${#scopes}" -gt 64 || "${scopes}" == ,* || "${scopes}" == *, || "${scopes}" == *[[:space:]]* ]]; then
       echo "Enabled resource activation must use approved test-vendor scopes." >&2
       exit 1
     fi
@@ -23,9 +23,7 @@ case "${enabled}" in
     fi
     seen_berdugo=0
     seen_pickle=0
-    for raw_entry in "${entries[@]}"; do
-      entry="${raw_entry#"${raw_entry%%[![:space:]]*}"}"
-      entry="${entry%"${entry##*[![:space:]]}"}"
+    for entry in "${entries[@]}"; do
       case "${entry}" in
         6:6)
           if (( seen_berdugo )); then

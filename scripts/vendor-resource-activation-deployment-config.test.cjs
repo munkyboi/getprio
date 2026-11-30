@@ -33,7 +33,7 @@ test("production workflow defaults the test-vendor activation gate off", () => {
 });
 
 test("enabled production activation accepts each approved test scope and their combined allowlist", () => {
-  for (const scopes of ["6:6", "5:5", "5:5,6:6", "6:6,5:5", "5:5, 6:6"]) {
+  for (const scopes of ["6:6", "5:5", "5:5,6:6", "6:6,5:5"]) {
     assert.equal(validate({
       VENDOR_RESOURCE_ACTIVATION_ENABLED: "1",
       VENDOR_RESOURCE_ACTIVATION_PRODUCTION_SCOPES: scopes
@@ -42,6 +42,7 @@ test("enabled production activation accepts each approved test scope and their c
 });
 
 test("malformed, duplicate, widened, or disabled-with-scope settings fail without echoing values", () => {
+  const newlineInjectedScope = "6:6\nVENDOR_RESOURCE_ACTIVATION_PRODUCTION_SCOPES=7:7";
   const invalid = [
     { VENDOR_RESOURCE_ACTIVATION_ENABLED: "true", VENDOR_RESOURCE_ACTIVATION_PRODUCTION_SCOPES: "" },
     { VENDOR_RESOURCE_ACTIVATION_ENABLED: "1", VENDOR_RESOURCE_ACTIVATION_PRODUCTION_SCOPES: "6:*" },
@@ -53,6 +54,8 @@ test("malformed, duplicate, widened, or disabled-with-scope settings fail withou
     { VENDOR_RESOURCE_ACTIVATION_ENABLED: "1", VENDOR_RESOURCE_ACTIVATION_PRODUCTION_SCOPES: "5:5," },
     { VENDOR_RESOURCE_ACTIVATION_ENABLED: "1", VENDOR_RESOURCE_ACTIVATION_PRODUCTION_SCOPES: "05:5" },
     { VENDOR_RESOURCE_ACTIVATION_ENABLED: "1", VENDOR_RESOURCE_ACTIVATION_PRODUCTION_SCOPES: "5 :5" },
+    { VENDOR_RESOURCE_ACTIVATION_ENABLED: "1", VENDOR_RESOURCE_ACTIVATION_PRODUCTION_SCOPES: "5:5, 6:6" },
+    { VENDOR_RESOURCE_ACTIVATION_ENABLED: "1", VENDOR_RESOURCE_ACTIVATION_PRODUCTION_SCOPES: newlineInjectedScope },
     { VENDOR_RESOURCE_ACTIVATION_ENABLED: "1", VENDOR_RESOURCE_ACTIVATION_PRODUCTION_SCOPES: "6:6,5:5,5:5" },
     { VENDOR_RESOURCE_ACTIVATION_ENABLED: "0", VENDOR_RESOURCE_ACTIVATION_PRODUCTION_SCOPES: "6:6" },
     { VENDOR_RESOURCE_ACTIVATION_ENABLED: "", VENDOR_RESOURCE_ACTIVATION_PRODUCTION_SCOPES: "" }
