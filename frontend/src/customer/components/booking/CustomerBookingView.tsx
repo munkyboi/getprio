@@ -109,11 +109,12 @@ export function CustomerBookingView({
   const [verificationOpen, setVerificationOpen] = useState(Boolean(m.otp));
   const serviceDetails = useLocationServiceDetails(m.resourceMode ? m.vendor?.slug : undefined, m.selectedLocationSlug);
   const submitRef = useRef<HTMLButtonElement>(null);
-  const lastResolvedSlots = useRef(m.slots);
-  useEffect(() => { if (!m.slotsLoading) lastResolvedSlots.current = m.slots; }, [m.slots,m.slotsLoading]);
-  const visibleSlots = getVisibleBookingSlots(m.slots, lastResolvedSlots.current, m.slotsLoading);
-  const refreshingSlots = m.slotsLoading && lastResolvedSlots.current.length > 0;
-  const hasResourceSchedulePreview=Boolean(m.resourceMode&&m.resourceSelectionCount>1&&m.selectedSlot&&m.resourceScheduleSegments.length);
+  const [lastResolvedSlots, setLastResolvedSlots] = useState(m.slots);
+  useEffect(() => { if (!m.slotsLoading) setLastResolvedSlots(m.slots); }, [m.slots,m.slotsLoading]);
+  const visibleSlots = getVisibleBookingSlots(m.slots, lastResolvedSlots, m.slotsLoading);
+  const refreshingSlots = m.slotsLoading && lastResolvedSlots.length > 0;
+  const selectedSlot = m.slotsLoading ? null : m.selectedSlot;
+  const hasResourceSchedulePreview=Boolean(m.resourceMode&&m.resourceSelectionCount>1&&selectedSlot&&m.resourceScheduleSegments.length);
   useEffect(() => {
     if (m.otp) setVerificationOpen(true);
   }, [m.otp, m.otp?.otpId]);
@@ -126,7 +127,7 @@ export function CustomerBookingView({
   const resourceQuoteTotal=resourceQuoteReady?amount(m.resourceQuoteTotalCents!,m.resourceQuoteCurrency):"";
   const total = getBookingSummaryTotalLabel(m.resourceMode,m.resourceMode?resourceQuoteTotal:amount(m.payableAmountCents),m.resourceQuoteStatus);
   const selectionSummary = getBookingSummarySelectionLabel(m.resourceMode,m.resourceSelectionCount,m.selectedBundleServices.length);
-  const canContinue = canContinueBooking({slotsLoading:m.slotsLoading,submitting:m.submitting,hasCatalog:Boolean(m.resourceCatalog),hasVendorServices:Boolean(m.vendor?.services.length),hasSelectedSlot:Boolean(m.selectedSlot),hasSelectedService:Boolean(m.resourceMode?m.resourceQuoteRows.length:m.selectedBundleServices.length),resourceQuoteReady:!m.resourceMode||resourceQuoteReady});
+  const canContinue = canContinueBooking({slotsLoading:m.slotsLoading,submitting:m.submitting,hasCatalog:Boolean(m.resourceCatalog),hasVendorServices:Boolean(m.vendor?.services.length),hasSelectedSlot:Boolean(selectedSlot),hasSelectedService:Boolean(m.resourceMode?m.resourceQuoteRows.length:m.selectedBundleServices.length),resourceQuoteReady:!m.resourceMode||resourceQuoteReady});
   const back = m.backToVendorPath;
   return (
     <section className="customer-booking-page">
@@ -309,15 +310,15 @@ export function CustomerBookingView({
           <p role={m.slotsLoading&&!refreshingSlots?"status":undefined}>{m.slotsLoading && !refreshingSlots ? "Loading available times…" : m.slotIntervalLabel}</p>
           {m.resourceMode &&
           m.selectedSlotStartAt &&
-          !m.selectedSlot &&
+          !selectedSlot &&
           !m.slotsLoading ? (
             <Alert className="customer-booking-warning" role="alert">
               Your selected time no longer fits. Your services and duration
               counts are kept. Choose another start time.
             </Alert>
           ) : null}
-          <CustomerBookingSlots slots={visibleSlots} loading={m.slotsLoading} hasPreviousSlots={refreshingSlots} locked={locked} selectedSlot={m.selectedSlot} onSelect={slot=>m.setSelectedSlotStartAt(String(slot.startAt))}/>
-          {shouldShowStandaloneSelectedTime(Boolean(m.selectedSlot),hasResourceSchedulePreview) ? <p className="booking-selected-time">{formatBookingScheduleTimeRange(m.selectedSlot!.startAt,m.selectedSlot!.endAt)}</p> : null}
+          <CustomerBookingSlots slots={visibleSlots} loading={m.slotsLoading} hasPreviousSlots={refreshingSlots} locked={locked} selectedSlot={selectedSlot} onSelect={slot=>m.setSelectedSlotStartAt(String(slot.startAt))}/>
+          {shouldShowStandaloneSelectedTime(Boolean(selectedSlot),hasResourceSchedulePreview) ? <p className="booking-selected-time">{formatBookingScheduleTimeRange(selectedSlot!.startAt,selectedSlot!.endAt)}</p> : null}
         </section>
         {hasResourceSchedulePreview ? <CustomerResourceSchedulePreview mode={m.resourceExecutionMode} segments={m.resourceScheduleSegments}/> : null}
         <Field className="customer-booking-field">
@@ -377,8 +378,8 @@ export function CustomerBookingView({
             <strong>{total}</strong>
           </CollapsibleTrigger><CollapsibleContent keepMounted>
           <p>
-            {m.selectedSlot
-              ? `${formatBookingScheduleDate(m.selectedSlot.startAt)} · ${formatBookingScheduleTimeRange(m.selectedSlot.startAt, m.selectedSlot.endAt)}`
+            {selectedSlot
+              ? `${formatBookingScheduleDate(selectedSlot.startAt)} · ${formatBookingScheduleTimeRange(selectedSlot.startAt, selectedSlot.endAt)}`
               : "Choose an available time"}
           </p>
           {m.resourceMode
