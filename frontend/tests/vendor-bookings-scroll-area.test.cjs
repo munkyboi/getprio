@@ -69,6 +69,7 @@ test("horizontal track and thumb appear when booking rows load later", { skip: !
     "--remote-debugging-port=0", "--remote-allow-origins=*", `--user-data-dir=${profile}`,
     `file://${path.join(directory, "index.html")}`,
   ], { stdio: "ignore" });
+  const chromeClosed = new Promise((resolve) => chrome.once("close", resolve));
   try {
     let port;
     for (let attempt = 0; attempt < 50; attempt += 1) {
@@ -95,15 +96,22 @@ test("horizontal track and thumb appear when booking rows load later", { skip: !
         };
         socket.send(JSON.stringify({ id: 1, method: "Runtime.evaluate", params: {
           expression: `new Promise(resolve => {
-            setTimeout(() => {
+            const deadline = Date.now() + 5000;
+            const inspect = () => {
               const viewport = document.querySelector('[data-slot="scroll-area-viewport"]');
               const scrollbar = document.querySelector('[data-slot="scroll-area-scrollbar"][data-orientation="horizontal"]');
+              if ((!viewport || document.querySelectorAll("tbody tr").length !== 12 || !scrollbar?.querySelector('[data-slot="scroll-area-thumb"]')) && Date.now() < deadline) {
+                setTimeout(inspect, 50);
+                return;
+              }
+              if (!viewport) { resolve({ sawLoading: window.__sawLoading === true, rows: 0 }); return; }
               viewport.scrollLeft = viewport.scrollWidth - viewport.clientWidth;
               resolve({ sawLoading: window.__sawLoading === true, rows: document.querySelectorAll("tbody tr").length,
                 scrollWidth: viewport.scrollWidth, clientWidth: viewport.clientWidth,
                 scrollbar: !!scrollbar, thumb: !!scrollbar?.querySelector('[data-slot="scroll-area-thumb"]'),
                 scrollLeft: viewport.scrollLeft });
-            }, 1000);
+            };
+            inspect();
           })`,
           awaitPromise: true, returnByValue: true,
         }}));
@@ -118,13 +126,17 @@ test("horizontal track and thumb appear when booking rows load later", { skip: !
       socket.close();
     }
   } finally {
-    chrome.kill("SIGTERM");
-    if (chrome.exitCode === null) {
-      await Promise.race([
-        new Promise((resolve) => chrome.once("exit", resolve)),
-        new Promise((resolve) => setTimeout(resolve, 2000)),
-      ]);
+    if (chrome.exitCode === null && chrome.signalCode === null) chrome.kill("SIGTERM");
+    let closeTimer;
+    const closed = await Promise.race([
+      chromeClosed.then(() => true),
+      new Promise((resolve) => { closeTimer = setTimeout(() => resolve(false), 5000); }),
+    ]);
+    clearTimeout(closeTimer);
+    if (!closed) {
+      chrome.kill("SIGKILL");
+      await chromeClosed;
     }
-    fs.rmSync(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+    fs.rmSync(directory, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 });
   }
 });

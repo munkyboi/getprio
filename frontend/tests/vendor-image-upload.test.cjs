@@ -95,7 +95,14 @@ test("Vendor image upload path passes under-limit files through without decoding
 
 test("all Vendor image handlers use the shared prepared path and forward the QR preview callback", () => {
   const source = fs.readFileSync(path.resolve(__dirname, "../src/pages/VendorDashboardPage.tsx"), "utf8");
-  assert.equal((source.match(/await uploadVendorImage\(/g) || []).length, 5);
+  assert.equal((source.match(/await uploadVendorImage\(/g) || []).length, 4);
+  for (const handler of ["uploadBusinessProfileAsset", "uploadLocationImage", "uploadServiceImage", "uploadLocationPaymentQr"]) {
+    const start = source.indexOf(`async function ${handler}(`);
+    assert.ok(start >= 0, `${handler} must exist`);
+    const next = source.indexOf("\n  async function ", start + 1);
+    const body = source.slice(start, next < 0 ? undefined : next);
+    assert.match(body, /await uploadVendorImage\(/, `${handler} must prepare the image`);
+  }
   assert.match(source, /onUpload=\{\(file, onPrepared\)=>uploadLocationPaymentQr\(file, onPrepared\)\}/);
   assert.match(source, /async function uploadLocationPaymentQr\(file: File \| null, onPrepared\?: \(image: Blob\) => void\)/);
   assert.ok(/vendorDashboardOperations\.uploadLocationPaymentQr\([\s\S]*?preparedFile\s*\),\s*onPrepared\s*\)/.test(source), "QR handler must forward the prepared bytes to upload and preview");

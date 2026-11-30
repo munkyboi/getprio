@@ -1397,11 +1397,20 @@ test("vendor bookings do not apply a date range until the vendor selects one", (
     path.join(path.resolve(__dirname, ".."), "src", "pages", "VendorDashboardPage.tsx"),
     "utf8"
   );
+  const { readBookingListRoute, writeBookingListRoute } = require("../src/vendor/booking/bookingListRoute.ts");
 
   assert.match(
     source,
-    /const \[bookingDateRange, setBookingDateRange\] = useState<\[Date \| null, Date \| null\]>\(\[null, null\]\);/
+    /const \[bookingDateRange, setBookingDateRange\] = useState<\[Date \| null, Date \| null\]>\(\[initialBookingListRoute\.from, initialBookingListRoute\.to\]\);/
   );
+  assert.match(source, /const initialBookingListRoute = useRef\(readBookingListRoute\(location\.search\)\)\.current;/);
+  assert.deepEqual([readBookingListRoute("?business=main").from, readBookingListRoute("?business=main").to], [null, null]);
+  const selected = readBookingListRoute(writeBookingListRoute("?business=main", {
+    search: "", status: "all", hideNonActive: false,
+    from: new Date(2026, 10, 29), to: new Date(2026, 10, 30), page: 1,
+  }));
+  assert.equal(selected.from.getDate(), 29);
+  assert.equal(selected.to.getDate(), 30);
   assert.doesNotMatch(source, /import \{ addDays,/);
 });
 
