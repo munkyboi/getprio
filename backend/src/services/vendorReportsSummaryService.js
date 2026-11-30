@@ -56,8 +56,8 @@ const SUMMARY_SQL = `
     SELECT (created_at AT TIME ZONE $5)::date, 0, 0, COUNT(*)::int, 0, 0
     FROM bookings
     WHERE tenant_id = $1 AND location_id = $2
-      AND created_at >= ($3::date AT TIME ZONE $5)
-      AND created_at < ($4::date AT TIME ZONE $5)
+      AND created_at >= ($3::date::timestamp without time zone AT TIME ZONE $5)
+      AND created_at < ($4::date::timestamp without time zone AT TIME ZONE $5)
     GROUP BY (created_at AT TIME ZONE $5)::date
     UNION ALL
     SELECT (scheduled_start_at AT TIME ZONE $5)::date, 0, 0, 0,
@@ -65,8 +65,8 @@ const SUMMARY_SQL = `
       COUNT(*) FILTER (WHERE status IN ('completed', 'reviewed'))::int
     FROM bookings
     WHERE tenant_id = $1 AND location_id = $2
-      AND scheduled_start_at >= ($3::date AT TIME ZONE $5)
-      AND scheduled_start_at < ($4::date AT TIME ZONE $5)
+      AND scheduled_start_at >= ($3::date::timestamp without time zone AT TIME ZONE $5)
+      AND scheduled_start_at < ($4::date::timestamp without time zone AT TIME ZONE $5)
     GROUP BY (scheduled_start_at AT TIME ZONE $5)::date
   )
   SELECT local_date::text AS date,

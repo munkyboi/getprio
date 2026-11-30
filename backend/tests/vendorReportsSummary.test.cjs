@@ -28,8 +28,10 @@ test('summary uses bounded tenant/location SQL and pads empty local days', async
   const summary = await getVendorReportsSummary({ tenant, location, from: '2026-11-29', to: '2026-12-01', client });
   assert.deepEqual(query.values, [12, 34, '2026-11-29', '2026-12-01', 'Asia/Manila']);
   assert.match(query.sql, /queue_date_key >= to_char\(\$3::date/);
-  assert.match(query.sql, /created_at >= \(\$3::date AT TIME ZONE \$5\)/);
-  assert.match(query.sql, /scheduled_start_at < \(\$4::date AT TIME ZONE \$5\)/);
+  assert.match(query.sql, /created_at >= \(\$3::date::timestamp without time zone AT TIME ZONE \$5\)/);
+  assert.match(query.sql, /created_at < \(\$4::date::timestamp without time zone AT TIME ZONE \$5\)/);
+  assert.match(query.sql, /scheduled_start_at >= \(\$3::date::timestamp without time zone AT TIME ZONE \$5\)/);
+  assert.match(query.sql, /scheduled_start_at < \(\$4::date::timestamp without time zone AT TIME ZONE \$5\)/);
   assert.doesNotMatch(query.sql, /LIMIT 500|customer_name|customer_email/);
   assert.deepEqual(summary.scope, { tenantSlug: 'barber', locationSlug: 'ayala', timezone: 'Asia/Manila' });
   assert.equal(summary.from, '2026-11-29');

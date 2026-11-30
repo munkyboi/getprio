@@ -10,6 +10,8 @@ test('actual aggregate SQL respects local boundaries, status semantics and >500 
   await client.connect();
   try {
     await client.query('BEGIN');
+    // Production database sessions can use UTC even when the location does not.
+    await client.query("SET LOCAL TIME ZONE 'UTC'");
     await client.query(`CREATE TEMP TABLE tickets (
       tenant_id bigint, location_id bigint, queue_date_key text, served_at timestamptz,
       service_outcome text, service_ended_at timestamptz
@@ -51,6 +53,20 @@ test('actual aggregate SQL respects local boundaries, status semantics and >500 
     });
     assert.equal(summary.scope.timezone, 'Asia/Manila');
     assert.equal(summary.daily[0].date, '2026-11-30');
+    // The spring-forward day is only 23 hours in New York. Both local
+    // boundaries must be converted independently, including the exclusive to.
+    await client.query('TRUNCATE bookings');
+    await client.query(`INSERT INTO bookings VALUES
+      (12,34,'2026-03-08T04:59:59Z','2026-03-08T04:59:59Z','confirmed'),
+      (12,34,'2026-03-08T05:00:00Z','2026-03-08T05:00:00Z','confirmed'),
+      (12,34,'2026-03-09T03:59:59Z','2026-03-09T03:59:59Z','completed'),
+      (12,34,'2026-03-09T04:00:00Z','2026-03-09T04:00:00Z','completed')`);
+    const dstSummary = await getVendorReportsSummary({ tenant: { _id: 12, slug: 'barber' },
+      location: { _id: 34, slug: 'new-york', timezone: 'America/New_York' },
+      from: '2026-03-08', to: '2026-03-09', client });
+    assert.equal(dstSummary.totals.bookingRequestsCreated, 2);
+    assert.equal(dstSummary.totals.bookingsActiveConfirmedForScheduledDate, 1);
+    assert.equal(dstSummary.totals.bookingsCompletedForScheduledDate, 1);
   } finally {
     await client.query('ROLLBACK').catch(() => {});
     await client.end();
