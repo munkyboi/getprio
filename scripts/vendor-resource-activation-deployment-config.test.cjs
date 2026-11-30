@@ -32,18 +32,28 @@ test("production workflow defaults the test-vendor activation gate off", () => {
   assert.equal(validate().status, 0);
 });
 
-test("enabled production activation accepts only the approved numeric test scope", () => {
-  assert.equal(validate({
-    VENDOR_RESOURCE_ACTIVATION_ENABLED: "1",
-    VENDOR_RESOURCE_ACTIVATION_PRODUCTION_SCOPES: "6:6"
-  }).status, 0);
+test("enabled production activation accepts each approved test scope and their combined allowlist", () => {
+  for (const scopes of ["6:6", "5:5", "5:5,6:6", "6:6,5:5", "5:5, 6:6"]) {
+    assert.equal(validate({
+      VENDOR_RESOURCE_ACTIVATION_ENABLED: "1",
+      VENDOR_RESOURCE_ACTIVATION_PRODUCTION_SCOPES: scopes
+    }).status, 0, scopes);
+  }
 });
 
-test("malformed, widened, or disabled-with-scope settings fail without echoing values", () => {
+test("malformed, duplicate, widened, or disabled-with-scope settings fail without echoing values", () => {
   const invalid = [
     { VENDOR_RESOURCE_ACTIVATION_ENABLED: "true", VENDOR_RESOURCE_ACTIVATION_PRODUCTION_SCOPES: "" },
     { VENDOR_RESOURCE_ACTIVATION_ENABLED: "1", VENDOR_RESOURCE_ACTIVATION_PRODUCTION_SCOPES: "6:*" },
     { VENDOR_RESOURCE_ACTIVATION_ENABLED: "1", VENDOR_RESOURCE_ACTIVATION_PRODUCTION_SCOPES: "6:6,7:7" },
+    { VENDOR_RESOURCE_ACTIVATION_ENABLED: "1", VENDOR_RESOURCE_ACTIVATION_PRODUCTION_SCOPES: "6:6,6:6" },
+    { VENDOR_RESOURCE_ACTIVATION_ENABLED: "1", VENDOR_RESOURCE_ACTIVATION_PRODUCTION_SCOPES: "5:5,5:5" },
+    { VENDOR_RESOURCE_ACTIVATION_ENABLED: "1", VENDOR_RESOURCE_ACTIVATION_PRODUCTION_SCOPES: "5:5,,6:6" },
+    { VENDOR_RESOURCE_ACTIVATION_ENABLED: "1", VENDOR_RESOURCE_ACTIVATION_PRODUCTION_SCOPES: ",5:5" },
+    { VENDOR_RESOURCE_ACTIVATION_ENABLED: "1", VENDOR_RESOURCE_ACTIVATION_PRODUCTION_SCOPES: "5:5," },
+    { VENDOR_RESOURCE_ACTIVATION_ENABLED: "1", VENDOR_RESOURCE_ACTIVATION_PRODUCTION_SCOPES: "05:5" },
+    { VENDOR_RESOURCE_ACTIVATION_ENABLED: "1", VENDOR_RESOURCE_ACTIVATION_PRODUCTION_SCOPES: "5 :5" },
+    { VENDOR_RESOURCE_ACTIVATION_ENABLED: "1", VENDOR_RESOURCE_ACTIVATION_PRODUCTION_SCOPES: "6:6,5:5,5:5" },
     { VENDOR_RESOURCE_ACTIVATION_ENABLED: "0", VENDOR_RESOURCE_ACTIVATION_PRODUCTION_SCOPES: "6:6" },
     { VENDOR_RESOURCE_ACTIVATION_ENABLED: "", VENDOR_RESOURCE_ACTIVATION_PRODUCTION_SCOPES: "" }
   ];
