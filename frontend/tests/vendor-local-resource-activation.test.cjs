@@ -2,7 +2,7 @@ require('tsx/cjs');
 const test=require('node:test'),assert=require('node:assert/strict'),React=require('react'),{renderToStaticMarkup}=require('react-dom/server');
 const {prepareResourceActivation,submitResourceActivation}=require('../src/vendor/resourceActivationCommand.ts');
 const {LocalResourceActivation}=require('../src/vendor/LocalResourceActivation.tsx');
-const configuration={version:'config-7',trackingAvailable:false,localActivation:{capability:'local-resource-activation-v1',available:true,pools:[{poolId:'13',poolRevision:'pool-2',status:'ready',blockReason:null}]}};
+const configuration={version:'config-7',trackingAvailable:false,pools:[{id:'13',name:'Court 1',tracking_enabled:false,archived_at:null}],requirements:[],services:[],localActivation:{capability:'local-resource-activation-v1',available:true,pools:[{poolId:'13',poolRevision:'pool-2',status:'ready',blockReason:null}]}};
 test('production tracking flag or blocked local setup never grants activation',()=>{
  assert.throws(()=>prepareResourceActivation({version:'v',trackingAvailable:false},'13','club','mandaue','key'),/not ready/);
  const blocked={...configuration,localActivation:{...configuration.localActivation,pools:[{poolId:'13',poolRevision:'pool-2',status:'blocked',blockReason:{code:'POLICY_REQUIRED',message:'Save an explicit policy first.'}}]}};
@@ -18,10 +18,13 @@ test('activation is an explicit scoped revision-checked POST and retry preserves
   assert.equal(calls.length,2);for(const call of calls){assert.match(call.url,/vendor\/tenant\/club\/locations\/mandaue\/resources\/13\/activate$/);assert.equal(call.request.method,'POST');assert.equal(call.request.credentials,'include');assert.equal(call.request.headers['Idempotency-Key'],'same-key');assert.deepEqual(JSON.parse(call.request.body),{expectedPoolRevision:'pool-2',configurationVersion:'config-7'});}
  }finally{global.fetch=original;}
 });
-test('rendering ready setup never activates and missing capability stays disabled',()=>{
+test('ready pool exposes a per-pool confirmation entry without activating during render',()=>{
  const props={poolId:'13',tenant:'club',location:'mandaue',token:'session',disabled:false,onBusy:()=>assert.fail(),onChanged:()=>assert.fail(),onRefresh:()=>assert.fail()};
- const ready=renderToStaticMarkup(React.createElement(LocalResourceActivation,{...props,configuration}));assert.match(ready,/Enable resource tracking/);assert.doesNotMatch(ready,/disabled=""/);
- const missing=renderToStaticMarkup(React.createElement(LocalResourceActivation,props));assert.match(missing,/disabled=""/);assert.match(missing,/unavailable in this preview/);
+ const ready=renderToStaticMarkup(React.createElement(LocalResourceActivation,{...props,configuration}));assert.match(ready,/Enable tracking for Court 1/);assert.doesNotMatch(ready,/disabled=""/);
+ const missing=renderToStaticMarkup(React.createElement(LocalResourceActivation,props));assert.match(missing,/disabled=""/);assert.match(missing,/unavailable for this location/);assert.doesNotMatch(missing,/preview/);
+ const readOnly=renderToStaticMarkup(React.createElement(LocalResourceActivation,{...props,configuration,disabled:true}));assert.match(readOnly,/disabled=""/);
+ const blocked={...configuration,localActivation:{...configuration.localActivation,pools:[{poolId:'13',poolRevision:'pool-2',status:'blocked',blockReason:{code:'SERVICE_POLICY_SETUP_REQUIRED',message:'Save a service policy first.'}}]}};
+ const blockedHtml=renderToStaticMarkup(React.createElement(LocalResourceActivation,{...props,configuration:blocked}));assert.match(blockedHtml,/Save a service policy first/);assert.match(blockedHtml,/disabled=""/);
 });
 
 test('an idle activation owner can stay mounted without exposing a hidden pool action',()=>{

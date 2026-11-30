@@ -6,6 +6,7 @@ import {
   ServiceRequirementsGrid,
 } from "../vendor/ResourceConfigurationCards";
 import { ManagedCollection } from "../vendor/ManagedCollection";
+import { LocalResourceActivation } from "../vendor/LocalResourceActivation";
 import { useState, useEffect, useRef, type FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ConfigurationScope } from "../vendor/ConfigurationUi";
@@ -103,6 +104,7 @@ export function VendorResourceConfiguration(props: Readonly<Props>) {
   const [removal, setRemoval] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [memberPoolId, setMemberPoolId] = useState<string | null>(null);
+  const [activationDialogOpen, setActivationDialogOpen] = useState(false);
   const [poolAction, setPoolAction] = useState<PoolAction | null>(null);
   const [lifecycleUnknown, setLifecycleUnknown] = useState(false);
   const pendingLifecycle = useRef<PoolCommand | null>(null);
@@ -133,7 +135,7 @@ export function VendorResourceConfiguration(props: Readonly<Props>) {
   const controlsDisabled = busy || query.isFetching || lifecycleUnknown;
   const { onDialogChange } = props;
   const dialogOpened = Boolean(
-    editor || pendingTransition || removal || memberPoolId || poolAction,
+    editor || pendingTransition || removal || memberPoolId || poolAction || activationDialogOpen,
   );
   useEffect(() => {
     onDialogChange?.(dialogOpened);
@@ -364,10 +366,11 @@ export function VendorResourceConfiguration(props: Readonly<Props>) {
             Refresh resources
           </OperationButton>
         </div>
-        <OperationAlert title="Planning setup">
-          These settings do not enforce booking availability or change wait
-          estimates yet. Pool capacity is configured capacity, not live
-          availability.
+        <OperationAlert title="Resource setup">
+          Save each pool and its service requirements, then enable tracking for
+          each pool you want to use in a resource-based queue. Activation affects
+          future resource accounting. Queue type is selected separately in Queue
+          settings; configured capacity is not live availability.
         </OperationAlert>
         {query.isPending ? (
           <p role="status">Loading service resources…</p>
@@ -467,6 +470,27 @@ export function VendorResourceConfiguration(props: Readonly<Props>) {
                           action: "deletePool",
                         })
                       }
+                      activationForPool={(poolId) => (
+                        <LocalResourceActivation
+                          key={`${props.tenantSlug}:${props.locationSlug}:${poolId}`}
+                          configuration={data}
+                          poolId={poolId}
+                          tenant={props.tenantSlug}
+                          location={props.locationSlug}
+                          token={props.token}
+                          disabled={controlsDisabled}
+                          onBusy={setBusy}
+                          onDialogChange={setActivationDialogOpen}
+                          onChanged={(result) => {
+                            queryClient.setQueryData(queryKey, result);
+                            void queryClient.invalidateQueries({
+                              queryKey: ["vendor-queue-type", props.tenantSlug, props.locationSlug],
+                            });
+                            setNotice("Resource tracking enabled. Review queue readiness in Queue settings; your selected queue type has not changed.");
+                          }}
+                          onRefresh={() => { void query.refetch(); }}
+                        />
+                      )}
                     />
                   )}
                 </ManagedCollection>
