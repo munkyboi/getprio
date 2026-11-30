@@ -7,7 +7,21 @@ const {normalizePhilippineMobileNumber}=require('../utils/phone');
 const {instant}=require('./bookingSelectionContractV4');
 function fail(code,message,statusCode=409){throw Object.assign(new Error(message),{code,statusCode});}
 function enabled(){return process.env.BOOKING_SELECTION_V4_ENABLED==='1';}
-function assertEnabled(){if(!enabled())fail('BOOKING_V4_NOT_ENABLED','Resource bookings are not enabled for this location.');}
+function productionScopes(){
+ const raw=process.env.BOOKING_SELECTION_V4_PRODUCTION_SCOPES||'';
+ if(!raw||raw.length>1024)return null;
+ const entries=raw.split(',');
+ if(entries.length>64||entries.some(entry=>!(/^[1-9]\d*:[1-9]\d*$/u.test(entry))))return null;
+ const scopes=new Set(entries);
+ return scopes.size===entries.length?scopes:null;
+}
+function enabledForScope(scope){
+ if(!enabled())return false;
+ if(process.env.NODE_ENV!=='production')return true;
+ if(!scope||!(/^[1-9]\d*$/u.test(String(scope.tenantId)))||!(/^[1-9]\d*$/u.test(String(scope.locationId))))return false;
+ return productionScopes()?.has(`${scope.tenantId}:${scope.locationId}`)===true;
+}
+function assertEnabled(scope){if(!(scope?enabledForScope(scope):enabled()))fail('BOOKING_V4_NOT_ENABLED','Resource bookings are not enabled for this location.');}
 function scopeOf(booking){return{tenantId:String(booking.tenantId),locationId:String(booking.locationId)};}
 function version(service){return createHash('sha256').update(JSON.stringify([service.id,service.durationPolicy])).digest('hex');}
 function pricedVersion(catalogRevision,rows){return createHash('sha256').update(JSON.stringify({catalogRevision,prices:rows.map(row=>[
@@ -31,7 +45,7 @@ function serviceChoice(service){
    extras:service.extras.map(extra=>({serviceId:extra.serviceId,required:extra.selectionRequirement==='required'}))};
 }
 async function catalog(client,scope){
- assertEnabled();
+ assertEnabled(scope);
  const raw=await captureV4.readCatalog(client,scope);
  const prices=await pricingRows(client,scope);
  const rates=new Map(prices.map(row=>[row.id,row]));
@@ -52,7 +66,7 @@ async function configurationSummary(client,tenantId){
    const raw=await captureV4.readCatalog(client,{tenantId:String(tenantId),locationId});
    for(const row of rows.filter(row=>row.id===locationId&&row.service_id)){
      const service=raw.services.find(service=>service.id===row.service_id);
-     result.push({locationSlug:row.slug,serviceId:row.service_id,contractVersion:4,capabilityEnabled:enabled(),resourceConfigured:true,
+     result.push({locationSlug:row.slug,serviceId:row.service_id,contractVersion:4,capabilityEnabled:enabledForScope({tenantId:String(tenantId),locationId}),resourceConfigured:true,
        ready:Boolean(service?.resourceReady&&raw.workflow.mode==='linear'&&row.tracking_enabled&&!row.archived_at),
        assignment:service?.assignmentPolicy.mode||null,duration:service?{baseMinutes:service.durationPolicy.baseMinutes,defaultCount:service.durationPolicy.defaultCount}:null,
        extrasCount:service?.extras.length||0,workflowSupported:raw.workflow.mode==='linear'});
@@ -60,16 +74,21 @@ async function configurationSummary(client,tenantId){
  }
  return{locations:result};
 }
-async function resolvePublicScope(tenantSlug,locationSlug){
+async function resolvePublicScope(tenantSlug,locationSlug,{catalogOnly=false}={}){
  const tenant=await require('../repositories/tenants').findTenantBySlug(tenantSlug,{activeOnly:true});
  if(!tenant||!tenant.publicProfileEnabled||tenant.vendorApprovalStatus!=='approved')fail('BOOKING_NOT_FOUND','Booking location not found.',404);
  const location=await require('../repositories/storeLocations').findLocationByTenantAndSlug(tenant._id,locationSlug);
  if(!location?.isActive)fail('BOOKING_NOT_FOUND','Booking location not found.',404);
+ const scope={tenantId:String(tenant._id),locationId:String(location._id)};
+ if(!enabledForScope(scope)){
+   if(catalogOnly)return scope;
+   assertEnabled(scope);
+ }
  await require('./entitlementAdmissionService').admit({tenantId:tenant._id,featureKey:'booking',mode:'create'});
- return{tenantId:String(tenant._id),locationId:String(location._id)};
+ return scope;
 }
 async function slots(client,scope,body,booking=null){
- if(!booking)assertEnabled();
+ if(!booking)assertEnabled(scope);
  const frozen=booking?await current(client,booking):null;
  if(!/^\d{4}-\d{2}-\d{2}$/u.test(body.date||''))fail('INVALID_BOOKING_DATE','Choose a booking date.',400);
  const location=(await client.query('SELECT timezone FROM store_locations WHERE tenant_id=$1 AND id=$2',[scope.tenantId,scope.locationId])).rows[0];
@@ -162,7 +181,7 @@ async function assertSchedule(client,scope,items,scheduledStartAt,{allowPast=fal
  return{timezone:location.timezone,hours,observedAt:new Date(location.observed_at).toISOString()};
 }
 async function capturePlan(client,scope,body){
- assertEnabled();
+ assertEnabled(scope);
  const executionMode=body.executionMode==null?'parallel':body.executionMode;
  if(body.selectionContractVersion!==4||!['parallel','sequential'].includes(executionMode)||body.bookingQuantity&&body.bookingQuantity!==1)
    fail('UNSUPPORTED_BOOKING_SELECTION','Choose parallel or back-to-back scheduling for resource bookings.',400);
@@ -179,7 +198,7 @@ async function capturePlan(client,scope,body){
    scheduledStartAt:start.toISOString(),scheduledEndAt:end.toISOString(),...schedule};
 }
 async function capturePricingSelection(client,scope,body){
- assertEnabled();
+ assertEnabled(scope);
  if(body.selectionContractVersion!==4||!['parallel','sequential'].includes(body.executionMode||'parallel')||body.bookingQuantity&&body.bookingQuantity!==1)
    fail('UNSUPPORTED_BOOKING_SELECTION','Review the selected services and duration counts.',400);
  const raw=await captureV4.readCatalog(client,scope);
@@ -423,4 +442,4 @@ function display(snapshot){
    extras:resource.extras.map(extra=>({name:extra.serviceName,quantity:extra.quantity,durationCount:extra.durationCount,durationMinutes:extra.durationMinutes,...pinned(extra.extraSelectionId,extra.durationMinutes)}))
   }))}))};
 }
-module.exports={enabled,assertEnabled,catalog,pricedVersion,configurationSummary,resolvePublicScope,slots,quote,priceCapturedSelection,publicDetails,capturePlan,current,persist,assertPaymentVerified,confirm,cancel,assertSchedule,display,normalizePublicSelections,sanitizePublicSelections,assertVerifiedSelections,assertFrozenResources,assertCurrentProtection,linkedBooking,assertLinkedAdmission,convertChild,resolveChild,resolveUnstartedTicket,completeLinkedBooking,detachUnstartedForStaffResolution,reschedule,commandHash,commandKey,readReceipt,writeReceipt};
+module.exports={enabled,enabledForScope,assertEnabled,catalog,pricedVersion,configurationSummary,resolvePublicScope,slots,quote,priceCapturedSelection,publicDetails,capturePlan,current,persist,assertPaymentVerified,confirm,cancel,assertSchedule,display,normalizePublicSelections,sanitizePublicSelections,assertVerifiedSelections,assertFrozenResources,assertCurrentProtection,linkedBooking,assertLinkedAdmission,convertChild,resolveChild,resolveUnstartedTicket,completeLinkedBooking,detachUnstartedForStaffResolution,reschedule,commandHash,commandKey,readReceipt,writeReceipt};
