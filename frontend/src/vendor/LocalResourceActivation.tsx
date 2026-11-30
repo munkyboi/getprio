@@ -24,6 +24,12 @@ type Props = {
   onDialogChange?: (opened: boolean) => void;
 };
 
+// A rate-limit response is definitive and does not invalidate the resource revision.
+// Other client errors may reflect changed setup, so require a refreshed revision.
+export function failedRevisionAfterActivationError(cause: ApiError, revision: string): string | null {
+  return cause.status === 429 ? null : revision;
+}
+
 export function LocalResourceActivation({
   configuration, poolId, tenant, location, token, disabled, visible = true,
   onBusy, onChanged, onRefresh, onDialogChange,
@@ -90,7 +96,7 @@ export function LocalResourceActivation({
       setError(cause instanceof Error ? cause.message : "Resource tracking could not be enabled.");
       if (!unknown) {
         pending.current = null;
-        setFailedRevision(currentRevision);
+        setFailedRevision(cause instanceof ApiError ? failedRevisionAfterActivationError(cause, currentRevision) : null);
         onBusy(false);
         onRefresh();
       }
