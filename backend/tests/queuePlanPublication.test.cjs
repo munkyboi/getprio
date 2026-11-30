@@ -4613,6 +4613,128 @@ test(
         const allocationGroups=(await pool.query("SELECT count(*)::int total,count(DISTINCT reservation_group_id)::int distinct_reservations FROM queue_allocation_groups WHERE ticket_id=$1",[published.ticketId])).rows[0];
         assert.deepEqual(allocationGroups,{total:2,distinct_reservations:2});
       });
+      await t.test('sequential next hours failure commits current completion and guarded Start resumes only the next resource',async()=>{
+        const workflow=(await workflowService.get(context)).workflow;
+        await workflowService.put(context,{expectedConfigurationRevision:workflow.configurationRevision,mode:'linear',stations:[],stages:[]},randomUUID());
+        const catalog=await selections4.readCatalog(pool,scope);
+        const root=catalog.services.find(service=>service.id==='10000');
+        const input=[{serviceSelectionId:'seq-recovery-service',serviceId:'10000',resources:[
+          {resourceSelectionId:'seq-recovery-one',resourceMemberId:null,quantity:1,durationCount:1,durationPolicyRevision:root.durationPolicy.revision,extras:[]},
+          {resourceSelectionId:'seq-recovery-two',resourceMemberId:null,quantity:1,durationCount:1,durationPolicyRevision:root.durationPolicy.revision,extras:[]},
+        ]}];
+        const created=await transaction({permission:'tenant.queue.operate'},client=>drafts.command(client,scope,{action:'create',operationKey:randomUUID(),body:{contractVersion:4,executionMode:'sequential',customer:{name:'Sequential recovery'},catalogRevision:catalog.catalogRevision,serviceSelections:input}}));
+        const published=(await service.publish(context,{draftId:created.plan.id,operationKey:randomUUID(),body:{expectedPlanRevision:'1',expectedCatalogRevision:catalog.catalogRevision}})).plan;
+        await transaction({permission:'tenant.queue.operate'},client=>client.query("UPDATE tickets SET status='called' WHERE id=$1",[published.ticketId]));
+        const reservation=await transaction({permission:'tenant.queue.operate'},client=>nestedLedger.reserve(client,['1','10'],published.ticketId));
+        await transaction({permission:'tenant.queue.operate'},client=>nestedLedger.allocate(client,['1','10'],published.ticketId,reservation.reservationGroupId));
+        const first=(await pool.query("SELECT id,revision::text,selection_id FROM queue_child_attempts WHERE ticket_id=$1 AND selection_id='seq-recovery-one' AND is_current",[published.ticketId])).rows[0];
+        const allocation=(await pool.query('SELECT group_id FROM resource_allocations WHERE child_attempt_id=$1 AND released_at IS NULL',[first.id])).rows[0];
+        await pool.query('UPDATE store_hours SET is_closed=TRUE WHERE location_id=10');
+        try {
+          const completed=await transaction({permission:'tenant.queue.operate'},client=>nestedLedger.releaseChild(client,['1','10'],published.ticketId,{childAttemptId:first.id,expectedChildRevision:first.revision,allocationGroupId:allocation.group_id,outcome:'completed'}));
+          assert.equal(completed.nextResourceWait?.phase,'sequential_next');
+          assert.equal(completed.nextResourceWait?.code,'SERVICE_DURATION_EXCEEDS_STORE_HOURS');
+          const blocked=await transaction({permission:'tenant.queue.operate'},async client=>require('../src/repositories/queueSelectionProjection').read(client,scope,await drafts.find(client,scope,created.plan.id)));
+          assert.equal(blocked.serviceSelections[0].resources[0].execution.state,'completed');
+          assert.equal(blocked.serviceSelections[0].resources[1].execution.state,'protected');
+          assert.equal(blocked.resourceWait.phase,'sequential_next');
+          assert.ok(blocked.allowedActions.includes('start'));
+          assert.equal((await pool.query('SELECT count(*)::int n FROM resource_allocations WHERE ticket_id=$1 AND released_at IS NULL',[published.ticketId])).rows[0].n,0);
+          await pool.query('UPDATE store_hours SET is_closed=FALSE WHERE location_id=10');
+          await pool.query(`UPDATE resource_ledger_reservations SET state='cancelled'
+            WHERE ticket_id=$1 AND child_attempt_id=(SELECT id FROM queue_child_attempts WHERE ticket_id=$1
+              AND selection_id='seq-recovery-two' AND is_current) AND state='protected'`,[published.ticketId]);
+          const key=randomUUID(),body=guarded(blocked);
+          const resumed=(await commands.execute(context,{draftId:blocked.id,action:'start',operationKey:key,body})).plan;
+          assert.equal(resumed.serviceSelections[0].resources[0].execution.state,'completed');
+          assert.equal(resumed.serviceSelections[0].resources[1].execution.state,'in_service');
+          assert.equal(resumed.resourceWait,null);
+          const replay=(await commands.execute(context,{draftId:blocked.id,action:'start',operationKey:key,body})).plan;
+          assert.equal(replay.serviceSelections[0].resources[1].execution.allocationGroupId,resumed.serviceSelections[0].resources[1].execution.allocationGroupId);
+          await assert.rejects(commands.execute(context,{draftId:blocked.id,action:'start',operationKey:randomUUID(),body}),{code:'STALE_REVISION'});
+          assert.equal((await pool.query('SELECT count(*)::int n FROM resource_allocations WHERE ticket_id=$1 AND released_at IS NULL',[published.ticketId])).rows[0].n,1);
+          const next=(await pool.query("SELECT id,revision::text FROM queue_child_attempts WHERE ticket_id=$1 AND selection_id='seq-recovery-two' AND is_current",[published.ticketId])).rows[0];
+          const nextAllocation=(await pool.query('SELECT group_id FROM resource_allocations WHERE child_attempt_id=$1 AND released_at IS NULL',[next.id])).rows[0];
+          await transaction({permission:'tenant.queue.operate'},client=>nestedLedger.releaseChild(client,['1','10'],published.ticketId,{childAttemptId:next.id,expectedChildRevision:next.revision,allocationGroupId:nextAllocation.group_id,outcome:'completed'}));
+        } finally {await pool.query('UPDATE store_hours SET is_closed=FALSE WHERE location_id=10');}
+      });
+      await t.test('unexpected sequential next allocation error rolls back current completion',async()=>{
+        const workflow=(await workflowService.get(context)).workflow;
+        await workflowService.put(context,{expectedConfigurationRevision:workflow.configurationRevision,mode:'linear',stations:[],stages:[]},randomUUID());
+        const catalog=await selections4.readCatalog(pool,scope);
+        const root=catalog.services.find(service=>service.id==='10000');
+        const input=[{serviceSelectionId:'seq-error-service',serviceId:'10000',resources:[
+          {resourceSelectionId:'seq-error-one',resourceMemberId:null,quantity:1,durationCount:1,durationPolicyRevision:root.durationPolicy.revision,extras:[]},
+          {resourceSelectionId:'seq-error-two',resourceMemberId:null,quantity:1,durationCount:1,durationPolicyRevision:root.durationPolicy.revision,extras:[]},
+        ]}];
+        const created=await transaction({permission:'tenant.queue.operate'},client=>drafts.command(client,scope,{action:'create',operationKey:randomUUID(),body:{contractVersion:4,executionMode:'sequential',customer:{name:'Sequential rollback'},catalogRevision:catalog.catalogRevision,serviceSelections:input}}));
+        const published=(await service.publish(context,{draftId:created.plan.id,operationKey:randomUUID(),body:{expectedPlanRevision:'1',expectedCatalogRevision:catalog.catalogRevision}})).plan;
+        await transaction({permission:'tenant.queue.operate'},client=>client.query("UPDATE tickets SET status='called' WHERE id=$1",[published.ticketId]));
+        const reservation=await transaction({permission:'tenant.queue.operate'},client=>nestedLedger.reserve(client,['1','10'],published.ticketId));
+        await transaction({permission:'tenant.queue.operate'},client=>nestedLedger.allocate(client,['1','10'],published.ticketId,reservation.reservationGroupId));
+        const first=(await pool.query("SELECT id,revision::text FROM queue_child_attempts WHERE ticket_id=$1 AND selection_id='seq-error-one' AND is_current",[published.ticketId])).rows[0];
+        const allocation=(await pool.query('SELECT group_id FROM resource_allocations WHERE child_attempt_id=$1 AND released_at IS NULL',[first.id])).rows[0];
+        await pool.query(`CREATE FUNCTION reject_next_sequential_allocation() RETURNS trigger LANGUAGE plpgsql AS $$
+          BEGIN IF NEW.ticket_id=${Number(published.ticketId)} THEN RAISE EXCEPTION 'test unexpected allocation failure'; END IF;
+          RETURN NEW; END $$`);
+        await pool.query(`CREATE TRIGGER reject_next_sequential_allocation BEFORE INSERT ON queue_allocation_groups
+          FOR EACH ROW EXECUTE FUNCTION reject_next_sequential_allocation()`);
+        try {
+          await assert.rejects(transaction({permission:'tenant.queue.operate'},client=>nestedLedger.releaseChild(client,['1','10'],published.ticketId,{childAttemptId:first.id,expectedChildRevision:first.revision,allocationGroupId:allocation.group_id,outcome:'completed'})),/test unexpected allocation failure/);
+          assert.equal((await pool.query('SELECT state FROM queue_child_attempts WHERE id=$1',[first.id])).rows[0].state,'in_service');
+          assert.equal((await pool.query('SELECT released_at FROM resource_allocations WHERE child_attempt_id=$1',[first.id])).rows[0].released_at,null);
+        } finally {
+          await pool.query('DROP TRIGGER reject_next_sequential_allocation ON queue_allocation_groups');
+          await pool.query('DROP FUNCTION reject_next_sequential_allocation()');
+          await transaction({permission:'tenant.queue.operate'},client=>nestedLedger.releaseChild(client,['1','10'],published.ticketId,{childAttemptId:first.id,expectedChildRevision:first.revision,allocationGroupId:allocation.group_id,outcome:'completed'}));
+          const next=(await pool.query("SELECT id,revision::text FROM queue_child_attempts WHERE ticket_id=$1 AND selection_id='seq-error-two' AND is_current",[published.ticketId])).rows[0];
+          const nextAllocation=(await pool.query('SELECT group_id FROM resource_allocations WHERE child_attempt_id=$1 AND released_at IS NULL',[next.id])).rows[0];
+          await transaction({permission:'tenant.queue.operate'},client=>nestedLedger.releaseChild(client,['1','10'],published.ticketId,{childAttemptId:next.id,expectedChildRevision:next.revision,allocationGroupId:nextAllocation.group_id,outcome:'completed'}));
+        }
+      });
+      await t.test('sequential capacity conflict releases completed resource and retains retryable next selection',async()=>{
+        const workflow=(await workflowService.get(context)).workflow;
+        await workflowService.put(context,{expectedConfigurationRevision:workflow.configurationRevision,mode:'linear',stations:[],stages:[]},randomUUID());
+        const catalog=await selections4.readCatalog(pool,scope);
+        const root=catalog.services.find(service=>service.id==='10000');
+        const input=[{serviceSelectionId:'seq-capacity-service',serviceId:'10000',resources:[
+          {resourceSelectionId:'seq-capacity-one',resourceMemberId:null,quantity:1,durationCount:1,durationPolicyRevision:root.durationPolicy.revision,extras:[]},
+          {resourceSelectionId:'seq-capacity-two',resourceMemberId:null,quantity:1,durationCount:1,durationPolicyRevision:root.durationPolicy.revision,extras:[]},
+        ]}];
+        const created=await transaction({permission:'tenant.queue.operate'},client=>drafts.command(client,scope,{action:'create',operationKey:randomUUID(),body:{contractVersion:4,executionMode:'sequential',customer:{name:'Sequential capacity'},catalogRevision:catalog.catalogRevision,serviceSelections:input}}));
+        const published=(await service.publish(context,{draftId:created.plan.id,operationKey:randomUUID(),body:{expectedPlanRevision:'1',expectedCatalogRevision:catalog.catalogRevision}})).plan;
+        await transaction({permission:'tenant.queue.operate'},client=>client.query("UPDATE tickets SET status='called' WHERE id=$1",[published.ticketId]));
+        const reservation=await transaction({permission:'tenant.queue.operate'},client=>nestedLedger.reserve(client,['1','10'],published.ticketId));
+        await transaction({permission:'tenant.queue.operate'},client=>nestedLedger.allocate(client,['1','10'],published.ticketId,reservation.reservationGroupId));
+        const first=(await pool.query("SELECT id,revision::text,pool_id FROM queue_child_attempts WHERE ticket_id=$1 AND selection_id='seq-capacity-one' AND is_current",[published.ticketId])).rows[0];
+        const firstAllocation=(await pool.query('SELECT group_id FROM resource_allocations WHERE child_attempt_id=$1 AND released_at IS NULL',[first.id])).rows[0];
+        const occupant=(await pool.query(`INSERT INTO tickets(tenant_id,location_id,ticket_number,status)
+          VALUES(1,10,'SEQ-CAPACITY-OCCUPANT','called') RETURNING id`)).rows[0];
+        const poolCapacity=(await pool.query('SELECT capacity,revision FROM location_resource_pools WHERE id=$1',[first.pool_id])).rows[0];
+        await pool.query(`INSERT INTO resource_allocations(tenant_id,location_id,ticket_id,pool_id,pool_revision,units,started_at,expected_end_at)
+          VALUES(1,10,$1,$2,$3,$4,clock_timestamp(),clock_timestamp()+interval '2 hours')`,
+        [occupant.id,first.pool_id,poolCapacity.revision,poolCapacity.capacity]);
+        try {
+          const result=await transaction({permission:'tenant.queue.operate'},client=>nestedLedger.releaseChild(client,['1','10'],published.ticketId,{childAttemptId:first.id,expectedChildRevision:first.revision,allocationGroupId:firstAllocation.group_id,outcome:'completed'}));
+          assert.equal(result.nextResourceWait?.code,'RESOURCE_CAPACITY_UNAVAILABLE');
+          assert.equal((await pool.query('SELECT state FROM queue_child_attempts WHERE id=$1',[first.id])).rows[0].state,'completed');
+          assert.notEqual((await pool.query('SELECT released_at FROM resource_allocations WHERE child_attempt_id=$1',[first.id])).rows[0].released_at,null);
+          const blocked=await transaction({permission:'tenant.queue.operate'},async client=>require('../src/repositories/queueSelectionProjection').read(client,scope,await drafts.find(client,scope,created.plan.id)));
+          assert.equal(blocked.resourceWait.phase,'sequential_next');
+          assert.ok(blocked.allowedActions.includes('start'));
+          await pool.query('UPDATE resource_allocations SET released_at=clock_timestamp() WHERE ticket_id=$1',[occupant.id]);
+          const starts=await Promise.allSettled([randomUUID(),randomUUID()].map(operationKey=>
+            commands.execute(context,{draftId:blocked.id,action:'start',operationKey,body:guarded(blocked)})));
+          assert.equal(starts.filter(result=>result.status==='fulfilled').length,1);
+          assert.equal(starts.filter(result=>result.status==='rejected'&&result.reason.code==='STALE_REVISION').length,1);
+          const resumed=starts.find(result=>result.status==='fulfilled').value.plan;
+          assert.equal(resumed.serviceSelections[0].resources[0].execution.state,'completed');
+          assert.equal(resumed.serviceSelections[0].resources[1].execution.state,'in_service');
+          const next=(await pool.query("SELECT id,revision::text FROM queue_child_attempts WHERE ticket_id=$1 AND selection_id='seq-capacity-two' AND is_current",[published.ticketId])).rows[0];
+          const nextAllocation=(await pool.query('SELECT group_id FROM resource_allocations WHERE child_attempt_id=$1 AND released_at IS NULL',[next.id])).rows[0];
+          await transaction({permission:'tenant.queue.operate'},client=>nestedLedger.releaseChild(client,['1','10'],published.ticketId,{childAttemptId:next.id,expectedChildRevision:next.revision,allocationGroupId:nextAllocation.group_id,outcome:'completed'}));
+        } finally {await pool.query('UPDATE resource_allocations SET released_at=clock_timestamp() WHERE ticket_id=$1 AND released_at IS NULL',[occupant.id]);}
+      });
       await t.test('historical draft create/update replay after Publish never advertises draft actions',async()=>{
         const catalog=await selections4.readCatalog(pool,scope),input=structuredClone(namedExtraInput);
         input[0].resources[0].durationPolicyRevision=catalog.services.find(s=>s.id==='10000').durationPolicy.revision;input[0].resources[0].extras[0].durationPolicyRevision=catalog.services.find(s=>s.id==='10001').durationPolicy.revision;

@@ -244,20 +244,24 @@ async function execute(client, ledger, args) {
   else if (action === "start") {
     if (ticket.joinChannel !== 'vendor' && !ticket.customerConfirmedAt)
       fail('CUSTOMER_CONFIRMATION_REQUIRED', 'Confirm the customer’s ticket before starting service.');
-    const result = await nested.allocate(
-      client,
-      tuple,
-      ticket._id,
-      body.reservationGroupId,
-    );
-    await timing.applySelectionTiming(
-      client,
-      tenant,
-      ticket._id,
-      "start",
-      { location, actorUserId: scope.actorUserId },
-      result.allocationId,
-    );
+    if (p.contract_version === 4 && p.execution_mode === 'sequential' && stage.state === 'in_service') {
+      await nested.advanceSequential(client, tuple, ticket._id, body.reservationGroupId, true);
+    } else {
+      const result = await nested.allocate(
+        client,
+        tuple,
+        ticket._id,
+        body.reservationGroupId,
+      );
+      await timing.applySelectionTiming(
+        client,
+        tenant,
+        ticket._id,
+        "start",
+        { location, actorUserId: scope.actorUserId },
+        result.allocationId,
+      );
+    }
   } else if (action === "complete" || action === "interrupt") {
     if (stage.state !== "in_service")
       fail(

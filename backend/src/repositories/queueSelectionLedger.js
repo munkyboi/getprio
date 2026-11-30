@@ -303,6 +303,26 @@ async function allocate(client, scope, ticketId, reservationGroupId) {
     await load(client, scope, ticketId),
   );
 }
+async function sequentialNextState(client, scope, ticketId) {
+  const state = await load(client, scope, ticketId);
+  const { p, children } = state;
+  if (p.execution_mode !== 'sequential' || p.status !== 'called' || !p.stage_started_at)
+    fail('INVALID_STATE', 'Only a started back-to-back service can continue.');
+  const roots = children.filter(child => child.selection_kind === 'resource');
+  const nextIndex = roots.findIndex(child => child.state === 'protected');
+  if (nextIndex < 1 || !roots.slice(0, nextIndex).every(child => child.state === 'completed')
+    || children.some(child => child.state === 'in_service'))
+    fail('INVALID_STATE', 'Complete the current service before starting the next one.');
+  const nextRoot = roots[nextIndex];
+  const nextChildren = children.filter(child => child.id === nextRoot.id
+    || child.parent_executed_selection_id === nextRoot.selection_id);
+  if (nextChildren.some(child => child.state !== 'protected'))
+    fail('INVALID_STATE', 'The next service selections need reconciliation.');
+  const active = (await client.query(`SELECT 1 FROM resource_allocations WHERE tenant_id=$1 AND location_id=$2
+    AND ticket_id=$3 AND released_at IS NULL LIMIT 1`, [...scope, ticketId])).rows;
+  if (active.length) fail('INVALID_STATE', 'An active resource must be completed before continuing.');
+  return { state, nextRoot, nextChildren };
+}
 async function allocateState(
   client,
   scope,
@@ -596,17 +616,34 @@ async function releaseChild(client, scope, ticketId, body) {
       [p.stage_attempt_id, p.observed_at],
     );
   let nextResource = null;
+  let nextResourceWait = null;
   if (p.execution_mode === 'sequential' && body.outcome === 'completed' && child.selection_kind === 'resource') {
     const refreshed = await load(client, scope, ticketId);
     const nextRoot = refreshed.children.find((candidate) => candidate.selection_kind === 'resource' && candidate.state === 'protected');
     if (nextRoot) {
-      const nextChildren=refreshed.children.filter(candidate=>candidate.id===nextRoot.id||candidate.parent_executed_selection_id===nextRoot.selection_id);
-      const binding=(await client.query("SELECT group_id::text FROM resource_ledger_reservations WHERE tenant_id=$1 AND location_id=$2 AND ticket_id=$3 AND child_attempt_id=$4 AND state='protected' FOR UPDATE",
-        [...scope,ticketId,nextRoot.id])).rows[0];
-      if(!binding)fail('RESERVATION_EXPIRED','The next back-to-back resource lost its protection.');
-      const nextGroupId=await splitSequentialReservation(client,scope,ticketId,p,binding.group_id,nextChildren);
-      refreshed.children=nextChildren;
-      nextResource = await allocateState(client,scope,ticketId,nextGroupId,refreshed,false,true);
+      await client.query('SAVEPOINT sequential_next_activation');
+      try {
+        nextResource = await advanceSequential(client, scope, ticketId);
+        await client.query('RELEASE SAVEPOINT sequential_next_activation');
+      } catch (error) {
+        await client.query('ROLLBACK TO SAVEPOINT sequential_next_activation');
+        await client.query('RELEASE SAVEPOINT sequential_next_activation');
+        if (!['RESOURCE_CAPACITY_UNAVAILABLE', 'SERVICE_DURATION_EXCEEDS_STORE_HOURS',
+          'STORE_HOURS_UNAVAILABLE', 'RESERVATION_EXPIRED'].includes(error.code)) throw error;
+        nextResourceWait = {
+          phase: 'sequential_next', code: error.code, message: error.message,
+          selectionId: error.capacityWait?.selectionId || nextRoot.selection_id,
+          selectionKind: error.capacityWait?.selectionKind || 'resource',
+          ...(error.capacityWait?.parentResourceSelectionId ? { parentResourceSelectionId: error.capacityWait.parentResourceSelectionId } : {}),
+          ...(error.capacityWait?.serviceName ? { serviceName: error.capacityWait.serviceName } : {}),
+          ...(error.capacityWait?.resourceMemberName ? { resourceMemberName: error.capacityWait.resourceMemberName } : {}),
+          ...(error.capacityWait?.parentResourceName ? { parentResourceName: error.capacityWait.parentResourceName } : {}),
+          planRevision: p.revision, stageId: p.stage_id, observedAt: p.observed_at.toISOString(),
+        };
+        await client.query(`UPDATE ticket_service_plans SET resource_wait=$4::jsonb
+          WHERE tenant_id=$1 AND location_id=$2 AND ticket_id=$3`,
+        [...scope, ticketId, JSON.stringify(nextResourceWait)]);
+      }
     }
   }
   return {
@@ -616,6 +653,7 @@ async function releaseChild(client, scope, ticketId, body) {
     stageCompleted,
     endedAt: p.observed_at,
     ...(nextResource ? { nextResource } : {}),
+    ...(nextResourceWait ? { nextResourceWait } : {}),
   };
 }
 
@@ -685,6 +723,93 @@ async function splitSequentialReservation(client, scope, ticketId, plan, sourceG
     source.id,JSON.stringify(remainingMembers),remaining.length?'protected':'converted',
   ]);
   return id;
+}
+
+// A staff-initiated continuation may replace lost protection, but only for
+// unstarted children and only after checking current demand and capacity.
+async function reprotectSequentialRemainder(client, scope, ticketId, state) {
+  const { p, children } = state;
+  const remaining = children.filter(child => child.state === 'protected');
+  const roots = remaining.filter(child => child.selection_kind === 'resource');
+  if (!roots.length || remaining.some(child => child.selection_kind === 'extra'
+    && !roots.some(root => root.selection_id === child.parent_executed_selection_id)))
+    fail('INVALID_STATE', 'The remaining services need reconciliation.');
+  await validateDemand(client, scope, state, remaining);
+  await client.query(`UPDATE queue_reservation_groups SET state='cancelled' WHERE tenant_id=$1 AND location_id=$2
+    AND ticket_id=$3 AND stage_attempt_id=$4 AND state='protected'`, [...scope, ticketId, p.stage_attempt_id]);
+  await client.query(`UPDATE resource_ledger_reservations SET state='cancelled' WHERE tenant_id=$1 AND location_id=$2
+    AND ticket_id=$3 AND child_attempt_id=ANY($4::uuid[]) AND state='protected'`,
+  [...scope, ticketId, remaining.map(child => child.id)]);
+  const groupId = randomUUID();
+  const minutes = roots.reduce((sum, root) => sum + root.duration_minutes, 0);
+  const expiresAt = new Date(p.observed_at.getTime() + minutes * 60000 + 300000);
+  const attempt = (await client.query(`SELECT count(*)::int+1 AS n FROM queue_reservation_groups
+    WHERE tenant_id=$1 AND location_id=$2 AND ticket_id=$3 AND stage_attempt_id=$4`,
+  [...scope, ticketId, p.stage_attempt_id])).rows[0].n;
+  await client.query(`INSERT INTO queue_reservation_groups(id,tenant_id,location_id,ticket_id,plan_revision,
+    stage_attempt_id,state,expected_members,expires_at,attempt,execution_model)
+    VALUES($1,$2,$3,$4,$5,$6,'protected','[]',$7,$8,'nested')`,
+  [groupId, ...scope, ticketId, p.revision, p.stage_attempt_id, expiresAt, attempt]);
+  const members = [];
+  const rootStarts = new Map();
+  let cursor = p.observed_at;
+  for (const child of remaining) {
+    const start = child.selection_kind === 'resource'
+      ? cursor : rootStarts.get(child.parent_executed_selection_id);
+    if (!start) fail('INVALID_STATE', 'The remaining extra has no parent service.');
+    const end = await capacity(client, scope, state, child, null, start);
+    const reservation = (await client.query(`INSERT INTO resource_ledger_reservations(tenant_id,location_id,ticket_id,pool_id,
+      pool_revision,requirement_revision,units,starts_at,ends_at,group_id,line_id,resource_member_id,
+      child_attempt_id,child_plan_revision,child_stage_attempt_id)
+      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) RETURNING id::text`,
+    [...scope, ticketId, child.pool_id, child.snapshot.resource.poolRevision,
+      child.snapshot.resource.requirementRevision, child.units, start, end, groupId,
+      child.selection_id, child.resource_member_id, child.id, p.revision, p.stage_attempt_id])).rows[0];
+    members.push({ lineId: child.selection_id, childAttemptId: child.id, reservationId: reservation.id });
+    if (child.selection_kind === 'resource') {
+      rootStarts.set(child.selection_id, start);
+      cursor = end;
+    }
+  }
+  await client.query('UPDATE queue_reservation_groups SET expected_members=$2::jsonb WHERE id=$1',
+    [groupId, JSON.stringify(members)]);
+  return groupId;
+}
+
+async function advanceSequential(client, scope, ticketId, reservationGroupId, refreshProtection = false) {
+  const { state, nextRoot, nextChildren } = await sequentialNextState(client, scope, ticketId);
+  const { p } = state;
+  await serviceHours.assertRemainingPlanFits(client,
+    { tenantId: scope[0], locationId: scope[1] }, p,
+    { id: p.stage_attempt_id, stage_id: p.stage_id },
+    { retryChildId: nextRoot.id, observedAt: p.observed_at });
+  const binding = (await client.query(`SELECT group_id::text FROM resource_ledger_reservations
+    WHERE tenant_id=$1 AND location_id=$2 AND ticket_id=$3 AND child_attempt_id=$4 AND state='protected' FOR UPDATE`,
+  [...scope, ticketId, nextRoot.id])).rows[0];
+  if (reservationGroupId && binding && binding.group_id !== reservationGroupId)
+    fail('STALE_REVISION', 'The next resource protection changed. Refresh before continuing.');
+  let sourceGroupId = binding?.group_id || null;
+  if (sourceGroupId) {
+    const group = (await client.query(`SELECT state,expires_at FROM queue_reservation_groups
+      WHERE id=$1 AND tenant_id=$2 AND location_id=$3 AND ticket_id=$4 FOR UPDATE`,
+    [sourceGroupId, ...scope, ticketId])).rows[0];
+    if (!group || group.state !== 'protected' || group.expires_at <= p.observed_at) sourceGroupId = null;
+  }
+  if (!sourceGroupId || refreshProtection)
+    sourceGroupId = await reprotectSequentialRemainder(client, scope, ticketId, state);
+  let nextGroupId;
+  try {
+    nextGroupId = await splitSequentialReservation(client, scope, ticketId, p, sourceGroupId, nextChildren);
+  } catch (error) {
+    if (error.code !== 'RESERVATION_EXPIRED') throw error;
+    sourceGroupId = await reprotectSequentialRemainder(client, scope, ticketId, state);
+    nextGroupId = await splitSequentialReservation(client, scope, ticketId, p, sourceGroupId, nextChildren);
+  }
+  state.children = nextChildren;
+  const result = await allocateState(client, scope, ticketId, nextGroupId, state, false, true);
+  await client.query(`UPDATE ticket_service_plans SET resource_wait=NULL
+    WHERE tenant_id=$1 AND location_id=$2 AND ticket_id=$3`, [...scope, ticketId]);
+  return { ...result, nextRootId: nextRoot.id };
 }
 
 /**
@@ -984,6 +1109,8 @@ async function cancelProtection(client, scope, reservationId, groupId) {
 module.exports = {
   reserve,
   allocate,
+  sequentialNextState,
+  advanceSequential,
   releaseChild,
   completeAll,
   retryResource,
