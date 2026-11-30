@@ -57,5 +57,5 @@ test("retired branding perks are hidden while other plan fields and stored compa
   assert.match(matrix, /\["resourceQueue", "Resource queue"\]/)
   assert.match(matrix, /\["workflowQueue", "Workflow queue"\]/)
   assert.match(matrix, /\["booking", "Bookings, schedules and payment settings"\]/)
-  assert.match(matrix, /branding: current\.features\.branding, discovery: false, booking: false, campaigns: false, \.\.\.current\.features, \[key\]: checked/)
+  assert.match(matrix, /features:\s*\{\s*queue:\s*false,\s*branding:\s*current\.features\?\.branding\s*\?\?\s*false,\s*discovery:\s*false,\s*booking:\s*false,\s*campaigns:\s*false,\s*\.\.\.current\.features,\s*\[key\]:\s*checked/)
 })
