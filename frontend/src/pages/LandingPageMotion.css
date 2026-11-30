@@ -122,6 +122,8 @@ html[data-public-theme="dark"] .lp-page .prio-pricing-card .prio-price { color: 
 html[data-public-theme="dark"] .lp-page .prio-pricing-card:not(.prio-pricing-card-featured) .mantine-ThemeIcon-root { background: #354654; color: #f5f8fa; }
 html[data-public-theme="dark"] .lp-page .prio-pricing-card .mantine-Button-root[data-variant="outline"] { background: transparent; border-color: #b8cad3; color: #f5f8fa; }
 html[data-public-theme="dark"] .lp-page .prio-pricing-card .mantine-Button-root[data-variant="outline"]:is(:hover, :focus-visible) { background: #354654; border-color: #f5f8fa; color: #f5f8fa; }
+html[data-public-theme="dark"] .lp-page .prio-pricing-card-featured .mantine-Button-root[data-variant="filled"] { background: #fd7e14; color: #251e19; }
+html[data-public-theme="dark"] .lp-page .prio-pricing-card-featured .mantine-Button-root[data-variant="filled"]:is(:hover, :focus-visible) { background: #ff922b; color: #251e19; }
 html[data-public-theme="dark"] .lp-closing { background: #0e1720; }
 .lp-closing { color: #fff3df; background: #24251e; overflow: clip; padding: 64px 0; }
 .lp-closing .lp-eyebrow { color: #efa668; }

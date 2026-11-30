@@ -29,18 +29,23 @@ function contrast(first, second) {
   return (values[0] + 0.05) / (values[1] + 0.05);
 }
 
-test("dark marketing pricing keeps amounts, checks, and outline actions readable", () => {
+test("dark marketing pricing keeps amounts, checks, and all actions readable", () => {
   const card = darkRule(".lp-page .prio-pricing-card");
   const featured = darkRule(".lp-page .prio-pricing-card-featured");
   const price = darkRule(".lp-page .prio-pricing-card .prio-price");
   const check = darkRule(".lp-page .prio-pricing-card:not(.prio-pricing-card-featured) .mantine-ThemeIcon-root");
   const action = darkRule('.lp-page .prio-pricing-card .mantine-Button-root[data-variant="outline"]');
+  const proAction = darkRule('.lp-page .prio-pricing-card-featured .mantine-Button-root[data-variant="filled"]');
+  const proActionActive = darkRule('.lp-page .prio-pricing-card-featured .mantine-Button-root[data-variant="filled"]:is(:hover, :focus-visible)');
   for (const background of [hex(card, "background"), hex(featured, "background")]) {
     assert.ok(contrast(hex(price, "color"), background) >= 4.5, "Price needs readable contrast on every card");
     assert.ok(contrast(hex(action, "color"), background) >= 4.5, "Outline action text needs readable contrast");
     assert.ok(contrast(hex(action, "border-color"), background) >= 3, "Outline action border needs visible contrast");
   }
   assert.ok(contrast(hex(check, "color"), hex(check, "background")) >= 4.5, "Check icon needs readable contrast");
+  for (const rule of [proAction, proActionActive]) {
+    assert.ok(contrast(hex(rule, "color"), hex(rule, "background")) >= 4.5, "Filled Pro action needs readable contrast in every state");
+  }
   assert.match(landing, /variant=\{plan\.slug === "pro" \? "filled" : "outline"\}/);
   assert.match(landing, /href=\{appUrl\("vendor", "\/register"\)\}/);
   assert.match(landing, /onClick=\{\(\) => setEnterpriseDialogOpen\(true\)\}/);
