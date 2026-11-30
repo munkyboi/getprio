@@ -27,6 +27,49 @@ test("booking table viewport has Base UI content measurement and keyboard access
 
 const chromePath = process.env.CHROME_BIN || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 
+async function checkWithCleanup(check, cleanup) {
+  let checkFailed = false;
+  let checkError;
+  try {
+    await check();
+  } catch (error) {
+    checkFailed = true;
+    checkError = error;
+  }
+  let cleanupFailed = false;
+  let cleanupError;
+  try {
+    await cleanup();
+  } catch (error) {
+    cleanupFailed = true;
+    cleanupError = error;
+  }
+  if (checkFailed) {
+    if (cleanupFailed && checkError instanceof Error) {
+      checkError.cause = checkError.cause === undefined
+        ? cleanupError
+        : new AggregateError([checkError.cause, cleanupError], "Additional cleanup errors");
+    } else if (cleanupFailed) {
+      throw new AggregateError([checkError, cleanupError], "Scroll check and cleanup both failed", { cause: checkError });
+    }
+    throw checkError;
+  }
+  if (cleanupFailed) throw cleanupError;
+}
+
+test("scroll assertion stays primary if Chrome cleanup also fails", async () => {
+  const checkError = new assert.AssertionError({ message: "scroll did not move", actual: 0, expected: 1 });
+  const cleanupError = new Error("Chrome profile could not be removed");
+  await assert.rejects(
+    checkWithCleanup(async () => { throw checkError; }, async () => { throw cleanupError; }),
+    (error) => error === checkError && error.cause === cleanupError,
+  );
+  await assert.rejects(
+    checkWithCleanup(async () => {}, async () => { throw cleanupError; }),
+    (error) => error === cleanupError,
+  );
+});
+
 async function removeChromeTestDirectory(directory) {
   const deadline = Date.now() + 15000;
   let attempts = 0;
@@ -96,7 +139,7 @@ test("horizontal track and thumb appear when booking rows load later", { skip: !
     }
     if (chrome.exitCode === null && chrome.signalCode === null) chrome.kill(signal);
   }
-  try {
+  await checkWithCleanup(async () => {
     let port;
     for (let attempt = 0; attempt < 50; attempt += 1) {
       const portFile = path.join(profile, "DevToolsActivePort");
@@ -107,8 +150,13 @@ test("horizontal track and thumb appear when booking rows load later", { skip: !
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
     assert.ok(port, "headless Chrome started");
-    const targets = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
-    const page = targets.find((target) => target.type === "page");
+    let page;
+    for (let attempt = 0; attempt < 50; attempt += 1) {
+      const targets = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
+      page = targets.find((target) => target.type === "page" && target.url?.endsWith("/index.html"));
+      if (page) break;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
     assert.ok(page, "test page opened");
     const socket = new WebSocket(page.webSocketDebuggerUrl);
     await new Promise((resolve, reject) => { socket.onopen = resolve; socket.onerror = reject; });
@@ -151,7 +199,7 @@ test("horizontal track and thumb appear when booking rows load later", { skip: !
     } finally {
       socket.close();
     }
-  } finally {
+  }, async () => {
     stopChrome("SIGTERM");
     let closeTimer;
     const closed = await Promise.race([
@@ -164,5 +212,5 @@ test("horizontal track and thumb appear when booking rows load later", { skip: !
       await chromeClosed;
     }
     await removeChromeTestDirectory(directory);
-  }
+  });
 });
