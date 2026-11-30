@@ -3,10 +3,57 @@ const test=require('node:test');
 const assert=require('node:assert/strict');
 const React=require('react');
 const {renderToStaticMarkup}=require('react-dom/server');
-const {QueryClient,QueryClientProvider}=require('@tanstack/react-query');
+const {QueryClient,QueryClientProvider,QueryObserver}=require('@tanstack/react-query');
 global.React=React;
 const {getVendorReportsSummary,locationLocalDate,reportRange,shiftReportDate}=require('../src/api/vendorReports.ts');
-const {VendorReportsSummary,VendorReportsError}=require('../src/vendor/VendorReportsSummary.tsx');
+const {VendorReportsSummary,VendorReportsError,requestVendorReportRange}=require('../src/vendor/VendorReportsSummary.tsx');
+
+test('submitting an already applied range refreshes once and a different range fetches through its new query key',async()=>{
+ const applied={from:'2026-11-24',to:'2026-12-01'};
+ const next={from:'2026-11-01',to:'2026-12-01'};
+ const inFlight={current:null};
+ const appliedChanges=[];
+ let refreshes=0,finishRefresh;
+ const refetch=()=>{refreshes++;return new Promise(resolve=>{finishRefresh=resolve;});};
+ const submit=(range,fetching=false)=>requestVendorReportRange(range,applied,fetching,inFlight,range=>appliedChanges.push(range),refetch);
+ submit({...applied});
+ assert.equal(refreshes,1);
+ submit({...applied});
+ assert.equal(refreshes,1,'a repeated click while refreshing must not restart the request');
+ assert.deepEqual(appliedChanges,[]);
+ finishRefresh();
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(inFlight.current,null);
+ submit({...applied});
+ assert.equal(refreshes,2,'the same dates can be refreshed again after the first request settles');
+ finishRefresh();
+ await new Promise(resolve=>setImmediate(resolve));
+ submit(next);
+ assert.deepEqual(appliedChanges,[next]);
+ assert.equal(refreshes,2,'a new range relies on its new scoped query key rather than refetching the old one');
+ submit({...applied},true);
+ assert.equal(refreshes,2,'an already fetching report is not restarted');
+});
+
+test('reselecting the current range revalidates warm counts without touching another location',async()=>{
+ const range={from:'2026-11-24',to:'2026-12-01'};
+ const key=['vendor-reports-summary','berdugo','ayala',range.from,range.to];
+ const otherKey=['vendor-reports-summary','berdugo','other',range.from,range.to];
+ const client=new QueryClient({defaultOptions:{queries:{staleTime:60_000}}});
+ client.setQueryData(key,{queueTicketsServed:0});
+ client.setQueryData(otherKey,{queueTicketsServed:8});
+ const observer=new QueryObserver(client,{queryKey:key,queryFn:async()=>({queueTicketsServed:3}),staleTime:60_000});
+ const unsubscribe=observer.subscribe(()=>{});
+ let refreshed;
+ requestVendorReportRange(range,range,false,{current:null},()=>assert.fail('the applied range must stay selected'),()=>{
+  refreshed=observer.refetch();
+  return refreshed;
+ });
+ await refreshed;
+ assert.deepEqual(client.getQueryData(key),{queueTicketsServed:3});
+ assert.deepEqual(client.getQueryData(otherKey),{queueTicketsServed:8});
+ unsubscribe();
+});
 
 test('report dates use the location calendar and submit an exclusive end day',()=>{
  assert.equal(locationLocalDate(new Date('2026-11-29T17:00:00Z'),'Asia/Manila'),'2026-11-30');

@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
   getVendorReportsSummary, locationLocalDate, reportRange, shiftReportDate,
@@ -31,6 +31,33 @@ function localDayLabel(date: string) {
     .format(new Date(`${date}T00:00:00.000Z`));
 }
 
+type ReportRange = { from: string; to: string };
+
+export function requestVendorReportRange(
+  next: ReportRange,
+  applied: ReportRange,
+  isFetching: boolean,
+  refreshInFlight: { current: string | null },
+  setApplied: (range: ReportRange) => void,
+  refetch: () => Promise<unknown>,
+) {
+  if (next.from !== applied.from || next.to !== applied.to) {
+    setApplied(next);
+    return;
+  }
+  const key = `${next.from}:${next.to}`;
+  if (isFetching || refreshInFlight.current === key) return;
+  refreshInFlight.current = key;
+  try {
+    void refetch().catch(() => undefined).finally(() => {
+      if (refreshInFlight.current === key) refreshInFlight.current = null;
+    });
+  } catch (error) {
+    refreshInFlight.current = null;
+    throw error;
+  }
+}
+
 export function VendorReportsError({ onRetry }: { onRetry: () => void }) {
   return <Alert variant="destructive"><AlertTitle>Could not load this report</AlertTitle><AlertDescription><p>Try the selected dates again.</p><Button type="button" variant="outline" onClick={onRetry}>Retry report</Button></AlertDescription></Alert>;
 }
@@ -41,6 +68,7 @@ export function VendorReportsSummary({ token, tenantSlug, locationSlug, location
   const [through, setThrough] = useState(today);
   const [applied, setApplied] = useState(() => reportRange(shiftReportDate(today, -6), today));
   const [validationError, setValidationError] = useState("");
+  const refreshInFlight = useRef<string | null>(null);
   const query = useQuery({
     queryKey: ["vendor-reports-summary", tenantSlug, locationSlug, applied.from, applied.to],
     queryFn: () => getVendorReportsSummary(token, tenantSlug, locationSlug, applied),
@@ -49,11 +77,15 @@ export function VendorReportsSummary({ token, tenantSlug, locationSlug, location
   const summary = query.data;
   const empty = Boolean(summary && Object.values(summary.totals).every((count) => count === 0));
 
+  function showRange(next: ReportRange) {
+    requestVendorReportRange(next, applied, query.isFetching, refreshInFlight, setApplied, query.refetch);
+    setValidationError("");
+  }
+
   function applyRange(event: React.FormEvent) {
     event.preventDefault();
     try {
-      setApplied(reportRange(from, through));
-      setValidationError("");
+      showRange(reportRange(from, through));
     } catch (cause) {
       setValidationError(cause instanceof Error ? cause.message : "Choose valid report dates.");
     }
@@ -63,8 +95,7 @@ export function VendorReportsSummary({ token, tenantSlug, locationSlug, location
     const start = shiftReportDate(today, 1 - days);
     setFrom(start);
     setThrough(today);
-    setApplied(reportRange(start, today));
-    setValidationError("");
+    showRange(reportRange(start, today));
   }
 
   return <section className="reports-history" aria-labelledby="reports-history-title">
