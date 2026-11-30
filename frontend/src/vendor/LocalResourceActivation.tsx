@@ -122,6 +122,7 @@ export function LocalResourceActivation({
           <Button
             type="button"
             variant="outline"
+            className="v:h-auto v:min-h-11 v:w-full v:min-w-0 v:whitespace-normal v:[overflow-wrap:anywhere] v:py-2.5 v:text-center"
             disabled={working || (!pending.current && (disabled || !canStart))}
             onClick={() => setDialogOpen(true)}
           >

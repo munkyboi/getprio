@@ -50,6 +50,18 @@ test('ready pool exposes a per-pool confirmation entry without activating during
  const blocked={...configuration,localActivation:{...configuration.localActivation,pools:[{poolId:'13',poolRevision:'pool-2',status:'blocked',blockReason:{code:'SERVICE_POLICY_SETUP_REQUIRED',message:'Save a service policy first.'}}]}};
  const blockedHtml=renderToStaticMarkup(React.createElement(LocalResourceActivation,{...props,configuration:blocked}));assert.match(blockedHtml,/Save a service policy first/);assert.match(blockedHtml,/disabled=""/);
 });
+test('pool activation label allows long unbroken names to wrap within a mobile card',()=>{
+ const longName='Court'.repeat(24);
+ const named={...configuration,pools:[{...configuration.pools[0],name:longName}]};
+ const html=renderToStaticMarkup(React.createElement(LocalResourceActivation,{configuration:named,poolId:'13',tenant:'club',location:'mandaue',token:'session',disabled:false,onBusy:()=>assert.fail(),onChanged:()=>assert.fail(),onRefresh:()=>assert.fail()}));
+ assert.match(html,new RegExp(`Enable tracking for ${longName}`));
+ assert.match(html,/v:w-full/);
+ assert.match(html,/v:min-w-0/);
+ assert.match(html,/v:whitespace-normal/);
+ assert.match(html,/v:\[overflow-wrap:anywhere\]/);
+ assert.match(html,/v:h-auto/);
+ assert.match(html,/v:min-h-11/);
+});
 
 test('an idle activation owner can stay mounted without exposing a hidden pool action',()=>{
  const html=renderToStaticMarkup(React.createElement(LocalResourceActivation,{configuration,poolId:'13',tenant:'club',location:'mandaue',token:'session',disabled:false,visible:false,onBusy:()=>assert.fail(),onChanged:()=>assert.fail(),onRefresh:()=>assert.fail()}));assert.equal(html,'');
