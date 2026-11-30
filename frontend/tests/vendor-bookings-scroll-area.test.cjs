@@ -154,6 +154,98 @@ async function startChromePage(directory) {
   assert.fail(`headless Chrome started after two attempts: ${failures.join("; ")}`);
 }
 
+function createChromeDevToolsClient(socket) {
+  let nextId = 0;
+  const pending = new Map();
+
+  const rejectPending = (error) => {
+    for (const request of pending.values()) request.reject(error);
+    pending.clear();
+  };
+
+  socket.addEventListener("message", (event) => {
+    let response;
+    try {
+      response = JSON.parse(event.data);
+    } catch (error) {
+      rejectPending(new Error("Chrome DevTools returned an invalid JSON response", { cause: error }));
+      return;
+    }
+    const request = pending.get(response.id);
+    if (!request) return;
+    pending.delete(response.id);
+    if (response.error) {
+      const error = new Error(response.error.message || "Chrome DevTools command failed");
+      error.code = response.error.code;
+      request.reject(error);
+    } else {
+      request.resolve(response.result || {});
+    }
+  });
+  socket.addEventListener("close", () => rejectPending(new Error("Chrome DevTools socket closed before a command completed")));
+  socket.addEventListener("error", () => rejectPending(new Error("Chrome DevTools socket failed before a command completed")));
+
+  return {
+    send(method, params = {}, timeoutMs = 5000) {
+      const id = ++nextId;
+      return new Promise((resolve, reject) => {
+        const timer = globalThis.setTimeout(() => {
+          pending.delete(id);
+          reject(new Error(`Chrome DevTools ${method} command timed out`));
+        }, timeoutMs);
+        pending.set(id, {
+          resolve: (result) => { globalThis.clearTimeout(timer); resolve(result); },
+          reject: (error) => { globalThis.clearTimeout(timer); reject(error); },
+        });
+        try {
+          socket.send(JSON.stringify({ id, method, params }));
+        } catch (error) {
+          pending.delete(id);
+          globalThis.clearTimeout(timer);
+          reject(error);
+        }
+      });
+    },
+  };
+}
+
+function isInitialDocumentTransition(error) {
+  return error.code === -32000 && [
+    "Execution context was destroyed.",
+    "Cannot find context with specified id",
+  ].includes(error.message);
+}
+
+test("only initial navigation context transitions may be retried", () => {
+  assert.equal(isInitialDocumentTransition({ code: -32000, message: "Execution context was destroyed." }), true);
+  assert.equal(isInitialDocumentTransition({ code: -32000, message: "Cannot find context with specified id" }), true);
+  assert.equal(isInitialDocumentTransition({ code: -32000, message: "Target closed" }), false);
+  assert.equal(isInitialDocumentTransition({ code: -32001, message: "Execution context was destroyed." }), false);
+});
+
+async function waitForInitialDocument(cdp) {
+  await cdp.send("Page.enable");
+  await cdp.send("Runtime.enable");
+  const deadline = Date.now() + 5000;
+  let lastTransition;
+  while (Date.now() < deadline) {
+    try {
+      const response = await cdp.send("Runtime.evaluate", {
+        expression: "document.readyState",
+        returnByValue: true,
+      }, 1000);
+      if (response.result?.value === "complete") return;
+    } catch (error) {
+      if (!isInitialDocumentTransition(error)) throw error;
+      lastTransition = error;
+    }
+    await new Promise((resolve) => globalThis.setTimeout(resolve, 50));
+  }
+  throw new Error("Chrome page did not reach a stable, complete document before the scroll assertion", {
+    cause: lastTransition,
+  });
+}
+
 test("horizontal track and thumb appear when booking rows load later", { skip: !fs.existsSync(chromePath) }, async () => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "getprio-bookings-scroll-"));
   const entry = `
@@ -196,15 +288,10 @@ test("horizontal track and thumb appear when booking rows load later", { skip: !
     const socket = new WebSocket(browser.page.webSocketDebuggerUrl);
     await new Promise((resolve, reject) => { socket.onopen = resolve; socket.onerror = reject; });
     try {
-      const result = await new Promise((resolve, reject) => {
-        socket.onmessage = (event) => {
-          const response = JSON.parse(event.data);
-          if (response.id !== 1) return;
-          if (response.error) reject(new Error(JSON.stringify(response.error)));
-          else resolve(response.result.result.value);
-        };
-        socket.send(JSON.stringify({ id: 1, method: "Runtime.evaluate", params: {
-          expression: `new Promise(resolve => {
+      const cdp = createChromeDevToolsClient(socket);
+      await waitForInitialDocument(cdp);
+      const response = await cdp.send("Runtime.evaluate", {
+        expression: `new Promise(resolve => {
             const deadline = Date.now() + 5000;
             const inspect = () => {
               const viewport = document.querySelector('[data-slot="scroll-area-viewport"]');
@@ -222,9 +309,10 @@ test("horizontal track and thumb appear when booking rows load later", { skip: !
             };
             inspect();
           })`,
-          awaitPromise: true, returnByValue: true,
-        }}));
+        awaitPromise: true,
+        returnByValue: true,
       });
+      const result = response.result?.value;
       assert.equal(result.sawLoading, true);
       assert.equal(result.rows, 12);
       assert.ok(result.scrollWidth > result.clientWidth);
