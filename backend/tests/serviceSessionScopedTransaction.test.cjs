@@ -3205,7 +3205,7 @@ test('explicit service sessions under scoped PostgreSQL transaction', {skip:!dat
     assert.ok(servicePushCommitChecks.every(Boolean),'push must observe committed service facts through a separate connection');
     await t.test('draft Delete authorizes assigned staff before exact receipt replay and denies revoked or foreign scope',async()=>{
       await reset();
-      for(const name of ['20261017_add_queue_plan_drafts.sql','20261017_queue_plan_catalog_revision.sql','20261017_queue_plan_draft_audit.sql','20261017_queue_selection_drafts.sql','20261017_queue_selection_input_version.sql'])await pool.query(require('node:fs').readFileSync(require('node:path').join(__dirname,'../../database/migrations',name),'utf8'));
+      for(const name of ['20261017_add_queue_plan_drafts.sql','20261017_queue_plan_catalog_revision.sql','20261017_queue_plan_draft_audit.sql','20261017_queue_selection_drafts.sql','20261017_queue_selection_input_version.sql','20261130_vendor_queue_draft_execution_mode.sql'])await pool.query(require('node:fs').readFileSync(require('node:path').join(__dirname,'../../database/migrations',name),'utf8'));
       await pool.query('CREATE TABLE queue_plan_versions(draft_id UUID,tenant_id BIGINT,location_id BIGINT);INSERT INTO tenant_membership_locations VALUES(2,10)');
       const drafts=require('../src/repositories/queuePlanDrafts');
       const draftService=loadModuleWithMocks(require.resolve('../src/services/queuePlanDraftService'),{'../config/db':{pool}});
