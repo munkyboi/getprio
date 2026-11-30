@@ -85,9 +85,77 @@ async function removeChromeTestDirectory(directory) {
   }
 }
 
+async function stopChromeProcess(chrome, chromeClosed) {
+  function signalChrome(signal) {
+    if (process.platform !== "win32" && chrome.pid) {
+      try {
+        process.kill(-chrome.pid, signal);
+        return;
+      } catch (error) {
+        if (error.code !== "ESRCH") throw error;
+      }
+    }
+    if (chrome.exitCode === null && chrome.signalCode === null) chrome.kill(signal);
+  }
+  signalChrome("SIGTERM");
+  let closeTimer;
+  const closed = await Promise.race([
+    chromeClosed.then(() => true),
+    new Promise((resolve) => { closeTimer = setTimeout(() => resolve(false), 5000); }),
+  ]);
+  clearTimeout(closeTimer);
+  if (!closed) {
+    signalChrome("SIGKILL");
+    await chromeClosed;
+  }
+}
+
+async function startChromePage(directory) {
+  const failures = [];
+  for (let attempt = 1; attempt <= 2; attempt += 1) {
+    const profile = path.join(directory, `chrome-profile-${attempt}`);
+    const chrome = spawn(chromePath, [
+      "--headless=new", "--no-sandbox", "--disable-gpu", "--disable-extensions", "--no-first-run",
+      "--disable-dev-shm-usage", "--remote-debugging-port=0", "--remote-allow-origins=*",
+      `--user-data-dir=${profile}`, `file://${path.join(directory, "index.html")}`,
+    ], { stdio: ["ignore", "ignore", "pipe"], detached: process.platform !== "win32" });
+    const chromeClosed = new Promise((resolve) => chrome.once("close", resolve));
+    let launchError = "";
+    let stderr = "";
+    chrome.on("error", (error) => { launchError = error.message; });
+    chrome.stderr?.on("data", (data) => { stderr = `${stderr}${data}`.slice(-2000); });
+    const deadline = Date.now() + 15000;
+    let page;
+    let lastProbeError = "";
+    while (Date.now() < deadline && chrome.exitCode === null && chrome.signalCode === null && !launchError) {
+      const portFile = path.join(profile, "DevToolsActivePort");
+      if (fs.existsSync(portFile)) {
+        const port = fs.readFileSync(portFile, "utf8").split("\n")[0];
+        if (port) {
+          try {
+            const targets = await (await fetch(`http://127.0.0.1:${port}/json/list`, { signal: AbortSignal.timeout(2000) })).json();
+            page = targets.find((target) => target.type === "page" && target.url?.endsWith("/index.html"));
+          } catch (error) {
+            lastProbeError = error.message;
+          }
+        }
+      }
+      if (page) return { chrome, chromeClosed, page };
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    const failure = `attempt ${attempt}: exit=${chrome.exitCode ?? "running"}, signal=${chrome.signalCode ?? "none"}, error=${launchError || lastProbeError || "CDP unavailable"}, stderr=${stderr.trim() || "none"}`;
+    failures.push(failure);
+    try {
+      await stopChromeProcess(chrome, chromeClosed);
+    } catch (cleanupError) {
+      throw new AggregateError([new Error(failure), cleanupError], "Chrome launch and cleanup both failed");
+    }
+  }
+  assert.fail(`headless Chrome started after two attempts: ${failures.join("; ")}`);
+}
+
 test("horizontal track and thumb appear when booking rows load later", { skip: !fs.existsSync(chromePath) }, async () => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "getprio-bookings-scroll-"));
-  const profile = path.join(directory, "chrome-profile");
   const entry = `
     import React, { useEffect, useState } from "react";
     import { createRoot } from "react-dom/client";
@@ -122,43 +190,10 @@ test("horizontal track and thumb appear when booking rows load later", { skip: !
     </style>
     <div id="app"></div><script src="app.js"></script>
   `);
-  const chrome = spawn(chromePath, [
-    "--headless=new", "--no-sandbox", "--disable-gpu", "--disable-extensions", "--no-first-run",
-    "--remote-debugging-port=0", "--remote-allow-origins=*", `--user-data-dir=${profile}`,
-    `file://${path.join(directory, "index.html")}`,
-  ], { stdio: "ignore", detached: process.platform !== "win32" });
-  const chromeClosed = new Promise((resolve) => chrome.once("close", resolve));
-  function stopChrome(signal) {
-    if (process.platform !== "win32" && chrome.pid) {
-      try {
-        process.kill(-chrome.pid, signal);
-        return;
-      } catch (error) {
-        if (error.code !== "ESRCH") throw error;
-      }
-    }
-    if (chrome.exitCode === null && chrome.signalCode === null) chrome.kill(signal);
-  }
+  let browser;
   await checkWithCleanup(async () => {
-    let port;
-    for (let attempt = 0; attempt < 50; attempt += 1) {
-      const portFile = path.join(profile, "DevToolsActivePort");
-      if (fs.existsSync(portFile)) {
-        port = fs.readFileSync(portFile, "utf8").split("\n")[0];
-        break;
-      }
-      await new Promise((resolve) => setTimeout(resolve, 100));
-    }
-    assert.ok(port, "headless Chrome started");
-    let page;
-    for (let attempt = 0; attempt < 50; attempt += 1) {
-      const targets = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
-      page = targets.find((target) => target.type === "page" && target.url?.endsWith("/index.html"));
-      if (page) break;
-      await new Promise((resolve) => setTimeout(resolve, 100));
-    }
-    assert.ok(page, "test page opened");
-    const socket = new WebSocket(page.webSocketDebuggerUrl);
+    browser = await startChromePage(directory);
+    const socket = new WebSocket(browser.page.webSocketDebuggerUrl);
     await new Promise((resolve, reject) => { socket.onopen = resolve; socket.onerror = reject; });
     try {
       const result = await new Promise((resolve, reject) => {
@@ -200,17 +235,9 @@ test("horizontal track and thumb appear when booking rows load later", { skip: !
       socket.close();
     }
   }, async () => {
-    stopChrome("SIGTERM");
-    let closeTimer;
-    const closed = await Promise.race([
-      chromeClosed.then(() => true),
-      new Promise((resolve) => { closeTimer = setTimeout(() => resolve(false), 5000); }),
-    ]);
-    clearTimeout(closeTimer);
-    if (!closed) {
-      stopChrome("SIGKILL");
-      await chromeClosed;
-    }
-    await removeChromeTestDirectory(directory);
+    await checkWithCleanup(
+      async () => { if (browser) await stopChromeProcess(browser.chrome, browser.chromeClosed); },
+      async () => removeChromeTestDirectory(directory),
+    );
   });
 });
