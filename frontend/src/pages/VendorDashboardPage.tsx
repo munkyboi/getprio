@@ -30,6 +30,7 @@ import { Accordion, AccordionItem, AccordionTrigger, AccordionContent } from "..
 import { ResourceDashboard } from "../vendor/ResourceDashboard";
 import { queueIntakeMode, resourceQueueBlockReason, queueWorkPresentation, legacyQueueWork, scopedResourceIds } from "../vendor/queueIntakeMode";
 import { useLocalPoolOperations, localPoolDemoClientEnabled as resourceQueueOptIn } from "../vendor/useLocalPoolOperations";
+import { resourceQueueClientEnabled } from "../vendor/localPreviewEligibility";
 import { canShowQueuePolicy } from "../vendor/queuePolicyVisibility";
 import { ManagedCollection } from "../vendor/ManagedCollection";
 import { draftUnloadHandler } from "../vendor/draftUnloadGuard";
@@ -1804,8 +1805,15 @@ function useVendorQueueConfiguration({
   },[token,selectedTenantSlug,selectedLocationSlug,refetchQueueType]);
   const [queueTypeBusy,setQueueTypeBusy]=useState(false);
   const [queueSetupRead,setQueueSetupRead] = useState<{scope:string;ready:boolean}>({scope:"",ready:false});
+  const resourceClientEnabled = resourceQueueClientEnabled({
+    hostname: typeof window === "undefined" ? "" : window.location.hostname,
+    localPreviewEnabled: resourceQueueOptIn,
+    tenantSlug: selectedTenantSlug,
+    locationSlug: selectedLocationSlug,
+    queueType: queueTypeConfiguration,
+  });
   const modeInput = {
-    optedIn: resourceQueueOptIn, tenantSlug: selectedTenantSlug,
+    optedIn: resourceClientEnabled, tenantSlug: selectedTenantSlug,
     entitlementTenantSlug: effectiveEntitlementsQuery.data?.clientTenantSlug,
     loaded: Boolean(effectiveEntitlementsQuery.data?.entitlements) && !effectiveEntitlementsQuery.isPlaceholderData,
     entitlements: effectiveEntitlementsQuery.data?.entitlements, plan: tenantPlan,

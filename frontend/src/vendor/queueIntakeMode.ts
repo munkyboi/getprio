@@ -1,7 +1,7 @@
 
 type ModeInput = {
   optedIn: boolean;
-  queueType?: {scope:{tenantSlug:string;locationSlug:string};type:"simple"|"resource"|"workflow";capabilities:{simple:boolean;resource:boolean;workflow:boolean}} | null;
+  queueType?: {scope:{tenantSlug:string;locationSlug:string};type:"simple"|"resource"|"workflow";capabilities:{simple:boolean;resource:boolean;workflow:boolean};readiness?:{resource?:{ready:boolean}}} | null;
   tenantSlug: string;
   entitlementTenantSlug: string | null | undefined;
   loaded: boolean;
@@ -18,6 +18,7 @@ export function queueIntakeMode(input: ModeInput): "loading" | "legacy" | "resou
   if (!setting.capabilities[setting.type]) return "blocked";
   if (setting.type === "simple") return "legacy";
   if (setting.type === "workflow") return "workflow";
+  if (setting.readiness?.resource?.ready === false) return "blocked";
   return input.optedIn && input.setup?.scope === `${input.tenantSlug}:${input.locationSlug}` && input.setup.ready ? "resource" : "blocked";
 }
 
@@ -25,6 +26,7 @@ export function queueIntakeMode(input: ModeInput): "loading" | "legacy" | "resou
 export function resourceQueueBlockReason(input: ModeInput): "capability" | "preview" | "setup" | null {
   if (queueIntakeMode(input) !== "blocked" || input.queueType?.type !== "resource") return null;
   if (!input.queueType.capabilities.resource) return "capability";
+  if (input.queueType.readiness?.resource?.ready === false) return "setup";
   if (!input.optedIn) return "preview";
   return "setup";
 }
