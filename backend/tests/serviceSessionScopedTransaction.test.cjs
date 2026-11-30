@@ -79,7 +79,7 @@ test('explicit service sessions under scoped PostgreSQL transaction', {skip:!dat
       CREATE TABLE counters(tenant_id BIGINT,location_id BIGINT,key TEXT,date_key TEXT,value INTEGER,PRIMARY KEY(tenant_id,location_id,key,date_key));
       CREATE TABLE vendor_services(id BIGINT PRIMARY KEY,tenant_id BIGINT,name TEXT,duration_minutes INTEGER,is_active BOOLEAN,
         slug TEXT,description TEXT,image_url TEXT,allow_booking_quantity BOOLEAN,booking_quantity_label TEXT,booking_quantity_min INTEGER DEFAULT 1,booking_quantity_max INTEGER DEFAULT 24,manual_payment_required BOOLEAN,
-        booking_capacity_scope TEXT,price_amount_cents INTEGER,currency TEXT,price_display TEXT,sort_order INTEGER,created_at TIMESTAMPTZ,updated_at TIMESTAMPTZ);
+        booking_capacity_scope TEXT,price_amount_cents INTEGER,pricing_basis TEXT NOT NULL DEFAULT 'flat_per_booking',currency TEXT,price_display TEXT,sort_order INTEGER,created_at TIMESTAMPTZ,updated_at TIMESTAMPTZ);
       CREATE TABLE location_services(service_id BIGINT,tenant_id BIGINT,location_id BIGINT,is_active BOOLEAN);
       CREATE TABLE vendor_availability_blocks(id BIGSERIAL PRIMARY KEY,tenant_id BIGINT,location_id BIGINT,service_id BIGINT,
         weekday INTEGER,starts_at TIME,ends_at TIME,ends_next_day BOOLEAN DEFAULT FALSE,capacity INTEGER,is_active BOOLEAN,notes TEXT,created_at TIMESTAMPTZ DEFAULT NOW(),updated_at TIMESTAMPTZ DEFAULT NOW());
@@ -3205,7 +3205,7 @@ test('explicit service sessions under scoped PostgreSQL transaction', {skip:!dat
     assert.ok(servicePushCommitChecks.every(Boolean),'push must observe committed service facts through a separate connection');
     await t.test('draft Delete authorizes assigned staff before exact receipt replay and denies revoked or foreign scope',async()=>{
       await reset();
-      for(const name of ['20261017_add_queue_plan_drafts.sql','20261017_queue_plan_catalog_revision.sql','20261017_queue_plan_draft_audit.sql','20261017_queue_selection_drafts.sql','20261017_queue_selection_input_version.sql'])await pool.query(require('node:fs').readFileSync(require('node:path').join(__dirname,'../../database/migrations',name),'utf8'));
+      for(const name of ['20261017_add_queue_plan_drafts.sql','20261017_queue_plan_catalog_revision.sql','20261017_queue_plan_draft_audit.sql','20261017_queue_selection_drafts.sql','20261017_queue_selection_input_version.sql','20261130_vendor_queue_draft_execution_mode.sql'])await pool.query(require('node:fs').readFileSync(require('node:path').join(__dirname,'../../database/migrations',name),'utf8'));
       await pool.query('CREATE TABLE queue_plan_versions(draft_id UUID,tenant_id BIGINT,location_id BIGINT);INSERT INTO tenant_membership_locations VALUES(2,10)');
       const drafts=require('../src/repositories/queuePlanDrafts');
       const draftService=loadModuleWithMocks(require.resolve('../src/services/queuePlanDraftService'),{'../config/db':{pool}});

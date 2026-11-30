@@ -271,6 +271,15 @@ function normalizeServicePayload(body, existingService = null) {
     throw error;
   }
 
+  const pricingBasis = Object.prototype.hasOwnProperty.call(body, "pricingBasis")
+    ? body.pricingBasis
+    : existingService?.pricingBasis || "flat_per_booking";
+  if (!["flat_per_booking", "per_selected_resource_duration_unit"].includes(pricingBasis)) {
+    const error = new Error("pricingBasis is invalid.");
+    error.statusCode = 400;
+    throw error;
+  }
+
   const slugSource = Object.prototype.hasOwnProperty.call(body, "slug")
     ? body.slug
     : existingService?.slug || name;
@@ -343,6 +352,7 @@ function normalizeServicePayload(body, existingService = null) {
     manualPaymentRequired,
     bookingCapacityScope,
     priceAmountCents,
+    pricingBasis,
     currency,
     priceDisplay,
     isActive: Object.prototype.hasOwnProperty.call(body, "isActive")
@@ -473,6 +483,7 @@ function formatVendorService(service) {
     manualPaymentRequired: service.manualPaymentRequired,
     bookingCapacityScope: service.bookingCapacityScope || "service",
     priceAmountCents: service.priceAmountCents,
+    pricingBasis: service.pricingBasis,
     currency: service.currency,
     priceDisplay: service.priceDisplay,
     isActive: service.isActive,

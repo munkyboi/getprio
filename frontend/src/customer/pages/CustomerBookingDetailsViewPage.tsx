@@ -40,8 +40,29 @@ export function associateBookingResources(serviceNames: string[], groups: Bookin
   return { assigned, unassigned };
 }
 
-function ResourceDetails({ resources, serviceName }: { resources: BookingSelectionDisplayV4["services"][number]["resources"]; serviceName: string }) {
-  return <>{resources.map((resource, index) => <p key={index}>{resource.name === serviceName ? "Resource" : resource.name} · {resource.quantity} × {resource.durationMinutes} minutes{resource.extras.map(extra => ` · ${extra.name}: ${extra.quantity} × ${extra.durationMinutes} minutes`).join("")}</p>)}</>;
+function formatSelectedDuration(minutes: number) {
+  if (!Number.isSafeInteger(minutes) || minutes <= 0) return "Duration unavailable";
+  const hours = Math.floor(minutes / 60);
+  const remainingMinutes = minutes % 60;
+  return [hours ? `${hours} ${hours === 1 ? "hour" : "hours"}` : "", remainingMinutes ? `${remainingMinutes} ${remainingMinutes === 1 ? "minute" : "minutes"}` : ""].filter(Boolean).join(" ");
+}
+function ResourceDetails({ resources, serviceName, bookingStartAt, executionMode }: {
+  resources: BookingSelectionDisplayV4["services"][number]["resources"];
+  serviceName: string;
+  bookingStartAt: string | Date;
+  executionMode?: string;
+}) {
+  return <div className="customer-booking-resource-details">{resources.map((resource, index) => {
+    const startAt = new Date(bookingStartAt);
+    const endAt = new Date(startAt.getTime() + resource.durationMinutes * 60000);
+    const hasParallelInterval = executionMode === "parallel" && Number.isFinite(startAt.getTime()) && Number.isFinite(endAt.getTime());
+    return <div className="customer-booking-resource-detail" key={index}>
+      <strong>{resource.name === serviceName ? serviceName : resource.name}</strong>
+      <p>{resource.quantity} selected · {formatSelectedDuration(resource.durationMinutes)}</p>
+      {hasParallelInterval ? <p>Scheduled: {formatBookingScheduleTimeRange(startAt, endAt)}</p> : null}
+      {resource.extras.map((extra, extraIndex) => <p key={extraIndex}>{extra.name} · {extra.quantity} selected · {formatSelectedDuration(extra.durationMinutes)}</p>)}
+    </div>;
+  })}</div>;
 }
 export function AccountServiceThumbnail({ imageUrl, name }: { imageUrl?: string; name: string }) {
   const [open, setOpen] = useState(false);
@@ -58,7 +79,34 @@ const money = (cents: number, currency = "PHP") =>
   new Intl.NumberFormat("en-PH", { style: "currency", currency }).format(
     cents / 100,
   );
-function BookingDetailsView({
+const pendingPriceLabel = "Vendor will confirm the price";
+export function formatKnownBookingPrice(cents: unknown, currency = "PHP") {
+  if (typeof cents !== "number" || !Number.isSafeInteger(cents) || cents < 0) {
+    return pendingPriceLabel;
+  }
+  try {
+    return money(cents, currency);
+  } catch {
+    return pendingPriceLabel;
+  }
+}
+export function formatPersistedBookingLinesTotal(
+  lines: Array<{ priceAmountCents: number | null; currency: string }>,
+) {
+  if (!lines.length || lines.some(line => typeof line.priceAmountCents !== "number" || !Number.isSafeInteger(line.priceAmountCents) || line.priceAmountCents < 0)) {
+    return pendingPriceLabel;
+  }
+  const currency = lines[0].currency;
+  if (lines.some(line => line.currency !== currency)) return pendingPriceLabel;
+  return formatKnownBookingPrice(lines.reduce((total, line) => total + (line.priceAmountCents ?? 0), 0), currency);
+}
+export function formatManualPaymentAmount(amountCents: unknown, currency = "PHP") {
+  if (typeof amountCents !== "number" || !Number.isSafeInteger(amountCents) || amountCents < 0) {
+    return "Confirm the amount with the vendor before paying.";
+  }
+  return formatKnownBookingPrice(amountCents, currency);
+}
+export function BookingDetailsView({
   model: m,
 }: {
   model: CustomerBookingDetailPresentationModel;
@@ -87,6 +135,12 @@ function BookingDetailsView({
   }, [b.paymentProof]);
   const contact = b;
   const resourceGroups = associateBookingResources(m.services.map(service => service.serviceName), b.resourceSelection?.services || []);
+  const isV4Booking = b.selectionContractVersion === 4 || Boolean(b.resourceSelection);
+  const bookingTotalDisplay = isV4Booking
+    ? b.bundleItems?.length
+      ? formatPersistedBookingLinesTotal(m.services)
+      : pendingPriceLabel
+    : m.bookingTotalFeeDisplay;
   return (
     <CustomerPage
       title="Booking details"
@@ -100,12 +154,12 @@ function BookingDetailsView({
         </Alert>
       ) : null}
       {m.linkedQueuePath ? (
-        <Alert data-intent="success">
+        <Alert data-intent={m.linkedQueueStatus?.key === "confirmed" || m.linkedQueueStatus?.key === "in_service" ? "success" : m.linkedQueueStatus?.key === "called" ? "warning" : "info"} role="status" aria-live="polite">
           <IconInfoCircle />
           <div>
-            <strong>You&apos;re checked in</strong>
+            <strong>{m.linkedQueueStatus?.label || "Queue ticket linked"}</strong>
             <p>
-              Your booking is linked to a queue ticket.{" "}
+              {m.linkedQueueStatus?.message || "Open your linked ticket to see its current queue status."}{" "}
               <Link to={m.linkedQueuePath}>Open linked queue ticket</Link>
             </p>
           </div>
@@ -157,7 +211,7 @@ function BookingDetailsView({
                 {m.totalBookingHoursLabel} · {m.services.length} service
                 {m.services.length === 1 ? "" : "s"}
               </span>
-              <strong>{m.bookingTotalFeeDisplay}</strong>
+              <strong>{bookingTotalDisplay}</strong>
             </div>
           </div>
 
@@ -199,16 +253,12 @@ function BookingDetailsView({
                   )}{" "}
                   mins)
                 </p>
-                <strong>
-                  {b.resourceSelection
-                    ? "Amount confirmed by vendor"
-                    : money(s.priceAmountCents, s.currency)}
-                </strong>
-                {resourceGroups.assigned.has(i) ? <ResourceDetails serviceName={s.serviceName} resources={resourceGroups.assigned.get(i)!.resources} /> : null}
+                <strong>{formatKnownBookingPrice(s.priceAmountCents, s.currency)}</strong>
+                {resourceGroups.assigned.has(i) ? <ResourceDetails serviceName={s.serviceName} resources={resourceGroups.assigned.get(i)!.resources} bookingStartAt={b.scheduledStartAt} executionMode={b.executionMode} /> : null}
               </div><StatusBadge status={`×${s.bookingQuantity}`} />
             </div>
           ))}
-          {resourceGroups.unassigned.length ? <div><h3>Selected resources</h3>{resourceGroups.unassigned.map((group, index) => <div key={index}><strong>{group.name}</strong><ResourceDetails serviceName={group.name} resources={group.resources} /></div>)}</div> : null}
+          {resourceGroups.unassigned.length ? <div><h3>Selected details</h3>{resourceGroups.unassigned.map((group, index) => <div key={index}><strong>{group.name}</strong><ResourceDetails serviceName={group.name} resources={group.resources} bookingStartAt={b.scheduledStartAt} executionMode={b.executionMode} /></div>)}</div> : null}
         </section>
         <div className="booking-detail-seam" aria-hidden="true" />
         <section className="booking-detail-group booking-detail-visit">
@@ -384,7 +434,7 @@ function BookingDetailsView({
               <h3>{b.manualPaymentDestination.methodLabel}</h3>
               {b.manualPaymentDestination.qrImageUrl ? (
                 <img
-                  className="customer-service-preview"
+                  className="customer-service-preview customer-payment-qr"
                   src={b.manualPaymentDestination.qrImageUrl}
                   alt="Vendor payment QR"
                 />
@@ -395,12 +445,10 @@ function BookingDetailsView({
                 {b.manualPaymentDestination.accountIdentifierDisplay}
               </p>
               <p>
-                {b.manualPaymentDestination.amountCents === null
-                  ? "Confirm the amount with the vendor before paying."
-                  : money(
-                      b.manualPaymentDestination.amountCents,
-                      b.manualPaymentDestination.currency,
-                    )}
+                {formatManualPaymentAmount(
+                  b.manualPaymentDestination.amountCents,
+                  b.manualPaymentDestination.currency,
+                )}
               </p>
             </>
           ) : (

@@ -538,9 +538,15 @@ async function execute(
           await ledger.executeCommand({command:"cancelReservation",payload:{reservationId:binding.id},operationKey:`plan-cancel:${createHash("sha256").update(`${actorUserId}:${operationKey}`).digest("hex")}`});
         }
         else if ([3, 4].includes(p.contract_version) && action !== "call") {
-          if(p.contract_version===4&&['start','retry'].includes(action))
-            await serviceHours.assertRemainingPlanFits(client,scope,p,stage,
+          if(p.contract_version===4&&['start','retry'].includes(action)) {
+            if (action === 'start' && p.execution_mode === 'sequential' && stage.state === 'in_service') {
+              const next = await require('../repositories/queueSelectionLedger').sequentialNextState(
+                client, [scope.tenantId, scope.locationId], ticket._id);
+              await serviceHours.assertRemainingPlanFits(client,scope,p,stage,
+                { retryChildId: next.nextRoot.id });
+            } else await serviceHours.assertRemainingPlanFits(client,scope,p,stage,
               action==='retry'?{retryChildId:body.childAttemptId}:{});
+          }
           await require("./queueSelectionCommandService").execute(
             client,
             ledger,
@@ -642,6 +648,8 @@ async function execute(
         } else if (
           ["start", "complete", "interrupt", "pause", "resume"].includes(action)
         ) {
+          const sequentialContinuation = action === 'start' && p.contract_version === 4 &&
+            p.execution_mode === 'sequential' && stage.state === 'in_service';
           const table =
             action === "start"
               ? "queue_reservation_groups"
@@ -650,18 +658,18 @@ async function execute(
             action === "start"
               ? body.reservationGroupId
               : body.allocationGroupId;
-          if (
+          if (!(sequentialContinuation && groupId === undefined) && (
             typeof groupId !== "string" ||
             !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu.test(
               groupId,
             )
-          )
+          ))
             fail(
               "INVALID_PLAN",
               "A recorded resource group identifier is required.",
               400,
             );
-          const group = (
+          const group = groupId === undefined ? null : (
             await client.query(
               `SELECT * FROM ${table} WHERE id=$1 AND tenant_id=$2 AND location_id=$3 AND ticket_id=$4 AND stage_attempt_id=$5 FOR UPDATE`,
               [
@@ -673,15 +681,15 @@ async function execute(
               ],
             )
           ).rows[0];
-          if (!group)
+          if (!group && !(sequentialContinuation && groupId === undefined))
             fail(
               "INVALID_STATE",
               "The recorded resource group does not belong to the current stage.",
             );
           if (
             action === "start" &&
-            (group.state !== "protected" ||
-              String(group.plan_revision) !== p.revision)
+            group && (String(group.plan_revision) !== p.revision ||
+              (group.state !== "protected" && !sequentialContinuation))
           )
             fail(
               "STALE_REVISION",

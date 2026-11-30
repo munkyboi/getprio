@@ -74,7 +74,7 @@ function sanitizeBookingPayload(payload) {
   if (payload.selectionContractVersion === 4) {
     const selections = require('./bookingSelectionServiceV4');
     selections.assertEnabled();
-    if (sanitized.executionMode !== 'parallel' || sanitized.bookingQuantity !== 1 || typeof payload.catalogVersion !== 'string' || !/^[a-f0-9]{64}$/u.test(payload.catalogVersion)) {
+    if (sanitized.bookingQuantity !== 1 || typeof payload.catalogVersion !== 'string' || !/^[a-f0-9]{64}$/u.test(payload.catalogVersion)) {
       throw Object.assign(new Error('Review the resource booking configuration.'), {statusCode:400,code:'INVALID_BOOKING_SELECTION'});
     }
     sanitized.selectionContractVersion=4;
@@ -140,6 +140,11 @@ async function deliverOtp({ tenant, channel, target, code }) {
 async function requestBookingOtp({ tenant, payload, channel }) {
   await maintenance.assertNewIntake();
   const sanitizedPayload = sanitizeBookingPayload(payload);
+  if(sanitizedPayload.selectionContractVersion===4){
+    const v4=require('./bookingSelectionServiceV4');
+    const scope=await v4.resolvePublicScope(tenant.slug,sanitizedPayload.locationSlug);
+    sanitizedPayload.serverPriceQuote=await v4.quote(db.pool,scope,sanitizedPayload);
+  }
   const delivery = getDeliveryTarget(sanitizedPayload, channel);
   const code = createOtpCode();
   const expiresAt = new Date(Date.now() + OTP_TTL_MINUTES * 60 * 1000);
@@ -240,6 +245,15 @@ async function verifyBookingOtp({ tenant, otpId, code }) {
       error.statusCode = 400;
       throw error;
     }
+    if(otp.payload?.selectionContractVersion===4){
+      const v4=require('./bookingSelectionServiceV4');
+      const scope=await v4.resolvePublicScope(tenant.slug,otp.payload.locationSlug);
+      const currentQuote=await v4.quote(client,scope,otp.payload);
+      if(!otp.payload.serverPriceQuote||v4.commandHash('quote',currentQuote)!==v4.commandHash('quote',otp.payload.serverPriceQuote)){
+        const error=new Error('The service price changed. Review your booking and request a new code.');
+        error.statusCode=409;error.code='BOOKING_PRICE_CHANGED';throw error;
+      }
+    }
 
     verifiedOtp = await bookingOtpRepository.markOtpVerified(
       otp._id,
@@ -280,7 +294,10 @@ async function getVerifiedBookingPayload({ tenant, token, client }) {
 
   return {
     otpId: otp._id,
-    payload: sanitizeBookingPayload(otp.payload),
+    payload: {
+      ...sanitizeBookingPayload(otp.payload),
+      ...(otp.payload.selectionContractVersion === 4 ? {serverPriceQuote: otp.payload.serverPriceQuote} : {})
+    },
     contactVerifiedAt: otp.verifiedAt,
     contactVerificationChannel: otp.deliveryChannel
   };

@@ -9,7 +9,7 @@ test('normal legacy booking OTP payload remains unchanged',()=>{
 test('V4 OTP sanitizes strict entire selection and catalog; actual verifier rejects post-verification member/count/extra/catalog mutations',()=>{
  const before=process.env.BOOKING_SELECTION_V4_ENABLED;process.env.BOOKING_SELECTION_V4_ENABLED='1';
  try{const original=value(),verified=otp.sanitizeBookingPayload(original);assert.deepEqual(verified,original);assert.doesNotThrow(()=>v4.assertVerifiedSelections(verified,structuredClone(original)));
- for(const edit of [v=>v.customerName='Another Person',v=>v.customerEmail='other@example.test',v=>v.customerPhone='09171234567',v=>v.scheduledStartAt='2026-11-02T10:00:00+08:00',v=>v.locationSlug='other',v=>v.serviceSelections[0].resources[0].resourceMemberId='bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',v=>v.serviceSelections[0].resources[0].durationCount=3,v=>v.catalogVersion='c'.repeat(64),v=>v.serviceSelections[0].resources[0].extras.push({extraSelectionId:'extra',serviceId:'2',quantity:1,durationCount:1,durationVersion:'d'.repeat(64),resourceMemberIds:[]})]){const changed=value();edit(changed);assert.throws(()=>v4.assertVerifiedSelections(verified,changed),{code:'BOOKING_VERIFICATION_MISMATCH'});}
+ for(const edit of [v=>v.customerName='Another Person',v=>v.customerEmail='other@example.test',v=>v.customerPhone='09171234567',v=>v.scheduledStartAt='2026-11-02T10:00:00+08:00',v=>v.locationSlug='other',v=>v.executionMode='sequential',v=>v.serviceSelections[0].resources[0].resourceMemberId='bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',v=>v.serviceSelections[0].resources[0].durationCount=3,v=>v.catalogVersion='c'.repeat(64),v=>v.serviceSelections[0].resources[0].extras.push({extraSelectionId:'extra',serviceId:'2',quantity:1,durationCount:1,durationVersion:'d'.repeat(64),resourceMemberIds:[]})]){const changed=value();edit(changed);assert.throws(()=>v4.assertVerifiedSelections(verified,changed),{code:'BOOKING_VERIFICATION_MISMATCH'});}
  }finally{if(before===undefined)delete process.env.BOOKING_SELECTION_V4_ENABLED;else process.env.BOOKING_SELECTION_V4_ENABLED=before;}
 });
 test('invalid/private fields and recursive/pooled member mismatch are not silently dropped',()=>{
@@ -21,9 +21,9 @@ test('actor scoped command replay preserves original result and conflicting payl
  await assert.rejects(v4.readReceipt(client,{tenantId:'7',locationId:'8'},'10','confirm:1','b'.repeat(64)),{code:'IDEMPOTENCY_CONFLICT'});
  assert.deepEqual(calls[0].values,['7','8','9','confirm:1']);assert.match(calls[0].sql,/actor_user_id=\$3/);
 });
-test('unsupported sequential scheduled selections and disabled capability fail before any query',async()=>{
+test('sequential selection is accepted by the V4 OTP contract while disabled capability still fails before any query',async()=>{
  const before=process.env.BOOKING_SELECTION_V4_ENABLED;let calls=0;const client={query:async()=>{calls++;throw Error('Unexpected query');}};
- try{delete process.env.BOOKING_SELECTION_V4_ENABLED;await assert.rejects(v4.capturePlan(client,{tenantId:'1',locationId:'2'},value()),{code:'BOOKING_V4_NOT_ENABLED'});process.env.BOOKING_SELECTION_V4_ENABLED='1';await assert.rejects(v4.capturePlan(client,{tenantId:'1',locationId:'2'},{...value(),executionMode:'sequential'}),{code:'UNSUPPORTED_BOOKING_SELECTION'});assert.equal(calls,0);}finally{if(before===undefined)delete process.env.BOOKING_SELECTION_V4_ENABLED;else process.env.BOOKING_SELECTION_V4_ENABLED=before;}
+ try{delete process.env.BOOKING_SELECTION_V4_ENABLED;await assert.rejects(v4.capturePlan(client,{tenantId:'1',locationId:'2'},value()),{code:'BOOKING_V4_NOT_ENABLED'});process.env.BOOKING_SELECTION_V4_ENABLED='1';const sequential={...value(),executionMode:'sequential'};assert.equal(otp.sanitizeBookingPayload(sequential).executionMode,'sequential');assert.equal(calls,0);}finally{if(before===undefined)delete process.env.BOOKING_SELECTION_V4_ENABLED;else process.env.BOOKING_SELECTION_V4_ENABLED=before;}
 });
 test('manual payment selected anywhere requires paid proof and staff verification, ordinary legacy unchanged',()=>{
  for(const payment of [{paymentStatus:'unpaid'},{paymentStatus:'pending',paymentVerifiedAt:null},{paymentStatus:'paid',paymentVerifiedAt:null},{paymentStatus:'unpaid',paymentVerifiedAt:'2026-11-01'}])assert.throws(()=>v4.assertPaymentVerified({selectionContractVersion:4,serviceManualPaymentRequired:true,...payment}),{code:'BOOKING_PAYMENT_VERIFICATION_REQUIRED'});
@@ -52,4 +52,33 @@ test('booking command hash preserves canonical UTF-16 key order for existing rec
  const body={z:1,é:2,Z:{'😀':3,a:4},a:5};
  const expected=createHash('sha256').update(JSON.stringify(oldCanonical({action:'amend',body}))).digest('hex');
  assert.equal(v4.commandHash('amend',body),expected);
+});
+
+test('V4 booking persistence compares the effective resource workflow, not an unrelated saved workflow revision',async()=>{
+ const queries=[];
+ const client={query:async(sql)=>{
+   queries.push(sql);
+   if(sql.includes('FROM queue_workflow_configurations h'))return{rows:[{revision:'4',mode:'multi_station',stations:[],stages:[],execution_type:'resource'}]};
+   if(sql.includes('FROM queue_workflow_versions WHERE'))return{rows:[{revision:'1',mode:'linear',stations:[],stages:[]}]};
+   return{rows:[]};
+ }};
+ const start='2026-12-01T10:00:00.000Z',end='2026-12-01T13:00:00.000Z';
+ const snapshot={scheduledStartAt:start,scheduledEndAt:end,captured:{workflow:{configurationRevision:'1',mode:'linear'},serviceSelections:[{serviceSelectionId:'service',serviceId:'1'}],items:[{serviceSelectionId:'service',selectionId:'court',serviceId:'1',resource:{poolId:'2',totalUnits:1},resourceMemberId:member,resourceMemberRevision:'1',durationMinutes:180,scheduledStartAt:start,scheduledEndAt:end}]}};
+ const booking={_id:'9',tenantId:'7',locationId:'8',bundleItems:[{id:'10',serviceId:'1'}]};
+ await v4.persist(client,booking,snapshot,'11');
+ assert.ok(queries.some(sql=>sql.includes('FROM queue_workflow_versions WHERE')));
+ assert.ok(queries.some(sql=>sql.includes('INSERT INTO booking_v4_selection_versions')));
+ assert.equal(snapshot.captured.items[0].bookingId,undefined);
+});
+
+test('V4 booking persistence still rejects a changed active workflow revision',async()=>{
+ const queries=[];
+ const client={query:async(sql)=>{
+   queries.push(sql);
+   if(sql.includes('FROM queue_workflow_configurations h'))return{rows:[{revision:'5',mode:'linear',stations:[],stages:[],execution_type:'workflow'}]};
+   return{rows:[]};
+ }};
+ const snapshot={scheduledStartAt:'2026-12-01T10:00:00.000Z',scheduledEndAt:'2026-12-01T11:00:00.000Z',captured:{workflow:{configurationRevision:'4',mode:'linear'},serviceSelections:[],items:[]}};
+ await assert.rejects(v4.persist(client,{_id:'9',tenantId:'7',locationId:'8',bundleItems:[]},snapshot,'11'),{code:'BOOKING_CATALOG_CHANGED',message:'The service workflow changed. Review your choices.'});
+ assert.ok(!queries.some(sql=>sql.includes('INSERT INTO booking_v4_selection_versions')));
 });

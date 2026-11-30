@@ -12,11 +12,26 @@ export interface BookingSelectionPresentationModel {
  toggleExtra:(serviceId:string,resource:BookingResourceLeafV4,extra:BookingCatalogServiceV4,checked:boolean)=>void;
  updateExtra:(serviceId:string,resource:BookingResourceLeafV4,next:BookingExtraLeafV4)=>void;
 }
-export default function BookingSelectionEditorV4({catalog,value,onChange,disabled=false,renderPresentation}:{catalog:BookingCatalogV4;value:BookingServiceSelectionV4[];onChange:(next:BookingServiceSelectionV4[])=>void;disabled?:boolean;renderPresentation?:(model:BookingSelectionPresentationModel)=>ReactNode}){
+export default function BookingSelectionEditorV4({catalog,value,onChange,executionMode,disabled=false,renderPresentation}:{catalog:BookingCatalogV4;value:BookingServiceSelectionV4[];onChange:(next:BookingServiceSelectionV4[])=>void;executionMode:'parallel'|'sequential';disabled?:boolean;renderPresentation?:(model:BookingSelectionPresentationModel)=>ReactNode}){
  const services=new Map(catalog.services.map(service=>[service.id,service]));
- const changeRoot=(id:string,resources:BookingResourceLeafV4[])=>onChange(value.map(root=>root.serviceId===id?{...root,resources}:root));
+ const emit=(next:BookingServiceSelectionV4[])=>{
+  if(executionMode!=='parallel'){onChange(next);return;}
+  const synchronized=next.map(root=>{
+   const previous=value.find(item=>item.serviceId===root.serviceId);
+   if(!previous)return root;
+   const changedResource=root.resources.find(resource=>{
+    const before=previous.resources.find(item=>item.resourceSelectionId===resource.resourceSelectionId);
+    return before&&before.durationCount!==resource.durationCount;
+   });
+   const addedResource=root.resources.some(resource=>!previous.resources.some(item=>item.resourceSelectionId===resource.resourceSelectionId));
+   const countToShare=changedResource?.durationCount??(addedResource?previous.resources[0]?.durationCount:undefined);
+   return countToShare===undefined?root:{...root,resources:root.resources.map(resource=>({...resource,durationCount:countToShare}))};
+  });
+  onChange(synchronized);
+ };
+ const changeRoot=(id:string,resources:BookingResourceLeafV4[])=>emit(value.map(root=>root.serviceId===id?{...root,resources}:root));
  // Shared command closures power both presentations; identity/version transforms stay here.
- const toggleService=(service:BookingCatalogServiceV4,checked:boolean)=>onChange(checked?[...value,{serviceSelectionId:key(),serviceId:service.id,resources:service.assignment==='named'?[]:[leaf(service)]}]:value.filter(item=>item.serviceId!==service.id));
+ const toggleService=(service:BookingCatalogServiceV4,checked:boolean)=>emit(checked?[...value,{serviceSelectionId:key(),serviceId:service.id,resources:service.assignment==='named'?[]:[leaf(service)]}]:value.filter(item=>item.serviceId!==service.id));
  const selectMembers=(service:BookingCatalogServiceV4,ids:string[])=>{const root=value.find(root=>root.serviceId===service.id)!;changeRoot(service.id,ids.map(id=>root.resources.find(item=>item.resourceMemberId===id)||leaf(service,id)));};
  const updateResource=(serviceId:string,resourceId:string,next:BookingResourceLeafV4)=>{const root=value.find(root=>root.serviceId===serviceId)!;changeRoot(serviceId,root.resources.map(item=>item.resourceSelectionId===resourceId?next:item));};
  const toggleExtra=(serviceId:string,resource:BookingResourceLeafV4,extra:BookingCatalogServiceV4,checked:boolean)=>updateResource(serviceId,resource.resourceSelectionId,{...resource,extras:checked?[...resource.extras,{extraSelectionId:key(),serviceId:extra.id,quantity:1,durationCount:extra.duration.defaultCount,durationVersion:extra.duration.version,...(extra.assignment==='named'?{resourceMemberIds:[]}: {})}]:resource.extras.filter(item=>item.serviceId!==extra.id)});
@@ -26,7 +41,7 @@ export default function BookingSelectionEditorV4({catalog,value,onChange,disable
  return <Stack className="booking-selection-v4" gap="md">{catalog.reasonCode==='BOOKING_WORKFLOW_UNSUPPORTED'?<Alert color="yellow">These services need a supported booking workflow. Please contact the vendor to arrange your visit.</Alert>:null}{catalog.blockedServices?.map(service=><Alert key={service.id} color="yellow">{service.name} needs resource and duration setup. Please contact the vendor.</Alert>)}<Text size="sm">Your resources are reserved when the vendor confirms your booking. The time list updates as you change your choices.</Text>{catalog.services.map(service=>{
  const root=value.find(root=>root.serviceId===service.id);
  const update=(resource:BookingResourceLeafV4,next:BookingResourceLeafV4)=>changeRoot(service.id,root!.resources.map(item=>item.resourceSelectionId===resource.resourceSelectionId?next:item));
- return <fieldset key={service.id}><legend><Checkbox label={service.name} checked={Boolean(root)} disabled={disabled||!service.resourceReady} onChange={e=>onChange(e.currentTarget.checked?[...value,{serviceSelectionId:key(),serviceId:service.id,resources:service.assignment==='named'?[]:[leaf(service)]}]:value.filter(item=>item.serviceId!==service.id))}/></legend>
+ return <fieldset key={service.id}><legend><Checkbox label={service.name} checked={Boolean(root)} disabled={disabled||!service.resourceReady} onChange={e=>emit(e.currentTarget.checked?[...value,{serviceSelectionId:key(),serviceId:service.id,resources:service.assignment==='named'?[]:[leaf(service)]}]:value.filter(item=>item.serviceId!==service.id))}/></legend>
  {!service.resourceReady?<Text c="dimmed" size="sm">This service needs resource setup. Please contact the vendor.</Text>:null}
  {root&&service.assignment==='named'?<MultiSelect label="Choose resources" data={service.resources.filter(member=>member.enabled).map(member=>({value:member.id,label:member.name}))} disabled={disabled} value={root.resources.map(item=>item.resourceMemberId!)} onChange={ids=>changeRoot(service.id,ids.map(id=>root.resources.find(item=>item.resourceMemberId===id)||leaf(service,id)))}/>:null}
  {root?.resources.map(resource=><Stack key={resource.resourceSelectionId} gap="xs" className="booking-selection-v4__resource"><Text fw={600}>{service.resources.find(item=>item.id===resource.resourceMemberId)?.name||service.name}</Text>

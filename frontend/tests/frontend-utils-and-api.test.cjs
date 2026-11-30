@@ -1307,7 +1307,7 @@ test("vendor discovery uses a mobile-first search and card layout", () => {
   assert.match(source, /"--vendor-theme-logo-fit": "cover"/);
   assert.match(source, /"--vendor-theme-logo-frame-padding": "0px"/);
   assert.match(source, /style=\{\{ objectFit: "cover" \}\}/);
-  assert.match(dashboard, /themeForm\.logoFit === "cover" \? \{ "--vendor-theme-logo-frame-padding": "0px" \} : \{\}/);
+  assert.match(dashboard, /businessProfileTheme\.logoFit === "cover" \? "0px" : undefined/);
   assert.match(themeUtils, /theme\.logoFit === "cover" \? \{ "--vendor-theme-logo-frame-padding": "0px" \} : \{\}/);
   assert.match(styles, /\.vendor-card-logo-frame \{[\s\S]*?padding: var\(--vendor-theme-logo-frame-padding, 0\.6rem\);/);
   assert.match(styles, /\.vendor-card-logo-frame \{[\s\S]*?border: 6px solid var\(--vendor-theme-card-bg/);
@@ -1397,11 +1397,20 @@ test("vendor bookings do not apply a date range until the vendor selects one", (
     path.join(path.resolve(__dirname, ".."), "src", "pages", "VendorDashboardPage.tsx"),
     "utf8"
   );
+  const { readBookingListRoute, writeBookingListRoute } = require("../src/vendor/booking/bookingListRoute.ts");
 
   assert.match(
     source,
-    /const \[bookingDateRange, setBookingDateRange\] = useState<\[Date \| null, Date \| null\]>\(\[null, null\]\);/
+    /const \[bookingDateRange, setBookingDateRange\] = useState<\[Date \| null, Date \| null\]>\(\[initialBookingListRoute\.from, initialBookingListRoute\.to\]\);/
   );
+  assert.match(source, /const initialBookingListRoute = useRef\(readBookingListRoute\(location\.search\)\)\.current;/);
+  assert.deepEqual([readBookingListRoute("?business=main").from, readBookingListRoute("?business=main").to], [null, null]);
+  const selected = readBookingListRoute(writeBookingListRoute("?business=main", {
+    search: "", status: "all", hideNonActive: false,
+    from: new Date(2026, 10, 29), to: new Date(2026, 10, 30), page: 1,
+  }));
+  assert.equal(selected.from.getDate(), 29);
+  assert.equal(selected.to.getDate(), 30);
   assert.doesNotMatch(source, /import \{ addDays,/);
 });
 
@@ -2299,15 +2308,14 @@ test("generated QR codes render at high resolution", () => {
   assert.match(source, /canvas\.style\.width = `\$\{size\}px`/);
 });
 
-test("vendor dashboard preview uses the canonical location queue QR target", () => {
+test("vendor queue QR uses the canonical location target", () => {
   const dashboard = fs.readFileSync(
     path.join(path.resolve(__dirname, ".."), "src", "pages", "VendorDashboardPage.tsx"),
     "utf8"
   );
 
   assert.match(dashboard, /qrUrl: selectedLocation\?\.qrJoinUrl \|\| ""/);
-  assert.match(dashboard, /const heroQrTarget = previewLocation\?\.qrJoinUrl \|\| ""/);
-  assert.match(dashboard, /value=\{heroQrTarget\}/);
+  assert.match(dashboard, /<StyledQRCode size=\{160\} value=\{queueLinks\.qrUrl\}/);
   assert.doesNotMatch(
     dashboard,
     /<StyledQRCode[^>]+value=\{[^}]+ \|\| window\.location\.href\}/

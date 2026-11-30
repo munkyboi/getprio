@@ -103,6 +103,7 @@ export interface QueueServiceSelectionInputV4 {
 }
 export interface QueueSelectionDraftInputV4 {
   contractVersion: 4;
+  executionMode?: "parallel" | "sequential";
   serviceSelections: QueueServiceSelectionInputV4[];
   catalogRevision: string | null;
   customer: QueueSelectionDraftV3["customer"];
@@ -111,6 +112,7 @@ export interface QueueSelectionDraftInputV4 {
 export interface QueueSelectionDraftV4
   extends Omit<QueueSelectionDraftV3, "contractVersion" | "serviceSelections"> {
   contractVersion: 4;
+  executionMode: "parallel" | "sequential";
   serviceSelections: QueueServiceSelectionInputV4[];
 }
 export interface QueueFrozenDurationV4 {
@@ -148,6 +150,7 @@ export interface QueuePublishedSelectionPlanV4
     "contractVersion" | "serviceSelections" | "extraScheduling"
   > {
   contractVersion: 4;
+  executionMode: "parallel" | "sequential";
   policyModel: "explicit_service_configuration";
   serviceSelections: QueueServiceSelectionV4[];
 }

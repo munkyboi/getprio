@@ -1,7 +1,7 @@
 require('tsx/cjs');
 const test=require('node:test'),assert=require('node:assert/strict'),React=require('react');
 const {renderToStaticMarkup}=require('react-dom/server');
-const {NamedQueueOperations}=require('../src/vendor/NamedQueueOperations.tsx');
+const {NamedQueueOperations,canStartNextSequentialService}=require('../src/vendor/NamedQueueOperations.tsx');
 const {namedPlanRevisions,namedChildCommand}=require('../src/vendor/namedQueueCommands.ts');
 const child={childAttemptId:'court-attempt',revision:'child-r',attempt:'1',planRevision:'plan-r',stageId:'stage',stageAttemptId:'stage-attempt',selectionId:'court-one',selectionKind:'resource',parentChildAttemptId:null,parentResourceSelectionId:null,state:'in_service',isCurrent:true,startedAt:'2026-10-17T03:00:00Z',endedAt:null,satisfiedDependencyAttemptIds:[],reservationGroupId:'hold',reservationMemberIds:['h1'],allocationGroupId:'allocation',allocationMemberIds:['a1'],allowedActions:['interrupt']};
 const plan={serviceHoursEligibility:{status:'not_enforced',reason:null,requiredDurationMinutes:null,serviceHoursWindow:null,nextChangeAt:null},contractVersion:3,id:'plan',ticketNumber:'VD-test',ticketRevision:'ticket-r',planRevision:'plan-r',state:'in_service',capabilities:{execution:true,childOutcomes:true},customer:{name:'Demo'},workflow:{mode:'linear',configurationRevision:'1'},currentStage:{id:'stage',revision:'stage-r',attemptId:'stage-attempt',ordinal:1,state:'in_service'},serviceSelections:[{serviceSelectionId:'service',serviceName:'Pickleball Court Rental',resources:[{resourceSelectionId:'court-one',resourceMemberName:'Court 1',durationMinutes:180,execution:child,extras:[{extraSelectionId:'equipment',serviceName:'Basic Equipment',quantity:1,durationMinutes:60,execution:{...child,childAttemptId:'extra-attempt',selectionKind:'extra',state:'completed',allocationMemberIds:['a2'],allowedActions:[]}}]}]}],reservationGroups:[],allocationGroups:[{id:'allocation',resolutionState:'partial',members:[{id:'a1',childAttemptId:'court-attempt',units:1,startedAt:'2026-10-17T03:00:00Z',expectedEndAt:'2026-10-17T06:00:00Z',releasedAt:null},{id:'a2',childAttemptId:'extra-attempt',units:1,startedAt:'2026-10-17T03:00:00Z',expectedEndAt:'2026-10-17T04:00:00Z',releasedAt:'2026-10-17T03:30:00Z'}]}],allowedActions:[],resourceWait:null};
@@ -70,4 +70,23 @@ test('waiting request row shows the server hours rejection and disables Call wit
  assert.match(html,/Not enough time before closing/);assert.match(html,/There isn&#x27;t enough time before closing/);assert.doesNotMatch(html,/Resource conflict|Waiting for resources/);
  const call=[...html.matchAll(/<button\b[^>]*>/g)].map(match=>match[0]).find(tag=>tag.includes('aria-label="Call request for VD-test"'));
  assert.ok(call);assert.match(call,/disabled/);
+});
+
+test('only an authorized back-to-back gap offers Start next service and explains the wait',()=>{
+ const waiting={...plan,contractVersion:4,executionMode:'sequential',allowedActions:['start'],resourceWait:{phase:'sequential_next',code:'RESOURCE_CAPACITY_UNAVAILABLE',message:'Court 2 is busy. Try again when it is available.',planRevision:'plan-r',stageId:'stage',observedAt:'2026-10-17T03:00:00Z'},allocationGroups:[],serviceSelections:[]};
+ assert.equal(canStartNextSequentialService(waiting),true);
+ const render=value=>renderToStaticMarkup(React.createElement(NamedQueueOperations,{plans:[value],busy:false,onPlanAction(){},onChildAction(){}}));
+ const html=render(waiting);
+ assert.match(html,/Next service waiting/);
+ assert.match(html,/Next service is waiting/);
+ assert.match(html,/Court 2 is busy/);
+ assert.match(html,/aria-label="Start next service for VD-test"/);
+ assert.match(html,/>Start next service<\/button>/);
+ const busy=renderToStaticMarkup(React.createElement(NamedQueueOperations,{plans:[waiting],busy:true,onPlanAction(){},onChildAction(){}}));
+ assert.match(busy,/Start next service for VD-test"[^>]*disabled/);
+ for(const changed of [{allowedActions:[]},{executionMode:'parallel'},{state:'waiting'},{resourceWait:null},{contractVersion:3}]){
+  const other={...waiting,...changed};
+  assert.equal(canStartNextSequentialService(other),false);
+  assert.doesNotMatch(render(other),/Start next service for VD-test|>Start next service<\/button>/);
+ }
 });

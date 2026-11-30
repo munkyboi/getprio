@@ -22,6 +22,27 @@ const {
   redactPublicContactDetails
 } = require("./queueHelpers");
 const { buildJoinUrl } = require("../publicLinks.ts");
+const { pool: dbPool } = require("../config/db");
+
+async function activeResourceService(tenantId, locationId) {
+  if (!locationId) return { activeCount: 0, requestLabel: null };
+  const result = await dbPool.query(`SELECT count(*)::integer AS active_count,
+    CASE WHEN count(*)=1 THEN max(t.ticket_number) ELSE NULL END AS request_label
+    FROM ticket_service_plans p
+    JOIN queue_stage_attempts a ON a.id=p.stage_attempt_id
+      AND a.tenant_id=p.tenant_id AND a.location_id=p.location_id
+      AND a.ticket_id=p.ticket_id
+    JOIN tickets t ON t.id=p.ticket_id
+      AND t.tenant_id=p.tenant_id AND t.location_id=p.location_id
+    WHERE p.tenant_id=$1 AND p.location_id=$2 AND a.state='in_service'
+      AND t.service_started_at IS NOT NULL AND t.service_ended_at IS NULL
+      AND EXISTS (SELECT 1 FROM resource_allocations r
+        WHERE r.tenant_id=p.tenant_id AND r.location_id=p.location_id
+          AND r.ticket_id=p.ticket_id AND r.released_at IS NULL)`,
+  [tenantId, locationId]);
+  const row = result.rows[0];
+  return { activeCount: row?.active_count || 0, requestLabel: row?.request_label || null };
+}
 
 async function resolveLocation(tenant, options = {}) {
   if (options.location) {
@@ -112,6 +133,9 @@ async function buildQueueSnapshot(tenant, options = {}, getTenantUsage) {
     ? await serviceTimingRepository.listUnfinished(tenant._id, locationId)
     : [];
   const servedToday = await ticketRepository.countServedToday(tenant._id, dateKey, { locationId });
+  const activeResource = locationToUse?.queueType === "resource"
+    ? await activeResourceService(tenant._id, locationId)
+    : { activeCount: 0, requestLabel: null };
   const usage = await getTenantUsage(tenant._id);
   const queueFee = await queueFeeService.getQueueFeeForTenant(tenant._id);
   const activeSubscription = await queueFeeService.getActiveTenantSubscription(tenant._id);
@@ -364,6 +388,7 @@ async function buildQueueSnapshot(tenant, options = {}, getTenantUsage) {
         averageServiceMinutes: tenant.averageServiceMinutes
       }).estimatedWaitMinutes
     },
+    activeResourceService: activeResource,
     // Compatibility summary only; vendor actions use a counter lane and ticket ID.
     current: calledTickets[0] || null,
     calledTickets,
@@ -401,5 +426,6 @@ async function buildQueueSnapshot(tenant, options = {}, getTenantUsage) {
 
 module.exports = {
   buildQueueSnapshot,
-  resolveLocation
+  resolveLocation,
+  activeResourceService
 };

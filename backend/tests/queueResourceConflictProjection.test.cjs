@@ -32,3 +32,38 @@ test('legacy roots or extras without V4 policies preserve recorded conflicts; V4
  assert.equal((await projection.readWaitingConflict(nonBookingClient, {}, {},input,{contractVersion:3,resourceWait:wait})).code,'SERVICE_NOT_CONFIGURED');
  assert.equal(evaluations,2,'fully represented legacy selections still use live checks');
 });
+
+test('linked booking conflict projection honors saved execution mode for hours and staggered pool demand',async()=>{
+ const future=require('../src/services/bookingScheduledCapacityV4');
+ const item=(selectionId,durationMinutes,resourceMemberId)=>({selectionId,selectionKind:'resource',serviceSelectionId:'root',serviceId:'service',durationMinutes,resourceMemberId,resource:{poolId:'9',totalUnits:1}});
+ const items=[item('court-one',60,'member-one'),item('court-two',30,'member-two')];
+ const serviceSelections=[{serviceSelectionId:'root',serviceId:'service',resources:items.map((resource,index)=>({resourceSelectionId:resource.selectionId,resourceMemberId:resource.resourceMemberId,quantity:1,durationCount:index?1:2,durationPolicyRevision:'revision',extras:[]}))}];
+ async function evaluate(executionMode){
+  const scheduleCalls=[],demandCalls=[];
+  const projection=loadModuleWithMocks(require.resolve('../src/services/queueResourceConflictProjection'),{
+   './queueSelectionCaptureV4.js':{readCatalog:async()=>({catalogRevision:'catalog',services:[]})},
+   './queueNamedAvailabilityService.js':{evaluate:async()=>({checkedAt:new Date(),selections:[]})},
+   './bookingSelectionServiceV4.js':{current:async()=>({revision:'3',snapshot:{executionMode,scheduledStartAt:'2026-11-02T09:00:00Z',captured:{items}}}),assertFrozenResources:async()=>{},assertSchedule:async(_client,_scope,_items,_start,options)=>scheduleCalls.push(options.executionMode)},
+   '../repositories/bookings.js':{findBookingById:async()=>({_id:'booking',queueTicketId:'ticket'})},
+   './bookingScheduledCapacityV4.js':{...future,readFuturePromises:async()=>[],assertIntervalCapacity:(demands,existing,capacity)=>{demandCalls.push(demands);return future.assertIntervalCapacity(demands,existing,capacity);}},
+  });
+  const client={query:async(sql)=>{
+   if(sql.includes('JOIN ticket_service_plans'))return{rows:[{id:'booking'}]};
+   if(sql.includes('clock_timestamp() AS at'))return{rows:[{at:'2026-11-02T10:00:00Z'}]};
+   if(sql.includes('SELECT capacity FROM location_resource_pools'))return{rows:[{capacity:1}]};
+   return{rows:[]};
+  }};
+  const result=await projection.readWaitingConflict(client,{tenantId:'1',locationId:'2'},{id:'draft',revision:'3',published_ticket_id:'ticket'},serviceSelections,{contractVersion:4});
+  return{result,scheduleCalls,demandCalls};
+ }
+ const sequential=await evaluate('sequential');
+ assert.equal(sequential.result,null);
+ assert.deepEqual(sequential.scheduleCalls,['sequential','sequential']);
+ assert.deepEqual(sequential.demandCalls[0].map(item=>[item.starts_at.toISOString(),item.ends_at.toISOString()]),[
+  ['2026-11-02T10:00:00.000Z','2026-11-02T11:00:00.000Z'],
+  ['2026-11-02T11:00:00.000Z','2026-11-02T11:30:00.000Z'],
+ ]);
+ const parallel=await evaluate('parallel');
+ assert.equal(parallel.result.code,'BOOKING_RESOURCE_CONFLICT');
+ assert.deepEqual(parallel.demandCalls[0].map(item=>item.starts_at.toISOString()),['2026-11-02T10:00:00.000Z','2026-11-02T10:00:00.000Z']);
+});

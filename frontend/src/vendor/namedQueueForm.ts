@@ -6,6 +6,7 @@ export function namedQueueForm(
   plan?: QueueSelectionPlanV3,
 ): NamedQueueFormDraft {
   return {
+    executionMode: plan?.contractVersion === 4 && plan.executionMode === "sequential" ? "sequential" : "parallel",
     customerName: plan?.customer.name || "",
     customerEmail: plan?.customer.email || "",
     customerPhone: plan?.customer.phone || "",

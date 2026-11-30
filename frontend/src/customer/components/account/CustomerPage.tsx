@@ -78,6 +78,7 @@ export function StatusBadge({ status }: { status: string }) {
     "completed",
     "served",
     "confirmed",
+    "on site",
     "paid",
     "verified",
     "reviewed",

@@ -1,4 +1,4 @@
-const { storeLocalImage, localProofAccess } = require("./localImageStorage");
+const { storeLocalCustomerProof, localProofAccess } = require("./localImageStorage");
 const { assertImageUploadSize } = require("./imageUploadPolicy");
 const crypto = require("crypto");
 const { GetObjectCommand, PutObjectCommand, S3Client } = require("@aws-sdk/client-s3");
@@ -211,7 +211,7 @@ async function uploadBinary({ booking, body, fileBuffer }) {
   await assertImageUploadSize(sizeBytes);
 
   const objectKey = buildObjectKey({ booking, fileName, contentType });
-  const local=await storeLocalImage({booking,objectKey,contentType,body:uploadBuffer});
+  const local=await storeLocalCustomerProof({booking,objectKey,contentType,body:uploadBuffer});
   if (!local) {
     assertPaymentProofStorageConfigured();
     await getS3Client().send(new PutObjectCommand({

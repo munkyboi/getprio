@@ -1,7 +1,9 @@
 require('tsx/cjs');require.extensions['.css']=()=>{};
-const test=require('node:test'),assert=require('node:assert/strict'),React=require('react'),{renderToStaticMarkup}=require('react-dom/server');
+const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),React=require('react'),{renderToStaticMarkup}=require('react-dom/server');
+global.React=React;
 const {MantineProvider}=require('@mantine/core');
 const Editor=require('../src/components/BookingSelectionEditorV4.tsx').default;
+const bookingPage=require('../src/pages/BookingRequestPage.tsx');
 const service={id:'1',slug:'court',name:'Court rental',assignment:'named',resourceReady:true,quantityMax:1,duration:{baseMinutes:60,minCount:1,maxCount:8,stepCount:1,defaultCount:1,visible:true,version:'a'.repeat(64)},resources:[{id:'court1',name:'Court 1',enabled:true},{id:'court2',name:'Court 2',enabled:false}],extras:[],manualPaymentRequired:false};
 test('selected count and resource survive refreshed catalog props; only administrative disabling is represented',()=>{
  const value=[{serviceSelectionId:'root',serviceId:'1',resources:[{resourceSelectionId:'resource',resourceMemberId:'court1',quantity:1,durationCount:3,durationVersion:'a'.repeat(64),extras:[]}]}],before=JSON.stringify(value);let changed=0;
@@ -14,4 +16,113 @@ test('optional presentation receives controller actions while default remains in
  model.updateResource('1','resource',{...value[0].resources[0],durationCount:4});
  assert.equal(changed[0].resources[0].durationCount,4);assert.equal(value[0].resources[0].durationCount,3);
  model.toggleService(service,false);assert.deepEqual(changed,[]);
+});
+const resource=(id,member,count)=>({resourceSelectionId:id,resourceMemberId:member,quantity:1,durationCount:count,durationVersion:'a'.repeat(64),extras:[]});
+const twoCourts={...service,resources:[{id:'court1',name:'Court 1',enabled:true},{id:'court2',name:'Court 2',enabled:true}]};
+function editorModel(value,executionMode,onChange){let model;renderToStaticMarkup(React.createElement(MantineProvider,null,React.createElement(Editor,{catalog:{contractVersion:4,enabled:true,catalogVersion:'v1',services:[twoCourts,{...service,id:'2',slug:'lesson',name:'Lesson'}]},value,executionMode,onChange,renderPresentation:m=>{model=m;return React.createElement('span',null,'customer')}})));return model;}
+test('parallel duration edits synchronize only resources in the same service and retain policy version',()=>{
+ const value=[{serviceSelectionId:'court-root',serviceId:'1',resources:[resource('court-1','court1',3),resource('court-2','court2',1)]},{serviceSelectionId:'lesson-root',serviceId:'2',resources:[resource('lesson-1','court1',5)]}];let changed;
+ const model=editorModel(value,'parallel',next=>{changed=next;});
+ model.updateResource('1','court-2',{...value[0].resources[1],durationCount:4});
+ assert.deepEqual(changed[0].resources.map(item=>item.durationCount),[4,4]);
+ assert.deepEqual(changed[0].resources.map(item=>item.durationVersion),['a'.repeat(64),'a'.repeat(64)]);
+ assert.equal(changed[1].resources[0].durationCount,5);
+});
+test('resource quote accepts only the current server total for the selected services and mode',()=>{
+ const {isValidResourceBookingPriceQuote,createResourceBookingQuoteKey}=bookingPage;
+ const quote={contractVersion:4,catalogVersion:'catalog-1',currency:'PHP',totalCents:270000,lines:[{serviceId:'1',pricingBasis:'per_selected_resource_duration_unit',unitPriceAmountCents:45000,amountCents:270000,resources:[{resourceSelectionId:'court-1',resourceMemberName:'Court 1',quantity:1,durationCount:3,amountCents:135000,extras:[]},{resourceSelectionId:'court-2',resourceMemberName:'Court 2',quantity:1,durationCount:3,amountCents:135000,extras:[]}]}]};
+ assert.equal(isValidResourceBookingPriceQuote(quote,'catalog-1',['1']),true);
+ assert.equal(quote.totalCents,270000,'two courts for three 60-minute units display the server quote of ₱2,700');
+ assert.equal(isValidResourceBookingPriceQuote({...quote,totalCents:45000},'catalog-1',['1']),false,'a mismatched total is not accepted');
+ assert.equal(isValidResourceBookingPriceQuote(quote,'catalog-old',['1']),false,'a quote for a stale catalog is not accepted');
+ const key={tenantSlug:'vendor',locationSlug:'main',catalogVersion:'catalog-1',serviceSelections:[{serviceSelectionId:'root',serviceId:'1',resources:[resource('court-1','court1',3)]}],executionMode:'parallel'};
+ assert.notEqual(createResourceBookingQuoteKey(key),createResourceBookingQuoteKey({...key,executionMode:'sequential'}));
+ assert.notEqual(createResourceBookingQuoteKey(key),createResourceBookingQuoteKey({...key,locationSlug:'other'}));
+ assert.notEqual(createResourceBookingQuoteKey(key),createResourceBookingQuoteKey({...key,serviceSelections:[{...key.serviceSelections[0],resources:[resource('court-1','court1',2)]}]}));
+ const source=fs.readFileSync(require.resolve('../src/pages/BookingRequestPage.tsx'),'utf8');
+ assert.match(source,/apiRequest<BookingResourcePriceQuoteV4>\("\/account\/bookings\/resource-quote"/);
+ assert.match(source,/signal:controller\.signal/,'stale quote requests are abortable');
+ assert.match(source,/setResourceQuoteState\(\{status:"ready",key:resourceQuoteRequestKey,quote\}\)/);
+ assert.match(source,/resourceQuoteRows:selectedResourceQuoteRows/);
+ assert.match(source,/resourceQuoteTotalCents:currentResourceQuote\?\.totalCents/);
+ assert.doesNotMatch(source,/payableAmountCents.*resourceQuote|resourceQuote.*payableAmountCents/,'resource prices do not use the ordinary amount calculation');
+});
+test('new resource added to an already synchronized parallel service inherits the current count',()=>{
+ const value=[{serviceSelectionId:'court-root',serviceId:'1',resources:[resource('court-1','court1',3)]}];let changed;
+ const model=editorModel(value,'parallel',next=>{changed=next;});
+ model.selectMembers(twoCourts,['court1','court2']);
+ assert.deepEqual(changed[0].resources.map(item=>item.durationCount),[3,3]);
+ assert.equal(changed[0].resources[0].resourceSelectionId,'court-1');
+ assert.notEqual(changed[0].resources[1].resourceSelectionId,'court-1');
+});
+test('back-to-back resource duration counts remain independently editable',()=>{
+ const value=[{serviceSelectionId:'court-root',serviceId:'1',resources:[resource('court-1','court1',3),resource('court-2','court2',1)]}];let changed;
+ const model=editorModel(value,'sequential',next=>{changed=next;});
+ model.updateResource('1','court-1',{...value[0].resources[0],durationCount:4});
+ assert.deepEqual(changed[0].resources.map(item=>item.durationCount),[4,1]);
+});
+test('resource slot lookup waits for each selected service to have its required member selection',()=>{
+ const named={contractVersion:4,enabled:true,resourceServiceIds:['1'],resourceServiceSlugs:['court'],services:[service]};
+ const incomplete=[{serviceSelectionId:'root',serviceId:'1',resources:[]}];
+ const complete=[{serviceSelectionId:'root',serviceId:'1',resources:[resource('court-one','court1',1)]}];
+ const missingMember=[{serviceSelectionId:'root',serviceId:'1',resources:[resource('court-one',null,1)]}];
+ assert.equal(bookingPage.isCompleteCustomerBookingSelection(named,incomplete),false);
+ assert.equal(bookingPage.isCompleteCustomerBookingSelection(named,missingMember),false);
+ assert.equal(bookingPage.canRequestCustomerBookingSlots(true,named,incomplete),false);
+ assert.equal(bookingPage.isCompleteCustomerBookingSelection(named,complete),true);
+ assert.equal(bookingPage.canRequestCustomerBookingSlots(true,named,complete),true);
+ assert.equal(bookingPage.canRequestCustomerBookingSlots(false,named,incomplete),true);
+});
+test('required named add-ons need an available catalog service and a valid selected member',()=>{
+ const parent={...twoCourts,extras:[{serviceId:'2',required:true}]};
+ const extra={...service,id:'2',slug:'shoe-rental',assignment:'named',resources:[{id:'extra-1',name:'Shoes',enabled:true}]};
+ const catalog={contractVersion:4,enabled:true,resourceServiceIds:['1'],services:[parent,extra]};
+ const root={serviceSelectionId:'court-root',serviceId:'1',resources:[{...resource('court-1','court1',1),extras:[]}]};
+ assert.equal(bookingPage.canRequestCustomerBookingSlots(true,catalog,[root]),false);
+ const incompleteExtra={...resource('court-1','court1',1),extras:[{extraSelectionId:'shoe-choice',serviceId:'2',quantity:1,durationCount:1,durationVersion:'a'.repeat(64),resourceMemberIds:[]}]};
+ assert.equal(bookingPage.canRequestCustomerBookingSlots(true,{...catalog,services:[parent]},[{...root,resources:[incompleteExtra]}]),false);
+ assert.equal(bookingPage.canRequestCustomerBookingSlots(true,{...catalog,services:[parent,{...extra,resourceReady:false}]},[{...root,resources:[{...incompleteExtra,extras:[{...incompleteExtra.extras[0],resourceMemberIds:['extra-1']}]}]}]),false);
+ const automaticExtra={...extra,assignment:'automatic',resources:[]};
+ const automaticChoice={extraSelectionId:'auto-extra',serviceId:'2',quantity:1,durationCount:1,durationVersion:'a'.repeat(64)};
+ assert.equal(bookingPage.canRequestCustomerBookingSlots(true,{...catalog,services:[parent,{...automaticExtra,resourceReady:false}]},[{...root,resources:[{...resource('court-1','court1',1),extras:[automaticChoice]}]}]),false);
+ root.resources[0].extras=[{extraSelectionId:'shoe-choice',serviceId:'2',quantity:1,durationCount:1,durationVersion:'a'.repeat(64),resourceMemberIds:['extra-1']}];
+ assert.equal(bookingPage.canRequestCustomerBookingSlots(true,catalog,[root]),true);
+ const optionalParent={...twoCourts,extras:[{serviceId:'missing-optional',required:false}]};
+ assert.equal(bookingPage.canRequestCustomerBookingSlots(true,{...catalog,services:[optionalParent,extra]},[{...root,resources:[{...resource('court-1','court1',1),extras:[]}]}]),true);
+ assert.equal(bookingPage.canRequestCustomerBookingSlots(true,{...catalog,services:[parent,automaticExtra]},[{...root,resources:[{...resource('court-1','court1',1),extras:[automaticChoice]}]}]),true);
+});
+test('booking tabs are shown only when both service flows are available',()=>{
+ const catalog={contractVersion:4,enabled:true,resourceServiceIds:['1'],resourceServiceSlugs:['court'],services:[service]};
+ assert.deepEqual(bookingPage.getCustomerBookingFlowAvailability(catalog,[{slug:'court'},{slug:'massage'}]),{showTabs:true,resourceOnly:false});
+ assert.deepEqual(bookingPage.getCustomerBookingFlowAvailability(catalog,[{slug:'court'}]),{showTabs:false,resourceOnly:true});
+ assert.deepEqual(bookingPage.getCustomerBookingFlowAvailability({...catalog,enabled:false},[{slug:'massage'}]),{showTabs:false,resourceOnly:false});
+ const view=fs.readFileSync(require.resolve('../src/customer/components/booking/CustomerBookingView.tsx'),'utf8');
+ assert.match(view,/<TabsTrigger value="resources"[^>]*>\s*Services\s*<\/TabsTrigger>/);
+ assert.match(view,/<TabsTrigger value="services"[^>]*>\s*Other services\s*<\/TabsTrigger>/);
+ assert.match(view,/{m\.showBookingTypeTabs \?/);
+});
+test('incomplete-selection API validation is distinguished from actionable service errors',()=>{
+ assert.equal(bookingPage.isIncompleteSelectionResponse({code:'INVALID_SELECTION_PLAN',message:'Each service needs a valid selection identity and resource selections.'}),true);
+ assert.equal(bookingPage.isIncompleteSelectionResponse({code:'BOOKING_TIME_UNAVAILABLE',message:'That time is unavailable.'}),false);
+ const source=fs.readFileSync(require.resolve('../src/pages/BookingRequestPage.tsx'),'utf8');
+ const gate=source.indexOf('if (!canRequestCustomerBookingSlots(resourceMode, resourceCatalog, resourceSelections))');
+ const request=source.indexOf('"/account/bookings/resource-slots"');
+ assert.ok(gate>=0&&request>gate,'resource slot request must follow its completeness gate');
+ const edit=source.slice(source.indexOf('const changeResourceSelections='),source.indexOf('\n\n  useEffect',source.indexOf('const changeResourceSelections=')));
+ assert.match(edit,/setResourceSelectionError\(""\)/,'editing the selections clears only the incomplete-selection notice');
+ const selectionView=fs.readFileSync(require.resolve('../src/customer/components/booking/CustomerResourceSelectionView.tsx'),'utf8');
+ assert.doesNotMatch(selectionView,/<FieldLegend>[^<]*resources?\b/i);
+ assert.doesNotMatch(selectionView,/This service needs resource setup/i);
+});
+test('submitted route always fetches authoritative booking detail even when POST state already matches',()=>{
+ const source=fs.readFileSync(require.resolve('../src/pages/BookingRequestPage.tsx'),'utf8');
+ const start=source.indexOf('useEffect(() => {\n    if (!bookingId || !token) return;');
+ const end=source.indexOf('}, [bookingId, tenantSlug, token]);',start);
+ assert.ok(start>=0&&end>start,'the route-keyed booking detail effect exists');
+ const effect=source.slice(start,end);
+ assert.match(effect,/apiRequest<CustomerBookingDetailResponse>\(`\/account\/bookings\/\$\{encodeURIComponent\(bookingId\)\}`/);
+ assert.match(effect,/setBooking\(data\.booking\)/);
+ assert.doesNotMatch(effect,/if \(submittedBookingMatches\)/,'matching POST state must not suppress the authoritative GET');
+ assert.doesNotMatch(effect,/setBooking\(null\)/,'keep the useful POST result if the refresh fails');
+ assert.match(source,/const submittedBookingMatches = Boolean\(bookingId && booking\?\.id === bookingId && booking\.tenantSlug === tenantSlug\)/,'route rendering still validates the booking identity');
 });

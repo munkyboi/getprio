@@ -145,8 +145,7 @@ async function catalogData(client, scope) {
       [scope.tenantId, scope.locationId],
     )
   ).rows;
-  const definition = await workflows.read(client, scope);
-  const workflow = definition.executionType && definition.executionType!=='workflow' ? await workflows.readVersion(client,scope,'1') : definition;
+  const workflow = await readEffectiveWorkflow(client, scope);
   const observedAt = (
     await client.query("SELECT clock_timestamp() AS observed_at")
   ).rows[0].observed_at;
@@ -539,4 +538,11 @@ async function capture(
     extraScheduling: "same_start_within_parent",
   };
 }
-module.exports = { validateSelections, readCatalog, capture };
+async function readEffectiveWorkflow(client, scope, { initialize = false } = {}) {
+  const definition = await workflows.read(client, scope, { initialize });
+  return definition.executionType && definition.executionType !== "workflow"
+    ? workflows.readVersion(client, scope, "1")
+    : definition;
+}
+
+module.exports = { validateSelections, readCatalog, capture, readEffectiveWorkflow };

@@ -29,12 +29,12 @@ async function readWindow(client,scope,{observedAt}={}) {
   const hours = await locations.listHoursByLocationId(scope.locationId,{client});
   return windowAt({now:observedAt===undefined?row.observed_at:observedAt,timezone:row.timezone,hours});
 }
-function stageDurations(items,workflow) {
+function stageDurations(items,workflow,executionMode='parallel') {
   if (!Array.isArray(items)||!items.length||!workflow||!['linear','multi_station'].includes(workflow.mode)) throw unavailable();
   const ids = new Set();
   for (const item of items) {
     if (!item||typeof item.selectionId!=='string'||!item.selectionId||ids.has(item.selectionId)
-      ||!['resource','extra'].includes(item.selectionKind)||(item.executionMode!==undefined&&item.executionMode!=='parallel')||!Number.isSafeInteger(item.durationMinutes)
+      ||!['resource','extra'].includes(item.selectionKind)||!Number.isSafeInteger(item.durationMinutes)
       ||item.durationMinutes<1||item.durationMinutes>480) throw unavailable();
     ids.add(item.selectionId);
   }
@@ -61,13 +61,16 @@ function stageDurations(items,workflow) {
   }
   return stages.flatMap(stage=>{
     const selected=workflow.mode==='linear'?roots:roots.filter(root=>root.stageId===stage.stageId);
-    // Resources in one stage start together; quantities and contained extras
-    // consume capacity, not additional elapsed minutes.
-    return selected.length?[{stageId:stage.stageId,durationMinutes:Math.max(...selected.map(item=>item.durationMinutes))}]:[];
+    // Resources in one stage overlap by default. Sequential booking plans
+    // consume each resource duration in selection order; extras overlap their parent.
+    const minutes=executionMode==='sequential'
+      ?selected.reduce((sum,item)=>sum+item.durationMinutes,0)
+      :Math.max(...selected.map(item=>item.durationMinutes));
+    return selected.length?[{stageId:stage.stageId,durationMinutes:minutes}]:[];
   });
 }
-function durationMinutes(items,workflow) {
-  return stageDurations(items,workflow).reduce((sum,stage)=>sum+stage.durationMinutes,0);
+function durationMinutes(items,workflow,executionMode='parallel') {
+  return stageDurations(items,workflow,executionMode).reduce((sum,stage)=>sum+stage.durationMinutes,0);
 }
 function assertFits(window,minutes) {
   if (!Number.isSafeInteger(minutes)||minutes<1||window?.status==='unavailable') throw unavailable();
@@ -78,8 +81,8 @@ function assertFits(window,minutes) {
   }
   return window;
 }
-async function assertPlanFits(client,scope,items,workflow) {
-  const minutes=durationMinutes(items,workflow);
+async function assertPlanFits(client,scope,items,workflow,executionMode='parallel') {
+  const minutes=durationMinutes(items,workflow,executionMode);
   return assertFits(await readWindow(client,scope),minutes);
 }
 function provenance(items) {
@@ -91,9 +94,9 @@ function tagItems(items) {
   for (const item of items) item.storeHoursEnforcementVersion=1;
   return items;
 }
-function remainingDuration(items,workflow,attempts,current,{retrySelectionId}={}) {
-  const durations=stageDurations(items,workflow);
-  const required=workflow.mode==='linear'?[...new Set(items.map(item=>item.stageId))]:durations.map(stage=>stage.stageId);
+function remainingDuration(items,workflow,attempts,current,{retrySelectionId,executionMode='parallel'}={}) {
+  const durations=stageDurations(items,workflow,executionMode);
+  const required=workflow.mode==='linear'?[items[0]?.stageId]:durations.map(stage=>stage.stageId);
   if (required.length!==durations.length||required.some(id=>typeof id!=='string'||!id)||!Array.isArray(attempts)||attempts.length!==required.length) throw unavailable();
   const ordered=required.map((stageId,index)=>{
     const matches=attempts.filter(row=>row.stage_id===stageId);
@@ -104,9 +107,12 @@ function remainingDuration(items,workflow,attempts,current,{retrySelectionId}={}
   if(index<0||ordered.some((row,at)=>at<index?row.state!=='completed':at>index&&row.state!=='pending'))throw unavailable();
   let currentMinutes=durations[index].durationMinutes;
   if(retrySelectionId!==undefined){
-    const root=items.find(item=>item.selectionId===retrySelectionId&&item.selectionKind==='resource'&&item.stageId===current.stage_id);
-    if(!root)throw unavailable();
-    currentMinutes=root.durationMinutes;
+    const stageRoots=items.filter(item=>item.selectionKind==='resource'&&item.stageId===current.stage_id);
+    const retryIndex=stageRoots.findIndex(item=>item.selectionId===retrySelectionId);
+    if(retryIndex<0)throw unavailable();
+    currentMinutes=executionMode==='sequential'
+      ?stageRoots.slice(retryIndex).reduce((sum,item)=>sum+item.durationMinutes,0)
+      :stageRoots[retryIndex].durationMinutes;
   }
   return currentMinutes+durations.slice(index+1).reduce((sum,stage)=>sum+stage.durationMinutes,0);
 }
@@ -122,7 +128,7 @@ async function assertRemainingPlanFits(client,scope,plan,current,{retryChildId,r
     if(!child||child.selection_kind!=='resource'||child.stage_id!==current.stage_id||child.plan_revision!==String(plan.revision))throw unavailable();
     retrySelectionId=child.selection_id;
   }
-  return assertFits(await readWindow(client,scope,{observedAt}),remainingDuration(plan.items,workflow,attempts,current,{retrySelectionId}));
+  return assertFits(await readWindow(client,scope,{observedAt}),remainingDuration(plan.items,workflow,attempts,current,{retrySelectionId,executionMode:plan.execution_mode||'parallel'}));
 }
 async function assertLedgerPlanFits(client,tuple,plan,children,{retry=false}={}) {
   if(plan.contract_version!==4||provenance(plan.items)!=='enforced')return;

@@ -19,6 +19,8 @@ test('duration unit limits survive catalog writes and migration preserves existi
     await client.query("INSERT INTO vendor_services(tenant_id,name,slug,duration_minutes,allow_booking_quantity) VALUES(1,'Old','old',30,true)");
     const migration=fs.readFileSync(path.join(__dirname,'../../database/migrations/20261012_add_service_duration_unit_limits.sql'),'utf8');
     await client.query(migration); await client.query(migration);
+    const pricingMigration=fs.readFileSync(path.join(__dirname,'../../database/migrations/20261129_add_vendor_resource_pricing_basis.sql'),'utf8');
+    await client.query(pricingMigration);
     const old=await services.findServiceByTenantAndSlug('1','old',{client});
     assert.equal(old.bookingQuantityMin,1);assert.equal(old.bookingQuantityMax,24);
     const saved=await services.createService({tenantId:'1',name:'New',slug:'new',durationMinutes:30,allowBookingQuantity:true,bookingQuantityMin:2,bookingQuantityMax:6},{client});

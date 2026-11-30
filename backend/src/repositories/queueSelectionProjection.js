@@ -2,7 +2,7 @@ async function read(client, scope, draft, options = {}) {
   const row = (
     await client.query(
       `SELECT t.id::text,t.ticket_number,t.status,t.service_started_at,t.service_ended_at,t.service_outcome,
-    p.items,p.stage_id,p.contract_version,p.revision::text,p.ticket_revision::text,p.service_selections,p.workflow_mode,p.workflow_configuration_revision::text,p.stage_attempt_id,p.resource_wait,p.created_at,clock_timestamp() AS observed_at
+    p.items,p.stage_id,p.contract_version,p.execution_mode,p.revision::text,p.ticket_revision::text,p.service_selections,p.workflow_mode,p.workflow_configuration_revision::text,p.stage_attempt_id,p.resource_wait,p.created_at,clock_timestamp() AS observed_at
     FROM tickets t JOIN ticket_service_plans p ON(p.ticket_id,p.tenant_id,p.location_id)=(t.id,t.tenant_id,t.location_id)
     WHERE t.tenant_id=$1 AND t.location_id=$2 AND t.id=$3 AND p.contract_version IN(3,4)`,
       [scope.tenantId, scope.locationId, draft.published_ticket_id],
@@ -40,9 +40,8 @@ async function read(client, scope, draft, options = {}) {
     const allocation = allocations.find(
         (member) => member.child_attempt_id === child.id,
       ),
-      reservation = [...reservations]
-        .reverse()
-        .find((member) => member.child_attempt_id === child.id);
+      reservation = reservations.find((member) => member.child_attempt_id === child.id && member.state === 'protected')
+        || [...reservations].reverse().find((member) => member.child_attempt_id === child.id);
     return {
       childAttemptId: child.id,
       revision: child.revision,
@@ -206,9 +205,24 @@ async function read(client, scope, draft, options = {}) {
     ? await require("../services/queueResourceConflictProjection").readWaitingConflict(client, scope, draft, row.service_selections, { contractVersion: row.contract_version, resourceWait: row.resource_wait || null })
     : null;
   const serviceHoursEligibility = await require("../services/queueServiceHoursEligibilityService").read(client,scope,{...row,ticket_id:row.id},options);
+  const selectionOrder = new Map((row.items || []).map((item, index) =>
+    [item.selectionId || item.lineId, index]));
+  const sequentialRoots = children.filter(child => child.is_current &&
+    child.plan_revision === row.revision && child.stage_attempt_id === row.stage_attempt_id &&
+    child.selection_kind === 'resource').sort((a, b) =>
+    (selectionOrder.get(a.selection_id) ?? Number.MAX_SAFE_INTEGER) -
+    (selectionOrder.get(b.selection_id) ?? Number.MAX_SAFE_INTEGER));
+  const sequentialNextIndex = sequentialRoots.findIndex(child => child.state === 'protected');
+  const canContinueSequential = row.contract_version === 4 && row.execution_mode === 'sequential' &&
+    row.status === 'called' && currentStage.state === 'in_service' && sequentialNextIndex > 0 &&
+    sequentialRoots.slice(0, sequentialNextIndex).every(child => child.state === 'completed') &&
+    !children.some(child => child.is_current && child.plan_revision === row.revision &&
+      child.stage_attempt_id === row.stage_attempt_id && child.state === 'in_service') &&
+    !allocations.some(allocation => !allocation.released_at);
   return {
     serviceHoursEligibility,
     contractVersion: row.contract_version,
+    executionMode: row.execution_mode || 'parallel',
     id: draft.id,
     draftId: draft.id,
     ticketId: row.id,
@@ -262,6 +276,7 @@ async function read(client, scope, draft, options = {}) {
       )
         ? ["start", "skip", ...(!currentStage.startedAt && !allocationGroups.some(g=>g.stageAttemptId===currentStage.attemptId) ? ["cancelProtection"] : [])]
         : []),
+      ...(canContinueSequential ? ['start'] : []),
       ...(row.status === "called" &&
       currentStage.state === "completed" &&
       stages.some(

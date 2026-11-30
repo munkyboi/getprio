@@ -7,7 +7,7 @@ export default function ArrivalQRCode({ value }: Readonly<{ value: string }>) {
     let active = true;
     let url: string | undefined;
     const qr = new QRCodeStyling({
-      type: "canvas", width: 232, height: 232, margin: 20, data: value,
+      type: "canvas", width: 688, height: 688, margin: 40, data: value,
       qrOptions: { errorCorrectionLevel: "M" },
       dotsOptions: { color: "#000000", type: "square" },
       backgroundOptions: { color: "#ffffff" }
@@ -25,7 +25,7 @@ export default function ArrivalQRCode({ value }: Readonly<{ value: string }>) {
     };
   }, [value]);
   return <div className="ticket-page-arrival-qr">
-    {image?.value === value ? <img src={image.url} alt="Current arrival QR code" width={232} height={232} /> :
+    {image?.value === value ? <img src={image.url} alt="Current arrival QR code" width={688} height={688} /> :
       <span>Preparing arrival QR code…</span>}
   </div>;
 }

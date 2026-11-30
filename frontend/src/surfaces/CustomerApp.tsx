@@ -39,10 +39,13 @@ function CustomerLegacyRedirect() {
   const destination = customerLegacyRoutes[location.pathname] || "/dashboard";
   return <Navigate replace to={{ pathname: destination, search: location.search, hash: location.hash }} />;
 }
+export function getCustomerBookingDetailsLocation(bookingId: string | undefined, search: string, hash: string) {
+  return { pathname: bookingId ? `/lists/bookings/${encodeURIComponent(bookingId)}` : "/lists/bookings", search, hash };
+}
 function CustomerLegacyBookingRedirect() {
   const { bookingId } = useParams();
   const location = useLocation();
-  return <Navigate replace to={{ pathname: `/lists/bookings/${bookingId}`, search: location.search, hash: location.hash }} />;
+  return <Navigate replace to={getCustomerBookingDetailsLocation(bookingId, location.search, location.hash)} />;
 }
 export default function CustomerApp() {
   return <MaintenanceBoundary renderPresentation={CustomerMaintenance}><CustomerShell><Routes>
@@ -69,7 +72,7 @@ export default function CustomerApp() {
     <Route path="/vendors/:tenantSlug" element={<CustomerVendorDetailsPage />} />
     <Route path="/vendors/:tenantSlug/book" element={<CustomerBookingRequestPage />} />
     <Route path="/vendors/:tenantSlug/book/:serviceSlug" element={<CustomerBookingRequestPage />} />
-    <Route path="/vendors/:tenantSlug/bookings/:bookingId" element={<CustomerBookingRequestPage />} />
+    <Route path="/vendors/:tenantSlug/bookings/:bookingId" element={<CustomerLegacyBookingRedirect />} />
     <Route path="/join" element={<CustomerJoinEntryPage />} />
     <Route path="/join/:tenantSlug/:locationSlug?" element={<CustomerQueueJoinPage />} />
     <Route path={JOINED_QUEUE_ROUTE_PATH} element={<CustomerTicketDetailsPage />} />

@@ -1169,6 +1169,80 @@ test("customer booking detail hides manual payment destination when service does
   }
 });
 
+test("V4 resource booking detail uses the persisted fixed service-line amount", async () => {
+  const booking = {
+    _id: "booking-resource-1",
+    reference: "BKG-RESOURCE",
+    tenantId: "tenant-1",
+    tenantName: "Demo Tenant",
+    tenantSlug: "demo",
+    locationId: "location-1",
+    locationName: "Main Branch",
+    locationSlug: "main",
+    serviceId: "service-1",
+    serviceName: "Pickleball Court Rental",
+    serviceSlug: "pickleball-court-1",
+    selectionContractVersion: 4,
+    serviceManualPaymentRequired: true,
+    servicePriceAmountCents: 45000,
+    serviceCurrency: "PHP",
+    servicePriceDisplay: "₱450",
+    locationPaymentMethodLabel: "GCash InstaPay QR",
+    locationPaymentAccountDisplayName: "Demo Tenant Main Branch",
+    locationPaymentAccountIdentifierDisplay: "0917 *** 4567",
+    locationPaymentQrImageUrl: "https://cdn.example.test/payment-qr.png",
+    locationPaymentQrActive: true,
+    bookingQuantity: 1,
+    bundleItems: [{
+      serviceId: "service-1",
+      serviceName: "Pickleball Court Rental",
+      serviceSlug: "pickleball-court-1",
+      bookingQuantity: 1,
+      priceAmountCents: 45000,
+      currency: "PHP",
+      sortOrder: 0
+    }],
+    resourceSelection: { services: [{ durationCount: 3, resources: [{ resourceMemberName: "Court 1" }, { resourceMemberName: "Court 2" }] }] },
+    customerUserId: "user-1",
+    paymentStatus: "unpaid",
+    paymentProofObjectKey: "",
+    paymentVerifiedAt: null,
+    paymentRejectedAt: null,
+    status: "pending"
+  };
+  const router = requireWithMocks("../src/routes/accountRoutes.js", {
+    "../middleware/auth": buildAuthMock(),
+    "../middleware/asyncHandler": buildAsyncHandlerMock(),
+    "../repositories/tickets": { listTicketsForCustomerAccount: async () => [] },
+    "../repositories/bookings": { findBookingById: async () => booking },
+    "../config/db": { pool: {} },
+    "../services/bookingService": { expirePendingBookingsForCustomer: async () => [] },
+    "../services/bookingSelectionServiceV4": { publicDetails: async () => booking.resourceSelection },
+    "../services/passwordResetService": { changePassword: async () => {} }
+  });
+  const { server, baseUrl } = await startServer(router, "/api/account");
+  try {
+    let response = await fetch(`${baseUrl}/bookings/${booking._id}`, { headers: { Authorization: "Bearer token" } });
+    assert.equal(response.status, 200);
+    let destination = (await response.json()).booking.manualPaymentDestination;
+    assert.equal(destination.amountCents, 45000);
+    assert.equal(destination.amountPendingConfirmation, false);
+
+    booking.resourceSelection.services[0].durationCount = 1;
+    response = await fetch(`${baseUrl}/bookings/${booking._id}`, { headers: { Authorization: "Bearer token" } });
+    destination = (await response.json()).booking.manualPaymentDestination;
+    assert.equal(destination.amountCents, 45000);
+
+    booking.bundleItems[0].priceAmountCents = null;
+    response = await fetch(`${baseUrl}/bookings/${booking._id}`, { headers: { Authorization: "Bearer token" } });
+    destination = (await response.json()).booking.manualPaymentDestination;
+    assert.equal(destination.amountCents, null);
+    assert.equal(destination.amountPendingConfirmation, true);
+  } finally {
+    await stopServer(server);
+  }
+});
+
 async function scopedBookingFixture(options, work) {
   const client = { query: async (sql) => ({ rows: sql.includes('FROM platform_maintenance') ? [require('./helpers/maintenanceFixture.cjs').row] : sql.includes("FROM users") ? [{ id: options.actorUserId }] : [] }) };
   assert.equal(await options.authorize(client, options), true);

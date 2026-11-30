@@ -108,6 +108,7 @@ test(
       );
       await pool.query(fs.readFileSync(path.join(__dirname,'../../database/migrations/20261017_queue_selection_drafts.sql'),'utf8'));
       await pool.query(fs.readFileSync(path.join(__dirname,'../../database/migrations/20261017_queue_selection_input_version.sql'),'utf8'));
+      await pool.query(fs.readFileSync(path.join(__dirname,'../../database/migrations/20261130_vendor_queue_draft_execution_mode.sql'),'utf8'));
       const body = {
         customer: { name: "Local customer" },
         lines: [
@@ -134,6 +135,7 @@ test(
             JSON.parse(JSON.stringify(created.plan)),
           );
           assert.equal(read.ticketId, null);
+          assert.equal((await pool.query('SELECT execution_mode FROM queue_plan_drafts WHERE id=$1',[read.id])).rows[0].execution_mode,'parallel');
           assert.deepEqual(read.allowedActions, ["edit", "delete"]);
           for (const table of [
             "tickets",

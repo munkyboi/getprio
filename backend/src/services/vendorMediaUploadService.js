@@ -1,4 +1,4 @@
-const { storeLocalImage } = require("./localImageStorage");
+const { storeLocalVendorMediaImage } = require("./localImageStorage");
 const { assertImageUploadSize } = require("./imageUploadPolicy");
 const crypto = require("crypto");
 const { PutObjectCommand, S3Client } = require("@aws-sdk/client-s3");
@@ -140,7 +140,7 @@ async function uploadBinary({ tenant, location, user, body, fileBuffer, assetTyp
 
   let objectKey = buildObjectKey({ tenantId: tenant._id, location, assetType, fileName, contentType });
   let publicUrl;
-  const local = await storeLocalImage({tenant,location,contentType,body:uploadBuffer});
+  const local = await storeLocalVendorMediaImage({tenant,location,contentType,body:uploadBuffer,user});
   if (local) { objectKey=local.objectKey; publicUrl=local.publicUrl; }
   else {
     assertB2Configured();

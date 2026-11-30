@@ -1,0 +1,17 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "side-tab",
+        "value": "*",
+        "files": [
+          "frontend/src/vendor/styles.css"
+        ],
+        "createdAt": "2026-11-28T08:53:45.927Z",
+        "reason": "false positive: the remaining match normalizes a 1px action-button outline; it is not a card side-tab accent"
+      }
+    ]
+  }
+}

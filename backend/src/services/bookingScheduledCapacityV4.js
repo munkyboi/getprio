@@ -9,6 +9,39 @@ function instant(value) {
   if(!Number.isFinite(date.getTime())) throw Object.assign(new Error('Invalid capacity interval.'),{code:'INVALID_BOOKING_INTERVAL',statusCode:400});
   return date.getTime();
 }
+function scheduledIntervals(items, scheduledStartAt, executionMode = 'parallel') {
+  if (!Array.isArray(items) || !items.length || !['parallel', 'sequential'].includes(executionMode))
+    throw Object.assign(new Error('The booking schedule could not be verified.'), {code:'INVALID_BOOKING_SCHEDULE',statusCode:400});
+  const origin = instant(scheduledStartAt);
+  const byParent = new Map();
+  for (const item of items) {
+    if (item.selectionKind === 'extra' && item.parentResourceSelectionId) {
+      const extras = byParent.get(item.parentResourceSelectionId) || [];
+      extras.push(item);
+      byParent.set(item.parentResourceSelectionId, extras);
+    }
+  }
+  let cursor = origin;
+  const result = [];
+  const scheduled = new Set();
+  for (const item of items) {
+    if (scheduled.has(item.selectionId)) continue;
+    if (item.selectionKind === 'extra' && item.parentResourceSelectionId) continue;
+    const groupStart = executionMode === 'sequential' ? cursor : origin;
+    const group = [item, ...(byParent.get(item.selectionId) || [])];
+    for (const member of group) {
+      const duration = Number(member.durationMinutes);
+      if (!Number.isSafeInteger(duration) || duration < 1)
+        throw Object.assign(new Error('The resource duration could not be verified.'), {code:'INVALID_BOOKING_INTERVAL',statusCode:400});
+      result.push({selectionId:member.selectionId,startsAt:new Date(groupStart),endsAt:new Date(groupStart + duration * 60000)});
+      scheduled.add(member.selectionId);
+    }
+    if (executionMode === 'sequential') cursor += Number(item.durationMinutes) * 60000;
+  }
+  if (result.length !== items.length)
+    throw Object.assign(new Error('The selected resource schedule needs review.'), {code:'INVALID_BOOKING_SCHEDULE',statusCode:400});
+  return result;
+}
 function assertIntervalCapacity(demands, existing, capacity) {
   if(!Array.isArray(demands)||!demands.length||!Number.isInteger(capacity)||capacity<1||capacity>100)
     throw Object.assign(new Error('Resource capacity needs reconciliation.'),{code:'RESOURCE_CONFIGURATION_REQUIRED',statusCode:409});
@@ -62,12 +95,15 @@ async function readFuturePromises(client,scope,poolId,start,end,{ticketId=null,s
           AND d.snapshot->>'bookingId'=r.booking_id::text AND d.snapshot->>'bookingSelectionRevision'=r.selection_revision::text)`,
     [scope.tenantId,scope.locationId,poolId,start,end,excludeBookingId,ticketId,selectionId,excludeSelectionRevision])).rows;
 }
-async function assertFutureAdmission(client,scope,items,start,{excludeBookingId=null,excludeSelectionRevision=null,lockPools=true}={}) {
+async function assertFutureAdmission(client,scope,items,start,{excludeBookingId=null,excludeSelectionRevision=null,lockPools=true,executionMode='parallel'}={}) {
+  const intervals = scheduledIntervals(items, start, executionMode);
+  const intervalById = new Map(intervals.map(interval => [interval.selectionId, interval]));
   const groups=new Map();
   for(const item of items) {
+    const interval = intervalById.get(item.selectionId);
     const poolId=String(item.resource.poolId),rows=groups.get(poolId)||[];
     rows.push({selection_id:item.selectionId,units:item.resource.totalUnits,resource_member_id:item.resourceMemberId||null,
-      starts_at:new Date(start),ends_at:new Date(instant(start)+item.durationMinutes*60000)});groups.set(poolId,rows);
+      starts_at:interval.startsAt,ends_at:interval.endsAt});groups.set(poolId,rows);
   }
   if(excludeBookingId!==null&&excludeSelectionRevision===null) throw new Error("Exact owned selection revision is required.");
   for(const poolId of [...groups.keys()].sort((a,b)=>BigInt(a)<BigInt(b)?-1:1)) {
@@ -87,4 +123,4 @@ async function assertFutureAdmission(client,scope,items,start,{excludeBookingId=
     assertIntervalCapacity(demands,[...future,...other],pool.capacity);
   }
 }
-module.exports={assertIntervalCapacity,readFuturePromises,assertFutureAdmission};
+module.exports={assertIntervalCapacity,readFuturePromises,assertFutureAdmission,scheduledIntervals};

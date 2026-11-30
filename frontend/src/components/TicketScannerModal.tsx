@@ -4,10 +4,12 @@ import { TaskDialog } from "../vendor/TaskDialog";
 import { ConfigurationInput } from "../vendor/ConfigurationUi";
 import { OperationAlert } from "../vendor/OperationsUi";
 import { Button } from "../vendor/components/ui/button";
+import { ApiError } from "../api/client";
 import type { IScannerControls } from "@zxing/browser";
 
 type TicketScannerModalProps = {
   error?: string;
+  expiredPassRetryKey?: number;
   loading?: boolean;
   onClose: () => void;
   onConfirm: (lookupCode: string) => Promise<boolean>;
@@ -15,8 +17,18 @@ type TicketScannerModalProps = {
   ticketNumber?: string;
 };
 
+export function normalizeArrivalCode(value: string): string {
+  return value.trim().toUpperCase();
+}
+
+export function isExpiredArrivalPassError(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 409 && error.code === "TICKET_BARCODE_INVALID" &&
+    /expired or is no longer available/i.test(error.message);
+}
+
 export default function TicketScannerModal({
   error = "",
+  expiredPassRetryKey = 0,
   loading = false,
   onClose,
   onConfirm,
@@ -29,6 +41,10 @@ export default function TicketScannerModal({
   const [cameraError, setCameraError] = useState("");
   const [scanSession, setScanSession] = useState(0);
   const [scanning, setScanning] = useState(false);
+
+  useEffect(() => {
+    if (expiredPassRetryKey > 0) setLookupCode("");
+  }, [expiredPassRetryKey]);
 
   useEffect(() => {
     if (!opened || !video) {

@@ -217,7 +217,10 @@ export interface QueueResourceWaitV3 {
     | "RESOURCE_PROTECTED"
     | "ANONYMOUS_RESOURCE_USAGE"
     | "RESERVATION_EXPIRED"
-    | "RESERVATION_CANCELLED";
+    | "RESERVATION_CANCELLED"
+    | "SERVICE_DURATION_EXCEEDS_STORE_HOURS"
+    | "STORE_HOURS_UNAVAILABLE";
+  phase?: "sequential_next";
   message: string;
   planRevision: string;
   stageId: string;

@@ -13,8 +13,10 @@ import type {
   PublicBoardThemeSettings,
   PublicVendorProfile,
   PublicVendorProfileResponse,
+  QueueSnapshot,
   SubmitBookingPaymentProofRequest
 } from "@shared";
+import { customerTicketStatus } from "../customer/utils/customerTicketStatus";
 import { API_BASE_URL, ApiError, apiRequest } from "../api/client";
 import { customerAccountApi } from "../api/customerAccount";
 import ResourceErrorState from "../components/ResourceErrorState";
@@ -141,13 +143,24 @@ export function mergeOwnedBookingSummary(current: CustomerBookingDetailResponse[
   return { ...current, ...next, customerName: current.customerName, customerEmail: current.customerEmail, customerPhone: current.customerPhone };
 }
 
+export function selectLinkedBookingFocusTicket(
+  snapshot: QueueSnapshot,
+  booking: Pick<CustomerBookingDetailResponse["booking"], "tenantSlug" | "locationSlug" | "linkedTicket">,
+) {
+  const linked = booking.linkedTicket;
+  if (!linked || snapshot.tenant.slug !== booking.tenantSlug || snapshot.location?.slug !== booking.locationSlug) return null;
+  if (String(snapshot.focusTicket?.id) !== String(linked.id) || snapshot.focusTicket?.lookupCode !== linked.lookupCode) return null;
+  return snapshot.focusTicket;
+}
+
 export interface CustomerBookingDetailPresentationModel {
  booking: CustomerBookingDetailResponse["booking"]; vendorProfile: PublicVendorProfile|null; vendorTheme: PublicBoardThemeSettings|null;
  error:string; busy:boolean; proofBusy:boolean; arrivalBusy:boolean; proofViewBusy:boolean;
  cancellationAllowed:boolean; proofSubmissionAllowed:boolean; isGroupFundedBooking:boolean;
  linkedQueuePath:string; checkInActionLabel:string; customerArrivalAvailable:boolean;
+ linkedQueueStatus:ReturnType<typeof customerTicketStatus>|null;
  totalBookingHoursLabel:string; bookingTotalFeeDisplay:string;
- services:Array<{serviceName:string;serviceSlug:string;bookingQuantity:number;scheduledStartAt:string|Date;scheduledEndAt:string|Date;priceAmountCents:number;currency:string;imageUrl:string}>;
+ services:Array<{serviceName:string;serviceSlug:string;bookingQuantity:number;scheduledStartAt:string|Date;scheduledEndAt:string|Date;priceAmountCents:number|null;currency:string;imageUrl:string}>;
  reason:string; setReason:Dispatch<SetStateAction<string>>; cancelModalOpen:boolean;setCancelModalOpen:Dispatch<SetStateAction<boolean>>;handleCancel:(event?:FormEvent<HTMLFormElement>)=>Promise<void>;
  paymentReference:string;setPaymentReference:Dispatch<SetStateAction<string>>; paymentProofFile:File|null;setPaymentProofFile:Dispatch<SetStateAction<File|null>>;handleSubmitPaymentProof:()=>Promise<void>;
  proofModalOpen:boolean;setProofModalOpen:Dispatch<SetStateAction<boolean>>;proofAccessUrl:string;handleViewPaymentProof:()=>Promise<void>;
@@ -188,6 +201,7 @@ function OwnedBookingDetail({renderPresentation,renderUnavailable,renderLoading}
   useLayoutEffect(() => { gate.mount(); return () => gate.unmount(); }, [gate]);
   const isCurrent = (scope: number) => gate.sameScope(scope);
   const [booking, setBooking] = useState<CustomerBookingDetailResponse["booking"] | null>(null);
+  const [linkedQueue, setLinkedQueue] = useState<{ scope: string; ticket: NonNullable<QueueSnapshot["focusTicket"]> } | null>(null);
   const [reason, setReason] = useState("");
   const [paymentReference, setPaymentReference] = useState("");
   const [paymentProofFile, setPaymentProofFile] = useState<File | null>(null);
@@ -279,35 +293,64 @@ function OwnedBookingDetail({renderPresentation,renderUnavailable,renderLoading}
 
   useEffect(() => {
     if (!token || !booking?.tenantSlug || !booking.locationSlug) {
+      setLinkedQueue(null);
       return undefined;
     }
 
-    const streamUrl = `${API_BASE_URL}/public/tenant/${booking.tenantSlug}/location/${booking.locationSlug}/stream`;
+    const linkedScope = JSON.stringify([booking.id, booking.tenantSlug, booking.locationSlug, booking.linkedTicket?.id, booking.linkedTicket?.lookupCode]);
+    const linkedBooking = booking;
+    let active = true;
+    let requestId = 0;
+    const queuePath = `/public/tenant/${encodeURIComponent(booking.tenantSlug)}/location/${encodeURIComponent(booking.locationSlug)}`;
+    const loadLinkedQueue = () => {
+      if (!linkedBooking.linkedTicket) {
+        setLinkedQueue(null);
+        return;
+      }
+      const currentRequest = ++requestId;
+      void apiRequest<QueueSnapshot>(`${queuePath}/queue?lookupCode=${encodeURIComponent(linkedBooking.linkedTicket.lookupCode)}`, { token })
+        .then(snapshot => {
+          if (!active || currentRequest !== requestId) return;
+          const ticket = selectLinkedBookingFocusTicket(snapshot, linkedBooking);
+          setLinkedQueue(ticket ? { scope: linkedScope, ticket } : null);
+        })
+        .catch(() => {
+          if (active && currentRequest === requestId) setLinkedQueue(null);
+        });
+    };
+    void loadLinkedQueue();
+    const streamUrl = `${API_BASE_URL}${queuePath}/stream`;
     const eventSource = new EventSource(streamUrl);
+    eventSource.onopen = () => {
+      void loadBooking();
+      loadLinkedQueue();
+    };
     eventSource.onmessage = () => {
       void loadBooking();
-    };
-    eventSource.onerror = () => {
-      eventSource.close();
+      loadLinkedQueue();
     };
 
     const intervalId = window.setInterval(() => {
       void loadBooking();
+      loadLinkedQueue();
     }, 10000);
 
     const handleVisibilityChange = () => {
       if (document.visibilityState === "visible") {
         void loadBooking();
+        loadLinkedQueue();
       }
     };
     document.addEventListener("visibilitychange", handleVisibilityChange);
 
     return () => {
+      active = false;
+      requestId += 1;
       eventSource.close();
       window.clearInterval(intervalId);
       document.removeEventListener("visibilitychange", handleVisibilityChange);
     };
-  }, [booking?.locationSlug, booking?.tenantSlug, loadBooking, token]);
+  }, [booking?.id, booking?.locationSlug, booking?.tenantSlug, booking?.linkedTicket?.id, booking?.linkedTicket?.lookupCode, loadBooking, token]);
 
   useEffect(() => {
     if (!booking?.tenantSlug) {
@@ -508,6 +551,8 @@ function OwnedBookingDetail({renderPresentation,renderUnavailable,renderLoading}
       booking.locationSlug
     )
     : "";
+  const linkedQueueScope = JSON.stringify([booking.id, booking.tenantSlug, booking.locationSlug, booking.linkedTicket?.id, booking.linkedTicket?.lookupCode]);
+  const linkedQueueStatus = linkedQueue?.scope === linkedQueueScope ? customerTicketStatus(linkedQueue.ticket) : null;
   const fundingAdjustmentCents = Math.max(0, Number(groupFundedCampaign?.roundingAdjustmentCents || 0));
   const fundingTargetAmountCents = Number(groupFundedCampaign?.targetAmountCents || 0) + fundingAdjustmentCents;
 
@@ -516,6 +561,7 @@ function OwnedBookingDetail({renderPresentation,renderUnavailable,renderLoading}
     : booking.bundleItems?.length
       ? booking.bundleItems
       : [];
+  const isV4Booking = booking.selectionContractVersion === 4 || Boolean(booking.resourceSelection);
   const bookingServiceItems = bookingBundleItems.length
     ? bookingBundleItems
     : [{
@@ -524,7 +570,9 @@ function OwnedBookingDetail({renderPresentation,renderUnavailable,renderLoading}
         scheduledStartAt: booking.scheduledStartAt,
         scheduledEndAt: booking.scheduledEndAt,
         serviceSlug: booking.serviceSlug,
-        priceAmountCents: Number(booking.servicePriceAmountCents || 0) * Number(booking.bookingQuantity || 1),
+        priceAmountCents: isV4Booking
+          ? null
+          : Number(booking.servicePriceAmountCents || 0) * Number(booking.bookingQuantity || 1),
         currency: booking.serviceCurrency
       }];
   const bookingServiceItemsWithImages = bookingServiceItems.map((item) => ({
@@ -567,7 +615,7 @@ function OwnedBookingDetail({renderPresentation,renderUnavailable,renderLoading}
   const bookingTotalFeeCents = groupFundedCampaign
     ? fundingTargetAmountCents
     : bookingServiceItems.reduce((total, item) => total + Number(item.priceAmountCents || 0), 0);
-  const bookingTotalFeeDisplay = booking.resourceSelection?"Amount confirmed by vendor":formatPaymentAmount(
+  const bookingTotalFeeDisplay = isV4Booking?"Amount confirmed by vendor":formatPaymentAmount(
     bookingTotalFeeCents,
     groupFundedCampaign?.currency || booking.serviceCurrency
   );
@@ -593,7 +641,7 @@ function OwnedBookingDetail({renderPresentation,renderUnavailable,renderLoading}
   const themeStyle = buildVendorThemeStyle(vendorTheme);
   const themedMediaStyle = buildVendorThemeMediaStyle(vendorTheme);
 
-  if(renderPresentation)return renderPresentation({booking,vendorProfile,vendorTheme,error,busy,proofBusy,arrivalBusy,proofViewBusy,cancellationAllowed,proofSubmissionAllowed,isGroupFundedBooking,linkedQueuePath,checkInActionLabel,customerArrivalAvailable,totalBookingHoursLabel,bookingTotalFeeDisplay,services:bookingServiceItemsWithImages,reason,setReason,cancelModalOpen,setCancelModalOpen,handleCancel,paymentReference,setPaymentReference,paymentProofFile,setPaymentProofFile,handleSubmitPaymentProof,proofModalOpen,setProofModalOpen,proofAccessUrl,handleViewPaymentProof,markArrival,refresh:()=>void loadBooking(),ratingStars,setRatingStars,ratingComment,setRatingComment,ratingSubmitted,submitVendorRating});
+  if(renderPresentation)return renderPresentation({booking,vendorProfile,vendorTheme,error,busy,proofBusy,arrivalBusy,proofViewBusy,cancellationAllowed,proofSubmissionAllowed,isGroupFundedBooking,linkedQueuePath,linkedQueueStatus,checkInActionLabel,customerArrivalAvailable,totalBookingHoursLabel,bookingTotalFeeDisplay,services:bookingServiceItemsWithImages,reason,setReason,cancelModalOpen,setCancelModalOpen,handleCancel,paymentReference,setPaymentReference,paymentProofFile,setPaymentProofFile,handleSubmitPaymentProof,proofModalOpen,setProofModalOpen,proofAccessUrl,handleViewPaymentProof,markArrival,refresh:()=>void loadBooking(),ratingStars,setRatingStars,ratingComment,setRatingComment,ratingSubmitted,submitVendorRating});
 
   return (
     <Stack className="vendor-profile-page" gap="xl" style={themeStyle}>
@@ -660,7 +708,7 @@ function OwnedBookingDetail({renderPresentation,renderUnavailable,renderLoading}
                             <Badge variant="light">x{item.bookingQuantity}</Badge>
                           </Group>
                           <Text c="dimmed" size="sm">
-                            {formatBookingScheduleTimeRange(item.scheduledStartAt, item.scheduledEndAt)} · {booking.resourceSelection?"Amount confirmed by vendor":formatPaymentAmount(item.priceAmountCents, item.currency)}
+                            {formatBookingScheduleTimeRange(item.scheduledStartAt, item.scheduledEndAt)} · {item.priceAmountCents === null ? "Vendor will confirm the price" : formatPaymentAmount(item.priceAmountCents, item.currency)}
                           </Text>
                         </Stack>
                       </Group>

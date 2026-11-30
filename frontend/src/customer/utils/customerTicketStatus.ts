@@ -12,7 +12,7 @@ export interface CustomerTicketStatusInput {
 const summaries: Record<string, { label: string; message: string }> = {
   waiting: { label: "Waiting", message: "You are in the queue. Keep your ticket ready." },
   called: { label: "Called", message: "You have been called. Please proceed to the service area." },
-  confirmed: { label: "Confirmed", message: "Your arrival is confirmed. Please wait for staff to begin service." },
+  confirmed: { label: "On site", message: "Your arrival is confirmed. Please wait for staff to begin service." },
   in_service: { label: "In service", message: "Your service is in progress." },
   served: { label: "Served", message: "Your service has been completed." },
   skipped: { label: "Skipped", message: "Staff skipped this ticket. Contact the vendor about the next step." },
@@ -36,4 +36,15 @@ export function customerTicketStatus(ticket?: CustomerTicketStatusInput | null) 
   else if (status === "called" && ticket?.customerConfirmedAt) key = "confirmed";
   if (!Object.hasOwn(summaries, key)) key = "unknown";
   return { key, ...summaries[key] };
+}
+
+/** A confirmed arrival or started service must never expose an old arrival pass. */
+export function customerArrivalPassAvailable(ticket?: CustomerTicketStatusInput | null) {
+  if (!ticket || !["waiting", "called", "pending_carry_over"].includes(ticket.status || "")) return false;
+  if (ticket.customerConfirmedAt || ticket.serviceStartedAt || ticket.serviceEndedAt || ticket.serviceOutcome) return false;
+  return ticket.queueLifecycle?.state !== "in_service";
+}
+
+export function customerArrivalPassShouldClose(openedTicketId: string | null, ticket?: (CustomerTicketStatusInput & { id: string }) | null) {
+  return Boolean(openedTicketId && (!ticket || ticket.id !== openedTicketId || !customerArrivalPassAvailable(ticket)));
 }

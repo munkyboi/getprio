@@ -35,6 +35,18 @@ test("plan and tenant pages retain settled controls and auditable credit adminis
   assert.doesNotMatch(source, /window\.prompt/);
 });
 
+test("legacy plan editor hides retired branding controls and preserves stored plan fields", () => {
+  const plan = fs.readFileSync(path.resolve(__dirname, "../src/pages/PlanMatrixPage.tsx"), "utf8");
+  const controls = fs.readFileSync(path.resolve(__dirname, "../src/pages/planControls.ts"), "utf8");
+  assert.doesNotMatch(plan, /brandedQueuePages: "Branded queue pages"/);
+  assert.match(plan, /Object\.entries\(featureLabels\)\.filter\(\(\[key\]\) => key !== "branding"\)/);
+  assert.match(plan, /\.\.\.current\.features!, \[key\]: event\.target\.checked/);
+  assert.match(plan, /\.\.\.current\.entitlements,\[key\]:event\.target\.checked/);
+  assert.match(controls, /queue: "Queue system"/);
+  assert.match(controls, /booking: "Service booking"/);
+  assert.match(controls, /branding: "Public-facing branding"/);
+});
+
 test("plan and tenant privileged tasks retain canonical modal anatomy and allowance warnings", () => {
   const source = ["../src/pages/PlanMatrixPage.tsx", "../src/pages/TenantEntitlementsPage.tsx", "../src/components/CreditTaskModal.tsx"].map((file) => fs.readFileSync(path.resolve(__dirname, file), "utf8")).join("\n");
   assert.equal((source.match(/className="task-modal-form"/g) || []).length, 4);

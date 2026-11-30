@@ -80,6 +80,7 @@ export default function VendorApp() {
     <Route path="/register/vendor" element={<RegisterVendorPage />} />
     <Route path="/oauth/callback" element={<OAuthCallbackPage />} />
     <Route path="/dashboard" element={<DashboardRedirect />} />
+    <Route path="/dashboard/bookings/:bookingId" element={<WorkspaceShell><VendorDashboardRoute /></WorkspaceShell>} />
     <Route path="/dashboard/services/:routeServiceSlug/edit" element={<WorkspaceShell><VendorDashboardRoute /></WorkspaceShell>} />
     <Route path="/dashboard/locations/:locationSlug/edit" element={<WorkspaceShell><VendorDashboardRoute /></WorkspaceShell>} />
     <Route path="/dashboard/:section" element={<WorkspaceShell><VendorDashboardRoute /></WorkspaceShell>} />

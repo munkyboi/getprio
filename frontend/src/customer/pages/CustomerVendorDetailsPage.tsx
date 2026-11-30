@@ -27,6 +27,21 @@ import { Badge, Button, Card, CardHeader, CardTitle, CardDescription, CardFooter
 import { ResponsiveDrawer } from "../components/vendor/ResponsiveDrawer";
 import { useVendorDetails } from "../components/vendor/useVendorDetails";
 import RichCampaignDescription from "../../components/RichCampaignDescription";
+import type { QueueSnapshot } from "@shared";
+
+export function getCustomerQueueCardMetrics(snapshot: Pick<QueueSnapshot, "location" | "stats" | "activeResourceService">) {
+  const resourceQueue = snapshot.location?.queueType === "resource";
+  const active = snapshot.activeResourceService;
+  let inService = "Unavailable";
+  if (active && Number.isSafeInteger(active.activeCount) && active.activeCount >= 0) {
+    inService = active.activeCount === 0
+      ? "None right now"
+      : active.activeCount === 1
+        ? active.requestLabel?.trim() || "1 service"
+        : `${active.activeCount} services`;
+  }
+  return { resourceQueue, inService };
+}
 
 const defaultCover =
   "/illustrations/generated/hero-queue-scene-transparent.png";
@@ -135,6 +150,7 @@ export default function CustomerVendorDetailsPage() {
   const queueType = currentQueue?.location?.queueType || "simple";
   const simpleQueueAvailable = queueType === "simple";
   const queueSummary = currentQueue ? getQueueStateSummary(currentQueue) : null;
+  const queueMetrics = currentQueue ? getCustomerQueueCardMetrics(currentQueue) : null;
   const bookingQuery = new URLSearchParams();
   if (selected) bookingQuery.set("location", selected.slug);
   if (selectedServiceSlugs.length) {
@@ -377,26 +393,35 @@ export default function CustomerVendorDetailsPage() {
               />
             ) : currentQueue ? (
               <>
-                <p>{queueSummary?.message}</p>
+                <p>{queueMetrics?.resourceQueue && queueSummary?.label === "Open" ? "This location is accepting service requests." : queueSummary?.message}</p>
                 <div className="customer-vendor-queue-stats">
                   <div>
                     <span>Waiting in line</span>
                     <strong>{currentQueue.stats.waitingCount ?? "—"}</strong>
                   </div>
-                  <div>
-                    <span>Estimated wait</span>
-                    <strong>
-                      {Number.isFinite(currentQueue.stats.estimatedWaitMinutes)
-                        ? `${currentQueue.stats.estimatedWaitMinutes} min`
-                        : "—"}
-                    </strong>
-                  </div>
-                  <div>
-                    <span>Currently serving</span>
-                    <strong>
-                      {currentQueue.stats.currentTicketNumber || "—"}
-                    </strong>
-                  </div>
+                  {queueMetrics?.resourceQueue ? (
+                    <div>
+                      <span>In service now</span>
+                      <strong>{queueMetrics.inService}</strong>
+                    </div>
+                  ) : (
+                    <>
+                      <div>
+                        <span>Estimated wait</span>
+                        <strong>
+                          {Number.isFinite(currentQueue.stats.estimatedWaitMinutes)
+                            ? `${currentQueue.stats.estimatedWaitMinutes} min`
+                            : "—"}
+                        </strong>
+                      </div>
+                      <div>
+                        <span>Currently serving</span>
+                        <strong>
+                          {currentQueue.stats.currentTicketNumber || "—"}
+                        </strong>
+                      </div>
+                    </>
+                  )}
                 </div>
               </>
             ) : (

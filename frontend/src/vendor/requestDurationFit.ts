@@ -8,7 +8,7 @@ export function selectionDurationPolicy(row: NamedQueueServiceDraft, options: Qu
   return unique.length === 1 ? unique[0] : undefined;
 }
 
-export function requestDurationFit(rows: NamedQueueServiceDraft[], options: QueueSelectionOptionsV4, requestStartedAt: number | undefined, monotonicNow: number) {
+export function requestDurationFit(rows: NamedQueueServiceDraft[], options: QueueSelectionOptionsV4, requestStartedAt: number | undefined, monotonicNow: number, executionMode: "parallel" | "sequential" = "parallel") {
   const unknown = {state: "unknown" as const, message: "We couldn't check the opening hours. Refresh hours to try again."};
   const window = options.serviceHoursWindow;
   if (!window || window.provisional !== true || !Number.isFinite(Date.parse(window.observedAt)) || !window.timezone || !Number.isFinite(requestStartedAt) || !Number.isFinite(monotonicNow) || monotonicNow < requestStartedAt!) return unknown;
@@ -23,14 +23,20 @@ export function requestDurationFit(rows: NamedQueueServiceDraft[], options: Queu
   if (!selected.length) return unknown;
   const policies: QueueDurationPolicyV4[] = [];
   const roots: {id: string; base: number; duration: number}[] = [];
+  const resources: {base: number; duration: number}[] = [];
   for (const row of selected) {
     const policy = selectionDurationPolicy(row, options);
     if (!policy) return unknown;
     policies.push(...row.courts.map(()=>policy));
+    resources.push(...row.courts.map(resource=>({base: policy.baseMinutes, duration: countPolicyIssue(resource.durationCount || "",policy) ? NaN : Number(resource.durationCount)*policy.baseMinutes})));
     roots.push({id: row.serviceId, base: policy.baseMinutes, duration: Math.max(...row.courts.map(resource=>countPolicyIssue(resource.durationCount || "",policy) ? NaN : Number(resource.durationCount)*policy.baseMinutes))});
   }
   let base: number, duration: number;
-  if (options.workflow.mode === "linear") {
+  if (executionMode === "sequential") {
+    if (options.workflow.mode !== "linear") return unknown;
+    base = resources.reduce((sum, resource) => sum + resource.base, 0);
+    duration = resources.reduce((sum, resource) => sum + resource.duration, 0);
+  } else if (options.workflow.mode === "linear") {
     base = Math.max(...roots.map(root=>root.base)); duration = Math.max(...roots.map(root=>root.duration));
   } else if (options.workflow.mode === "multi_station") {
     const stages = options.workflow.stages;
@@ -41,7 +47,7 @@ export function requestDurationFit(rows: NamedQueueServiceDraft[], options: Queu
       if(members.length){base+=Math.max(...members.map(root=>root.base));duration+=Math.max(...members.map(root=>root.duration));}
     }
   } else return unknown;
-  if (!Number.isSafeInteger(base) || base<=0) return unknown;
+  if (!Number.isSafeInteger(base) || base<=0 || (Number.isFinite(duration) && !Number.isSafeInteger(duration))) return unknown;
   let closesLabel: string;
   try { closesLabel = new Intl.DateTimeFormat(undefined,{hour:"numeric",minute:"2-digit",timeZone:window.timezone}).format(new Date(closes)); } catch {return unknown;}
   if (!countPolicyIntersection(policies)) return {state:"incompatible" as const,message:"These resources need different durations. Review your selections.",closesLabel,remaining,remainingMs,policies};

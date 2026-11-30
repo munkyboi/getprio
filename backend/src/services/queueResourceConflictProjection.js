@@ -1,5 +1,8 @@
 const capture = require("./queueSelectionCaptureV4");
 const availability = require("./queueNamedAvailabilityService");
+const bookings = require('../repositories/bookings');
+const v4 = require('./bookingSelectionServiceV4');
+const future = require('./bookingScheduledCapacityV4');
 
 function durationInput(value, service) {
   if (value.durationCount != null) return { durationCount: value.durationCount, durationPolicyRevision: value.durationPolicyRevision };
@@ -54,20 +57,24 @@ async function bookedConflict(client,scope,draft){
    WHERE p.tenant_id=$1 AND p.location_id=$2 AND p.ticket_id=$3 AND p.source='booking' AND p.contract_version=4
      AND b.queue_ticket_id=p.ticket_id AND to_jsonb(b)->>'selection_contract_version'='4'`,[scope.tenantId,scope.locationId,draft.published_ticket_id])).rows[0];
  if(!row)return undefined;
- const v4=require('./bookingSelectionServiceV4'),future=require('./bookingScheduledCapacityV4'),booking=await require('../repositories/bookings').findBookingById(row.id,{client}),record=await v4.current(client,booking);
+ const booking=await bookings.findBookingById(row.id,{client}),record=await v4.current(client,booking);
  try{
    const now=new Date((await client.query('SELECT clock_timestamp() AS at')).rows[0].at);
+   const executionMode=record.snapshot.executionMode||'parallel';
    if(now<new Date(record.snapshot.scheduledStartAt))throw Object.assign(new Error('This booking can be called when its scheduled time begins.'),{code:'BOOKING_NOT_STARTED'});
    await v4.assertFrozenResources(client,booking,record.snapshot);
-   await v4.assertSchedule(client,scope,record.snapshot.captured.items,record.snapshot.scheduledStartAt,{allowPast:true});
-   await v4.assertSchedule(client,scope,record.snapshot.captured.items,now.toISOString(),{allowPast:true});
+   await v4.assertSchedule(client,scope,record.snapshot.captured.items,record.snapshot.scheduledStartAt,{allowPast:true,executionMode});
+   await v4.assertSchedule(client,scope,record.snapshot.captured.items,now.toISOString(),{allowPast:true,executionMode});
+   const intervals=future.scheduledIntervals(record.snapshot.captured.items,now.toISOString(),executionMode);
+   const intervalById=new Map(intervals.map(interval=>[interval.selectionId,interval]));
    const groups=new Map();for(const item of record.snapshot.captured.items){const id=String(item.resource.poolId);groups.set(id,[...(groups.get(id)||[]),item]);}
    for(const [poolId,items] of groups){
-     const end=new Date(now.getTime()+Math.max(...items.map(item=>item.durationMinutes))*60000),pool=(await client.query('SELECT capacity FROM location_resource_pools WHERE tenant_id=$1 AND location_id=$2 AND id=$3',[scope.tenantId,scope.locationId,poolId])).rows[0];
-     const active=(await client.query('SELECT units,resource_member_id FROM resource_allocations WHERE tenant_id=$1 AND location_id=$2 AND pool_id=$3 AND released_at IS NULL',[scope.tenantId,scope.locationId,poolId])).rows.map(row=>({...row,starts_at:now,ends_at:end}));
-     const held=(await client.query("SELECT units,resource_member_id,starts_at,ends_at FROM resource_ledger_reservations WHERE tenant_id=$1 AND location_id=$2 AND pool_id=$3 AND state='protected' AND ticket_id IS DISTINCT FROM $4::bigint AND starts_at<$6 AND ends_at>$5",[scope.tenantId,scope.locationId,poolId,booking.queueTicketId,now,end])).rows;
-     const promises=(await future.readFuturePromises(client,scope,poolId,now,end)).filter(row=>!(row.booking_id===booking._id&&row.selection_revision===record.revision&&items.some(item=>item.selectionId===row.selection_id)));
-     future.assertIntervalCapacity(items.map(item=>({units:item.resource.totalUnits,resource_member_id:item.resourceMemberId||null,starts_at:now,ends_at:new Date(now.getTime()+item.durationMinutes*60000)})),[...active,...held,...promises],pool?.capacity);
+     const demands=items.map(item=>({selection_id:item.selectionId,units:item.resource.totalUnits,resource_member_id:item.resourceMemberId||null,starts_at:intervalById.get(item.selectionId).startsAt,ends_at:intervalById.get(item.selectionId).endsAt}));
+     const start=new Date(Math.min(...demands.map(item=>item.starts_at.getTime()))),end=new Date(Math.max(...demands.map(item=>item.ends_at.getTime()))),pool=(await client.query('SELECT capacity FROM location_resource_pools WHERE tenant_id=$1 AND location_id=$2 AND id=$3',[scope.tenantId,scope.locationId,poolId])).rows[0];
+     const active=(await client.query('SELECT units,resource_member_id FROM resource_allocations WHERE tenant_id=$1 AND location_id=$2 AND pool_id=$3 AND released_at IS NULL',[scope.tenantId,scope.locationId,poolId])).rows.map(row=>({...row,starts_at:start,ends_at:end}));
+     const held=(await client.query("SELECT units,resource_member_id,starts_at,ends_at FROM resource_ledger_reservations WHERE tenant_id=$1 AND location_id=$2 AND pool_id=$3 AND state='protected' AND ticket_id IS DISTINCT FROM $4::bigint AND starts_at<$6 AND ends_at>$5",[scope.tenantId,scope.locationId,poolId,booking.queueTicketId,start,end])).rows;
+     const promises=(await future.readFuturePromises(client,scope,poolId,start,end)).filter(row=>!(row.booking_id===booking._id&&row.selection_revision===record.revision&&items.some(item=>item.selectionId===row.selection_id)));
+     future.assertIntervalCapacity(demands,[...active,...held,...promises],pool?.capacity);
    }
    return null;
  }catch(error){if(!error.code)throw error;return{code:error.code,message:error.message,planRevision:draft.revision,stageId:'linear'};}

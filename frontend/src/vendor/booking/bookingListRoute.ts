@@ -1,0 +1,54 @@
+export const bookingStatuses = ["all", "pending", "confirmed", "rescheduled", "completed", "canceled", "expired", "missed"] as const;
+
+export type BookingListStatus = typeof bookingStatuses[number];
+
+export type BookingListRouteState = {
+  search: string;
+  status: BookingListStatus;
+  hideNonActive: boolean;
+  from: Date | null;
+  to: Date | null;
+  page: number;
+};
+
+function parseLocalDate(value: string | null): Date | null {
+  if (!value || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
+  const date = new Date(`${value}T00:00:00`);
+  return Number.isNaN(date.getTime()) || formatLocalDate(date) !== value ? null : date;
+}
+
+function formatLocalDate(date: Date): string {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+}
+
+export function readBookingListRoute(search: string): BookingListRouteState {
+  const params = new URLSearchParams(search);
+  const statusParam = params.get("bookingStatus");
+  const pageParam = Number(params.get("bookingPage"));
+  return {
+    search: params.get("bookingSearch") || "",
+    status: bookingStatuses.find((status) => status === statusParam) || "all",
+    hideNonActive: params.get("bookingActiveOnly") === "1",
+    from: parseLocalDate(params.get("bookingFrom")),
+    to: parseLocalDate(params.get("bookingTo")),
+    page: Number.isSafeInteger(pageParam) && pageParam > 0 ? pageParam : 1,
+  };
+}
+
+export function writeBookingListRoute(search: string, state: BookingListRouteState): string {
+  const params = new URLSearchParams(search);
+  const values: Record<string, string | null> = {
+    bookingSearch: state.search || null,
+    bookingStatus: state.status === "all" ? null : state.status,
+    bookingActiveOnly: state.hideNonActive ? "1" : null,
+    bookingFrom: state.from ? formatLocalDate(state.from) : null,
+    bookingTo: state.to ? formatLocalDate(state.to) : null,
+    bookingPage: state.page > 1 ? String(state.page) : null,
+  };
+  for (const [key, value] of Object.entries(values)) {
+    if (value === null) params.delete(key);
+    else params.set(key, value);
+  }
+  const encoded = params.toString();
+  return encoded ? `?${encoded}` : "";
+}
