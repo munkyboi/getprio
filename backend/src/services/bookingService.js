@@ -1145,6 +1145,7 @@ async function createCustomerBooking({ user, body }) {
   }
 
   const v4Scope={tenantId:String(tenant._id),locationId:String(location._id)};
+  if(isV4)v4.assertEnabled(v4Scope);
 
   const v4Hash=isV4?v4.commandHash('create',body):null;
   if(isV4){
@@ -1173,7 +1174,7 @@ async function createCustomerBooking({ user, body }) {
     throw error;
   }
   const requestedBundleItems = normalizeBookingBundleItems(body, serviceSlug);
-  if(!isV4&&v4.enabled()){
+  if(!isV4&&v4.enabledForScope(v4Scope)){
     const mapped=(await db.pool.query(`SELECT 1 FROM service_resource_requirements r JOIN vendor_services s ON(s.id,s.tenant_id)=(r.service_id,r.tenant_id)
       WHERE r.tenant_id=$1 AND r.location_id=$2 AND s.slug=ANY($3::text[]) LIMIT 1`,[tenant._id,location._id,requestedBundleItems.map(item=>item.serviceSlug)])).rows;
     if(mapped.length)throw Object.assign(new Error('Choose resources and duration in the resource booking form for this service.'),{statusCode:409,code:'BOOKING_RESOURCE_SELECTION_REQUIRED'});

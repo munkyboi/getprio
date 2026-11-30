@@ -83,3 +83,28 @@ test('allowed Berdugo/Ayala catalog exposes named Signature Skin Fade and four a
    assert.deepEqual(result.resourceServiceSlugs,['signature-skin-fade']);
  });
 });
+
+test('ordinary bookings in excluded locations retain the legacy path even when a service has a resource mapping',async()=>{
+ let resourceLookups=0;
+ const bookingService=loadModuleWithMocks(require.resolve('../src/services/bookingService'),{
+   './platformMaintenanceService':{assertNewIntake:async()=>{}},
+   '../config/db':{pool:{query:async sql=>{if(sql.includes('FROM service_resource_requirements')){resourceLookups++;return{rows:[{'?column?':1}]};}throw Error(`Unexpected query: ${sql}`);}}},
+   '../repositories/tenants':{findTenantBySlug:async()=>({_id:6,publicProfileEnabled:true,vendorApprovalStatus:'approved'})},
+   '../repositories/storeLocations':{findLocationByTenantAndSlug:async(_id,slug)=>({_id:slug==='main'?6:7,isActive:true})},
+   '../repositories/vendorServices':{normalizeServiceSlug:value=>value,findServiceByTenantAndSlug:async()=>({_id:1,slug:'signature-skin-fade',isActive:true,durationMinutes:30})},
+   '../repositories/locationServices':{findLocationServiceByLocationAndServiceId:async()=>({isActive:true})},
+   '../repositories/bookings':{}
+ });
+ const base={tenantSlug:'berdugo-barber-salon',serviceSlug:'signature-skin-fade',scheduledStartAt:'2030-12-01T10:00:00.000Z'};
+ await withEnvironment({NODE_ENV:'production',BOOKING_SELECTION_V4_ENABLED:'1',BOOKING_SELECTION_V4_PRODUCTION_SCOPES:'6:6'},async()=>{
+   await assert.rejects(bookingService.createCustomerBooking({user:{_id:1,email:'customer@example.test'},body:{...base,locationSlug:'other'}}),
+     {message:'Booking verification is required before submitting this request.'});
+   assert.equal(resourceLookups,0);
+   await assert.rejects(bookingService.createCustomerBooking({user:{_id:1,email:'customer@example.test'},body:{...base,locationSlug:'main'}}),
+     {code:'BOOKING_RESOURCE_SELECTION_REQUIRED'});
+   assert.equal(resourceLookups,1);
+   await assert.rejects(bookingService.createCustomerBooking({user:{_id:1,email:'customer@example.test'},body:{...base,locationSlug:'other',selectionContractVersion:4}}),
+     {code:'BOOKING_V4_NOT_ENABLED'});
+   assert.equal(resourceLookups,1);
+ });
+});
