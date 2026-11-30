@@ -29,7 +29,7 @@ async function readInventory(client, scope, location, actor) {
     w.service_started_at IS NOT NULL AND w.service_ended_at IS NULL AS timing_active
     FROM resource_allocations a LEFT JOIN tickets w ON (w.id,w.tenant_id,w.location_id)=(a.ticket_id,a.tenant_id,a.location_id)
     WHERE a.tenant_id=$1 AND a.location_id=$2 AND a.released_at IS NULL ORDER BY a.id LIMIT 1001`, values)).rows, 1000);
-  const reservations = bounded((await client.query(`SELECT r.id::text,r.pool_id::text,r.units,
+  const reservations = bounded((await client.query(`SELECT r.id::text,r.pool_id::text,r.ticket_id::text,r.units,
     r.starts_at <= transaction_timestamp() AND r.ends_at > transaction_timestamp() AS protects_now,
     r.ends_at <= transaction_timestamp() OR g.expires_at <= transaction_timestamp() AS protection_expired,
     (r.ends_at <= r.starts_at OR (r.group_id IS NOT NULL AND
@@ -50,7 +50,7 @@ async function readInventory(client, scope, location, actor) {
   // Deduplicate only an exact authoritative Queue hold, as scheduled-capacity admission does.
   const bookingSchema = (await client.query("SELECT to_regclass(format('%I.booking_v4_reservations',current_schema())) IS NOT NULL AS available")).rows[0];
   if (bookingSchema?.available === true) {
-    const promises = bounded((await client.query(`SELECT r.id::text,r.pool_id::text,r.units,
+    const promises = bounded((await client.query(`SELECT r.id::text,r.pool_id::text,b.queue_ticket_id::text AS ticket_id,r.units,
       r.starts_at <= transaction_timestamp() AND r.ends_at > transaction_timestamp() AS protects_now,
       r.ends_at <= transaction_timestamp() AS protection_expired,
       (r.ends_at <= r.starts_at OR b.id IS NULL OR r.selection_revision IS DISTINCT FROM b.selection_revision) AS protection_inconsistent
@@ -70,7 +70,7 @@ async function readInventory(client, scope, location, actor) {
     w.queue_date_key,w.pending_carry_over_since IS NOT NULL AS pending_carry_over,
     ${iso('w.service_started_at')} AS service_started_at,${iso('w.service_ended_at')} AS service_ended_at,
     ${startedResourceServicePredicate('w')} AS dispatch_service_started,
-    p.source AS plan_source,to_jsonb(p)->>'contract_version' AS plan_contract_version,to_jsonb(p)->>'workflow_mode' AS workflow_mode,p.items->0->>'serviceId' AS service_id,p.items->0->>'serviceName' AS service_name,
+    p.source AS plan_source,to_jsonb(p)->>'contract_version' AS plan_contract_version,to_jsonb(p)->>'workflow_mode' AS workflow_mode,to_jsonb(w)->>'queue_execution_type' AS queue_execution_type,p.items->0->>'serviceId' AS service_id,p.items->0->>'serviceName' AS service_name,
     p.items->0->>'durationMinutes' AS duration_minutes,
     p.items->0->'resource'->>'poolId' AS captured_pool_id,
     p.items->0->'resource'->>'unitsRequired' AS captured_units,
@@ -82,6 +82,7 @@ async function readInventory(client, scope, location, actor) {
     ORDER BY ${waitingPriorityOrder('w.')},w.id LIMIT 1001`, values)).rows, 1000);
   const poolIds = new Set(pools.map(pool => pool.id));
   const allocatedTickets = new Set(allocations.map(allocation => allocation.ticket_id));
+  const protectedTickets = new Set(reservations.map(reservation => reservation.ticket_id).filter(Boolean));
   const issues = [];
   for (const allocation of allocations) {
     if (!poolIds.has(allocation.pool_id) || !allocation.ticket_number || !allocation.timing_active) {
@@ -110,7 +111,14 @@ async function readInventory(client, scope, location, actor) {
     // Its workflow timing is projected only by the dedicated v2 plan boundary.
     const timingActive = ['3','4'].includes(row.plan_contract_version)||(row.plan_contract_version==='2'&&row.workflow_mode==='multi_station')
       ? allocatedTickets.has(row.id):parentTimingActive;
-    if (timingActive && !allocatedTickets.has(row.id)) issues.push({ code: 'active_timing_without_allocation', ticketId: row.id });
+    // Queue-day closure can terminalize an old, unallocated service without
+    // ending its historical timing. It does not consume present pool capacity.
+    const terminalLegacyTiming = row.status === 'unserved'
+      && (row.plan_contract_version === null || row.plan_contract_version === '1')
+      && (row.queue_execution_type === null || row.queue_execution_type === 'simple')
+      && !protectedTickets.has(row.id);
+    if (timingActive && !allocatedTickets.has(row.id) && !terminalLegacyTiming)
+      issues.push({ code: 'active_timing_without_allocation', ticketId: row.id });
     return { id: row.id, ticketNumber: row.ticket_number, status: row.status,
       serviceCounterId: row.service_counter_id, queueDayId: row.current_queue_day_id, queueDateKey: row.queue_date_key, pendingCarryOver: row.pending_carry_over,
       timingActive, serviceStartedAt: row.service_started_at,
