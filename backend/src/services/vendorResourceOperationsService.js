@@ -114,7 +114,7 @@ async function readInventory(client, scope, location, actor) {
     // Queue-day closure can terminalize an old, unallocated service without
     // ending its historical timing. It does not consume present pool capacity.
     const terminalLegacyTiming = row.status === 'unserved'
-      && !['2','3','4'].includes(row.plan_contract_version)
+      && (row.plan_contract_version === null || row.plan_contract_version === '1')
       && (row.queue_execution_type === null || row.queue_execution_type === 'simple')
       && !protectedTickets.has(row.id);
     if (timingActive && !allocatedTickets.has(row.id) && !terminalLegacyTiming)
