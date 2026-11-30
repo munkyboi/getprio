@@ -51,6 +51,10 @@ jobs:
           DO_APP_DIR: ${{ secrets.DO_APP_DIR || '/var/www/getprio' }}
           DEPLOY_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
           DEPLOY_BRANCH: ${{ github.event.workflow_run.head_branch || github.ref_name }}
+          # These are non-secret production Environment variables. Defaults
+          # keep resource activation disabled until explicitly configured.
+          VENDOR_RESOURCE_ACTIVATION_ENABLED: ${{ vars.VENDOR_RESOURCE_ACTIVATION_ENABLED || '0' }}
+          VENDOR_RESOURCE_ACTIVATION_PRODUCTION_SCOPES: ${{ vars.VENDOR_RESOURCE_ACTIVATION_PRODUCTION_SCOPES || '' }}
           PAYMONGO_MODE: ${{ secrets.PAYMONGO_MODE }}
           PAYMONGO_SANDBOX_SECRET_KEY: ${{ secrets.PAYMONGO_SANDBOX_SECRET_KEY }}
           PAYMONGO_SANDBOX_WEBHOOK_SECRET: ${{ secrets.PAYMONGO_SANDBOX_WEBHOOK_SECRET }}
@@ -81,6 +85,7 @@ jobs:
             echo "DEPLOY_BRANCH must be main or a release/* branch."
             exit 1
           fi
+          bash scripts/validate-vendor-resource-activation-config.sh
           if [ -z "${PAYMONGO_MODE}" ] || [ -z "${PAYMONGO_SANDBOX_SECRET_KEY}" ] || [ -z "${PAYMONGO_SANDBOX_WEBHOOK_SECRET}" ] || [ -z "${PAYMONGO_LIVE_SECRET_KEY}" ] || [ -z "${PAYMONGO_LIVE_WEBHOOK_SECRET}" ]; then
             echo "Missing one or more production PayMongo secrets."
             exit 1
@@ -143,6 +148,8 @@ jobs:
             # API's credentialed browser CORS policy derives its allowlist from
             # this value; omitting it silently falls back to the marketing URL.
             printf 'CUSTOMER_APP_URL=%s\n' "https://app.getprio.online"
+            printf 'VENDOR_RESOURCE_ACTIVATION_ENABLED=%s\n' "${VENDOR_RESOURCE_ACTIVATION_ENABLED}"
+            printf 'VENDOR_RESOURCE_ACTIVATION_PRODUCTION_SCOPES=%s\n' "${VENDOR_RESOURCE_ACTIVATION_PRODUCTION_SCOPES}"
             printf 'PAYMONGO_MODE=%s\n' "${PAYMONGO_MODE}"
             printf 'PAYMONGO_SANDBOX_SECRET_KEY=%s\n' "${PAYMONGO_SANDBOX_SECRET_KEY}"
             printf 'PAYMONGO_SANDBOX_WEBHOOK_SECRET=%s\n' "${PAYMONGO_SANDBOX_WEBHOOK_SECRET}"

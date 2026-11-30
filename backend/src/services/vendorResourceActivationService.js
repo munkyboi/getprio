@@ -27,7 +27,9 @@ function productionScopes(source){
 function enabled(source=process.env){
  if(source.VENDOR_RESOURCE_ACTIVATION_ENABLED!=='1')return false;
  if(['development','test'].includes(source.NODE_ENV))return source.LOCAL_API_PROFILE==='core';
- return source.NODE_ENV==='production'&&(source.API_ENVIRONMENT||'production')==='production'&&productionScopes(source)!==null;
+ // API_ENVIRONMENT selects Developer API host policy on the shared server;
+ // this Vendor action is gated by the production process and exact scope.
+ return source.NODE_ENV==='production'&&productionScopes(source)!==null;
 }
 function scopeEnabled(scope,source=process.env){
  if(!enabled(source))return false;
