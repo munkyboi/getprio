@@ -31,10 +31,10 @@ test('service management stays disabled while branch assignments are unavailable
 });
 
 const {ResourcePoolsGrid,ServiceRequirementsGrid}=require('../src/vendor/ResourceConfigurationCards.tsx');
-test('resource cards retain pool capacity and unavailable service relationships without enabling runtime tracking',()=>{
+test('resource cards distinguish configured capacity from live availability and unavailable service relationships',()=>{
  const data={version:'v',trackingAvailable:false,pools:[{id:'pool',name:'Courts',capacity:4,revision:2,tracking_enabled:false}],services:[],requirements:[{service_id:'gone',pool_id:'pool',units_required:2,revision:3}]};
  const poolHtml=renderToStaticMarkup(React.createElement(ResourcePoolsGrid,{data,items:data.pools,disabled:true,onEdit(){}}));
- assert.match(poolHtml,/4 units/);assert.match(poolHtml,/not available for activation/);assert.match(poolHtml,/disabled=""/);
+ assert.match(poolHtml,/4 units/);assert.match(poolHtml,/Configured capacity is not live availability/);assert.match(poolHtml,/disabled=""/);
  const html=renderToStaticMarkup(React.createElement(ServiceRequirementsGrid,{data,items:data.requirements,disabled:false,onEdit(){},onRemove(){}}));
  assert.match(html,/Assignment unavailable/);assert.match(html,/2 units/);assert.match(html,/Pool: Courts/);assert.match(html,/disabled=""/);
 });
