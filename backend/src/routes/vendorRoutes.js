@@ -37,6 +37,7 @@ const publicBoardThemeUploadService = require("../services/publicBoardThemeUploa
 const vendorMediaUploadService = require("../services/vendorMediaUploadService");
 const locationPaymentQrUploadService = require("../services/locationPaymentQrUploadService");
 const bookingService = require("../services/bookingService");
+const { getVendorReportsSummary } = require("../services/vendorReportsSummaryService");
 const resourceConfigurationService = require("../services/resourceConfigurationService");
 const locationCatalogService = require("../services/locationCatalogService");
 const locationHoursService = require("../services/locationHoursService");
@@ -335,6 +336,26 @@ router.get(
     }
     const snapshot = await getQueueSnapshot(tenant, { location, includeServiceTiming: true });
     res.json(snapshot);
+  })
+);
+
+router.get(
+  "/tenant/:tenantSlug/reports/summary",
+  asyncHandler(async (req, res) => {
+    const tenant = await getAuthorizedTenant(req.user, req.params.tenantSlug);
+    assertTenantPermission(req.user, tenant._id, "tenant.reports.read");
+    const locationSlug = normalizeRequestText(req.query.location);
+    if (!locationSlug) throw Object.assign(new Error("Choose a report location."), { statusCode: 400, code: "REPORT_LOCATION_REQUIRED" });
+    const location = await getLocationForTenant(tenant, locationSlug);
+    if (permissions.getTenantRole(req.user, tenant._id) === "staff") {
+      await assertBookingReadAccess(req.user, tenant, location);
+    }
+    res.json(await getVendorReportsSummary({
+      tenant,
+      location,
+      from: req.query.from,
+      to: req.query.to
+    }));
   })
 );
 
