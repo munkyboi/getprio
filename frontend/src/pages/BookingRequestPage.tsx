@@ -167,6 +167,11 @@ export function getCustomerBookingFlowAvailability(
   };
 }
 
+export function getDefaultResourceBookingForLink(resourceCatalog: BookingCatalogV4 | null, serviceSlug: string): boolean {
+  if (!resourceCatalog?.enabled || !resourceCatalog.resourceServiceIds?.length) return false;
+  return serviceSlug ? Boolean(resourceCatalog?.resourceServiceSlugs?.includes(serviceSlug)) : true;
+}
+
 function getBookingQuantityLabel(service: PublicVendorProfile["services"][number]) {
   return service.bookingQuantityLabel || "Units";
 }
@@ -466,8 +471,8 @@ export default function BookingRequestPage({ renderPresentation, renderResourceS
       return;
     }
     resourceBookingChoiceRef.current=null;
-    setResourceBooking(available);
-  }, [resourceCatalog, resourceBookingScopeKey]);
+    setResourceBooking(getDefaultResourceBookingForLink(resourceCatalog, serviceSlug));
+  }, [resourceCatalog, resourceBookingScopeKey, serviceSlug]);
   const [slotsLoading, setSlotsLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [proofSubmitting, setProofSubmitting] = useState(false);
