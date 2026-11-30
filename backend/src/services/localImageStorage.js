@@ -386,7 +386,6 @@ function createLocalImageStorage({ pool, assertSize = assertImageUploadSize }) {
   async function read(id, access, expectedProof) {
     if (!/^[a-f0-9]{48}$/u.test(id)) notFound();
     if (!localImageStorageEnabled()) notFound();
-    const readVendorMedia = Boolean(localVendorMediaStorageConfiguration());
     const readCustomerProof = Boolean(localCustomerProofReadConfiguration());
     try {
       for (const mode of ["customerProof", "vendorMedia", "poolDemo"]) {
