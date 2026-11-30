@@ -27,6 +27,21 @@ test("booking table viewport has Base UI content measurement and keyboard access
 
 const chromePath = process.env.CHROME_BIN || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 
+async function removeChromeTestDirectory(directory) {
+  const deadline = Date.now() + 15000;
+  let attempts = 0;
+  while (true) {
+    try {
+      fs.rmSync(directory, { recursive: true, force: true, maxRetries: 2, retryDelay: 50 });
+      return;
+    } catch (error) {
+      if (!["ENOTEMPTY", "EBUSY", "EPERM"].includes(error.code) || Date.now() >= deadline) throw error;
+      attempts += 1;
+      await new Promise((resolve) => setTimeout(resolve, Math.min(100 * attempts, 500)));
+    }
+  }
+}
+
 test("horizontal track and thumb appear when booking rows load later", { skip: !fs.existsSync(chromePath) }, async () => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "getprio-bookings-scroll-"));
   const profile = path.join(directory, "chrome-profile");
@@ -68,8 +83,19 @@ test("horizontal track and thumb appear when booking rows load later", { skip: !
     "--headless=new", "--no-sandbox", "--disable-gpu", "--disable-extensions", "--no-first-run",
     "--remote-debugging-port=0", "--remote-allow-origins=*", `--user-data-dir=${profile}`,
     `file://${path.join(directory, "index.html")}`,
-  ], { stdio: "ignore" });
+  ], { stdio: "ignore", detached: process.platform !== "win32" });
   const chromeClosed = new Promise((resolve) => chrome.once("close", resolve));
+  function stopChrome(signal) {
+    if (process.platform !== "win32" && chrome.pid) {
+      try {
+        process.kill(-chrome.pid, signal);
+        return;
+      } catch (error) {
+        if (error.code !== "ESRCH") throw error;
+      }
+    }
+    if (chrome.exitCode === null && chrome.signalCode === null) chrome.kill(signal);
+  }
   try {
     let port;
     for (let attempt = 0; attempt < 50; attempt += 1) {
@@ -126,7 +152,7 @@ test("horizontal track and thumb appear when booking rows load later", { skip: !
       socket.close();
     }
   } finally {
-    if (chrome.exitCode === null && chrome.signalCode === null) chrome.kill("SIGTERM");
+    stopChrome("SIGTERM");
     let closeTimer;
     const closed = await Promise.race([
       chromeClosed.then(() => true),
@@ -134,9 +160,9 @@ test("horizontal track and thumb appear when booking rows load later", { skip: !
     ]);
     clearTimeout(closeTimer);
     if (!closed) {
-      chrome.kill("SIGKILL");
+      stopChrome("SIGKILL");
       await chromeClosed;
     }
-    fs.rmSync(directory, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 });
+    await removeChromeTestDirectory(directory);
   }
 });
