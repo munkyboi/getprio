@@ -10,10 +10,32 @@ const {normalizePhilippineMobileNumber}=require('../utils/phone');
 const {instant}=require('./bookingSelectionContractV4');
 function fail(code,message,statusCode=409){throw Object.assign(new Error(message),{code,statusCode});}
 function enabled(){return process.env.BOOKING_SELECTION_V4_ENABLED==='1';}
+function productionScopes(source){
+ const raw=source.BOOKING_SELECTION_V4_PRODUCTION_SCOPES;
+ if(typeof raw!=='string'||raw.length>1024)return null;
+ if(raw==='')return new Set();
+ const entries=raw.split(',');
+ if(entries.length>64)return null;
+ const scopes=new Set();
+ for(const entry of entries){
+  const match=/^([1-9]\d{0,18}):([1-9]\d{0,18})$/u.exec(entry);
+  if(!match||BigInt(match[1])>9223372036854775807n||BigInt(match[2])>9223372036854775807n||scopes.has(entry))return null;
+  scopes.add(entry);
+ }
+ return scopes;
+}
+function scopeAllowed(scope,source=process.env){
+ if(source.BOOKING_SELECTION_V4_ENABLED!=='1')return false;
+ if(source.NODE_ENV!=='production')return true;
+ const tenantId=String(scope?.tenantId??''),locationId=String(scope?.locationId??'');
+ if(!/^[1-9]\d{0,18}$/u.test(tenantId)||!/^[1-9]\d{0,18}$/u.test(locationId)||BigInt(tenantId)>9223372036854775807n||BigInt(locationId)>9223372036854775807n)return false;
+ const scopes=productionScopes(source);
+ return scopes?.size===0||scopes?.has(`${tenantId}:${locationId}`)===true;
+}
 function assertEnabled(){if(!enabled())fail('BOOKING_V4_NOT_ENABLED','Resource bookings are not enabled for this location.');}
 const disabledCatalog=()=>({contractVersion:4,enabled:false,services:[]});
 async function readiness(client,scope){
- if(!enabled())return{ready:false,serviceIds:new Set()};
+ if(!scopeAllowed(scope))return{ready:false,serviceIds:new Set()};
  const queue=await queueTypes.execution(client,scope,{lock:false});
  if(queue.type!=='resource'||queue.capabilities.resource!==true||queue.policy?.lifecycle?.state!=='active'||queue.policy?.features?.booking?.enabled!==true)
    return{ready:false,serviceIds:new Set()};
@@ -454,4 +476,4 @@ function display(snapshot){
    extras:resource.extras.map(extra=>({name:extra.serviceName,quantity:extra.quantity,durationCount:extra.durationCount,durationMinutes:extra.durationMinutes,...pinned(extra.extraSelectionId,extra.durationMinutes)}))
   }))}))};
 }
-module.exports={enabled,readiness,assertReady,assertEnabled,catalog,pricedVersion,configurationSummary,resolvePublicScope,slots,quote,priceCapturedSelection,publicDetails,capturePlan,current,persist,assertPaymentVerified,confirm,cancel,assertSchedule,display,normalizePublicSelections,sanitizePublicSelections,assertVerifiedSelections,assertFrozenResources,assertCurrentProtection,linkedBooking,assertLinkedAdmission,convertChild,resolveChild,resolveUnstartedTicket,completeLinkedBooking,detachUnstartedForStaffResolution,reschedule,commandHash,commandKey,readReceipt,writeReceipt};
+module.exports={enabled,scopeAllowed,readiness,assertReady,assertEnabled,catalog,pricedVersion,configurationSummary,resolvePublicScope,slots,quote,priceCapturedSelection,publicDetails,capturePlan,current,persist,assertPaymentVerified,confirm,cancel,assertSchedule,display,normalizePublicSelections,sanitizePublicSelections,assertVerifiedSelections,assertFrozenResources,assertCurrentProtection,linkedBooking,assertLinkedAdmission,convertChild,resolveChild,resolveUnstartedTicket,completeLinkedBooking,detachUnstartedForStaffResolution,reschedule,commandHash,commandKey,readReceipt,writeReceipt};

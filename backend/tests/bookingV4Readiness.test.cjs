@@ -34,11 +34,49 @@ const fixture=()=>{
  return{v4,client,queries};
 };
 async function flagged(value,run){const old=process.env.BOOKING_SELECTION_V4_ENABLED;try{if(value===undefined)delete process.env.BOOKING_SELECTION_V4_ENABLED;else process.env.BOOKING_SELECTION_V4_ENABLED=value;await run();}finally{if(old===undefined)delete process.env.BOOKING_SELECTION_V4_ENABLED;else process.env.BOOKING_SELECTION_V4_ENABLED=old;}}
+async function productionScopes(value,run){
+ const previous={NODE_ENV:process.env.NODE_ENV,BOOKING_SELECTION_V4_ENABLED:process.env.BOOKING_SELECTION_V4_ENABLED,BOOKING_SELECTION_V4_PRODUCTION_SCOPES:process.env.BOOKING_SELECTION_V4_PRODUCTION_SCOPES};
+ try{process.env.NODE_ENV='production';process.env.BOOKING_SELECTION_V4_ENABLED='1';if(value===undefined)delete process.env.BOOKING_SELECTION_V4_PRODUCTION_SCOPES;else process.env.BOOKING_SELECTION_V4_PRODUCTION_SCOPES=value;await run();}
+ finally{for(const [key,old]of Object.entries(previous)){if(old===undefined)delete process.env[key];else process.env[key]=old;}}
+}
 
 test('global flag remains default off and performs no readiness query',async()=>{
  const {v4,client,queries}=fixture();
  await flagged(undefined,async()=>{assert.equal((await v4.catalog(client,scope(6,6))).enabled,false);await assert.rejects(v4.quote(client,scope(6,6),{}),{code:'BOOKING_V4_NOT_ENABLED'});});
  assert.equal(queries.length,0);
+});
+
+test('current production scope list restricts a ready second vendor until explicit generic rollout',async()=>{
+ const {v4,client,queries}=fixture();
+ await productionScopes('6:6',async()=>{
+   assert.equal((await v4.catalog(client,scope(6,6))).enabled,true);
+   const before=queries.length;
+   assert.deepEqual(await v4.catalog(client,scope(5,5)),{contractVersion:4,enabled:false,services:[]});
+   assert.equal(queries.length,before);
+   await assert.rejects(v4.quote(client,scope(5,5),{}),{code:'BOOKING_V4_NOT_ENABLED'});
+   await assert.rejects(v4.slots(client,scope(5,5),{date:'2030-12-01'}),{code:'BOOKING_V4_NOT_ENABLED'});
+ });
+ await productionScopes('',async()=>{
+   assert.equal((await v4.catalog(client,scope(5,5))).enabled,true);
+   assert.equal((await v4.catalog(client,scope(6,7))).enabled,false);
+ });
+});
+
+test('missing or malformed production scopes fail closed while an explicit list stays exact',async()=>{
+ const {v4,client,queries}=fixture();
+ for(const value of [undefined,'6:6,','6:6,6:6','6:6, 5:5','6:*','01:6','6:06','6:6\n5:5','9223372036854775808:6',Array.from({length:65},(_,i)=>`${i+1}:6`).join(',')]){
+   await productionScopes(value,async()=>{
+     assert.equal((await v4.catalog(client,scope(6,6))).enabled,false,String(value));
+     await assert.rejects(v4.quote(client,scope(6,6),{}),{code:'BOOKING_V4_NOT_ENABLED'});
+   });
+ }
+ assert.equal(queries.length,0);
+ await productionScopes('6:6,5:5',async()=>{
+   assert.equal(v4.scopeAllowed(scope(6,6)),true);
+   assert.equal(v4.scopeAllowed(scope(5,5)),true);
+   assert.equal(v4.scopeAllowed(scope(6,7)),false);
+   assert.equal(v4.scopeAllowed({tenantId:'6',locationId:'9223372036854775808'}),false);
+ });
 });
 
 test('ready locations on different vendors expose named services without numeric allowlists',async()=>{
