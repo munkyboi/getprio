@@ -4,6 +4,7 @@ const queueTypes = require('./queueTypeService');
 const captureV4 = require('./queueSelectionCaptureV4');
 
 const UNCONFIRMED = 'BOOKING_RESOURCE_PRICE_UNCONFIRMED';
+const ALL_OPERATIONAL_RESOURCE = 'all_operational_resource';
 function fail(code, message) {
   throw Object.assign(new Error(message), {code, statusCode: 409});
 }
@@ -21,16 +22,25 @@ function parseScopes(value) {
   return scopes;
 }
 
+function canonicalId(value) {
+  const id = String(value ?? '');
+  return /^[1-9]\d{0,18}$/u.test(id) && BigInt(id) <= 9223372036854775807n;
+}
+
 function enforcedFor(scope, source = process.env) {
   if (source.BOOKING_RESOURCE_PRICE_CONFIRMATION_ENABLED !== '1') return false;
-  const scopes = parseScopes(source.BOOKING_RESOURCE_PRICE_CONFIRMATION_SCOPES);
-  if (!scopes?.has(`${scope?.tenantId}:${scope?.locationId}`)) return false;
+  const configured = source.BOOKING_RESOURCE_PRICE_CONFIRMATION_SCOPES;
+  if (configured === ALL_OPERATIONAL_RESOURCE) {
+    if (!canonicalId(scope?.tenantId) || !canonicalId(scope?.locationId)) return false;
+  } else if (!parseScopes(configured)?.has(`${scope?.tenantId}:${scope?.locationId}`)) return false;
   return require('./bookingSelectionServiceV4').scopeAllowed(scope, source);
 }
 
 function couldApplyToTenant(tenantId, source = process.env) {
   if (source.BOOKING_RESOURCE_PRICE_CONFIRMATION_ENABLED !== '1' || source.BOOKING_SELECTION_V4_ENABLED !== '1') return false;
-  const scopes = parseScopes(source.BOOKING_RESOURCE_PRICE_CONFIRMATION_SCOPES);
+  const configured = source.BOOKING_RESOURCE_PRICE_CONFIRMATION_SCOPES;
+  if (configured === ALL_OPERATIONAL_RESOURCE) return canonicalId(tenantId);
+  const scopes = parseScopes(configured);
   return Boolean(scopes && [...scopes].some(entry => entry.startsWith(`${tenantId}:`)));
 }
 
