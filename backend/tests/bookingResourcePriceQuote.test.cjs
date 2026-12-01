@@ -22,16 +22,20 @@ test('priced V4 booking charges each selected court for each duration unit',asyn
 test('selection quote works before choosing a slot in parallel or back-to-back mode',async()=>{
  const {createHash}=require('node:crypto');
  const {loadModuleWithMocks}=require('./helpers/loadModuleWithMocks.cjs');
- const service={id:'27',durationPolicy:{baseMinutes:60,revision:'1'},extras:[]};
+ const service={id:'27',resourceReady:true,durationPolicy:{baseMinutes:60,revision:'1'},extras:[]};
  const raw={catalogRevision:'a'.repeat(64),workflow:{mode:'linear'},services:[service]};
  const captured=selection();
  const pricingRow={id:'27',price_amount_cents:45000,location_price_amount_cents:null,currency:'PHP',pricing_basis:'per_selected_resource_duration_unit',service_updated_at:'a',location_updated_at:'a'};
  const mocked=loadModuleWithMocks(require.resolve('../src/services/bookingSelectionServiceV4'),{
-  './queueSelectionCaptureV4':{readCatalog:async()=>raw,capture:async()=>captured}
+  './queueSelectionCaptureV4':{readCatalog:async()=>raw,capture:async()=>captured},
+  './queueTypeService':{execution:async()=>({type:'resource',capabilities:{resource:true},policy:{lifecycle:{state:'active'},features:{booking:{enabled:true}}}})},
+  './entitlementAdmissionService':{admit:async()=>({allowed:true})},
+  './queueResourceMinimumFeasibility':{evaluate:()=>({requestable:true})}
  });
  const client={query:async sql=>{
   if(sql.includes('AS unit_cents'))return{rows:[row('27')]};
   if(sql.includes('AS pricing_basis'))return{rows:[pricingRow]};
+  if(sql.includes('JOIN service_resource_requirements'))return{rows:[{id:'27',slug:'court',name:'Court rental'}]};
   throw Error(`Unexpected schedule or database query: ${sql}`);
  }};
  const previous=process.env.BOOKING_SELECTION_V4_ENABLED;process.env.BOOKING_SELECTION_V4_ENABLED='1';
@@ -52,7 +56,7 @@ test('selection quote works before choosing a slot in parallel or back-to-back m
 test('back-to-back capture validates priced catalog and pins each court interval',async()=>{
  const {createHash}=require('node:crypto');
  const {loadModuleWithMocks}=require('./helpers/loadModuleWithMocks.cjs');
- const service={id:'27',durationPolicy:{baseMinutes:60,revision:'1'},extras:[]};
+ const service={id:'27',resourceReady:true,durationPolicy:{baseMinutes:60,revision:'1'},extras:[]};
  const raw={catalogRevision:'a'.repeat(64),workflow:{mode:'linear'},services:[service]};
  const pricingRow={id:'27',price_amount_cents:45000,location_price_amount_cents:null,currency:'PHP',pricing_basis:'per_selected_resource_duration_unit',service_updated_at:'a',location_updated_at:'a'};
  const captured={items:[
@@ -60,11 +64,15 @@ test('back-to-back capture validates priced catalog and pins each court interval
   {selectionId:'court-2',selectionKind:'resource',serviceSelectionId:'service',serviceId:'27',durationMinutes:180}],
   serviceSelections:[{serviceSelectionId:'service',serviceId:'27',serviceName:'Court rental',resources:[]}]};
  const mocked=loadModuleWithMocks(require.resolve('../src/services/bookingSelectionServiceV4'),{
-  './queueSelectionCaptureV4':{readCatalog:async()=>raw,capture:async()=>structuredClone(captured)}
+  './queueSelectionCaptureV4':{readCatalog:async()=>raw,capture:async()=>structuredClone(captured)},
+  './queueTypeService':{execution:async()=>({type:'resource',capabilities:{resource:true},policy:{lifecycle:{state:'active'},features:{booking:{enabled:true}}}})},
+  './entitlementAdmissionService':{admit:async()=>({allowed:true})},
+  './queueResourceMinimumFeasibility':{evaluate:()=>({requestable:true})}
  });
  const hours=Array.from({length:7},(_,weekday)=>({weekday,opensAt:'00:00:00',closesAt:'23:59:59',isClosed:false}));
  const client={query:async sql=>{
   if(sql.includes('AS pricing_basis'))return{rows:[pricingRow]};
+  if(sql.includes('JOIN service_resource_requirements'))return{rows:[{id:'27',slug:'court',name:'Court rental'}]};
   if(sql.includes('SELECT timezone,is_active'))return{rows:[{timezone:'UTC',is_active:true,observed_at:'2029-11-29T00:00:00.000Z'}]};
   if(sql.includes('FROM store_hours'))return{rows:hours};
   if(sql.includes('vendor_availability_exceptions')||sql.includes('vendor_availability_blocks'))return{rows:[]};
