@@ -24,7 +24,15 @@ test("Customer V4 deployment config is disabled by default", () => {
   assert.equal(result.status, 0, result.stderr);
 });
 
-test("Customer V4 accepts only the approved exact enabled scopes", () => {
+test("Customer V4 accepts generic readiness mode with an exact blank scope", () => {
+  const result = validate({
+    BOOKING_SELECTION_V4_ENABLED: "1",
+    BOOKING_SELECTION_V4_PRODUCTION_SCOPES: "",
+  });
+  assert.equal(result.status, 0, result.stderr);
+});
+
+test("Customer V4 preserves approved exact restrictive scopes", () => {
   for (const scopes of ["5:5", "6:6", "5:5,6:6", "6:6,5:5"]) {
     const result = validate({
       BOOKING_SELECTION_V4_ENABLED: "1",
@@ -34,9 +42,8 @@ test("Customer V4 accepts only the approved exact enabled scopes", () => {
   }
 });
 
-test("Customer V4 rejects enabled mode without the exact scope", () => {
+test("Customer V4 rejects malformed or unapproved nonblank scopes", () => {
   for (const scopes of [
-    "",
     "6:7",
     "6:6,6:7",
     "5:5,5:5",

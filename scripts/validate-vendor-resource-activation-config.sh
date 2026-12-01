@@ -12,8 +12,11 @@ case "${enabled}" in
     fi
     ;;
   1)
-    if [[ -z "${scopes}" || "${#scopes}" -gt 64 || "${scopes}" == ,* || "${scopes}" == *, || "${scopes}" == *[[:space:]]* ]]; then
-      echo "Enabled resource activation must use approved test-vendor scopes." >&2
+    if [[ -z "${scopes}" ]]; then
+      exit 0
+    fi
+    if [[ "${#scopes}" -gt 64 || "${scopes}" == ,* || "${scopes}" == *, || "${scopes}" == *[[:space:]]* ]]; then
+      echo "Resource activation scopes must be blank or an approved exact test-vendor list." >&2
       exit 1
     fi
     IFS=',' read -r -a entries <<< "${scopes}"

@@ -32,7 +32,14 @@ test("production workflow defaults the test-vendor activation gate off", () => {
   assert.equal(validate().status, 0);
 });
 
-test("enabled production activation accepts each approved test scope and their combined allowlist", () => {
+test("enabled production activation accepts blank scopes for readiness-based activation", () => {
+  assert.equal(validate({
+    VENDOR_RESOURCE_ACTIVATION_ENABLED: "1",
+    VENDOR_RESOURCE_ACTIVATION_PRODUCTION_SCOPES: ""
+  }).status, 0);
+});
+
+test("enabled production activation preserves approved exact scoped restrictions", () => {
   for (const scopes of ["6:6", "5:5", "5:5,6:6", "6:6,5:5"]) {
     assert.equal(validate({
       VENDOR_RESOURCE_ACTIVATION_ENABLED: "1",
