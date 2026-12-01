@@ -59,6 +59,10 @@ jobs:
           # restricted to an explicitly approved production scope.
           BOOKING_SELECTION_V4_ENABLED: ${{ vars.BOOKING_SELECTION_V4_ENABLED || '0' }}
           BOOKING_SELECTION_V4_PRODUCTION_SCOPES: ${{ vars.BOOKING_SELECTION_V4_PRODUCTION_SCOPES || '' }}
+          # Resource price confirmation enforcement is opt-in and restricted
+          # to explicit canonical tenant/location scopes.
+          BOOKING_RESOURCE_PRICE_CONFIRMATION_ENABLED: ${{ vars.BOOKING_RESOURCE_PRICE_CONFIRMATION_ENABLED || '0' }}
+          BOOKING_RESOURCE_PRICE_CONFIRMATION_SCOPES: ${{ vars.BOOKING_RESOURCE_PRICE_CONFIRMATION_SCOPES || '' }}
           PAYMONGO_MODE: ${{ secrets.PAYMONGO_MODE }}
           PAYMONGO_SANDBOX_SECRET_KEY: ${{ secrets.PAYMONGO_SANDBOX_SECRET_KEY }}
           PAYMONGO_SANDBOX_WEBHOOK_SECRET: ${{ secrets.PAYMONGO_SANDBOX_WEBHOOK_SECRET }}
@@ -91,6 +95,7 @@ jobs:
           fi
           bash scripts/validate-vendor-resource-activation-config.sh
           bash scripts/validate-booking-selection-v4-config.sh
+          bash scripts/validate-booking-resource-price-confirmation-config.sh
           if [ -z "${PAYMONGO_MODE}" ] || [ -z "${PAYMONGO_SANDBOX_SECRET_KEY}" ] || [ -z "${PAYMONGO_SANDBOX_WEBHOOK_SECRET}" ] || [ -z "${PAYMONGO_LIVE_SECRET_KEY}" ] || [ -z "${PAYMONGO_LIVE_WEBHOOK_SECRET}" ]; then
             echo "Missing one or more production PayMongo secrets."
             exit 1
@@ -157,6 +162,8 @@ jobs:
             printf 'VENDOR_RESOURCE_ACTIVATION_PRODUCTION_SCOPES=%s\n' "${VENDOR_RESOURCE_ACTIVATION_PRODUCTION_SCOPES}"
             printf 'BOOKING_SELECTION_V4_ENABLED=%s\n' "${BOOKING_SELECTION_V4_ENABLED}"
             printf 'BOOKING_SELECTION_V4_PRODUCTION_SCOPES=%s\n' "${BOOKING_SELECTION_V4_PRODUCTION_SCOPES}"
+            printf 'BOOKING_RESOURCE_PRICE_CONFIRMATION_ENABLED=%s\n' "${BOOKING_RESOURCE_PRICE_CONFIRMATION_ENABLED}"
+            printf 'BOOKING_RESOURCE_PRICE_CONFIRMATION_SCOPES=%s\n' "${BOOKING_RESOURCE_PRICE_CONFIRMATION_SCOPES}"
             printf 'PAYMONGO_MODE=%s\n' "${PAYMONGO_MODE}"
             printf 'PAYMONGO_SANDBOX_SECRET_KEY=%s\n' "${PAYMONGO_SANDBOX_SECRET_KEY}"
             printf 'PAYMONGO_SANDBOX_WEBHOOK_SECRET=%s\n' "${PAYMONGO_SANDBOX_WEBHOOK_SECRET}"

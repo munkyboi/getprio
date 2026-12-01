@@ -24,7 +24,7 @@ export interface BookingCatalogServiceV4 {
   extras: Array<{serviceId:string;required:boolean}>;
   manualPaymentRequired:boolean;
 }
-export interface BookingCatalogV4 {contractVersion:4;enabled:boolean;catalogVersion?:string;reasonCode?:string;resourceServiceIds?:string[];resourceServiceSlugs?:string[];blockedServices?:Array<{id:string;name:string}>;services:BookingCatalogServiceV4[]}
+export interface BookingCatalogV4 {contractVersion:4;enabled:boolean;catalogVersion?:string;reasonCode?:string;resourceServiceIds?:string[];resourceServiceSlugs?:string[];blockedServices?:Array<{id:string;name:string;reasonCode?:string}>;services:BookingCatalogServiceV4[]}
 export interface BookingResourcePriceQuoteV4 {
   contractVersion: 4;
   catalogVersion: string;
