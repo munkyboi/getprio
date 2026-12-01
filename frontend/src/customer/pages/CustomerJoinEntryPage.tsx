@@ -43,16 +43,18 @@ export default function CustomerJoinEntryPage() {
           (result) => {
             if (disposed || !result) return;
             const text = result.getText();
-            if (
-              resolveCustomerJoin(
-                text,
-                window.location.origin,
-                appUrl("customer"),
-              )
-            ) {
+            const path = resolveCustomerJoin(
+              text,
+              window.location.origin,
+              appUrl("customer"),
+            );
+            if (path) {
+              disposed = true;
               setValue(text);
               setError("");
               setCamera(false);
+              stop();
+              navigate(path);
             } else setError("This QR code is not a GetPrio queue link.");
           },
         );
@@ -70,7 +72,7 @@ export default function CustomerJoinEntryPage() {
       disposed = true;
       stop();
     };
-  }, [camera, videoElement]);
+  }, [camera, videoElement, navigate]);
   return (
     <CustomerPage
       title="Join a queue."

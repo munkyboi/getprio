@@ -117,26 +117,39 @@ test("vendor route helpers normalize payloads and format entities", async () => 
   assert.equal(formattedService.bookingCapacityScope, "location");
 });
 
-test("vendor route helpers build mobile queue QR links from the dedicated HTTPS origin", () => {
-  const links = helpers.buildLocationLinks(
-    {
-      slug: "main",
-      queueBoardId: "123e4567-e89b-42d3-a456-426614174001",
-      queueJoinId: "123e4567-e89b-42d3-a456-426614174000"
-    },
-    { slug: "tenant" },
-    {
-      appBaseUrl: "http://localhost:5173/",
-      mobileQrBaseUrl: "https://192.168.1.22:5173/"
-    }
-  );
+test("vendor queue QR links use the configured Customer app origin ahead of legacy mobile QR origin", () => {
+  const cases = [
+    { tenantSlug: "vendor-one", locationSlug: "main" },
+    { tenantSlug: "vendor-two", locationSlug: "branch-2" }
+  ];
 
-  assert.deepEqual(links, {
-    joinUrl: "http://localhost:5173/join/tenant/main",
-    qrJoinUrl:
-      "https://192.168.1.22:5173/join/tenant/main?source=qr&id=123e4567-e89b-42d3-a456-426614174000",
-    monitorUrl: "http://localhost:5173/queue-board/123e4567-e89b-42d3-a456-426614174001"
-  });
+  for (const { tenantSlug, locationSlug } of cases) {
+    const queueJoinId = "123e4567-e89b-42d3-a456-426614174000";
+    const links = helpers.buildLocationLinks(
+      {
+        slug: locationSlug,
+        queueBoardId: "123e4567-e89b-42d3-a456-426614174001",
+        queueJoinId
+      },
+      { slug: tenantSlug },
+      {
+        appBaseUrl: "http://localhost:5173/",
+        customerAppUrl: "https://app.getprio.example/",
+        vendorAppUrl: "https://vendor.getprio.example/",
+        mobileQrBaseUrl: "https://getprio.example/"
+      }
+    );
+
+    assert.equal(links.joinUrl, `http://localhost:5173/join/${tenantSlug}/${locationSlug}`);
+    assert.equal(
+      links.qrJoinUrl,
+      `https://app.getprio.example/join/${tenantSlug}/${locationSlug}?source=qr&id=${queueJoinId}`
+    );
+    assert.equal(
+      links.monitorUrl,
+      `https://vendor.getprio.example/queue-board/123e4567-e89b-42d3-a456-426614174001`
+    );
+  }
 });
 
 test("mobile queue QR configuration requires a path-free HTTPS origin", () => {
