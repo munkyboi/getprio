@@ -16,18 +16,17 @@ export function savedServicePricingBasis(value: unknown): VendorServicePricingBa
 
 export function servicePriceFieldLabel(
   basis: VendorServicePricingBasis | undefined,
-  durationMinutes: number,
   allowBookingQuantity: boolean,
 ): string {
   if (basis === RESOURCE_DURATION_PRICE) {
-    return `Base price per selected resource per ${durationMinutes} minutes (PHP)`;
+    return "Base price per selected resource per configured duration unit (PHP)";
   }
   return allowBookingQuantity ? "Price per unit (PHP)" : "Service price (PHP)";
 }
 
-export function servicePricingBasisDescription(basis: VendorServicePricingBasis | undefined, durationMinutes: number): string {
+export function servicePricingBasisDescription(basis: VendorServicePricingBasis | undefined): string {
   if (basis === RESOURCE_DURATION_PRICE) {
-    return `For resource bookings, multiply the effective location price by each selected resource's quantity and number of ${durationMinutes}-minute blocks. Two resources for one block each cost twice the rate. Existing bookings keep their saved amount.`;
+    return "For resource bookings, multiply the effective location price by each selected resource's quantity and duration count. The duration unit comes from that location's queue policy. Two resources for one unit each cost twice the rate. Existing bookings keep their saved amount.";
   }
   if (basis === FLAT_SERVICE_PRICE) {
     return "For resource bookings, charge the effective location service price once, regardless of selected resources or duration counts. Ordinary bookings keep their own quantity pricing. Existing bookings keep their saved amount.";

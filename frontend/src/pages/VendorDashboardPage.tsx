@@ -6916,7 +6916,7 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
                   <ConfigurationSelect
                     name="pricingBasis"
                     label="Resource booking price rule"
-                    description={servicePricingBasisDescription(serviceForm.pricingBasis, serviceForm.durationMinutes)}
+                    description={servicePricingBasisDescription(serviceForm.pricingBasis)}
                     error={serviceForm.pricingBasis ? undefined : "Choose a valid price rule before saving."}
                     data={[
                       { value: FLAT_SERVICE_PRICE, label: "One service price per booking" },
@@ -6930,7 +6930,7 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
                   />
                   <ConfigurationNumber
                     step={0.01}
-                    label={servicePriceFieldLabel(serviceForm.pricingBasis, serviceForm.durationMinutes, serviceForm.allowBookingQuantity === true)}
+                    label={servicePriceFieldLabel(serviceForm.pricingBasis, serviceForm.allowBookingQuantity === true)}
                     min={0}
                     value={(serviceForm.priceAmountCents || 0) / 100}
                     onChange={(value) =>
