@@ -310,6 +310,7 @@ export interface VendorServiceSummary {
   manualPaymentRequired: boolean;
   bookingCapacityScope: BookingCapacityScope;
   priceAmountCents: number;
+  pricingBasis?: VendorServicePricingBasis;
   currency: "PHP";
   priceDisplay: string;
   isActive: boolean;
@@ -317,6 +318,8 @@ export interface VendorServiceSummary {
   createdAt: string | Date;
   updatedAt: string | Date;
 }
+
+export type VendorServicePricingBasis = "flat_per_booking" | "per_selected_resource_duration_unit";
 
 export interface LocationServiceSummary {
   id: string;
@@ -362,6 +365,7 @@ export interface SaveVendorServiceRequest {
   manualPaymentRequired?: boolean;
   bookingCapacityScope?: BookingCapacityScope;
   priceAmountCents: number;
+  pricingBasis?: VendorServicePricingBasis;
   priceDisplay?: string;
   isActive?: boolean;
   sortOrder?: number;

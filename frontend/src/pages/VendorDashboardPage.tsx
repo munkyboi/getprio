@@ -45,6 +45,7 @@ import { queueSettingsPayload, tenantSettingsFromSnapshot } from "../vendor/sett
 import { StaffManagement } from "../vendor/StaffManagement";
 import { CounterStaffAssignments } from "../vendor/CounterStaffAssignments";
 import { ServiceEditorTabs } from "../vendor/ServiceEditorTabs";
+import { FLAT_SERVICE_PRICE, RESOURCE_DURATION_PRICE, isVendorServicePricingBasis, savedServicePricingBasis, servicePriceFieldLabel, servicePricingBasisDescription } from "../vendor/servicePricingBasis";
 import { validateServiceEditor } from "../vendor/serviceEditorValidation";
 import { serviceQuantityError, dateExceptionPayload } from "../vendor/serviceConfigurationState";
 import { FieldGroup, FieldSet, FieldLegend } from "../vendor/components/ui/field";
@@ -1244,6 +1245,7 @@ const emptyServiceForm: SaveVendorServiceRequest = {
   manualPaymentRequired: false,
   bookingCapacityScope: "service",
   priceAmountCents: 0,
+  pricingBasis: FLAT_SERVICE_PRICE,
   priceDisplay: "",
   isActive: true,
   sortOrder: 0,
@@ -4140,6 +4142,7 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
       manualPaymentRequired: service?.manualPaymentRequired || false,
       bookingCapacityScope: service?.bookingCapacityScope || "service",
       priceAmountCents: service?.priceAmountCents || 0,
+      pricingBasis: service ? savedServicePricingBasis(service.pricingBasis) : FLAT_SERVICE_PRICE,
       priceDisplay: service?.priceDisplay || "",
       isActive: service?.isActive ?? true,
       sortOrder: service?.sortOrder || 0,
@@ -4230,6 +4233,7 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
     event.preventDefault();
     const submittedForm = event.currentTarget;
     if(!dashboardBootstrapQuery.data||dashboardBootstrapQuery.isError||!locationServicesQuery.data||locationServicesQuery.isError||servicesQuery.isError||!serviceForm.locationServices||serviceForm.locationServices.length!==dashboardBootstrapQuery.data.locationsResponse.locations.length||dashboardBootstrapQuery.data.locationsResponse.locations.some(location=>!serviceForm.locationServices?.some(assignment=>assignment.locationSlug===location.slug))){setError('Location settings are not ready. Retry loading locations before saving.');return;}
+    if(bookingSettingsAllowed&&!isVendorServicePricingBasis(serviceForm.pricingBasis)){setError('Choose a valid booking price rule before saving.');return;}
     if (!serviceSlugAvailable) { setError(serviceSlugMessage || "Choose an available service slug before saving."); return; }
     const validationError = validateServiceEditor(submittedForm, {
       quantityError: bookingSettingsAllowed ? serviceQuantityError(serviceForm) : "", checkingSlug: checkingServiceSlug,
@@ -6908,13 +6912,25 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
                     }))
                   }
                 />
-              </ConfigurationSection>{bookingSettingsAllowed && <ConfigurationSection title="Price and payment" description="Base service price; resource booking amounts are confirmed by the vendor.">                  <ConfigurationNumber
+              </ConfigurationSection>{bookingSettingsAllowed && <ConfigurationSection title="Price and payment" description="Set the base rate and how resource bookings are calculated. A location price can override this rate.">
+                  <ConfigurationSelect
+                    name="pricingBasis"
+                    label="Resource booking price rule"
+                    description={servicePricingBasisDescription(serviceForm.pricingBasis, serviceForm.durationMinutes)}
+                    error={serviceForm.pricingBasis ? undefined : "Choose a valid price rule before saving."}
+                    data={[
+                      { value: FLAT_SERVICE_PRICE, label: "One service price per booking" },
+                      { value: RESOURCE_DURATION_PRICE, label: "Per selected resource and duration unit" },
+                    ]}
+                    value={serviceForm.pricingBasis || null}
+                    placeholder="Choose a price rule"
+                    onChange={(value) => {
+                      if (isVendorServicePricingBasis(value)) setServiceForm((current) => ({ ...current, pricingBasis: value }));
+                    }}
+                  />
+                  <ConfigurationNumber
                     step={0.01}
-                    label={
-                      serviceForm.allowBookingQuantity
-                        ? "Price per unit (PHP)"
-                        : "Service price (PHP)"
-                    }
+                    label={servicePriceFieldLabel(serviceForm.pricingBasis, serviceForm.durationMinutes, serviceForm.allowBookingQuantity === true)}
                     min={0}
                     value={(serviceForm.priceAmountCents || 0) / 100}
                     onChange={(value) =>
