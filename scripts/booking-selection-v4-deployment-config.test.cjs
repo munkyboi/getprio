@@ -24,16 +24,30 @@ test("Customer V4 deployment config is disabled by default", () => {
   assert.equal(result.status, 0, result.stderr);
 });
 
-test("Customer V4 accepts only the exact approved enabled scope", () => {
-  const result = validate({
-    BOOKING_SELECTION_V4_ENABLED: "1",
-    BOOKING_SELECTION_V4_PRODUCTION_SCOPES: "6:6",
-  });
-  assert.equal(result.status, 0, result.stderr);
+test("Customer V4 accepts only the approved exact enabled scopes", () => {
+  for (const scopes of ["5:5", "6:6", "5:5,6:6", "6:6,5:5"]) {
+    const result = validate({
+      BOOKING_SELECTION_V4_ENABLED: "1",
+      BOOKING_SELECTION_V4_PRODUCTION_SCOPES: scopes,
+    });
+    assert.equal(result.status, 0, `${scopes}: ${result.stderr}`);
+  }
 });
 
 test("Customer V4 rejects enabled mode without the exact scope", () => {
-  for (const scopes of ["", "6:7", "6:6,6:7", " 6:6"]) {
+  for (const scopes of [
+    "",
+    "6:7",
+    "6:6,6:7",
+    "5:5,5:5",
+    " 6:6",
+    "6:6 ",
+    "6:6\n",
+    "6:6\r",
+    "6:6\nBOOKING_SELECTION_V4_ENABLED=0",
+    "*",
+    "5:5,6:6,7:7",
+  ]) {
     const result = validate({
       BOOKING_SELECTION_V4_ENABLED: "1",
       BOOKING_SELECTION_V4_PRODUCTION_SCOPES: scopes,
