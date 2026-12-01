@@ -94,8 +94,89 @@ declare global {
   }
 }
 
+type QueueTurnstileOptions = {
+  siteKey: string;
+  container: () => HTMLDivElement | null;
+  widgetId: { current: string | null };
+  retry: boolean;
+  onToken: (token: string) => void;
+  onFailure: () => void;
+};
+
+export function mountQueueJoinTurnstile(options: QueueTurnstileOptions): () => void {
+  let active = true;
+  let failed = false;
+  let solved = false;
+  let timeoutTimer: number | undefined;
+  let script = document.querySelector<HTMLScriptElement>(
+    'script[src^="https://challenges.cloudflare.com/turnstile/v0/api.js"]'
+  );
+  if (options.retry && script && !window.turnstile) {
+    script.remove();
+    script = null;
+  }
+
+  function fail() {
+    if (!active || failed) return;
+    failed = true;
+    window.clearInterval(pollTimer);
+    window.clearTimeout(timeoutTimer);
+    options.onFailure();
+  }
+
+  function render() {
+    const container = options.container();
+    if (!active || failed || !container || !window.turnstile || options.widgetId.current) return;
+    try {
+      options.widgetId.current = window.turnstile.render(container, {
+        sitekey: options.siteKey,
+        callback: (token) => {
+          if (!active || failed) return;
+          solved = true;
+          window.clearTimeout(timeoutTimer);
+          options.onToken(token);
+        },
+        "expired-callback": fail,
+        "error-callback": fail
+      });
+      window.clearInterval(pollTimer);
+      window.clearTimeout(timeoutTimer);
+      if (!solved) timeoutTimer = window.setTimeout(fail, 60000);
+    } catch {
+      fail();
+    }
+  }
+
+  let createdScript: HTMLScriptElement | null = null;
+  if (!script && !window.turnstile) {
+    script = document.createElement("script");
+    script.src = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
+    script.async = true;
+    script.defer = true;
+    createdScript = script;
+  }
+  script?.addEventListener("load", render);
+  script?.addEventListener("error", fail);
+  const pollTimer = window.setInterval(render, 250);
+  timeoutTimer = window.setTimeout(fail, 15000);
+  if (createdScript) document.head.appendChild(createdScript);
+  render();
+
+  return () => {
+    active = false;
+    window.clearInterval(pollTimer);
+    window.clearTimeout(timeoutTimer);
+    script?.removeEventListener("load", render);
+    script?.removeEventListener("error", fail);
+    if (options.widgetId.current && window.turnstile) {
+      window.turnstile.remove(options.widgetId.current);
+      options.widgetId.current = null;
+    }
+  };
+}
+
 // CUSTOMER JOIN PRESENTATION CONTRACT START
-export interface JoinQueuePresentationModel {tenantInfo:TenantSummary|null;locationName:string;queueSnapshot:QueueSnapshot|null;form:JoinQueueFormState;setForm:Dispatch<SetStateAction<JoinQueueFormState>>;error:string;submitting:boolean;otp:RequestJoinOtpResponse|null;otpCode:string;setOtpCode:(v:string)=>void;resendLabel:string;resendSecondsRemaining:number;requiresQueuePayment:boolean;canSkipOtp:boolean;queueIntakePaused:boolean;queueStateBadge:ReturnType<typeof getQueueStateSummary>;queueJoinUnavailable:boolean;requiresEmail:boolean;requiresPhone:boolean;pageTitle:string;signedInCustomer:boolean;shouldUseTurnstile:boolean;turnstileReady:boolean;turnstileContainerRef:RefObject<HTMLDivElement|null>;handleSubmit:(event:FormEvent<HTMLFormElement>)=>Promise<void>;handleVerifyOtp:(event?:FormEvent<HTMLFormElement>)=>Promise<void>;resendOtp:()=>Promise<void>;back:string;cancel:()=>void;maskedDeliveryTarget:string;}
+export interface JoinQueuePresentationModel {tenantInfo:TenantSummary|null;locationName:string;queueSnapshot:QueueSnapshot|null;form:JoinQueueFormState;setForm:Dispatch<SetStateAction<JoinQueueFormState>>;error:string;submitting:boolean;otp:RequestJoinOtpResponse|null;otpCode:string;setOtpCode:(v:string)=>void;resendLabel:string;resendSecondsRemaining:number;requiresQueuePayment:boolean;canSkipOtp:boolean;queueIntakePaused:boolean;queueStateBadge:ReturnType<typeof getQueueStateSummary>;queueJoinUnavailable:boolean;requiresEmail:boolean;requiresPhone:boolean;pageTitle:string;signedInCustomer:boolean;shouldUseTurnstile:boolean;turnstileReady:boolean;turnstileError:string;retryTurnstile:()=>void;turnstileContainerRef:RefObject<HTMLDivElement|null>;handleSubmit:(event:FormEvent<HTMLFormElement>)=>Promise<void>;handleVerifyOtp:(event?:FormEvent<HTMLFormElement>)=>Promise<void>;resendOtp:()=>Promise<void>;back:string;cancel:()=>void;maskedDeliveryTarget:string;}
 // CUSTOMER JOIN PRESENTATION CONTRACT END
 export default function JoinQueuePage({renderPresentation,onTicketIssued}:{renderPresentation?:(model:JoinQueuePresentationModel)=>ReactNode;onTicketIssued?:(path:string,state:unknown)=>void;}={}) {
   const { tenantSlug, locationSlug } = useParams<{ tenantSlug: string; locationSlug?: string }>();
@@ -119,6 +200,8 @@ export default function JoinQueuePage({renderPresentation,onTicketIssued}:{rende
   const [submitting, setSubmitting] = useState(false);
   const [turnstileToken, setTurnstileToken] = useState("");
   const [turnstileReady, setTurnstileReady] = useState(false);
+  const [turnstileError, setTurnstileError] = useState("");
+  const [turnstileAttempt, setTurnstileAttempt] = useState(0);
   const [otp, setOtp] = useState<RequestJoinOtpResponse | null>(null);
   const [otpCode, setOtpCode] = useState("");
   const [now, setNow] = useState(() => Date.now());
@@ -349,78 +432,46 @@ export default function JoinQueuePage({renderPresentation,onTicketIssued}:{rende
 
   useEffect(() => {
     setTurnstileToken("");
+    setTurnstileError("");
 
     if (!shouldUseTurnstile) {
       setTurnstileReady(true);
       return undefined;
     }
 
-    let active = true;
     setTurnstileReady(false);
-    const existingScript = document.querySelector<HTMLScriptElement>(
-      'script[src^="https://challenges.cloudflare.com/turnstile/v0/api.js"]'
-    );
-
-    function renderTurnstile() {
-      if (
-        !active ||
-        !turnstileContainerRef.current ||
-        !window.turnstile ||
-        turnstileWidgetIdRef.current
-      ) {
-        return;
+    return mountQueueJoinTurnstile({
+      siteKey: turnstileSiteKey,
+      container: () => turnstileContainerRef.current,
+      widgetId: turnstileWidgetIdRef,
+      retry: turnstileAttempt > 0,
+      onToken: (nextToken) => {
+        setTurnstileToken(nextToken);
+        setTurnstileReady(true);
+        setTurnstileError("");
+      },
+      onFailure: () => {
+        setTurnstileToken("");
+        setTurnstileReady(false);
+        setTurnstileError("Security check could not finish. Retry it, or open this link in your browser.");
       }
+    });
+  }, [shouldUseTurnstile, turnstileSiteKey, turnstileAttempt]);
 
-      turnstileWidgetIdRef.current = window.turnstile.render(turnstileContainerRef.current, {
-        sitekey: turnstileSiteKey,
-        callback: (nextToken) => {
-          setTurnstileToken(nextToken);
-          setTurnstileReady(true);
-        },
-        "expired-callback": () => {
-          setTurnstileToken("");
-          setTurnstileReady(false);
-        },
-        "error-callback": () => {
-          setTurnstileToken("");
-          setTurnstileReady(false);
-          setError("Verification could not load. Please refresh and try again.");
-        }
-      });
-    }
-
-    if (window.turnstile) {
-      renderTurnstile();
-    } else if (existingScript) {
-      existingScript.addEventListener("load", renderTurnstile, { once: true });
-    } else {
-      const script = document.createElement("script");
-      script.src = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
-      script.async = true;
-      script.defer = true;
-      script.addEventListener("load", renderTurnstile, { once: true });
-      document.head.appendChild(script);
-    }
-
-    return () => {
-      active = false;
-      if (existingScript) {
-        existingScript.removeEventListener("load", renderTurnstile);
-      }
-
-      if (turnstileWidgetIdRef.current && window.turnstile) {
-        window.turnstile.remove(turnstileWidgetIdRef.current);
-        turnstileWidgetIdRef.current = null;
-      }
-    };
-  }, [shouldUseTurnstile, turnstileSiteKey]);
+  function retryTurnstile() {
+    setTurnstileError("");
+    setTurnstileAttempt((attempt) => attempt + 1);
+  }
 
   function resetTurnstile() {
     setTurnstileToken("");
     setTurnstileReady(false);
+    setTurnstileError("");
 
     if (turnstileWidgetIdRef.current && window.turnstile) {
       window.turnstile.reset(turnstileWidgetIdRef.current);
+    } else {
+      retryTurnstile();
     }
   }
 
@@ -633,7 +684,19 @@ export default function JoinQueuePage({renderPresentation,onTicketIssued}:{rende
   }, [form.customerEmail, form.customerName, form.customerPhone, joinedQueueNavigationState, locationSlug, navigate, onTicketIssued, otp, otpCode, publicApiBase, tenantSlugValue, submitting, queueJoinUnavailable]);
 
 
-  if(renderPresentation)return renderPresentation({tenantInfo,locationName,queueSnapshot,form,setForm,error,submitting,otp,otpCode,setOtpCode,resendLabel,resendSecondsRemaining,requiresQueuePayment,canSkipOtp,queueIntakePaused,queueStateBadge,queueJoinUnavailable,requiresEmail,requiresPhone,pageTitle,signedInCustomer,shouldUseTurnstile,turnstileReady,turnstileContainerRef,handleSubmit,handleVerifyOtp,resendOtp,back:`/vendors/${tenantSlugValue}`,cancel:()=>navigate("/"),maskedDeliveryTarget:otp?maskDeliveryTarget(otp.deliveryChannel,otp.deliveryTarget):""});
+  if(renderPresentation)return renderPresentation({tenantInfo,locationName,queueSnapshot,form,setForm,error,submitting,otp,otpCode,setOtpCode,resendLabel,resendSecondsRemaining,requiresQueuePayment,canSkipOtp,queueIntakePaused,queueStateBadge,queueJoinUnavailable,requiresEmail,requiresPhone,pageTitle,signedInCustomer,shouldUseTurnstile,turnstileReady,turnstileError,retryTurnstile,turnstileContainerRef,handleSubmit,handleVerifyOtp,resendOtp,back:`/vendors/${tenantSlugValue}`,cancel:()=>navigate("/"),maskedDeliveryTarget:otp?maskDeliveryTarget(otp.deliveryChannel,otp.deliveryTarget):""});
+
+  let legacySecurityFeedback: ReactNode = null;
+  if (shouldUseTurnstile && !turnstileReady && !queueJoinUnavailable) {
+    if (turnstileError) {
+      legacySecurityFeedback = <Alert color="red"><Stack gap="xs"><Text>{turnstileError}</Text><Button type="button" variant="outline" onClick={retryTurnstile}>Retry security check</Button></Stack></Alert>;
+    } else {
+      legacySecurityFeedback = <output>Preparing security check…</output>;
+    }
+  }
+  let legacyJoinButtonLabel = canSkipOtp ? "Get priority number" : "Send verification code";
+  if (submitting) legacyJoinButtonLabel = canSkipOtp ? "Joining..." : "Sending code...";
+  else if (shouldUseTurnstile && !turnstileReady && !queueJoinUnavailable) legacyJoinButtonLabel = "Waiting for security check";
 
   return (
     <Stack className="vendor-profile-page join-queue-page" gap="lg" style={themeStyle}>
@@ -825,6 +888,7 @@ export default function JoinQueuePage({renderPresentation,onTicketIssued}:{rende
                   {shouldUseTurnstile ? (
                     <Paper className="finazze-soft-panel" p="md">
                       <div ref={turnstileContainerRef} />
+                      {legacySecurityFeedback}
                     </Paper>
                   ) : null}
                   {error ? <Alert color="red">{error}</Alert> : null}
@@ -835,13 +899,7 @@ export default function JoinQueuePage({renderPresentation,onTicketIssued}:{rende
                     size="lg"
                     type="submit"
                   >
-                    {submitting
-                      ? canSkipOtp
-                        ? "Joining..."
-                        : "Sending code..."
-                      : canSkipOtp
-                        ? "Get priority number"
-                        : "Send verification code"}
+                    {legacyJoinButtonLabel}
                   </Button>
                 </Stack>
               </form>
