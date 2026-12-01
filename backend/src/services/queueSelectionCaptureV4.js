@@ -239,7 +239,7 @@ async function capture(
   scope,
   input,
   expectedCatalogRevision,
-  { workflowOverride } = {},
+  { workflowOverride, bookingExecutionMode } = {},
 ) {
   validateSelections(input, { complete: true });
   const d = await data(client, scope);
@@ -354,7 +354,7 @@ async function capture(
     scope,
     normalized,
     d.options.catalogRevision,
-    { workflowOverride, allowConfiguredV4: true, allowNamedExtrasV1: true, validatedV4Extras },
+    { workflowOverride, allowConfiguredV4: true, allowNamedExtrasV1: true, validatedV4Extras, bookingExecutionMode },
   );
   for (const service of result.serviceSelections) {
     const p = rootPolicies.get(service.serviceSelectionId);

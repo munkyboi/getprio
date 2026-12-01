@@ -130,6 +130,25 @@ test('V4 named extra cannot duplicate a simultaneous member across parent resour
  await assert.rejects(capture(f,selections),{code:'NAMED_RESOURCE_DUPLICATE'});
  assert.equal(f.writes.length,0);
 });
+test('booking-only back-to-back service stages may reuse a named member; queue and parallel stages may not',async()=>{
+ const f=fixture({mode:'named'});
+ for(const service of f.services.slice(0,2)){
+  service.pool_id='11';service.capacity=1;service.selection_mode='named';service.configuration=configuration('named');
+ }
+ const selections=['22','23'].map((serviceId,index)=>({
+  serviceSelectionId:`service-${index}`,serviceId,
+  resources:[{resourceSelectionId:`resource-${index}`,resourceMemberId:member,quantity:1,durationCount:1,durationPolicyRevision:'4',extras:[]}]
+ }));
+ const catalog=await v4.readCatalog(f,scope);
+ await assert.rejects(v4.capture(f,scope,selections,catalog.catalogRevision),{code:'NAMED_RESOURCE_DUPLICATE'});
+ await assert.rejects(v4.capture(f,scope,selections,catalog.catalogRevision,{bookingExecutionMode:'parallel'}),{code:'NAMED_RESOURCE_DUPLICATE'});
+ const captured=await v4.capture(f,scope,selections,catalog.catalogRevision,{bookingExecutionMode:'sequential'});
+ assert.deepEqual(captured.items.map(item=>item.resourceMemberId),[member,member]);
+ assert.equal(f.writes.length,0);
+ const sameStage=structuredClone(selections.slice(0,1));
+ sameStage[0].resources.push({...sameStage[0].resources[0],resourceSelectionId:'duplicate-in-stage'});
+ await assert.rejects(v4.capture(f,scope,sameStage,catalog.catalogRevision,{bookingExecutionMode:'sequential'}),{code:'NAMED_RESOURCE_DUPLICATE'});
+});
 
 test('historical V2 line drafts reject injected nested extras',()=>{
  const drafts=require('../src/repositories/queuePlanDrafts');

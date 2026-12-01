@@ -7,9 +7,9 @@ test('half-open adjacent exact member bookings are independent',()=>{
 });
 test('back-to-back scheduling staggers resources while extras overlap their selected resource',()=>{
  const items=[
-  {selectionId:'court-1',selectionKind:'resource',durationMinutes:60},
-  {selectionId:'addon-1',selectionKind:'extra',parentResourceSelectionId:'court-1',durationMinutes:20},
-  {selectionId:'court-2',selectionKind:'resource',durationMinutes:30},
+  {selectionId:'court-1',serviceSelectionId:'service-1',selectionKind:'resource',durationMinutes:60},
+  {selectionId:'addon-1',serviceSelectionId:'service-1',selectionKind:'extra',parentResourceSelectionId:'court-1',durationMinutes:20},
+  {selectionId:'court-2',serviceSelectionId:'service-2',selectionKind:'resource',durationMinutes:30},
  ];
  const start='2026-11-02T10:00:00Z';
  const parallel=scheduledIntervals(items,start,'parallel');
@@ -24,6 +24,28 @@ test('back-to-back scheduling staggers resources while extras overlap their sele
   ['addon-1','2026-11-02T10:00:00.000Z','2026-11-02T10:20:00.000Z'],
   ['court-2','2026-11-02T11:00:00.000Z','2026-11-02T11:30:00.000Z'],
  ]);
+});
+test('back-to-back services group selected members together and reuse a member after the longest leaf ends',()=>{
+ const items=[
+  {selectionId:'first-a',serviceSelectionId:'first',selectionKind:'resource',durationMinutes:30,bookingScheduleVersion:2},
+  {selectionId:'first-b',serviceSelectionId:'first',selectionKind:'resource',durationMinutes:60,bookingScheduleVersion:2},
+  {selectionId:'second-a',serviceSelectionId:'second',selectionKind:'resource',durationMinutes:45,bookingScheduleVersion:2},
+ ];
+ const intervals=scheduledIntervals(items,'2026-11-02T10:00:00Z','sequential');
+ assert.deepEqual(intervals.map(({selectionId,startsAt,endsAt})=>[selectionId,startsAt.toISOString(),endsAt.toISOString()]),[
+  ['first-a','2026-11-02T10:00:00.000Z','2026-11-02T10:30:00.000Z'],
+  ['first-b','2026-11-02T10:00:00.000Z','2026-11-02T11:00:00.000Z'],
+  ['second-a','2026-11-02T11:00:00.000Z','2026-11-02T11:45:00.000Z'],
+ ]);
+ assert.doesNotThrow(()=>assertIntervalCapacity([
+  row('10:00','10:30',1,'remy'),row('10:00','11:00',1,'xavier'),row('11:00','11:45',1,'remy'),
+ ],[],2));
+ const legacy=scheduledIntervals(items.map(({bookingScheduleVersion,...item})=>item),'2026-11-02T10:00:00Z','sequential');
+ assert.deepEqual(legacy.map(item=>item.startsAt.toISOString()),[
+  '2026-11-02T10:00:00.000Z','2026-11-02T10:30:00.000Z','2026-11-02T11:30:00.000Z',
+ ],'unmarked existing booking snapshots retain their original per-resource schedule');
+ assert.throws(()=>scheduledIntervals(items.map(({serviceSelectionId,...item})=>item),'2026-11-02T10:00:00Z','sequential'),{code:'INVALID_BOOKING_SCHEDULE'});
+ assert.throws(()=>scheduledIntervals([{...items[0],bookingScheduleVersion:1},...items.slice(1)],'2026-11-02T10:00:00Z','sequential'),{code:'INVALID_BOOKING_SCHEDULE'});
 });
 test('exact different members coexist; anonymous demand cannot prove a named member free',()=>{
  assert.doesNotThrow(()=>assertIntervalCapacity([row('10:00','11:00',1,'court1')],[row('10:00','11:00',1,'court2')],2));

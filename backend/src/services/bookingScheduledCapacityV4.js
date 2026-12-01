@@ -13,6 +13,12 @@ function scheduledIntervals(items, scheduledStartAt, executionMode = 'parallel')
   if (!Array.isArray(items) || !items.length || !['parallel', 'sequential'].includes(executionMode))
     throw Object.assign(new Error('The booking schedule could not be verified.'), {code:'INVALID_BOOKING_SCHEDULE',statusCode:400});
   const origin = instant(scheduledStartAt);
+  const versions = executionMode === 'sequential'
+    ? new Set(items.map(item => item.bookingScheduleVersion ?? 1))
+    : new Set([1]);
+  if (versions.size !== 1 || ![1,2].includes([...versions][0]))
+    throw Object.assign(new Error('The booking schedule version could not be verified.'), {code:'INVALID_BOOKING_SCHEDULE',statusCode:400});
+  const serviceStages = executionMode === 'sequential' && versions.has(2);
   const byParent = new Map();
   for (const item of items) {
     if (item.selectionKind === 'extra' && item.parentResourceSelectionId) {
@@ -23,20 +29,34 @@ function scheduledIntervals(items, scheduledStartAt, executionMode = 'parallel')
   }
   let cursor = origin;
   const result = [];
-  const scheduled = new Set();
+  const stages = [];
   for (const item of items) {
-    if (scheduled.has(item.selectionId)) continue;
     if (item.selectionKind === 'extra' && item.parentResourceSelectionId) continue;
-    const groupStart = executionMode === 'sequential' ? cursor : origin;
-    const group = [item, ...(byParent.get(item.selectionId) || [])];
-    for (const member of group) {
-      const duration = Number(member.durationMinutes);
-      if (!Number.isSafeInteger(duration) || duration < 1)
-        throw Object.assign(new Error('The resource duration could not be verified.'), {code:'INVALID_BOOKING_INTERVAL',statusCode:400});
-      result.push({selectionId:member.selectionId,startsAt:new Date(groupStart),endsAt:new Date(groupStart + duration * 60000)});
-      scheduled.add(member.selectionId);
+    if (serviceStages && !item.serviceSelectionId)
+      throw Object.assign(new Error('A service stage is required for back-to-back scheduling.'), {code:'INVALID_BOOKING_SCHEDULE',statusCode:400});
+    let stage = serviceStages
+      ? stages.find(candidate => candidate.serviceSelectionId === item.serviceSelectionId)
+      : null;
+    if (!stage) {
+      stage = {serviceSelectionId:item.serviceSelectionId,roots:[]};
+      stages.push(stage);
     }
-    if (executionMode === 'sequential') cursor += Number(item.durationMinutes) * 60000;
+    stage.roots.push(item);
+  }
+  for (const stage of stages) {
+    const groupStart = executionMode === 'sequential' ? cursor : origin;
+    let stageMinutes = 0;
+    for (const root of stage.roots) {
+      const group = [root, ...(byParent.get(root.selectionId) || [])];
+      for (const member of group) {
+        const duration = Number(member.durationMinutes);
+        if (!Number.isSafeInteger(duration) || duration < 1)
+          throw Object.assign(new Error('The resource duration could not be verified.'), {code:'INVALID_BOOKING_INTERVAL',statusCode:400});
+        result.push({selectionId:member.selectionId,startsAt:new Date(groupStart),endsAt:new Date(groupStart + duration * 60000)});
+        stageMinutes = Math.max(stageMinutes,duration);
+      }
+    }
+    if (executionMode === 'sequential') cursor += (serviceStages ? stageMinutes : Number(stage.roots[0].durationMinutes)) * 60000;
   }
   if (result.length !== items.length)
     throw Object.assign(new Error('The selected resource schedule needs review.'), {code:'INVALID_BOOKING_SCHEDULE',statusCode:400});
