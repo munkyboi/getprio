@@ -107,7 +107,9 @@ export function CustomerResourceSelectionView({
       ) : null}
       {m.catalog.blockedServices?.map((s) => (
         <Alert data-intent="warning" key={s.id}>
-          {s.name} needs staff, space, or equipment availability setup. Please contact the vendor.
+          {s.name}: {s.reasonCode === "BOOKING_RESOURCE_PRICE_UNCONFIRMED"
+            ? "Booking for this service is temporarily unavailable. Please contact the vendor."
+            : "This service needs staff, space, or equipment availability setup. Please contact the vendor."}
         </Alert>
       ))}
 
