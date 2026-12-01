@@ -35,6 +35,23 @@ import { namedPolicyReady, namedPolicyVerificationRequired, policyAssignmentChoi
 
 export type PolicySection = "general" | "duration" | "resources";
 export type PolicyReviewTarget = { tenant: string; location: string; serviceId: string; key: string };
+export function policyReviewTargetFromNavigation(state: unknown, search: string): PolicyReviewTarget | null {
+  if (!state || typeof state !== "object" || !("policyReviewTarget" in state)) return null;
+  const target = state.policyReviewTarget;
+  if (!target || typeof target !== "object" || !("tenant" in target) || !("location" in target) || !("serviceId" in target) || !("key" in target)) return null;
+  if (typeof target.tenant !== "string" || typeof target.location !== "string" || typeof target.serviceId !== "string" || typeof target.key !== "string") return null;
+  const params = new URLSearchParams(search);
+  return target.tenant && target.location && target.serviceId && target.key && params.get("business") === target.tenant && params.get("location") === target.location
+    ? target as PolicyReviewTarget : null;
+}
+export function withoutPolicyReviewTarget(state: unknown): Record<string, unknown> {
+  if (!state || typeof state !== "object") return {};
+  const { policyReviewTarget: _reviewTarget, ...rest } = state as Record<string, unknown>;
+  return rest;
+}
+export function policyReviewLocation(target: PolicyReviewTarget | null, tenant: string, locations: Array<{ slug: string }>, fallback: string): string {
+  return target?.tenant === tenant && locations.some((item) => item.slug === target.location) ? target.location : fallback;
+}
 export function scopedPolicyReviewTarget(target: PolicyReviewTarget | null, tenant: string, location: string): PolicyReviewTarget | null {
   return target?.tenant === tenant && target.location === location ? target : null;
 }

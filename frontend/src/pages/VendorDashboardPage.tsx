@@ -7,7 +7,7 @@ import { ResourceReadStatus } from '../vendor/ResourceReadStatus';
 import { clearQueueReview, initialQueueLocation } from '../vendor/queueReviewRoute';
 import { SkippedQueueRequests } from "../vendor/SkippedQueueRequests";
 import { CounterQueueControls } from "../vendor/CounterQueueControls";
-import { QueueServicePolicyEditor, scopedPolicyReviewTarget, type PolicyReviewTarget } from '../vendor/QueueServicePolicyEditor';
+import { QueueServicePolicyEditor, policyReviewLocation, policyReviewTargetFromNavigation, scopedPolicyReviewTarget, withoutPolicyReviewTarget, type PolicyReviewTarget } from '../vendor/QueueServicePolicyEditor';
 import { NamedQueuePanel } from "../vendor/NamedQueuePanel";
 import { ButtonGroup, ButtonGroupSeparator } from "../vendor/components/ui/button-group";
 import { DateExceptionsGrid } from "../vendor/DateExceptionsGrid";
@@ -2186,6 +2186,7 @@ function VendorDashboardContent() {
   const { token, user, loading, logout, refreshUser, changePassword, section, locationSlug, routeServiceSlug, bookingId, location, navigate, queryClient } = useVendorDashboardRouting();
   const boardApprovalReturn = queueBoardReturnPath(location.search);
   const { currentSection, invalidSection } = useVendorDashboardRouteState(section, locationSlug, routeServiceSlug, bookingId);
+  const routedPolicyReviewTarget = useMemo(() => policyReviewTargetFromNavigation(location.state, location.search), [location.state, location.search]);
   // `/dashboard/locations` is the public route alias for the internal
   // `tenants` section. Keep it valid long enough for currentSection to render
   // the Administration view instead of falling back to Live queue.
@@ -2247,10 +2248,10 @@ function VendorDashboardContent() {
   const [locationsTab, setLocationsTab] = useState("locations");
   const [resourceConfigurationBusy, setResourceConfigurationBusy] = useState(false);
   const [resourceConfigurationDialogOpen, setResourceConfigurationDialogOpen] = useState(false);
-  const [servicesTab, setServicesTab] = useState<"catalog" | "weekly" | "exceptions" | "queue-policy">("catalog");
-  const [policyReviewTarget, setPolicyReviewTarget] = useState<PolicyReviewTarget | null>(null);
+  const [servicesTab, setServicesTab] = useState<"catalog" | "weekly" | "exceptions" | "queue-policy">(() => routedPolicyReviewTarget && currentSection === "services" ? "queue-policy" : "catalog");
+  const [policyReviewTarget, setPolicyReviewTarget] = useState<PolicyReviewTarget | null>(() => routedPolicyReviewTarget);
   useEffect(() => {
-    setPolicyReviewTarget((current) => scopedPolicyReviewTarget(current, selectedTenantSlug, selectedLocationSlug));
+    if (selectedTenantSlug && selectedLocationSlug) setPolicyReviewTarget((current) => scopedPolicyReviewTarget(current, selectedTenantSlug, selectedLocationSlug));
   }, [selectedTenantSlug, selectedLocationSlug]);
   useEffect(() => {
     if (currentSection !== "services") setPolicyReviewTarget(null);
@@ -2631,14 +2632,14 @@ function VendorDashboardContent() {
     setActiveLocationLimit(locationsResponse.activeLocationLimit);
     setPlatformDefaultTimezone(locationsResponse.defaultTimezone);
     if (!selectedLocationSlug || !locationsResponse.locations.some((item) => item.slug === selectedLocationSlug)) {
-      setSelectedLocationSlug(initialQueueLocation(locationsResponse.locations,window.location.search));
+      setSelectedLocationSlug(policyReviewLocation(routedPolicyReviewTarget, selectedTenantSlug, locationsResponse.locations, initialQueueLocation(locationsResponse.locations, window.location.search)));
     }
     setSnapshot((current) => selectFreshestQueueSnapshot(current, snapshotResponse));
     const incomingSettings = tenantSettingsFromSnapshot(snapshotResponse.tenant);
     savedSettings.current = incomingSettings;
     if (!unsavedForm.current.hasEdits()) setSettings(incomingSettings);
     setVendorNotificationSettings(notificationSettings);
-  }, [dashboardBootstrapQuery.data, selectedLocationSlug]);
+  }, [dashboardBootstrapQuery.data, selectedLocationSlug, routedPolicyReviewTarget, selectedTenantSlug]);
 
   useEffect(() => {
     if (!token || !selectedTenantSlug || !canManageContactSettings) {
@@ -6727,9 +6728,10 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
                   const params = new URLSearchParams(location.search);
                   params.set("business", selectedTenantSlug);
                   params.set("location", selectedLocationSlug);
-                  setPolicyReviewTarget({ tenant: selectedTenantSlug, location: selectedLocationSlug, serviceId, key: crypto.randomUUID() });
+                  const target = { tenant: selectedTenantSlug, location: selectedLocationSlug, serviceId, key: crypto.randomUUID() };
+                  setPolicyReviewTarget(target);
                   setServicesTab("queue-policy");
-                  navigate(workspacePath("services", "administration", `?${params.toString()}`));
+                  navigate(workspacePath("services", "administration", `?${params.toString()}`), { state: { ...withoutPolicyReviewTarget(location.state), policyReviewTarget: target } });
                 }) : undefined}
               />
             ) : (
@@ -7610,7 +7612,10 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
     const availabilityReady = hasReadyAvailability(availabilityQuery.data, availabilityQuery.error, catalogReady);
     const activeServices = services.filter((service) => service.isActive).length;
     const changeTab = (value: unknown) => selectServicesTab(value, servicesTab, canLeaveFeature, (next) => {
-      if (next !== "queue-policy") setPolicyReviewTarget(null);
+      if (next !== "queue-policy") {
+        setPolicyReviewTarget(null);
+        if (routedPolicyReviewTarget) navigate({ pathname: location.pathname, search: location.search, hash: location.hash }, { replace: true, state: withoutPolicyReviewTarget(location.state) });
+      }
       setServicesTab(next as typeof servicesTab);
     });
     const remove = (
@@ -7812,7 +7817,10 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
             {queuePolicyVisible?<ConfigTabsContent value="queue-policy">
               <OperationQueryState loading={servicesQuery.isPending} error={servicesQuery.error} onRetry={()=>void servicesQuery.refetch()}/>
               <OperationQueryState loading={locationServicesQuery.isPending} error={locationServicesQuery.error} onRetry={()=>void locationServicesQuery.refetch()}/>
-              <QueueServicePolicyEditor key={`${selectedTenantSlug}:${selectedLocationSlug}`} token={token} tenant={selectedTenantSlug} location={selectedLocationSlug} services={servicesQuery.data?.services || []} assignments={locationServicesQuery.data?.locationServices || []} locations={locations} servicesReady={catalogReady} assignmentsReady={assignmentsReady} canManage={resourceSetupAllowed&&(isOwner||isAdmin)} reviewTarget={scopedPolicyReviewTarget(policyReviewTarget, selectedTenantSlug, selectedLocationSlug)} onReviewTargetHandled={key=>setPolicyReviewTarget(current=>current?.key===key?null:current)} onBusy={value=>setBusyAction(value?'queue-service-policy':'')} onCloseForm={()=>unsavedForm.current.discardId('queue-service-policy')} onNotice={showSuccessNotification}/>
+              <QueueServicePolicyEditor key={`${selectedTenantSlug}:${selectedLocationSlug}`} token={token} tenant={selectedTenantSlug} location={selectedLocationSlug} services={servicesQuery.data?.services || []} assignments={locationServicesQuery.data?.locationServices || []} locations={locations} servicesReady={catalogReady} assignmentsReady={assignmentsReady} canManage={resourceSetupAllowed&&(isOwner||isAdmin)} reviewTarget={scopedPolicyReviewTarget(policyReviewTarget, selectedTenantSlug, selectedLocationSlug)} onReviewTargetHandled={key=>{
+                setPolicyReviewTarget(current=>current?.key===key?null:current);
+                if (routedPolicyReviewTarget?.key===key) navigate({ pathname: location.pathname, search: location.search, hash: location.hash }, { replace: true, state: withoutPolicyReviewTarget(location.state) });
+              }} onBusy={value=>setBusyAction(value?'queue-service-policy':'')} onCloseForm={()=>unsavedForm.current.discardId('queue-service-policy')} onNotice={showSuccessNotification}/>
             </ConfigTabsContent>:null}
           </ConfigTabs>
         </div>

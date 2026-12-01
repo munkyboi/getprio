@@ -6,7 +6,7 @@ const React = require('react');
 global.React = React;
 const { renderToStaticMarkup } = require('react-dom/server');
 const { LocalResourceActivation, resourcePolicyBlockGuidance } = require('../src/vendor/LocalResourceActivation.tsx');
-const { scopedPolicyReviewTarget, policyReviewDisposition } = require('../src/vendor/QueueServicePolicyEditor.tsx');
+const { scopedPolicyReviewTarget, policyReviewDisposition, policyReviewLocation, policyReviewTargetFromNavigation, withoutPolicyReviewTarget } = require('../src/vendor/QueueServicePolicyEditor.tsx');
 
 const base = {
   version: 'configuration-1', trackingAvailable: false,
@@ -65,6 +65,20 @@ test('one-shot policy target is bound to its business and location and waits for
   assert.equal(policyReviewDisposition(target, true, true, true, ['service-1']), 'open');
 });
 
+test('the route remount restores only a policy target bound to its query context', () => {
+  const target = { tenant: 'business-a', location: 'branch-a', serviceId: 'service-1', key: 'click-2' };
+  const state = { notice: 'preserve', policyReviewTarget: target };
+  assert.deepEqual(policyReviewTargetFromNavigation(state, '?workspace=administration&business=business-a&location=branch-a'), target);
+  assert.equal(policyReviewTargetFromNavigation(state, '?business=business-b&location=branch-a'), null);
+  assert.equal(policyReviewTargetFromNavigation(state, '?business=business-a&location=branch-b'), null);
+  assert.equal(policyReviewTargetFromNavigation({ policyReviewTarget: { ...target, serviceId: 7 } }, '?business=business-a&location=branch-a'), null);
+  assert.deepEqual(withoutPolicyReviewTarget(state), { notice: 'preserve' });
+  assert.equal(policyReviewLocation(target, 'business-a', [{ slug: 'main' }, { slug: 'branch-a' }], 'main'), 'branch-a');
+  assert.equal(policyReviewLocation(target, 'business-b', [{ slug: 'main' }, { slug: 'branch-a' }], 'main'), 'main');
+  assert.equal(policyReviewLocation(target, 'business-a', [{ slug: 'main' }], 'main'), 'main');
+  assert.equal(policyReviewLocation(null, 'business-a', [{ slug: 'main' }], 'main'), 'main');
+});
+
 test('dashboard policy jump is inside the existing location leave guard', () => {
   const page = fs.readFileSync(require.resolve('../src/pages/VendorDashboardPage.tsx'), 'utf8');
   const handler = page.match(/onReviewQueuePolicy=\{queuePolicyVisible \? \(serviceId\) => requestLocationLeave\(\(\) => \{([\s\S]*?)\}\) : undefined\}/);
@@ -72,5 +86,8 @@ test('dashboard policy jump is inside the existing location leave guard', () => 
   assert.match(handler[1], /setPolicyReviewTarget\(/);
   assert.match(handler[1], /setServicesTab\("queue-policy"\)/);
   assert.match(handler[1], /navigate\(workspacePath\("services", "administration"/);
+  assert.match(handler[1], /state: \{ \.\.\.withoutPolicyReviewTarget\(location\.state\), policyReviewTarget: target \}/);
   assert.ok(handler[1].indexOf('setPolicyReviewTarget') < handler[1].indexOf('navigate'));
+  assert.match(page, /useState<"catalog" \| "weekly" \| "exceptions" \| "queue-policy">\(\(\) => routedPolicyReviewTarget && currentSection === "services" \? "queue-policy" : "catalog"\)/);
+  assert.match(page, /setSelectedLocationSlug\(policyReviewLocation\(routedPolicyReviewTarget, selectedTenantSlug, locationsResponse\.locations/);
 });
