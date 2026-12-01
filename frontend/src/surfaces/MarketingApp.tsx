@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import { Route, Routes } from "react-router-dom";
 import LandingPage from "../pages/LandingPage";
 import PrivacyPolicyPage from "../pages/PrivacyPolicyPage";
@@ -8,6 +9,8 @@ import NotFoundPage from "../pages/NotFoundPage";
 import PublicShell from "./PublicShell";
 import UniversalAuthPage from "../pages/UniversalAuthPage";
 import { PublicThemeProvider } from "./PublicTheme";
+import { appUrl } from "./surfaceConfig";
+import { resolveLegacyQueueJoinRedirect } from "./legacyQueueJoinRedirect";
 // Marketing can be built as a standalone surface; keep the first-party shell
 // reset and layout rules in this entry rather than relying on the legacy app
 // entry to import them.
@@ -19,6 +22,17 @@ import "../vendor/styles.css";
 // route is the public landing surface and must not depend on route discovery
 // to load its card, field, OAuth, and responsive layout styles.
 import "../pages/universal-auth.css";
+
+function LegacyQueueJoinRedirect() {
+  const destination = typeof window === "undefined"
+    ? null
+    : resolveLegacyQueueJoinRedirect(window.location.href, appUrl("marketing"), appUrl("customer"));
+  useEffect(() => {
+    if (destination) window.location.replace(destination);
+  }, [destination]);
+  return destination ? <p role="status">Opening your queue…</p> : <NotFoundPage />;
+}
+
 export default function MarketingApp() {
   return <PublicThemeProvider><PublicShell marketing><Routes>
     <Route path="/" element={<LandingPage />} />
@@ -27,6 +41,7 @@ export default function MarketingApp() {
     <Route path="/terms" element={<TermsPage />} />
     <Route path="/help" element={<HelpPage />} />
     <Route path="/contact" element={<ContactPage />} />
+    <Route path="/join/:tenantSlug/:locationSlug?" element={<LegacyQueueJoinRedirect />} />
     <Route path="*" element={<NotFoundPage />} />
   </Routes></PublicShell></PublicThemeProvider>;
 }

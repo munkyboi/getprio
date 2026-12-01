@@ -1,3 +1,4 @@
+require('tsx/cjs');
 const test=require('node:test');const assert=require('node:assert/strict');const fs=require('node:fs');const path=require('node:path');const vm=require('node:vm');const ts=require('typescript');const React=require('react');const {renderToStaticMarkup}=require('react-dom/server');const {MemoryRouter}=require('react-router-dom');const {buildSync}=require('esbuild');
 const env={VITE_LOCAL_SURFACES:'1',VITE_APP_SURFACE:'customer',VITE_MARKETING_URL:'http://127.0.0.1:5190',VITE_CUSTOMER_APP_URL:'http://127.0.0.1:5191',VITE_VENDOR_APP_URL:'http://127.0.0.1:5192',VITE_PLATFORM_DASHBOARD_URL:'http://127.0.0.1:5193',VITE_DEVELOPER_PORTAL_URL:'http://127.0.0.1:5194'};
 function loadModule(file,envOverrides={},globals={}) {
@@ -47,6 +48,8 @@ function routeApp(file) {
   if(id.endsWith('/CustomerShell'))return {__esModule:true,default:passthrough};
   if(id==='./PublicTheme')return {PublicThemeProvider:passthrough};
   if(id==='./PublicShell'||id.endsWith('/MaintenanceBoundary'))return {__esModule:true,default:passthrough};
+  if(id==='./surfaceConfig')return {appUrl:purpose=>purpose==='marketing'?'https://getprio.online/':'https://app.getprio.online/'};
+  if(id==='./legacyQueueJoinRedirect')return require(path.resolve(__dirname,'../src/surfaces/legacyQueueJoinRedirect.ts'));
   if(id.endsWith('/AuthContext'))return {useAuth:()=>({user:null,loading:false})};
   if(id.endsWith('/VendorAuthLayout'))return {VendorAuthLayout:passthrough};
   if(id.endsWith('/VendorStatusPages'))return {VendorMaintenance:passthrough,VendorNotFound:()=>React.createElement('p',null,'VendorNotFound')};
@@ -56,11 +59,11 @@ function routeApp(file) {
   if(id==='../queuePaths')return {JOINED_QUEUE_ROUTE_PATH:'/ticket/:tenantSlug/:locationSlug?',MONITOR_ROUTE_PATH:'/monitor/:tenantSlug/:locationSlug?',LEGACY_MONITOR_ROUTE_PATH:'/legacy/:tenantSlug/:locationSlug?'};
   return require(id);
  };
- vm.runInNewContext(output,{module:mod,exports:mod.exports,require:fakeRequire,URL,console});return mod.exports.default;
+ vm.runInNewContext(output,{module:mod,exports:mod.exports,require:fakeRequire,URL,console,window:{location:{href:'https://getprio.online/join/sample-vendor/main'}}});return mod.exports.default;
 }
 test('separate real route registries own their auth aliases and never mount other application dashboards',()=>{
  for(const [file,cases] of [
-  ['MarketingApp.tsx',[['/','LandingPage'],['/dashboard/queue','NotFoundPage'],['/account/dashboard','NotFoundPage'],['/login','UniversalAuthPage'],['/register','UniversalAuthPage'],['/register/customer','UniversalAuthPage'],['/register/vendor','UniversalAuthPage']]],
+  ['MarketingApp.tsx',[['/','LandingPage'],['/dashboard/queue','NotFoundPage'],['/account/dashboard','NotFoundPage'],['/login','UniversalAuthPage'],['/register','UniversalAuthPage'],['/register/customer','UniversalAuthPage'],['/register/vendor','UniversalAuthPage'],['/join/sample-vendor/main','Opening your queue'],['/join/sample-vendor/main/extra','NotFoundPage']]],
   ['CustomerApp.tsx',[['/','CustomerExplorePage'],['/login','LoginPage'],['/register','RegisterCustomerPage'],['/register/customer','RegisterCustomerPage'],['/dashboard/queue','NotFoundPage'],['/dashboard','CustomerHomePage'],['/lists','CustomerListsPage']]],
   ['VendorApp.tsx',[['/login','LoginPage'],['/register','RegisterVendorPage'],['/register/vendor','RegisterVendorPage'],['/account/dashboard','VendorNotFound'],['/vendors','VendorNotFound']]],
  ]) {
