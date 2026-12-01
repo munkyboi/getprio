@@ -79,11 +79,12 @@ test('protected named reservations enforce only overlapping time ranges',
     await first.query(insert, [member, hour(12), hour(13), 'protected']);
     let settled = false;
     const contender = second.query(insert, [member, hour(12), hour(13), 'protected'])
+      .then(() => ({ status: 'fulfilled' }), error => ({ status: 'rejected', code: error.code }))
       .finally(() => { settled = true; });
     await new Promise(resolve => setTimeout(resolve, 50));
     assert.equal(settled, false);
     await first.query('COMMIT');
-    await assert.rejects(contender, { code: '23P01' });
+    assert.deepEqual(await contender, { status: 'rejected', code: '23P01' });
     await second.query('ROLLBACK');
     assert.equal((await first.query(`SELECT count(*)::int AS count FROM resource_ledger_reservations
       WHERE resource_member_id=$1 AND state='protected'`, [member])).rows[0].count, 3);
