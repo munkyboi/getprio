@@ -80,11 +80,17 @@ function buildLocationLinks(location, tenant, options = {}) {
   const mobileQrBaseUrl = normalizeBaseUrl(
     options.mobileQrBaseUrl || configuredMobileQrBaseUrl || appBaseUrl
   );
+  // Production queue QR codes should land on the Customer app even when a
+  // legacy mobile origin is still configured; retain that origin as fallback
+  // for local environments without a separate Customer app origin.
+  const customerQrBaseUrl = normalizeBaseUrl(
+    options.customerAppUrl || surfaceEnv.customerAppUrl || mobileQrBaseUrl
+  );
 
   return {
     joinUrl: buildJoinUrl(appBaseUrl, tenant.slug, location.slug),
     qrJoinUrl: buildQueueQrUrl(
-      mobileQrBaseUrl,
+      customerQrBaseUrl,
       tenant.slug,
       location.slug,
       location.queueJoinId
