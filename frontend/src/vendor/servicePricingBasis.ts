@@ -43,6 +43,15 @@ export function resourcePriceDraftMatchesPreview(
     Number.isSafeInteger(draft.effectiveUnitCents) && draft.effectiveUnitCents === preview.effectiveUnitCents;
 }
 
+export function canConfirmResourceBookingPrice(
+  preview: ResourceBookingPricePreview,
+  draft: { pricingBasis?: VendorServicePricingBasis; effectiveUnitCents: number; locationActive: boolean },
+  previewErrored: boolean,
+): boolean {
+  return !previewErrored && preview.supported && preview.confirmationStatus !== "confirmed" &&
+    resourcePriceDraftMatchesPreview(preview, draft);
+}
+
 export function resourcePriceRuleLabel(basis: VendorServicePricingBasis): string {
   return basis === RESOURCE_DURATION_PRICE ? "Per selected resource and duration unit" : "One service price per booking";
 }

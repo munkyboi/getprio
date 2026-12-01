@@ -7,6 +7,7 @@ const {
 } = require('../src/api/vendorDashboardCatalog.ts');
 const {
   resourcePriceDraftMatchesPreview,
+  canConfirmResourceBookingPrice,
   resourcePriceRuleLabel,
 } = require('../src/vendor/servicePricingBasis.ts');
 
@@ -27,6 +28,15 @@ test('the review only matches the current saved basis, effective branch rate, an
   assert.equal(resourcePriceDraftMatchesPreview(preview, { pricingBasis: preview.pricingBasis, effectiveUnitCents: 45000, locationActive: false }), false);
   assert.equal(resourcePriceRuleLabel('flat_per_booking'), 'One service price per booking');
   assert.equal(resourcePriceRuleLabel(preview.pricingBasis), 'Per selected resource and duration unit');
+});
+
+test('confirmation requires a fresh supported server preview, including after a failed reload', () => {
+  const matchingDraft = { pricingBasis: preview.pricingBasis, effectiveUnitCents: preview.effectiveUnitCents, locationActive: true };
+  assert.equal(canConfirmResourceBookingPrice(preview, matchingDraft, false), true);
+  assert.equal(canConfirmResourceBookingPrice({ ...preview, confirmationStatus: 'stale' }, matchingDraft, false), true);
+  assert.equal(canConfirmResourceBookingPrice({ ...preview, confirmationStatus: 'confirmed' }, matchingDraft, false), false);
+  assert.equal(canConfirmResourceBookingPrice({ ...preview, supported: false }, matchingDraft, false), false);
+  assert.equal(canConfirmResourceBookingPrice(preview, matchingDraft, true), false);
 });
 
 test('preview is read only and confirmation submits only the reviewed basis and revision in its encoded scope', async () => {

@@ -3,7 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import type { VendorServicePricingBasis } from "@shared";
 import { ApiError } from "../api/client";
 import { confirmResourceBookingPrice, getResourceBookingPricePreview } from "../api/vendorDashboardCatalog";
-import { resourcePriceDraftMatchesPreview, resourcePriceRuleLabel } from "./servicePricingBasis";
+import { canConfirmResourceBookingPrice, resourcePriceDraftMatchesPreview, resourcePriceRuleLabel } from "./servicePricingBasis";
 import { Alert, AlertDescription, AlertTitle } from "./components/ui/alert";
 import { Badge } from "./components/ui/badge";
 import { Button } from "./components/ui/button";
@@ -44,9 +44,14 @@ export function ResourceBookingPriceConfirmation({ token, tenantSlug, locationSl
     effectiveUnitCents: draftEffectiveUnitCents,
     locationActive: draftLocationActive,
   }) : false;
+  const canConfirm = preview ? canConfirmResourceBookingPrice(preview, {
+    pricingBasis: draftPricingBasis,
+    effectiveUnitCents: draftEffectiveUnitCents,
+    locationActive: draftLocationActive,
+  }, query.isError) : false;
 
   async function confirm() {
-    if (!preview || !preview.supported || !draftMatches || submitting || disabled || preview.confirmationStatus === "confirmed") return;
+    if (!preview || !canConfirm || submitting || disabled) return;
     setActionError("");
     setSubmitting(true);
     onBusy?.(true);
@@ -93,7 +98,7 @@ export function ResourceBookingPriceConfirmation({ token, tenantSlug, locationSl
       {actionError && <Alert variant="error"><AlertTitle>Could not confirm price</AlertTitle><AlertDescription>{actionError}</AlertDescription></Alert>}
       <div className="v:flex v:flex-wrap v:gap-2">
         <Button type="button" variant="outline" disabled={submitting || query.isFetching || disabled} onClick={() => { setActionError("");void query.refetch(); }}>Reload price</Button>
-        {preview && <Button type="button" disabled={submitting || query.isFetching || disabled || !preview.supported || !draftMatches || preview.confirmationStatus === "confirmed"} onClick={() => void confirm()}>
+        {preview && <Button type="button" disabled={submitting || query.isFetching || disabled || !canConfirm} onClick={() => void confirm()}>
           {submitting ? "Confirming…" : preview.confirmationStatus === "stale" ? "Confirm updated price" : "Confirm price for this location"}
         </Button>}
       </div>
