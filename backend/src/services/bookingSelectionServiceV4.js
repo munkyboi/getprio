@@ -5,6 +5,7 @@ const time=require('./queueDayTime');
 const queueTypes=require('./queueTypeService');
 const minimum=require('./queueResourceMinimumFeasibility');
 const entitlements=require('./entitlementAdmissionService');
+const priceAdmission=require('./resourceBookingPriceAdmission');
 const {isValidTimeZone}=require('../utils/timezones');
 const {normalizePhilippineMobileNumber}=require('../utils/phone');
 const {instant}=require('./bookingSelectionContractV4');
@@ -86,11 +87,13 @@ async function catalog(client,scope){
  const state=await readiness(client,scope);
  if(!state.ready)return disabledCatalog();
  const {raw}=state;
+ const priceStatuses=await priceAdmission.statuses(client,scope,raw);
  const prices=await pricingRows(client,scope);
  const rates=new Map(prices.map(row=>[row.id,row]));
  const mapped=state.rows;
  const slugs=new Map(mapped.map(row=>[row.id,row]));
- return{contractVersion:4,enabled:true,resourceServiceIds:mapped.map(row=>row.id),resourceServiceSlugs:mapped.map(row=>row.slug),blockedServices:[],catalogVersion:pricedVersion(raw.catalogRevision,prices),services:raw.services.filter(service=>state.serviceIds.has(service.id)).map(service=>({...serviceChoice(service),slug:slugs.get(service.id)?.slug,manualPaymentRequired:Boolean(rates.get(service.id)?.manual_payment_required),pricingBasis:rates.get(service.id)?.pricing_basis||'flat_per_booking',unitPriceAmountCents:rates.get(service.id)?.location_price_amount_cents??rates.get(service.id)?.price_amount_cents??null,currency:rates.get(service.id)?.currency||'PHP'}))};
+ const offered=priceAdmission.catalogOfferings(raw,state.serviceIds,priceStatuses);
+ return{contractVersion:4,enabled:true,resourceServiceIds:mapped.map(row=>row.id),resourceServiceSlugs:mapped.map(row=>row.slug),blockedServices:offered.blockedServices,catalogVersion:pricedVersion(raw.catalogRevision,prices),services:offered.services.map(service=>({...serviceChoice(service),slug:slugs.get(service.id)?.slug,manualPaymentRequired:Boolean(rates.get(service.id)?.manual_payment_required),pricingBasis:rates.get(service.id)?.pricing_basis||'flat_per_booking',unitPriceAmountCents:rates.get(service.id)?.location_price_amount_cents??rates.get(service.id)?.price_amount_cents??null,currency:rates.get(service.id)?.currency||'PHP'}))};
 }
 async function configurationSummary(client,tenantId){
  const rows=(await client.query(`SELECT l.id::text,l.slug,r.service_id::text,p.tracking_enabled,to_jsonb(p)->>'archived_at' AS archived_at
@@ -122,13 +125,14 @@ async function resolvePublicScope(tenantSlug,locationSlug,{catalogOnly=false}={}
 async function slots(client,scope,body,booking=null){
  const readyState=booking?null:await assertReady(client,scope);
  const frozen=booking?await current(client,booking):null;
+ const priceStatuses=readyState?await priceAdmission.statuses(client,scope,readyState.raw):null;
  if(!/^\d{4}-\d{2}-\d{2}$/u.test(body.date||''))fail('INVALID_BOOKING_DATE','Choose a booking date.',400);
  const location=(await client.query('SELECT timezone FROM store_locations WHERE tenant_id=$1 AND id=$2',[scope.tenantId,scope.locationId])).rows[0];
  if(!location||!isValidTimeZone(location.timezone))fail('BOOKING_HOURS_UNAVAILABLE','The location hours could not be verified.');
  const [year,month,day]=body.date.split('-').map(Number),start=time.localDateTimeToInstant({year,month,day,hour:0,minute:0},location.timezone),end=time.localDateTimeToInstant({...localDate({year,month,day},1),hour:0,minute:0},location.timezone),result=[];
  for(let at=start.getTime();at<end.getTime();at+=30*60000){
    const scheduledStartAt=new Date(at).toISOString();
-   try{const snapshot=frozen?frozen.snapshot:await capturePlan(client,scope,{...body,scheduledStartAt},{readyState});
+   try{const snapshot=frozen?frozen.snapshot:await capturePlan(client,scope,{...body,scheduledStartAt},{readyState,priceStatuses});
      const executionMode=snapshot.executionMode||'parallel';
      if(frozen){await assertFrozenResources(client,booking,snapshot);await assertSchedule(client,scope,snapshot.captured.items,scheduledStartAt,{executionMode});}
      await future.assertFutureAdmission(client,scope,snapshot.captured.items,scheduledStartAt,{executionMode,lockPools:false,...(frozen?{excludeBookingId:booking?._id,excludeSelectionRevision:frozen.revision}:{})});
@@ -212,12 +216,12 @@ async function assertSchedule(client,scope,items,scheduledStartAt,{allowPast=fal
  }
  return{timezone:location.timezone,hours,observedAt:new Date(location.observed_at).toISOString()};
 }
-async function capturePlan(client,scope,body,{readyState}={}){
+async function capturePlan(client,scope,body,{readyState,priceStatuses}={}){
  const state=readyState||await assertReady(client,scope);
  const executionMode=body.executionMode==null?'parallel':body.executionMode;
  if(body.selectionContractVersion!==4||!['parallel','sequential'].includes(executionMode)||body.bookingQuantity&&body.bookingQuantity!==1)
    fail('UNSUPPORTED_BOOKING_SELECTION','Choose parallel or back-to-back scheduling for resource bookings.',400);
- const {publicCatalogVersion,selections,captured}=await capturePricingSelection(client,scope,body,{readyState:state});
+ const {publicCatalogVersion,selections,captured}=await capturePricingSelection(client,scope,body,{readyState:state,priceStatuses});
  const intervals=future.scheduledIntervals(captured.items,body.scheduledStartAt,executionMode);
  const intervalById=new Map(intervals.map(interval=>[interval.selectionId,interval]));
  captured.items=captured.items.map(item=>({...item,scheduledStartAt:intervalById.get(item.selectionId).startsAt.toISOString(),scheduledEndAt:intervalById.get(item.selectionId).endsAt.toISOString()}));
@@ -229,7 +233,7 @@ async function capturePlan(client,scope,body,{readyState}={}){
  return{contractVersion:4,paymentRequired,input:structuredClone(body.serviceSelections),internalSelections:selections,catalogVersion:publicCatalogVersion,captured,executionMode,
    scheduledStartAt:start.toISOString(),scheduledEndAt:end.toISOString(),...schedule};
 }
-async function capturePricingSelection(client,scope,body,{readyState}={}){
+async function capturePricingSelection(client,scope,body,{readyState,priceStatuses}={}){
  const state=readyState||await assertReady(client,scope);
  if(body.selectionContractVersion!==4||!['parallel','sequential'].includes(body.executionMode||'parallel')||body.bookingQuantity&&body.bookingQuantity!==1)
    fail('UNSUPPORTED_BOOKING_SELECTION','Review the selected services and duration counts.',400);
@@ -240,6 +244,7 @@ async function capturePricingSelection(client,scope,body,{readyState}={}){
  const publicCatalogVersion=pricedVersion(raw.catalogRevision,await pricingRows(client,scope));
  if(body.catalogVersion!==publicCatalogVersion)fail('BOOKING_CATALOG_CHANGED','The service settings changed. Review your choices.');
  const selections=normalizePublicSelections(body.serviceSelections,raw);
+ priceAdmission.assertSelected(priceStatuses===undefined?await priceAdmission.statuses(client,scope,raw):priceStatuses,selections);
  const captured=await captureV4.capture(client,scope,selections,raw.catalogRevision);
  return{publicCatalogVersion,selections,captured};
 }
