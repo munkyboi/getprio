@@ -6,7 +6,12 @@ export interface VendorResourceActivationV1 {
     poolId: string;
     poolRevision: string;
     status: 'enabled' | 'ready' | 'blocked' | 'unavailable';
-    blockReason: {code: string; message: string} | null;
+    blockReason: {
+      code: string;
+      message: string;
+      /** Optional vendor-only detail. Older clients can keep using code/message. */
+      diagnostic?: {reasonCode: string; serviceId: string; serviceName: string};
+    } | null;
   }>;
 }
 export interface VendorResourceActivationInputV1 {
