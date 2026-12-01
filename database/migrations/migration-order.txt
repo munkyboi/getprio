@@ -162,3 +162,4 @@
 20261026_queue_workflow_arrival.sql
 20261129_add_vendor_resource_pricing_basis.sql
 20261130_vendor_queue_draft_execution_mode.sql
+20261201_resource_booking_price_confirmations.sql
