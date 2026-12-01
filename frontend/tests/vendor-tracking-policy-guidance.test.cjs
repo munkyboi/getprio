@@ -81,8 +81,9 @@ test('the route remount restores only a policy target bound to its query context
 
 test('dashboard policy jump is inside the existing location leave guard', () => {
   const page = fs.readFileSync(require.resolve('../src/pages/VendorDashboardPage.tsx'), 'utf8');
-  const handler = page.match(/onReviewQueuePolicy=\{queuePolicyVisible \? \(serviceId\) => requestLocationLeave\(\(\) => \{([\s\S]*?)\}\) : undefined\}/);
+  const handler = page.match(/function reviewLocationQueuePolicy\(serviceId: string\) \{\s*requestLocationLeave\(\(\) => \{([\s\S]*?)\}\);\s*\}/);
   assert.ok(handler, 'the review action must use the location leave guard');
+  assert.match(page, /onReviewQueuePolicy=\{queuePolicyVisible \? reviewLocationQueuePolicy : undefined\}/);
   assert.match(handler[1], /setPolicyReviewTarget\(/);
   assert.match(handler[1], /setServicesTab\("queue-policy"\)/);
   assert.match(handler[1], /navigate\(workspacePath\("services", "administration"/);

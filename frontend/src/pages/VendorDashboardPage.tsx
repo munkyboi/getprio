@@ -6623,6 +6623,17 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
     setAvailabilitySummary(null);
     setSelectedLocationSlug(slug);
   }
+  function reviewLocationQueuePolicy(serviceId: string) {
+    requestLocationLeave(() => {
+      const params = new URLSearchParams(location.search);
+      params.set("business", selectedTenantSlug);
+      params.set("location", selectedLocationSlug);
+      const target = { tenant: selectedTenantSlug, location: selectedLocationSlug, serviceId, key: crypto.randomUUID() };
+      setPolicyReviewTarget(target);
+      setServicesTab("queue-policy");
+      navigate(workspacePath("services", "administration", `?${params.toString()}`), { state: { ...withoutPolicyReviewTarget(location.state), policyReviewTarget: target } });
+    });
+  }
   function renderTenantsPage() {
     const admin = isOwner || isAdmin;
     return (
@@ -6724,15 +6735,7 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
                 onBusyChange={setResourceConfigurationBusy}
                 onDialogChange={setResourceConfigurationDialogOpen}
                 onDiscard={(id) => unsavedForm.current.discardId(id)}
-                onReviewQueuePolicy={queuePolicyVisible ? (serviceId) => requestLocationLeave(() => {
-                  const params = new URLSearchParams(location.search);
-                  params.set("business", selectedTenantSlug);
-                  params.set("location", selectedLocationSlug);
-                  const target = { tenant: selectedTenantSlug, location: selectedLocationSlug, serviceId, key: crypto.randomUUID() };
-                  setPolicyReviewTarget(target);
-                  setServicesTab("queue-policy");
-                  navigate(workspacePath("services", "administration", `?${params.toString()}`), { state: { ...withoutPolicyReviewTarget(location.state), policyReviewTarget: target } });
-                }) : undefined}
+                onReviewQueuePolicy={queuePolicyVisible ? reviewLocationQueuePolicy : undefined}
               />
             ) : (
               <OperationEmpty
