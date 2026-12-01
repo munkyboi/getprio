@@ -102,10 +102,14 @@ async function readFuturePromises(client,scope,poolId,start,end,{ticketId=null,s
     WHERE r.tenant_id=$1 AND r.location_id=$2 AND r.pool_id=$3 AND r.state='protected'
       AND r.starts_at<$5 AND r.ends_at>$4
       AND ($6::bigint IS NULL OR NOT(r.booking_id=$6 AND r.selection_revision=$9::bigint))
-      AND NOT($7::bigint IS NOT NULL AND COALESCE(b.queue_ticket_id=$7 AND r.selection_revision=b.selection_revision AND r.selection_id=$8
+      AND NOT($7::bigint IS NOT NULL AND $8::text IS NOT NULL AND COALESCE(b.queue_ticket_id=$7 AND r.selection_revision=b.selection_revision
        AND EXISTS(SELECT 1 FROM queue_selection_definitions d JOIN ticket_service_plans p ON(p.ticket_id,p.tenant_id,p.location_id)=(d.ticket_id,d.tenant_id,d.location_id)
-        WHERE d.ticket_id=$7 AND d.selection_id=r.selection_id AND d.plan_revision=p.revision AND p.booking_id=b.id
-          AND d.snapshot->>'bookingId'=r.booking_id::text AND d.snapshot->>'bookingSelectionRevision'=r.selection_revision::text),FALSE))
+        JOIN queue_selection_definitions current_d ON(current_d.ticket_id,current_d.plan_revision,current_d.tenant_id,current_d.location_id)
+          =(p.ticket_id,p.revision,p.tenant_id,p.location_id)
+        WHERE d.ticket_id=$7 AND d.selection_id=r.selection_id AND d.plan_revision=p.revision AND current_d.selection_id=$8
+          AND p.source='booking' AND p.contract_version=4 AND p.booking_id=b.id AND b.selection_contract_version=4
+          AND d.snapshot->>'bookingId'=r.booking_id::text AND d.snapshot->>'bookingSelectionRevision'=r.selection_revision::text
+          AND current_d.snapshot->>'bookingId'=r.booking_id::text AND current_d.snapshot->>'bookingSelectionRevision'=r.selection_revision::text),FALSE))
       AND NOT EXISTS(SELECT 1 FROM resource_ledger_reservations held
         JOIN queue_selection_definitions d ON(d.ticket_id,d.plan_revision,d.selection_id)=(held.ticket_id,held.child_plan_revision,held.line_id)
         WHERE held.tenant_id=r.tenant_id AND held.location_id=r.location_id AND held.ticket_id=b.queue_ticket_id

@@ -67,5 +67,9 @@ test('promise SQL binds tenant/location, half-open interval and exact authoritat
  const calls=[];const client={query:async(sql,values)=>{calls.push({sql,values});return{rows:sql.includes('to_regclass')?[{available:true}]:[]};}};
  await readFuturePromises(client,{tenantId:'7',locationId:'8'},'9',new Date('2026-11-02T10:00:00Z'),new Date('2026-11-02T11:00:00Z'),{ticketId:'10',selectionId:'child'});
  const query=calls.find(call=>call.sql.includes('FROM booking_v4_reservations'));
- assert.match(query.sql,/b\.queue_ticket_id=\$7 AND r\.selection_revision=b\.selection_revision AND r\.selection_id=\$8/);assert.match(query.sql,/COALESCE/);assert.deepEqual(query.values.slice(0,3),['7','8','9']);assert.deepEqual(query.values.slice(5),[null,'10','child',null]);
+ assert.match(query.sql,/b\.queue_ticket_id=\$7 AND r\.selection_revision=b\.selection_revision/);
+ assert.match(query.sql,/d\.selection_id=r\.selection_id AND d\.plan_revision=p\.revision AND current_d\.selection_id=\$8/);
+ assert.match(query.sql,/p\.source='booking' AND p\.contract_version=4 AND p\.booking_id=b\.id AND b\.selection_contract_version=4/);
+ assert.match(query.sql,/current_d\.snapshot->>'bookingSelectionRevision'=r\.selection_revision::text/);
+ assert.match(query.sql,/COALESCE/);assert.deepEqual(query.values.slice(0,3),['7','8','9']);assert.deepEqual(query.values.slice(5),[null,'10','child',null]);
 });
