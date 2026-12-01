@@ -4,6 +4,7 @@ const ledger=require('../repositories/resourceLedger');
 const receipts=require('../repositories/queueCommandReceipt');
 const audit=require('./securityAuditService');
 const minimum=require('./queueResourceMinimumFeasibility');
+const servicePolicy=require('./queueServicePolicyV4');
 const workflows=require('./queueWorkflowService');
 const {readAuthorizedVendorQueueActor}=require('./vendorQueueTransactionService');
 const permissions=require('./permissions');
@@ -66,6 +67,46 @@ async function readSetup(client,scope){
 }
 function configured(row,targetPoolId,rows,workflow){return minimum.evaluate(row,rows,{activatingPoolId:targetPoolId,workflow}).requestable;}
 
+// Readiness diagnostics describe a failed proof; they never decide eligibility.
+// Only the vendor-authorized activation response receives these service details.
+function workflowIncludesService(workflow,serviceId){
+ if(workflow?.mode==='linear')return true;
+ return workflow?.mode==='multi_station'&&Array.isArray(workflow.stages)&&workflow.stages.filter(stage=>Array.isArray(stage?.serviceIds)&&stage.serviceIds.includes(String(serviceId))).length===1;
+}
+function requiredExtraDurationTooLong(configuration,rows){
+ return configuration.extras.some(extra=>{
+  if(extra.selection!=='required')return false;
+  const child=rows.find(item=>String(item.id)===extra.serviceId);
+  if(!child?.configuration)return false;
+  try{
+   const childPolicy=servicePolicy.configuration(child.configuration);
+   return childPolicy.duration.baseMinutes*childPolicy.duration.minCount>configuration.duration.baseMinutes*configuration.duration.maxCount;
+  }catch{return false;}
+ });
+}
+function candidateReason(row,poolId,rows,workflow){
+ if(row.configuration==null)return 'SERVICE_POLICY_NOT_CONFIGURED';
+ let configuration;
+ try{configuration=servicePolicy.configuration(row.configuration);}
+ catch(error){return ['INVALID_SERVICE_POLICY','INVALID_DURATION_POLICY','UNSUPPORTED_SERVICE_POLICY'].includes(error?.code)?error.code:'INVALID_SERVICE_POLICY';}
+ const reasonCode=minimum.evaluate(row,rows,{activatingPoolId:String(poolId),workflow}).reasonCode;
+ if(reasonCode!=='RESOURCE_SELECTION_INFEASIBLE')return reasonCode;
+ if(!workflowIncludesService(workflow,row.id))return 'WORKFLOW_SERVICE_NOT_READY';
+ if(requiredExtraDurationTooLong(configuration,rows))return 'REQUIRED_EXTRA_DURATION_EXCEEDS_PARENT';
+ return reasonCode;
+}
+function policyDiagnostic(poolId,rows,workflow){
+ // A malformed persisted workflow cannot support a trustworthy service diagnosis.
+ if(workflow?.mode==='multi_station'&&(!Array.isArray(workflow.stages)||workflow.stages.some(stage=>!Array.isArray(stage?.serviceIds))))return null;
+ const candidates=rows.filter(row=>row.pool_id===String(poolId));
+ const failures=candidates.map(row=>{
+  const reasonCode=candidateReason(row,poolId,rows,workflow);
+  return reasonCode?{reasonCode,serviceId:String(row.id),serviceName:String(row.name)}:null;
+ }).filter(Boolean);
+ // A configured but blocked service is closer to being usable than an unset one.
+ return failures.find(item=>item.reasonCode!=='SERVICE_POLICY_NOT_CONFIGURED')||failures[0]||null;
+}
+
 async function blocker(client,scope,pool,rows){
  if(pool.archived_at)return reason('RESOURCE_POOL_ARCHIVED','Archived resources cannot enable tracking.');
  if(!Number.isInteger(pool.capacity)||pool.capacity<1||pool.capacity>100)return reason('RESOURCE_CAPACITY_INVALID','Review the resource capacity before enabling tracking.');
@@ -77,7 +118,11 @@ async function blocker(client,scope,pool,rows){
  const promised=schema?.available===true?(await client.query("SELECT 1 FROM booking_v4_reservations WHERE tenant_id=$1 AND location_id=$2 AND pool_id=$3 AND state='protected' LIMIT 1",[scope.tenantId,scope.locationId,pool.id])).rows:[];
  if(live.length||promised.length)return reason('RESOURCE_LIVE_WORK','Resolve existing resource allocations or protection before enabling tracking.');
  const workflow=await workflows.read(client,scope);
- if(!rows.some(row=>row.pool_id===String(pool.id)&&configured(row,String(pool.id),rows,workflow)))return reason('SERVICE_POLICY_SETUP_REQUIRED','Save an explicit service policy with ready required extras for a mapped service before enabling tracking.');
+ if(!rows.some(row=>row.pool_id===String(pool.id)&&configured(row,String(pool.id),rows,workflow))){
+  const block=reason('SERVICE_POLICY_SETUP_REQUIRED','Save an explicit service policy with ready required extras for a mapped service before enabling tracking.');
+  const diagnostic=policyDiagnostic(pool.id,rows,workflow);
+  return diagnostic?{...block,diagnostic}:block;
+ }
  return null;
 }
 async function describe(client,scope,pools){
