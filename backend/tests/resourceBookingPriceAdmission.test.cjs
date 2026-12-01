@@ -32,6 +32,20 @@ test('confirmation enforcement requires exact canonical scopes and defaults off'
  });
 });
 
+test('OTP branch lock is scoped, defaults off, and precedes the price check',async()=>{
+ const guard=require('../src/services/resourceBookingPriceAdmission');
+ const queries=[];
+ const client={query:async(sql,values)=>{queries.push({sql,values});return{rows:[{id:'7'}]};}};
+ await withFlags('0','6:7',async()=>guard.lockScope(client,scope));
+ assert.equal(queries.length,0);
+ await withFlags('1','6:8',async()=>guard.lockScope(client,scope));
+ assert.equal(queries.length,0);
+ await withFlags('1','6:7',async()=>guard.lockScope(client,scope));
+ assert.equal(queries.length,1);
+ assert.match(queries[0].sql,/store_locations[\s\S]*FOR NO KEY UPDATE/u);
+ assert.deepEqual(queries[0].values,['6','7']);
+});
+
 test('bulk confirmation status accepts intentional flat and invalidates changed effective price, basis and duration',async()=>{
  let row=offering(),reads=0;
  const guard=loadModuleWithMocks(modulePath,{'../repositories/resourceBookingPriceConfirmations':{readResourceOfferings:async()=>{reads++;return[row];}}});
@@ -133,7 +147,7 @@ test('V4 catalog blocks unconfirmed offering and quote rejects it before capture
 test('legacy OTP request rejects an unconfirmed Resource service before insert or delivery',async()=>{
  const events=[];
  const error=Object.assign(new Error('Temporarily unavailable'),{code:'BOOKING_RESOURCE_PRICE_UNCONFIRMED',statusCode:409});
- const guard={couldApplyToTenant:()=>true,assertLegacyAllowed:async()=>{events.push('guard');throw error;}};
+ const guard={couldApplyToTenant:()=>true,lockScope:async()=>events.push('lock'),assertLegacyAllowed:async()=>{events.push('guard');throw error;}};
  const v4={resolvePublicScope:async()=>scope,assertEnabled:()=>{},sanitizePublicSelections:value=>value,
    quote:async()=>{events.push('quote');throw error;}};
  const otp=loadModuleWithMocks(require.resolve('../src/services/bookingOtpService'),{
@@ -152,15 +166,50 @@ test('legacy OTP request rejects an unconfirmed Resource service before insert o
    await assert.rejects(otp.requestBookingOtp({tenant:{_id:'6',slug:'vendor',name:'Vendor'},payload:{
      tenantSlug:'vendor',locationSlug:'main',serviceSlug:'court',scheduledStartAt:'2030-12-01T10:00:00.000Z',
      customerName:'Customer',customerEmail:'customer@example.com'}}),{code:'BOOKING_RESOURCE_PRICE_UNCONFIRMED'});
-   assert.deepEqual(events,['guard']);
+   assert.deepEqual(events,['lock','guard']);
    await assert.rejects(otp.requestBookingOtp({tenant:{_id:'6',slug:'vendor',name:'Vendor'},payload:{
      tenantSlug:'vendor',locationSlug:'main',serviceSlug:'court',scheduledStartAt:'2030-12-01T10:00:00.000Z',
      customerName:'Customer',customerEmail:'customer@example.com',selectionContractVersion:4,
      catalogVersion:'a'.repeat(64),serviceSelections:[]}}),{code:'BOOKING_RESOURCE_PRICE_UNCONFIRMED'});
-   assert.deepEqual(events,['guard','quote']);
+   assert.deepEqual(events,['lock','guard','lock','quote']);
  }finally{
    ids.forEach(([id],index)=>{if(old[index])require.cache[id]=old[index];else delete require.cache[id];});
    if(previous===undefined)delete process.env.BOOKING_RESOURCE_PRICE_CONFIRMATION_ENABLED;else process.env.BOOKING_RESOURCE_PRICE_CONFIRMATION_ENABLED=previous;
+ }
+});
+
+test('concurrent price invalidation cannot insert or deliver V1 or V4 OTP after branch lock waits',async()=>{
+ for(const contractVersion of [1,4]){
+   const events=[];
+   let releaseLock,signalLock;
+   const locked=new Promise(resolve=>{signalLock=resolve;});
+   const gate=new Promise(resolve=>{releaseLock=resolve;});
+   const error=Object.assign(new Error('Price confirmation changed'),{code:'BOOKING_RESOURCE_PRICE_UNCONFIRMED',statusCode:409});
+   const guard={couldApplyToTenant:()=>true,lockScope:async()=>{events.push('lock');signalLock();await gate;},
+     assertLegacyAllowed:async()=>{events.push('recheck');throw error;}};
+   const v4={resolvePublicScope:async()=>scope,assertEnabled:()=>{},sanitizePublicSelections:value=>value,
+     quote:async()=>{events.push('recheck');throw error;}};
+   const otp=loadModuleWithMocks(require.resolve('../src/services/bookingOtpService'),{
+     '../config/env':{jwtSecret:'test-only'},
+     '../config/db':{withTransaction:async callback=>callback({})},
+     './platformMaintenanceService':{assertNewIntake:async()=>{}},
+     '../repositories/bookingOtps':{createOtp:async()=>{events.push('insert');}},
+     './notificationService':{sendEmail:async()=>events.push('delivery'),sendSms:async()=>events.push('delivery')}
+   });
+   const ids=[['../src/services/resourceBookingPriceAdmission',guard],['../src/services/bookingSelectionServiceV4',v4]].map(([path,exports])=>[require.resolve(path),exports]);
+   const old=ids.map(([id])=>require.cache[id]);
+   try{
+     ids.forEach(([id,exports])=>{require.cache[id]={id,filename:id,loaded:true,exports};});
+     const payload={tenantSlug:'vendor',locationSlug:'main',serviceSlug:'court',scheduledStartAt:'2030-12-01T10:00:00.000Z',
+       customerName:'Customer',customerEmail:'customer@example.com',
+       ...(contractVersion===4?{selectionContractVersion:4,catalogVersion:'a'.repeat(64),serviceSelections:[]}:{} )};
+     const request=otp.requestBookingOtp({tenant:{_id:'6',slug:'vendor',name:'Vendor'},payload});
+     await locked;
+     assert.deepEqual(events,['lock']);
+     releaseLock();
+     await assert.rejects(request,{code:'BOOKING_RESOURCE_PRICE_UNCONFIRMED'});
+     assert.deepEqual(events,['lock','recheck']);
+   }finally{ids.forEach(([id],index)=>{if(old[index])require.cache[id]=old[index];else delete require.cache[id];});}
  }
 });
 

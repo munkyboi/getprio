@@ -34,6 +34,16 @@ function couldApplyToTenant(tenantId, source = process.env) {
   return Boolean(scopes && [...scopes].some(entry => entry.startsWith(`${tenantId}:`)));
 }
 
+// Catalog writers acquire this branch lock before changing prices or confirmations.
+// Hold the same lock through the OTP price check and insert so a code is never
+// issued from a confirmation that a concurrent catalog write just invalidated.
+async function lockScope(client, scope) {
+  if (!enforcedFor(scope)) return;
+  const result = await client.query(`SELECT id FROM store_locations
+    WHERE tenant_id=$1 AND id=$2 AND is_active FOR NO KEY UPDATE`, [scope.tenantId, scope.locationId]);
+  if (result.rows.length !== 1) fail('BOOKING_NOT_FOUND', 'Booking location not found.');
+}
+
 function durationVersion(service) {
   return createHash('sha256').update(JSON.stringify([service.id, service.durationPolicy])).digest('hex');
 }
@@ -93,4 +103,4 @@ async function assertLegacyAllowed(client, scope, serviceSlugs) {
   fail('BOOKING_RESOURCE_SELECTION_REQUIRED', 'Choose staff, space, or equipment in the service booking form.');
 }
 
-module.exports = {UNCONFIRMED, parseScopes, enforcedFor, couldApplyToTenant, statuses, assertSelected, catalogOfferings, assertLegacyAllowed};
+module.exports = {UNCONFIRMED, parseScopes, enforcedFor, couldApplyToTenant, lockScope, statuses, assertSelected, catalogOfferings, assertLegacyAllowed};
