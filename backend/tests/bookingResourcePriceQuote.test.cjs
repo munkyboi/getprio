@@ -19,37 +19,67 @@ test('priced V4 booking charges each selected court for each duration unit',asyn
  assert.deepEqual(quote.lines[0].resources.map(item=>item.amountCents),[135000,135000]);
 });
 
-test('selection quote works before choosing a slot in parallel or back-to-back mode',async()=>{
+test('selection quote prices the requested courts and duration units before slot selection',async()=>{
  const {createHash}=require('node:crypto');
  const {loadModuleWithMocks}=require('./helpers/loadModuleWithMocks.cjs');
  const service={id:'27',resourceReady:true,durationPolicy:{baseMinutes:60,revision:'1'},extras:[]};
  const raw={catalogRevision:'a'.repeat(64),workflow:{mode:'linear'},services:[service]};
- const captured=selection();
- const pricingRow={id:'27',price_amount_cents:45000,location_price_amount_cents:null,currency:'PHP',pricing_basis:'per_selected_resource_duration_unit',service_updated_at:'a',location_updated_at:'a'};
+ let pricingBasis='per_selected_resource_duration_unit',locationPrice=null;
+ const pricingRow=()=>({id:'27',price_amount_cents:45000,location_price_amount_cents:locationPrice,currency:'PHP',pricing_basis:pricingBasis,service_updated_at:'a',location_updated_at:'a'});
  const mocked=loadModuleWithMocks(require.resolve('../src/services/bookingSelectionServiceV4'),{
-  './queueSelectionCaptureV4':{readCatalog:async()=>raw,capture:async()=>captured},
+  './queueSelectionCaptureV4':{readCatalog:async()=>raw,capture:async(_client,_scope,requested)=>({catalogRevision:raw.catalogRevision,
+   serviceSelections:requested.map(root=>({serviceId:root.serviceId,resources:root.resources.map(resource=>({
+    resourceSelectionId:resource.resourceSelectionId,resourceMemberName:resource.resourceMemberId==='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'?'Court 1':'Court 2',
+    quantity:resource.quantity,durationCount:resource.durationCount,extras:[]
+   }))}))})},
   './queueTypeService':{execution:async()=>({type:'resource',capabilities:{resource:true},policy:{lifecycle:{state:'active'},features:{booking:{enabled:true}}}})},
   './entitlementAdmissionService':{admit:async()=>({allowed:true})},
   './queueResourceMinimumFeasibility':{evaluate:()=>({requestable:true})}
  });
  const client={query:async sql=>{
-  if(sql.includes('AS unit_cents'))return{rows:[row('27')]};
-  if(sql.includes('AS pricing_basis'))return{rows:[pricingRow]};
+  if(sql.includes('AS unit_cents'))return{rows:[row('27',locationPrice??45000,pricingBasis)]};
+  if(sql.includes('AS pricing_basis'))return{rows:[pricingRow()]};
   if(sql.includes('JOIN service_resource_requirements'))return{rows:[{id:'27',slug:'court',name:'Court rental'}]};
   throw Error(`Unexpected schedule or database query: ${sql}`);
  }};
  const previous=process.env.BOOKING_SELECTION_V4_ENABLED;process.env.BOOKING_SELECTION_V4_ENABLED='1';
  try{
-  const catalogVersion=mocked.pricedVersion(raw.catalogRevision,[pricingRow]);
   const durationVersion=createHash('sha256').update(JSON.stringify([service.id,service.durationPolicy])).digest('hex');
-  const body={selectionContractVersion:4,catalogVersion,bookingQuantity:1,serviceSelections:[{
-   serviceSelectionId:'service',serviceId:'27',resources:[{resourceSelectionId:'court-1',resourceMemberId:'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',quantity:1,durationCount:3,durationVersion,extras:[]}]
-  }]};
-  for(const executionMode of ['parallel','sequential']){
-   const quote=await mocked.quote(client,scope,{...body,executionMode});
-   assert.equal(quote.totalCents,270000);
-   assert.equal(quote.catalogVersion,catalogVersion);
+  const body=(counts,executionMode='parallel')=>({selectionContractVersion:4,
+   catalogVersion:mocked.pricedVersion(raw.catalogRevision,[pricingRow()]),bookingQuantity:1,executionMode,
+   serviceSelections:[{serviceSelectionId:'service',serviceId:'27',resources:counts.map((durationCount,index)=>({
+    resourceSelectionId:`court-${index+1}`,resourceMemberId:index===0?'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa':'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+    quantity:1,durationCount,durationVersion,extras:[]
+   }))}]});
+  const scenarios=[
+   {counts:[1],totalCents:45000,memberCents:[45000]},
+   {counts:[1,1],totalCents:90000,memberCents:[45000,45000]},
+   {counts:[3,3],totalCents:270000,memberCents:[135000,135000]},
+   {counts:[3,1],totalCents:180000,memberCents:[135000,45000]}
+  ];
+  for(const executionMode of ['parallel','sequential'])for(const expected of scenarios){
+   const request=body(expected.counts,executionMode),quote=await mocked.quote(client,scope,request);
+   assert.equal(quote.totalCents,expected.totalCents);
+   assert.equal(quote.catalogVersion,request.catalogVersion);
+   assert.equal(quote.lines[0].amountCents,expected.totalCents);
+   assert.deepEqual(quote.lines[0].resources.map(resource=>resource.amountCents),expected.memberCents);
+   assert.deepEqual(quote.lines[0].resources.map(resource=>resource.durationCount),expected.counts);
+   assert.deepEqual(quote.lines[0].resources.map(resource=>resource.resourceMemberName),expected.counts.map((_,index)=>`Court ${index+1}`));
   }
+  const stale=body([1,1]);locationPrice=50000;
+  await assert.rejects(mocked.quote(client,scope,stale),{code:'BOOKING_CATALOG_CHANGED'});
+  const overridden=await mocked.quote(client,scope,body([1,1]));
+  assert.equal(overridden.totalCents,100000);
+  assert.deepEqual(overridden.lines[0].resources.map(resource=>resource.amountCents),[50000,50000]);
+  const beforeBasisChange=body([3,3]);
+  pricingBasis='flat_per_booking';
+  await assert.rejects(mocked.quote(client,scope,beforeBasisChange),{code:'BOOKING_CATALOG_CHANGED'});
+  const flat=await mocked.quote(client,scope,body([3,3]));
+  assert.equal(flat.totalCents,50000);
+  assert.equal(flat.lines[0].pricingBasis,'flat_per_booking');
+  assert.deepEqual(flat.lines[0].resources.map(resource=>resource.amountCents),[0,0]);
+  locationPrice=null;
+  assert.equal((await mocked.quote(client,scope,body([3,3]))).totalCents,45000);
  }finally{if(previous===undefined)delete process.env.BOOKING_SELECTION_V4_ENABLED;else process.env.BOOKING_SELECTION_V4_ENABLED=previous;}
 });
 
