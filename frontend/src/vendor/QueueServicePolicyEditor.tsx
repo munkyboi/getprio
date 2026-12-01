@@ -10,7 +10,7 @@ import {
   QueuePoliciesGrid,
   type QueuePolicyService,
 } from "./QueuePoliciesGrid";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import type {
   QueueServiceConfigurationV4,
@@ -257,23 +257,24 @@ export function QueueServicePolicyEditor({
   }, [unknown]);
   const loadingPolicy = useRef(false);
   const handledReviewTarget = useRef<string | null>(null);
+  const latestLoad = useRef<(targetId?: string) => Promise<void>>(async () => {});
   const pending = useRef<{
     body: QueueServiceConfigurationWriteV4;
     key: string;
   } | null>(null);
-  const lock = useCallback((value: boolean) => {
+  function lock(value: boolean) {
     setBusy(value);
     onBusy(value);
-  }, [onBusy]);
-  const discoverResourceChoices = useCallback((next: QueueServiceConfigurationResponseV4, targetId: string) => {
+  }
+  function discoverResourceChoices(next: QueueServiceConfigurationResponseV4, targetId: string) {
     const scope = { tenant, location, serviceId: targetId }, requestKey = crypto.randomUUID();
     setOptions({ ...scope, state: "unknown", pending: true, requestKey, message: "Checking this location’s mapped named-resource registry…" });
     // Optional management reads must not prevent an authorized policy form opening.
     void readPolicyNamedCapability(token, scope, next.policy?.configuration || null).then(result => {
       setOptions(current => current?.requestKey === requestKey && current.tenant === tenant && current.location === location && current.serviceId === targetId ? { ...result, requestKey, pending: false } : current);
     });
-  }, [token, tenant, location]);
-  const load = useCallback(async (targetId = serviceId) => {
+  }
+  async function load(targetId = serviceId) {
     if (!targetId || !canManage || busy || unknown || loadingPolicy.current)
       return;
     if (!offeredServices.some(service => service.id === targetId)) {
@@ -304,20 +305,7 @@ export function QueueServicePolicyEditor({
       loadingPolicy.current = false;
       lock(false);
     }
-  }, [serviceId, canManage, busy, unknown, offeredServices, token, tenant, location, client, lock, discoverResourceChoices]);
-  useEffect(() => {
-    if (!reviewTarget || !servicesReady || !assignmentsReady || busy || unknown || draft || loadingPolicy.current || handledReviewTarget.current === reviewTarget.key) return;
-    handledReviewTarget.current = reviewTarget.key;
-    const disposition = policyReviewDisposition(reviewTarget, servicesReady, assignmentsReady, canManage, offeredServices.map((service) => service.id));
-    if (disposition === "denied") {
-      setError("Service management permission is required to review this queue policy.");
-    } else if (disposition === "missing") {
-      setError("This service is no longer offered at the selected location. Refresh its location assignment.");
-    } else if (disposition === "open") {
-      void load(reviewTarget.serviceId);
-    }
-    onReviewTargetHandled?.(reviewTarget.key);
-  }, [reviewTarget, servicesReady, assignmentsReady, busy, unknown, draft, canManage, offeredServices, onReviewTargetHandled, load]);
+  }
   function close() {
     if (busy || unknown) return;
     if (draft && JSON.stringify(draft) !== initial) {
@@ -329,6 +317,20 @@ export function QueueServicePolicyEditor({
     setOptions(null);
     onCloseForm();
   }
+  latestLoad.current = load;
+  useEffect(() => {
+    if (!reviewTarget || !servicesReady || !assignmentsReady || busy || unknown || draft || loadingPolicy.current || handledReviewTarget.current === reviewTarget.key) return;
+    handledReviewTarget.current = reviewTarget.key;
+    const disposition = policyReviewDisposition(reviewTarget, servicesReady, assignmentsReady, canManage, offeredServices.map((service) => service.id));
+    if (disposition === "denied") {
+      setError("Service management permission is required to review this queue policy.");
+    } else if (disposition === "missing") {
+      setError("This service is no longer offered at the selected location. Refresh its location assignment.");
+    } else if (disposition === "open") {
+      void latestLoad.current(reviewTarget.serviceId);
+    }
+    onReviewTargetHandled?.(reviewTarget.key);
+  }, [reviewTarget, servicesReady, assignmentsReady, busy, unknown, draft, canManage, offeredServices, onReviewTargetHandled]);
   async function save() {
     if (!record || !draft || !canManage || busy) return;
     setError("");
