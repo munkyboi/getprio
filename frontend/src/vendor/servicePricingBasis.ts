@@ -1,4 +1,5 @@
 import type { VendorServicePricingBasis } from "@shared";
+import type { ResourceBookingPricePreview } from "../api/vendorDashboardCatalog";
 
 export const FLAT_SERVICE_PRICE: VendorServicePricingBasis = "flat_per_booking";
 export const RESOURCE_DURATION_PRICE: VendorServicePricingBasis = "per_selected_resource_duration_unit";
@@ -32,4 +33,25 @@ export function servicePricingBasisDescription(basis: VendorServicePricingBasis 
     return "For resource bookings, charge the effective location service price once, regardless of selected resources or duration counts. Ordinary bookings keep their own quantity pricing. Existing bookings keep their saved amount.";
   }
   return "The saved price rule is unavailable. Choose a rule before saving this service.";
+}
+
+export function resourcePriceDraftMatchesPreview(
+  preview: ResourceBookingPricePreview,
+  draft: { pricingBasis?: VendorServicePricingBasis; effectiveUnitCents: number; locationActive: boolean },
+): boolean {
+  return draft.locationActive && draft.pricingBasis === preview.pricingBasis &&
+    Number.isSafeInteger(draft.effectiveUnitCents) && draft.effectiveUnitCents === preview.effectiveUnitCents;
+}
+
+export function canConfirmResourceBookingPrice(
+  preview: ResourceBookingPricePreview,
+  draft: { pricingBasis?: VendorServicePricingBasis; effectiveUnitCents: number; locationActive: boolean },
+  previewErrored: boolean,
+): boolean {
+  return !previewErrored && preview.supported && preview.confirmationStatus !== "confirmed" &&
+    resourcePriceDraftMatchesPreview(preview, draft);
+}
+
+export function resourcePriceRuleLabel(basis: VendorServicePricingBasis): string {
+  return basis === RESOURCE_DURATION_PRICE ? "Per selected resource and duration unit" : "One service price per booking";
 }

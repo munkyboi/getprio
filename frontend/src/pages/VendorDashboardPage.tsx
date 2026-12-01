@@ -45,6 +45,7 @@ import { queueSettingsPayload, tenantSettingsFromSnapshot } from "../vendor/sett
 import { StaffManagement } from "../vendor/StaffManagement";
 import { CounterStaffAssignments } from "../vendor/CounterStaffAssignments";
 import { ServiceEditorTabs } from "../vendor/ServiceEditorTabs";
+import { ResourceBookingPriceConfirmation } from "../vendor/ResourceBookingPriceConfirmation";
 import { FLAT_SERVICE_PRICE, RESOURCE_DURATION_PRICE, isVendorServicePricingBasis, savedServicePricingBasis, servicePriceFieldLabel, servicePricingBasisDescription } from "../vendor/servicePricingBasis";
 import { validateServiceEditor } from "../vendor/serviceEditorValidation";
 import { serviceQuantityError, dateExceptionPayload } from "../vendor/serviceConfigurationState";
@@ -7154,6 +7155,22 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
                           }}
                         />
 </details></>}
+                        {bookingSettingsAllowed && editingServiceSlug && assignment.isActive !== false &&
+                          resourceSettings.some((setting) => setting.locationSlug === assignment.locationSlug && setting.resourceConfigured) &&
+                          (locationServicesQuery.data?.locationServices || []).some((saved) => saved.serviceId === editingServiceId && locations.some((item) => item.id === saved.locationId && item.slug === assignment.locationSlug) && saved.isActive !== false) &&
+                          <ResourceBookingPriceConfirmation
+                            key={`${selectedTenantSlug}:${assignment.locationSlug}:${editingServiceSlug}`}
+                            token={token}
+                            tenantSlug={selectedTenantSlug}
+                            locationSlug={assignment.locationSlug}
+                            locationName={locations.find((item) => item.slug === assignment.locationSlug)?.name || assignment.locationSlug}
+                            serviceSlug={editingServiceSlug}
+                            draftPricingBasis={serviceForm.pricingBasis}
+                            draftEffectiveUnitCents={assignment.priceAmountCents ?? serviceForm.priceAmountCents ?? 0}
+                            draftLocationActive
+                            disabled={Boolean(busyAction)}
+                            onBusy={(busy) => setBusyAction(busy ? "resource-price-confirmation" : "")}
+                          />}
                       </FieldGroup>
                     ),
                   )}
