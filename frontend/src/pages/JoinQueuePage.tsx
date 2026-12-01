@@ -686,6 +686,18 @@ export default function JoinQueuePage({renderPresentation,onTicketIssued}:{rende
 
   if(renderPresentation)return renderPresentation({tenantInfo,locationName,queueSnapshot,form,setForm,error,submitting,otp,otpCode,setOtpCode,resendLabel,resendSecondsRemaining,requiresQueuePayment,canSkipOtp,queueIntakePaused,queueStateBadge,queueJoinUnavailable,requiresEmail,requiresPhone,pageTitle,signedInCustomer,shouldUseTurnstile,turnstileReady,turnstileError,retryTurnstile,turnstileContainerRef,handleSubmit,handleVerifyOtp,resendOtp,back:`/vendors/${tenantSlugValue}`,cancel:()=>navigate("/"),maskedDeliveryTarget:otp?maskDeliveryTarget(otp.deliveryChannel,otp.deliveryTarget):""});
 
+  let legacySecurityFeedback: ReactNode = null;
+  if (shouldUseTurnstile && !turnstileReady && !queueJoinUnavailable) {
+    if (turnstileError) {
+      legacySecurityFeedback = <Alert color="red"><Stack gap="xs"><Text>{turnstileError}</Text><Button type="button" variant="outline" onClick={retryTurnstile}>Retry security check</Button></Stack></Alert>;
+    } else {
+      legacySecurityFeedback = <output>Preparing security check…</output>;
+    }
+  }
+  let legacyJoinButtonLabel = canSkipOtp ? "Get priority number" : "Send verification code";
+  if (submitting) legacyJoinButtonLabel = canSkipOtp ? "Joining..." : "Sending code...";
+  else if (shouldUseTurnstile && !turnstileReady && !queueJoinUnavailable) legacyJoinButtonLabel = "Waiting for security check";
+
   return (
     <Stack className="vendor-profile-page join-queue-page" gap="lg" style={themeStyle}>
       <div className="join-queue-frame">
@@ -876,7 +888,7 @@ export default function JoinQueuePage({renderPresentation,onTicketIssued}:{rende
                   {shouldUseTurnstile ? (
                     <Paper className="finazze-soft-panel" p="md">
                       <div ref={turnstileContainerRef} />
-                      {!turnstileReady && !queueJoinUnavailable ? (turnstileError ? <Alert color="red"><Stack gap="xs"><Text>{turnstileError}</Text><Button type="button" variant="outline" onClick={retryTurnstile}>Retry security check</Button></Stack></Alert> : <Text role="status">Preparing security check…</Text>) : null}
+                      {legacySecurityFeedback}
                     </Paper>
                   ) : null}
                   {error ? <Alert color="red">{error}</Alert> : null}
@@ -887,15 +899,7 @@ export default function JoinQueuePage({renderPresentation,onTicketIssued}:{rende
                     size="lg"
                     type="submit"
                   >
-                    {!submitting && shouldUseTurnstile && !turnstileReady && !queueJoinUnavailable
-                      ? "Waiting for security check"
-                      : submitting
-                      ? canSkipOtp
-                        ? "Joining..."
-                        : "Sending code..."
-                      : canSkipOtp
-                        ? "Get priority number"
-                        : "Send verification code"}
+                    {legacyJoinButtonLabel}
                   </Button>
                 </Stack>
               </form>

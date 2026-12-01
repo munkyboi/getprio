@@ -32,7 +32,7 @@ function JoinView({ model: m, issued }: { model: JoinQueuePresentationModel; iss
   if (waitingForSecurity && step === "details" && !m.otp && !issued) {
     securityFeedback = m.turnstileError ? (
       <Alert data-intent="error"><Info /><div><p>{m.turnstileError}</p><Button type="button" variant="outline" onClick={m.retryTurnstile}>Retry security check</Button></div></Alert>
-    ) : <p role="status">Preparing security check…</p>;
+    ) : <output>Preparing security check…</output>;
   }
   const title = issued ? "You’re in the queue" : m.otp ? "Verify your email" : step === "confirm" ? "Join queue" : "Your details";
   const footer = issued ? (
