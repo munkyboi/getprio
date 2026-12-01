@@ -101,3 +101,76 @@ test('final ledger guard uses recorded clock: exact-close reservation/allocation
 });
 
 test('successful command receipt replay never rechecks later hours or repeats execution',async()=>{for(const action of ['call','start','retry']){const f=commandFixture(action,{replay:true});const result=await f.run();assert.equal(result.plan.id,'already-committed');assert.equal(f.hoursChecks(),0);assert.equal(f.executed(),0);assert.equal(f.queries.length,1);}});
+
+test('linked version 2 Call and Start overlap one service and preserve the next service',async()=>{
+ const now=new Date('2026-10-20T07:30:00.000Z');
+ const roots=['a','b','c'].map((id,index)=>({selectionId:id,selectionKind:'resource',serviceSelectionId:index===2?'later':'service',serviceId:'1',stageId:'stage',durationMinutes:index===2?30:60,
+  bookingScheduleVersion:2,storeHoursEnforcementVersion:1,resourceMemberId:`member-${id}`,
+  resource:{poolId:'100',poolRevision:1,requirementRevision:1,unitsRequired:1,totalUnits:1},resourceMemberRevision:1}));
+ const p={source:'booking',booking_id:null,contract_version:4,execution_mode:'sequential',ticket_id:'ticket',items:roots,
+  workflow_configuration_revision:'1',revision:'1',stage_id:'stage',stage_attempt_id:'attempt',status:'called',join_channel:'vendor',
+  service_counter_id:'1',observed_at:now};
+ const children=roots.map(item=>({id:`child-${item.selectionId}`,selection_id:item.selectionId,selection_kind:'resource',stage_id:'stage',
+  stage_attempt_id:'attempt',plan_revision:'1',pool_id:'100',duration_minutes:item.durationMinutes,units:1,resource_member_id:item.resourceMemberId,
+  state:'waiting',snapshot:item,revision:'1'}));
+ const group={id:'group',state:'protected',plan_revision:'1',expires_at:new Date('2026-10-20T09:05:00.000Z'),expected_members:[]};
+ const reservations=[],allocations=[],queries=[];
+ const allocationGroup={id:null,expected_members:[],released_at:null};
+ const client={query:async(sql,args=[])=>{
+  queries.push({sql,args});
+  if(sql.includes('SELECT timezone,clock_timestamp()'))return {rows:[{timezone:'Asia/Manila',observed_at:now}]};
+  if(sql.includes('SELECT p.*,p.revision'))return {rows:[p]};
+  if(sql.includes('SELECT c.*,c.revision'))return {rows:children};
+  if(sql.includes('SELECT *,id::text FROM location_resource_pools'))return {rows:[{id:'100',revision:1,tracking_enabled:true,capacity:4}]};
+  if(sql.includes('SELECT * FROM service_resource_requirements'))return {rows:[{pool_id:'100',revision:1,units_required:1}]};
+  if(sql.includes('SELECT * FROM resource_pool_members'))return {rows:[{is_active:true,revision:1}]};
+  if(sql.includes('SELECT units,resource_member_id FROM resource_allocations'))return {rows:allocations.filter(row=>!row.released_at)};
+  if(sql.includes('SELECT units,resource_member_id,starts_at,ends_at FROM resource_ledger_reservations'))return {rows:reservations.filter(row=>row.state==='protected'&&row.starts_at<args[4]&&row.ends_at>args[3]&&row.group_id!==args[5])};
+  if(sql.includes('SELECT * FROM queue_reservation_groups WHERE tenant_id'))return {rows:[]};
+  if(sql.includes('SELECT * FROM queue_reservation_groups WHERE id='))return {rows:[group]};
+  if(sql.includes('SELECT g.* FROM queue_allocation_groups'))return {rows:args[0]===allocationGroup.id?[allocationGroup]:[]};
+  if(sql.includes('SELECT *,id::text FROM resource_allocations WHERE group_id'))return {rows:allocations};
+  if(sql.includes('SELECT count(*)::int AS total'))return {rows:[{total:allocations.length,resolved:allocations.filter(row=>row.released_at).length,
+   completed:allocations.filter(row=>row.outcome==='completed').length,interrupted:0}]};
+  if(sql.includes('SELECT state,count(*)::int AS n FROM queue_child_attempts'))return {rows:[...new Set(children.map(child=>child.state))].map(state=>({state,n:children.filter(child=>child.state===state).length}))};
+  if(sql.includes('INSERT INTO queue_reservation_groups')){group.id=args[0];group.expires_at=args[6];return {rows:[]};}
+  if(sql.includes('SELECT count(*)::int+1'))return {rows:[{n:1}]};
+  if(sql.includes('INSERT INTO resource_ledger_reservations')){const row={id:`reservation-${reservations.length+1}`,child_attempt_id:args[12],resource_member_id:args[11],units:1,starts_at:args[7],ends_at:args[8],group_id:args[9],state:'protected'};reservations.push(row);return {rows:[{id:row.id}]};}
+  if(sql.includes('UPDATE queue_child_attempts SET state=\'protected\'')){children.find(row=>row.id===args[0]).state='protected';return {rows:[]};}
+  if(sql.includes('UPDATE queue_reservation_groups SET expected_members')){group.expected_members=JSON.parse(args[1]);return {rows:[]};}
+  if(sql.includes('SELECT *,id::text FROM resource_ledger_reservations WHERE group_id'))return {rows:reservations};
+  if(sql.includes('INSERT INTO resource_allocations')){const row={id:`allocation-${allocations.length+1}`,child_attempt_id:args[12],resource_member_id:args[11],units:1};allocations.push(row);return {rows:[{id:row.id}]};}
+  if(sql.includes('INSERT INTO queue_allocation_groups')){allocationGroup.id=args[0];return {rows:[]};}
+  if(sql.includes('UPDATE queue_allocation_groups SET expected_members')){allocationGroup.expected_members=JSON.parse(args[1]);return {rows:[]};}
+  if(sql.includes('UPDATE resource_allocations SET released_at')){Object.assign(allocations.find(row=>row.id===args[0]),{released_at:args[1],outcome:args[2]});return {rows:[]};}
+  if(sql.includes('UPDATE queue_child_attempts SET state=$2')){children.find(row=>row.id===args[0]).state=args[1];return {rows:[]};}
+  if(sql.includes('UPDATE resource_ledger_reservations SET state=\'converted\'')){reservations.find(row=>row.id===args[0]).state='converted';return {rows:[]};}
+  if(sql.includes('UPDATE queue_child_attempts SET state=\'in_service\'')){children.find(row=>row.id===args[0]).state='in_service';return {rows:[]};}
+  if(sql.includes('SELECT id::text,child_attempt_id::text FROM resource_ledger_reservations WHERE group_id'))return {rows:reservations.filter(row=>row.state==='protected')};
+  return {rows:[]};
+ }};
+ const helper=load('queueServiceHoursService.js',{'../repositories/storeLocations':{listHoursByLocationId:async()=>[{weekday:2,opensAt:'09:00',closesAt:'17:00',isClosed:false}]},
+  './queueWorkflowService':{readVersion:async()=>({mode:'linear',stages:[]})},
+  './queueStageService':{latestStages:async()=>[{id:'attempt',stage_id:'stage',ordinal:1,state:'called'}]}});
+ const ledger=load('../repositories/queueSelectionLedger.js',{'../services/queueServiceHoursService':helper,
+  '../services/bookingScheduledCapacityV4':{readFuturePromises:async()=>[]}});
+ await ledger.reserve(client,['1','10'],'ticket');
+ assert.deepEqual(reservations.map(row=>row.starts_at.toISOString()),[now.toISOString(),now.toISOString(),'2026-10-20T08:30:00.000Z']);
+ assert.equal(group.expected_members.length,3);
+ assert.equal(queries.find(query=>query.sql.includes('INSERT INTO queue_reservation_groups')).args[6].toISOString(),'2026-10-20T09:05:00.000Z');
+ await ledger.allocate(client,['1','10'],'ticket',group.id);
+ assert.equal(allocations.length,2);
+ assert.deepEqual(children.map(child=>child.state),['in_service','in_service','protected']);
+ await assert.rejects(ledger.completeAll(client,['1','10'],'ticket',{allocationGroupId:'wrong'}),{code:'INVALID_STATE'});
+ assert.deepEqual(children.map(child=>child.state),['in_service','in_service','protected']);
+ const first=await ledger.releaseChild(client,['1','10'],'ticket',{
+  childAttemptId:'child-a',expectedChildRevision:'1',allocationGroupId:allocationGroup.id,outcome:'completed'});
+ assert.equal(first.stageCompleted,false);
+ assert.deepEqual(children.map(child=>child.state),['completed','in_service','protected']);
+ assert.equal(queries.some(query=>query.sql==='SAVEPOINT sequential_next_activation'),false);
+ await assert.rejects(ledger.sequentialNextState(client,['1','10'],'ticket'),{code:'INVALID_STATE'});
+ children[1].state='completed';allocations.forEach(row=>row.released_at=now);
+ p.stage_started_at=now;
+ const next=await ledger.sequentialNextState(client,['1','10'],'ticket');
+ assert.deepEqual(next.nextChildren.map(child=>child.selection_id),['c']);
+});

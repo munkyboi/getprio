@@ -8,7 +8,7 @@ test('booking check-in preserves sequential execution mode in the live queue pla
  const snapshot={
   executionMode:'sequential',scheduledStartAt:'2026-11-02T10:00:00.000Z',catalogVersion:'a'.repeat(64),
   internalSelections:[],
-  captured:{workflow:{configurationRevision:'workflow-rev'},items:[{selectionId:'resource-1'}],serviceSelections:[{serviceSelectionId:'service-1'}]},
+  captured:{workflow:{configurationRevision:'workflow-rev'},items:[{selectionId:'resource-1',serviceSelectionId:'service-1',bookingScheduleVersion:2},{selectionId:'resource-2',serviceSelectionId:'service-1',bookingScheduleVersion:2}],serviceSelections:[{serviceSelectionId:'service-1'}]},
  };
  const adapter=loadModuleWithMocks(target,{
   './bookingSelectionServiceV4':{
@@ -26,4 +26,5 @@ test('booking check-in preserves sequential execution mode in the live queue pla
  const plan=calls.find(call=>call.sql.includes('INSERT INTO ticket_service_plans'));
  assert.match(plan.sql,/execution_mode/);
  assert.equal(plan.values[4],'sequential');
+ assert.deepEqual(JSON.parse(plan.values[5]).map(item=>item.bookingScheduleVersion),[2,2]);
 });

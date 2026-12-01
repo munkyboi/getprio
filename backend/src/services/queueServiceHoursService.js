@@ -61,13 +61,32 @@ function stageDurations(items,workflow,executionMode='parallel') {
   }
   return stages.flatMap(stage=>{
     const selected=workflow.mode==='linear'?roots:roots.filter(root=>root.stageId===stage.stageId);
-    // Resources in one stage overlap by default. Sequential booking plans
-    // consume each resource duration in selection order; extras overlap their parent.
+    // Version 2 booking services run their members together and then advance.
+    // Older sequential plans retain one resource at a time; extras overlap parents.
+    const serviceGroups=executionMode==='sequential'?bookingServiceStageGroups(items):null;
     const minutes=executionMode==='sequential'
-      ?selected.reduce((sum,item)=>sum+item.durationMinutes,0)
+      ?serviceGroups
+        ?serviceGroups.reduce((sum,group)=>sum+Math.max(0,...group.filter(item=>selected.includes(item)).map(item=>item.durationMinutes)),0)
+        :selected.reduce((sum,item)=>sum+item.durationMinutes,0)
       :Math.max(...selected.map(item=>item.durationMinutes));
     return selected.length?[{stageId:stage.stageId,durationMinutes:minutes}]:[];
   });
+}
+// Version 2 is an immutable booking snapshot contract. Older sequential queue
+// plans intentionally retain one resource per stage.
+function bookingServiceStageGroups(items) {
+  if (!Array.isArray(items)) throw unavailable();
+  const versions=new Set(items.map(item=>item?.bookingScheduleVersion??1));
+  if(versions.size!==1 || ![1,2].includes([...versions][0])) throw unavailable('The booking schedule version needs reconciliation.');
+  if(!versions.has(2)) return null;
+  const groups=new Map();
+  for(const item of items.filter(item=>item.selectionKind==='resource')) {
+    if(typeof item.serviceSelectionId!=='string'||!item.serviceSelectionId) throw unavailable('The booking service stage needs reconciliation.');
+    const group=groups.get(item.serviceSelectionId)||[];
+    group.push(item);
+    groups.set(item.serviceSelectionId,group);
+  }
+  return [...groups.values()];
 }
 function durationMinutes(items,workflow,executionMode='parallel') {
   return stageDurations(items,workflow,executionMode).reduce((sum,stage)=>sum+stage.durationMinutes,0);
@@ -94,7 +113,7 @@ function tagItems(items) {
   for (const item of items) item.storeHoursEnforcementVersion=1;
   return items;
 }
-function remainingDuration(items,workflow,attempts,current,{retrySelectionId,executionMode='parallel'}={}) {
+function remainingDuration(items,workflow,attempts,current,{retrySelectionId,executionMode='parallel',serviceStageStart=false}={}) {
   const durations=stageDurations(items,workflow,executionMode);
   const required=workflow.mode==='linear'?[items[0]?.stageId]:durations.map(stage=>stage.stageId);
   if (required.length!==durations.length||required.some(id=>typeof id!=='string'||!id)||!Array.isArray(attempts)||attempts.length!==required.length) throw unavailable();
@@ -110,8 +129,13 @@ function remainingDuration(items,workflow,attempts,current,{retrySelectionId,exe
     const stageRoots=items.filter(item=>item.selectionKind==='resource'&&item.stageId===current.stage_id);
     const retryIndex=stageRoots.findIndex(item=>item.selectionId===retrySelectionId);
     if(retryIndex<0)throw unavailable();
+    const groups=executionMode==='sequential'?bookingServiceStageGroups(stageRoots):null;
     currentMinutes=executionMode==='sequential'
-      ?stageRoots.slice(retryIndex).reduce((sum,item)=>sum+item.durationMinutes,0)
+      ?groups
+        ?groups.slice(groups.findIndex(group=>group.some(item=>item.selectionId===retrySelectionId)))
+          .reduce((sum,group,index)=>sum+(index===0&&!serviceStageStart
+            ?stageRoots[retryIndex].durationMinutes:Math.max(...group.map(item=>item.durationMinutes))),0)
+        :stageRoots.slice(retryIndex).reduce((sum,item)=>sum+item.durationMinutes,0)
       :stageRoots[retryIndex].durationMinutes;
   }
   return currentMinutes+durations.slice(index+1).reduce((sum,stage)=>sum+stage.durationMinutes,0);
@@ -121,14 +145,16 @@ async function assertRemainingPlanFits(client,scope,plan,current,{retryChildId,r
   const workflow=await require('./queueWorkflowService').readVersion(client,scope,plan.workflow_configuration_revision);
   const attempts=await require('./queueStageService').latestStages(client,scope,plan.ticket_id);
   if(current.stage_id!==plan.stage_id||current.id!==plan.stage_attempt_id)throw unavailable();
+  let serviceStageStart=false;
   if(retryChildId!==undefined){
-    const child=(await client.query(`SELECT selection_id,selection_kind,stage_id,plan_revision::text FROM queue_child_attempts
+    const child=(await client.query(`SELECT selection_id,selection_kind,stage_id,state,plan_revision::text FROM queue_child_attempts
       WHERE tenant_id=$1 AND location_id=$2 AND ticket_id=$3 AND id=$4 AND is_current=TRUE`,
       [scope.tenantId,scope.locationId,plan.ticket_id,retryChildId])).rows[0];
     if(!child||child.selection_kind!=='resource'||child.stage_id!==current.stage_id||child.plan_revision!==String(plan.revision))throw unavailable();
     retrySelectionId=child.selection_id;
+    serviceStageStart=child.state==='protected';
   }
-  return assertFits(await readWindow(client,scope,{observedAt}),remainingDuration(plan.items,workflow,attempts,current,{retrySelectionId,executionMode:plan.execution_mode||'parallel'}));
+  return assertFits(await readWindow(client,scope,{observedAt}),remainingDuration(plan.items,workflow,attempts,current,{retrySelectionId,executionMode:plan.execution_mode||'parallel',serviceStageStart}));
 }
 async function assertLedgerPlanFits(client,tuple,plan,children,{retry=false}={}) {
   if(plan.contract_version!==4||provenance(plan.items)!=='enforced')return;
@@ -138,4 +164,4 @@ async function assertLedgerPlanFits(client,tuple,plan,children,{retry=false}={})
     {id:plan.stage_attempt_id,stage_id:plan.stage_id},
     {observedAt:plan.observed_at,...(retry?{retrySelectionId:roots[0].selection_id}:{})});
 }
-module.exports={assertLedgerPlanFits,windowAt,readWindow,stageDurations,durationMinutes,assertFits,assertPlanFits,provenance,tagItems,remainingDuration,assertRemainingPlanFits};
+module.exports={assertLedgerPlanFits,windowAt,readWindow,stageDurations,durationMinutes,assertFits,assertPlanFits,provenance,tagItems,remainingDuration,assertRemainingPlanFits,bookingServiceStageGroups};
