@@ -69,31 +69,38 @@ function configured(row,targetPoolId,rows,workflow){return minimum.evaluate(row,
 
 // Readiness diagnostics describe a failed proof; they never decide eligibility.
 // Only the vendor-authorized activation response receives these service details.
+function workflowIncludesService(workflow,serviceId){
+ if(workflow?.mode==='linear')return true;
+ return workflow?.mode==='multi_station'&&Array.isArray(workflow.stages)&&workflow.stages.filter(stage=>Array.isArray(stage?.serviceIds)&&stage.serviceIds.includes(String(serviceId))).length===1;
+}
+function requiredExtraDurationTooLong(configuration,rows){
+ return configuration.extras.some(extra=>{
+  if(extra.selection!=='required')return false;
+  const child=rows.find(item=>String(item.id)===extra.serviceId);
+  if(!child?.configuration)return false;
+  try{
+   const childPolicy=servicePolicy.configuration(child.configuration);
+   return childPolicy.duration.baseMinutes*childPolicy.duration.minCount>configuration.duration.baseMinutes*configuration.duration.maxCount;
+  }catch{return false;}
+ });
+}
+function candidateReason(row,poolId,rows,workflow){
+ if(row.configuration==null)return 'SERVICE_POLICY_NOT_CONFIGURED';
+ let configuration;
+ try{configuration=servicePolicy.configuration(row.configuration);}
+ catch(error){return ['INVALID_SERVICE_POLICY','INVALID_DURATION_POLICY','UNSUPPORTED_SERVICE_POLICY'].includes(error?.code)?error.code:'INVALID_SERVICE_POLICY';}
+ const reasonCode=minimum.evaluate(row,rows,{activatingPoolId:String(poolId),workflow}).reasonCode;
+ if(reasonCode!=='RESOURCE_SELECTION_INFEASIBLE')return reasonCode;
+ if(!workflowIncludesService(workflow,row.id))return 'WORKFLOW_SERVICE_NOT_READY';
+ if(requiredExtraDurationTooLong(configuration,rows))return 'REQUIRED_EXTRA_DURATION_EXCEEDS_PARENT';
+ return reasonCode;
+}
 function policyDiagnostic(poolId,rows,workflow){
  // A malformed persisted workflow cannot support a trustworthy service diagnosis.
  if(workflow?.mode==='multi_station'&&(!Array.isArray(workflow.stages)||workflow.stages.some(stage=>!Array.isArray(stage?.serviceIds))))return null;
  const candidates=rows.filter(row=>row.pool_id===String(poolId));
- if(!candidates.length)return null;
  const failures=candidates.map(row=>{
-  let reasonCode;
-  if(row.configuration==null)reasonCode='SERVICE_POLICY_NOT_CONFIGURED';
-  else{
-   let configuration;
-   try{configuration=servicePolicy.configuration(row.configuration);}
-   catch(error){reasonCode=['INVALID_SERVICE_POLICY','INVALID_DURATION_POLICY','UNSUPPORTED_SERVICE_POLICY'].includes(error?.code)?error.code:'INVALID_SERVICE_POLICY';}
-   if(!reasonCode){
-    reasonCode=minimum.evaluate(row,rows,{activatingPoolId:String(poolId),workflow}).reasonCode;
-    if(reasonCode==='RESOURCE_SELECTION_INFEASIBLE'){
-     const inWorkflow=workflow?.mode==='linear'||workflow?.mode==='multi_station'&&Array.isArray(workflow.stages)&&workflow.stages.filter(stage=>Array.isArray(stage?.serviceIds)&&stage.serviceIds.includes(String(row.id))).length===1;
-     if(!inWorkflow)reasonCode='WORKFLOW_SERVICE_NOT_READY';
-     else if(configuration.extras.some(extra=>extra.selection==='required'&&(()=>{
-      const child=rows.find(item=>String(item.id)===extra.serviceId);
-      if(!child?.configuration)return false;
-      try{const childPolicy=servicePolicy.configuration(child.configuration);return childPolicy.duration.baseMinutes*childPolicy.duration.minCount>configuration.duration.baseMinutes*configuration.duration.maxCount;}catch{return false;}
-     })()))reasonCode='REQUIRED_EXTRA_DURATION_EXCEEDS_PARENT';
-    }
-   }
-  }
+  const reasonCode=candidateReason(row,poolId,rows,workflow);
   return reasonCode?{reasonCode,serviceId:String(row.id),serviceName:String(row.name)}:null;
  }).filter(Boolean);
  // A configured but blocked service is closer to being usable than an unset one.
