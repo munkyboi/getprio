@@ -42,6 +42,15 @@ test('two selected courts retain separate accessible controls and fixed duration
   assert.doesNotMatch(fixed, /customer-resource-duration/);
 });
 
+test('a simultaneous duplicate names the affected choice beside its selection', () => {
+  const presentation = model(namedService, [resource('first', 'court-1', 1)]);
+  presentation.conflictingMemberIds = new Set(['court-1']);
+  const html = renderToStaticMarkup(React.createElement(CustomerResourceSelectionView, { model: presentation }));
+  assert.match(html, /Court 1 is assigned more than once at the same time/);
+  assert.match(html, /role="alert"/);
+  assert.doesNotMatch(html, /Court 2 is assigned more than once/);
+});
+
 test('named extras remain associated with the selected member below the choices', () => {
   const extra = { id: 'shoes', slug: 'shoes', name: 'Shoe rental', assignment: 'automatic', resourceReady: true, quantityMax: 1, duration, resources: [], extras: [] };
   const service = { ...namedService, extras: [{ serviceId: 'shoes', required: false }] };

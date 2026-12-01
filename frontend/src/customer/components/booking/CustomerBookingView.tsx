@@ -57,11 +57,12 @@ export function getBookingSummarySelectionLabel(resourceMode:boolean,resourceSel
   if(count<=0)return resourceMode?"Choose services":"No services selected";
   return resourceMode?`${count} ${count===1?"selection":"selections"}`:`${count} ${count===1?"service":"services"}`;
 }
-export function getBookingSummaryTotalLabel(resourceMode:boolean,formattedServiceTotal:string,quoteStatus:"idle"|"loading"|"ready"|"error"="idle"):string {
+export function getBookingSummaryTotalLabel(resourceMode:boolean,formattedServiceTotal:string,quoteStatus:"idle"|"loading"|"ready"|"error"|"conflict"="idle"):string {
   if(!resourceMode)return formattedServiceTotal;
   if(quoteStatus==="ready")return formattedServiceTotal;
   if(quoteStatus==="loading")return "Calculating price…";
   if(quoteStatus==="error")return "Price unavailable";
+  if(quoteStatus==="conflict")return "Change selection to see price";
   return "Complete selections to see price";
 }
 type CustomerBookingSlot = BookingRequestPresentationModel["slots"][number];
@@ -285,6 +286,7 @@ export function CustomerBookingView({
         ) : null}
         {m.resourceSelectionIncomplete ? <Alert className="customer-booking-warning" role="status">Finish selecting staff, rooms, or equipment for each service, including required add-ons, to see available times.</Alert> : null}
         {m.resourceSelectionError ? <Alert className="customer-booking-warning" role="alert">{m.resourceSelectionError}</Alert> : null}
+        {m.resourceMode&&m.resourceQuoteStatus==="conflict" ? <Alert className="customer-booking-warning" role="alert">{m.resourceQuoteError}</Alert> : null}
         {m.resourceMode&&m.resourceQuoteStatus==="error" ? <Alert className="customer-booking-warning" role="alert"><span>{m.resourceQuoteError||"Could not calculate the current price."}</span> <Button type="button" variant="link" className="customer-booking-quote-retry" onClick={m.retryResourceQuote}>Try again</Button></Alert> : null}
         {!m.resourceMode && m.selectedBundleServices.length > 1 ? (
           <Card className="booking-scheduling-panel booking-timing-options">
@@ -317,7 +319,9 @@ export function CustomerBookingView({
               counts are kept. Choose another start time.
             </Alert>
           ) : null}
-          <CustomerBookingSlots slots={visibleSlots} loading={m.slotsLoading} hasPreviousSlots={refreshingSlots} locked={locked} selectedSlot={selectedSlot} onSelect={slot=>m.setSelectedSlotStartAt(String(slot.startAt))}/>
+          {m.resourceMode && m.resourceQuoteStatus === "conflict"
+            ? <p role="status">Change the overlapping selection to see available times.</p>
+            : <CustomerBookingSlots slots={visibleSlots} loading={m.slotsLoading} hasPreviousSlots={refreshingSlots} locked={locked} selectedSlot={selectedSlot} onSelect={slot=>m.setSelectedSlotStartAt(String(slot.startAt))}/>}
           {shouldShowStandaloneSelectedTime(Boolean(selectedSlot),hasResourceSchedulePreview) ? <p className="booking-selected-time">{formatBookingScheduleTimeRange(selectedSlot!.startAt,selectedSlot!.endAt)}</p> : null}
         </section>
         {hasResourceSchedulePreview ? <CustomerResourceSchedulePreview mode={m.resourceExecutionMode} segments={m.resourceScheduleSegments}/> : null}
@@ -383,7 +387,7 @@ export function CustomerBookingView({
               : "Choose an available time"}
           </p>
           {m.resourceMode
-            ? m.resourceQuoteRows.map(row=><p key={row.serviceId}>{row.serviceName} · {row.amountCents===null?m.resourceQuoteStatus==="loading"?"Calculating…":m.resourceQuoteStatus==="error"?"Price unavailable":"Complete selections":amount(row.amountCents,row.currency)}</p>)
+            ? m.resourceQuoteRows.map(row=><p key={row.serviceId}>{row.serviceName} · {row.amountCents===null?m.resourceQuoteStatus==="loading"?"Calculating…":m.resourceQuoteStatus==="conflict"?"Change selection to see price":m.resourceQuoteStatus==="error"?"Price unavailable":"Complete selections":amount(row.amountCents,row.currency)}</p>)
             : m.selectedBundleServices.map(service=><p key={service.slug}>{service.name} · {m.getBundleItemQuantity(service)} {service.bookingQuantityLabel||"units"}</p>)}
         </CollapsibleContent></Collapsible>
       </FieldGroup></form>

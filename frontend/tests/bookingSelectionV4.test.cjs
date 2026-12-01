@@ -105,7 +105,7 @@ test('incomplete-selection API validation is distinguished from actionable servi
  assert.equal(bookingPage.isIncompleteSelectionResponse({code:'INVALID_SELECTION_PLAN',message:'Each service needs a valid selection identity and resource selections.'}),true);
  assert.equal(bookingPage.isIncompleteSelectionResponse({code:'BOOKING_TIME_UNAVAILABLE',message:'That time is unavailable.'}),false);
  const source=fs.readFileSync(require.resolve('../src/pages/BookingRequestPage.tsx'),'utf8');
- const gate=source.indexOf('if (!canRequestCustomerBookingSlots(resourceMode, resourceCatalog, resourceSelections))');
+ const gate=source.indexOf('if (!canRequestCustomerBookingSlots(resourceMode, resourceCatalog, resourceSelections, resourceExecutionMode))');
  const request=source.indexOf('"/account/bookings/resource-slots"');
  assert.ok(gate>=0&&request>gate,'resource slot request must follow its completeness gate');
  const edit=source.slice(source.indexOf('const changeResourceSelections='),source.indexOf('\n\n  useEffect',source.indexOf('const changeResourceSelections=')));
@@ -113,6 +113,48 @@ test('incomplete-selection API validation is distinguished from actionable servi
  const selectionView=fs.readFileSync(require.resolve('../src/customer/components/booking/CustomerResourceSelectionView.tsx'),'utf8');
  assert.doesNotMatch(selectionView,/<FieldLegend>[^<]*resources?\b/i);
  assert.doesNotMatch(selectionView,/This service needs resource setup/i);
+});
+test('reused named members block simultaneous quotes and slots but may be reused in separate sequential services',()=>{
+ const catalog={contractVersion:4,enabled:true,resourceServiceIds:['1','2'],services:[twoCourts,{...service,id:'2',name:'Massage',resources:twoCourts.resources}]};
+ const selections=[
+  {serviceSelectionId:'first',serviceId:'1',resources:[resource('first-r','court1',1)]},
+  {serviceSelectionId:'second',serviceId:'2',resources:[resource('second-r','court1',3)]},
+ ];
+ const {findBookingNamedMemberConflict}=require('../src/components/BookingSelectionEditorV4.tsx');
+ const conflict=findBookingNamedMemberConflict(catalog,selections,'parallel');
+ assert.deepEqual({memberId:conflict.memberId,sameService:conflict.sameService,otherServiceName:conflict.otherServiceName},{memberId:'court1',sameService:false,otherServiceName:'Massage'});
+ assert.match(bookingPage.getBookingNamedMemberConflictMessage(conflict),/schedule the services back-to-back/);
+ assert.equal(bookingPage.canRequestCustomerBookingSlots(true,catalog,selections,'parallel'),false);
+ assert.equal(findBookingNamedMemberConflict(catalog,selections,'sequential'),null);
+ assert.equal(bookingPage.canRequestCustomerBookingSlots(true,catalog,selections,'sequential'),true);
+ const withinService=[{serviceSelectionId:'first',serviceId:'1',resources:[resource('first-r','court1',1),resource('same-r','court1',1)]}];
+ assert.equal(findBookingNamedMemberConflict(catalog,withinService,'sequential').sameService,true);
+ assert.equal(bookingPage.canRequestCustomerBookingSlots(true,catalog,withinService,'sequential'),false);
+});
+test('back-to-back visit stages start members together and advance by the longest selected duration',()=>{
+ const extra={...service,id:'3',name:'Equipment',duration:{...service.duration,baseMinutes:90},resources:[{id:'equipment1',name:'Equipment 1',enabled:true}]};
+ const catalog={contractVersion:4,enabled:true,services:[twoCourts,{...service,id:'2',name:'Massage',duration:{...service.duration,baseMinutes:30}},extra]};
+ const selections=[
+  {serviceSelectionId:'first',serviceId:'1',resources:[
+   {...resource('court-1','court1',1),extras:[{extraSelectionId:'extra-1',serviceId:'3',quantity:1,durationCount:1,durationVersion:'a'.repeat(64),resourceMemberIds:['equipment1']}]},
+   resource('court-2','court2',2),
+  ]},
+  {serviceSelectionId:'second',serviceId:'2',resources:[resource('second-r','court1',1)]},
+ ];
+ const stages=bookingPage.getResourceBookingStageDurations(catalog,selections);
+ assert.deepEqual(stages,[120,30]);
+ assert.equal(bookingPage.getResourceBookingVisitDurationMinutes(stages,'sequential'),150);
+ assert.equal(bookingPage.getResourceBookingVisitDurationMinutes(stages,'parallel'),120);
+});
+test('selection conflicts do not present a missing vendor price or retry action',()=>{
+ const {getBookingSummaryTotalLabel}=require('../src/customer/components/booking/CustomerBookingView.tsx');
+ assert.equal(getBookingSummaryTotalLabel(true,'','conflict'),'Change selection to see price');
+ assert.equal(getBookingSummaryTotalLabel(true,'','error'),'Price unavailable');
+ const page=fs.readFileSync(require.resolve('../src/pages/BookingRequestPage.tsx'),'utf8');
+ const view=fs.readFileSync(require.resolve('../src/customer/components/booking/CustomerBookingView.tsx'),'utf8');
+ assert.match(page,/resourceSelectionComplete && !resourceNamedMemberConflict/);
+ assert.match(page,/resourceQuoteState\.code === "NAMED_RESOURCE_DUPLICATE"/);
+ assert.match(view,/m\.resourceQuoteStatus === "conflict"/);
 });
 test('submitted route always fetches authoritative booking detail even when POST state already matches',()=>{
  const source=fs.readFileSync(require.resolve('../src/pages/BookingRequestPage.tsx'),'utf8');

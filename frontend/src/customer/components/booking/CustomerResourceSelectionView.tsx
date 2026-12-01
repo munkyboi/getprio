@@ -183,6 +183,11 @@ export function CustomerResourceSelectionView({
                           "Duration count",
                           `${r.name} duration count`,
                         ) : null}
+                        {selectedResource && m.conflictingMemberIds?.has(r.id) ? (
+                          <p role="alert" className="customer-booking-warning">
+                            {r.name} is assigned more than once at the same time. Choose a different option.
+                          </p>
+                        ) : null}
                       </div>
                     );
                   })}

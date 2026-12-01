@@ -5,12 +5,37 @@ import '../booking-v4.css';
 const key=()=>crypto.randomUUID();
 function leaf(service:BookingCatalogServiceV4,memberId?:string):BookingResourceLeafV4{return{resourceSelectionId:key(),resourceMemberId:memberId||null,quantity:1,durationCount:service.duration.defaultCount,durationVersion:service.duration.version,extras:[]};}
 export interface BookingSelectionPresentationModel {
- catalog:BookingCatalogV4;value:BookingServiceSelectionV4[];disabled:boolean;
+ catalog:BookingCatalogV4;value:BookingServiceSelectionV4[];disabled:boolean;executionMode:'parallel'|'sequential';conflictingMemberIds:ReadonlySet<string>;
  toggleService:(service:BookingCatalogServiceV4,checked:boolean)=>void;
  selectMembers:(service:BookingCatalogServiceV4,ids:string[])=>void;
  updateResource:(serviceId:string,resourceId:string,next:BookingResourceLeafV4)=>void;
  toggleExtra:(serviceId:string,resource:BookingResourceLeafV4,extra:BookingCatalogServiceV4,checked:boolean)=>void;
  updateExtra:(serviceId:string,resource:BookingResourceLeafV4,next:BookingExtraLeafV4)=>void;
+}
+export function findBookingNamedMemberConflict(catalog:BookingCatalogV4|null,value:BookingServiceSelectionV4[],executionMode:'parallel'|'sequential'):{
+ memberId:string;memberName:string;serviceName:string;otherServiceName:string;sameService:boolean;
+}|null {
+ if(!catalog)return null;
+ const shared=new Map<string,{serviceId:string;serviceName:string;memberName:string}>();
+ for(const root of value){
+  const service=catalog.services.find(item=>item.id===root.serviceId);
+  if(!service)continue;
+  const seen=executionMode==='parallel'?shared:new Map<string,{serviceId:string;serviceName:string;memberName:string}>();
+  for(const resource of root.resources){
+   const members:Array<{id:string;name:string}>=[];
+   if(resource.resourceMemberId)members.push({id:resource.resourceMemberId,name:service.resources.find(item=>item.id===resource.resourceMemberId)?.name||'Selected option'});
+   for(const extra of resource.extras){
+    const extraService=catalog.services.find(item=>item.id===extra.serviceId);
+    for(const id of extra.resourceMemberIds||[])members.push({id,name:extraService?.resources.find(item=>item.id===id)?.name||'Selected option'});
+   }
+   for(const member of members){
+    const previous=seen.get(member.id);
+    if(previous)return {memberId:member.id,memberName:member.name,serviceName:previous.serviceName,otherServiceName:service.name,sameService:previous.serviceId===root.serviceId};
+    seen.set(member.id,{serviceId:root.serviceId,serviceName:service.name,memberName:member.name});
+   }
+  }
+ }
+ return null;
 }
 export default function BookingSelectionEditorV4({catalog,value,onChange,executionMode,disabled=false,renderPresentation}:{catalog:BookingCatalogV4;value:BookingServiceSelectionV4[];onChange:(next:BookingServiceSelectionV4[])=>void;executionMode:'parallel'|'sequential';disabled?:boolean;renderPresentation?:(model:BookingSelectionPresentationModel)=>ReactNode}){
  const services=new Map(catalog.services.map(service=>[service.id,service]));
@@ -36,7 +61,8 @@ export default function BookingSelectionEditorV4({catalog,value,onChange,executi
  const updateResource=(serviceId:string,resourceId:string,next:BookingResourceLeafV4)=>{const root=value.find(root=>root.serviceId===serviceId)!;changeRoot(serviceId,root.resources.map(item=>item.resourceSelectionId===resourceId?next:item));};
  const toggleExtra=(serviceId:string,resource:BookingResourceLeafV4,extra:BookingCatalogServiceV4,checked:boolean)=>updateResource(serviceId,resource.resourceSelectionId,{...resource,extras:checked?[...resource.extras,{extraSelectionId:key(),serviceId:extra.id,quantity:1,durationCount:extra.duration.defaultCount,durationVersion:extra.duration.version,...(extra.assignment==='named'?{resourceMemberIds:[]}: {})}]:resource.extras.filter(item=>item.serviceId!==extra.id)});
  const updateExtra=(serviceId:string,resource:BookingResourceLeafV4,next:BookingExtraLeafV4)=>updateResource(serviceId,resource.resourceSelectionId,{...resource,extras:resource.extras.map(item=>item.serviceId===next.serviceId?next:item)});
- if(renderPresentation)return renderPresentation({catalog,value,disabled,toggleService,selectMembers,updateResource,toggleExtra,updateExtra});
+ const conflict=findBookingNamedMemberConflict(catalog,value,executionMode);
+ if(renderPresentation)return renderPresentation({catalog,value,disabled,executionMode,conflictingMemberIds:new Set(conflict?[conflict.memberId]:[]),toggleService,selectMembers,updateResource,toggleExtra,updateExtra});
  const number=(service:BookingCatalogServiceV4,current:number,change:(n:number)=>void,label='Duration count')=><NumberInput label={label} min={service.duration.minCount} max={service.duration.maxCount} step={service.duration.stepCount} value={current} disabled={disabled} allowDecimal={false} onChange={v=>typeof v==='number'&&change(v)} description={`${service.duration.baseMinutes} minutes per count`}/>;
  return <Stack className="booking-selection-v4" gap="md">{catalog.reasonCode==='BOOKING_WORKFLOW_UNSUPPORTED'?<Alert color="yellow">These services need a supported booking workflow. Please contact the vendor to arrange your visit.</Alert>:null}{catalog.blockedServices?.map(service=><Alert key={service.id} color="yellow">{service.name} needs resource and duration setup. Please contact the vendor.</Alert>)}<Text size="sm">Your resources are reserved when the vendor confirms your booking. The time list updates as you change your choices.</Text>{catalog.services.map(service=>{
  const root=value.find(root=>root.serviceId===service.id);
