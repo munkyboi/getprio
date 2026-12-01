@@ -1,56 +1,60 @@
 #!/usr/bin/env bash
 set -euo pipefail
+export LC_ALL=C
 
 enabled="${VENDOR_RESOURCE_ACTIVATION_ENABLED-0}"
 scopes="${VENDOR_RESOURCE_ACTIVATION_PRODUCTION_SCOPES-}"
+error_message="Invalid Vendor resource activation configuration."
 
-case "${enabled}" in
-  0)
-    if [[ -n "${scopes}" ]]; then
-      echo "Resource activation scopes must be empty while activation is disabled." >&2
-      exit 1
-    fi
-    ;;
-  1)
-    if [[ -z "${scopes}" ]]; then
-      exit 0
-    fi
-    if [[ "${#scopes}" -gt 64 || "${scopes}" == ,* || "${scopes}" == *, || "${scopes}" == *[[:space:]]* ]]; then
-      echo "Resource activation scopes must be blank or an approved exact test-vendor list." >&2
-      exit 1
-    fi
-    IFS=',' read -r -a entries <<< "${scopes}"
-    if (( ${#entries[@]} < 1 || ${#entries[@]} > 2 )); then
-      echo "Enabled resource activation must use approved test-vendor scopes." >&2
-      exit 1
-    fi
-    seen_berdugo=0
-    seen_pickle=0
-    for entry in "${entries[@]}"; do
-      case "${entry}" in
-        6:6)
-          if (( seen_berdugo )); then
-            echo "Enabled resource activation scopes must be unique." >&2
-            exit 1
-          fi
-          seen_berdugo=1
-          ;;
-        5:5)
-          if (( seen_pickle )); then
-            echo "Enabled resource activation scopes must be unique." >&2
-            exit 1
-          fi
-          seen_pickle=1
-          ;;
-        *)
-          echo "Enabled resource activation contains an unapproved test-vendor scope." >&2
-          exit 1
-          ;;
-      esac
-    done
-    ;;
-  *)
-    echo "Resource activation must be explicitly disabled or enabled." >&2
+if [[ "${enabled}" == "0" ]]; then
+  if [[ -n "${scopes}" ]]; then
+    printf '%s\n' "${error_message}" >&2
     exit 1
-    ;;
-esac
+  fi
+  exit 0
+fi
+
+if [[ "${enabled}" != "1" ]]; then
+  printf '%s\n' "${error_message}" >&2
+  exit 1
+fi
+
+# An explicitly blank scope selects readiness-based general mode.
+if [[ -z "${scopes}" ]]; then
+  exit 0
+fi
+
+if [[ ${#scopes} -gt 1024 || "${scopes}" == ,* || "${scopes}" == *, || \
+      "${scopes}" == *,,* || "${scopes}" == *[[:space:]]* ]]; then
+  printf '%s\n' "${error_message}" >&2
+  exit 1
+fi
+
+IFS=',' read -r -a entries <<< "${scopes}"
+if (( ${#entries[@]} < 1 || ${#entries[@]} > 20 )); then
+  printf '%s\n' "${error_message}" >&2
+  exit 1
+fi
+
+max_bigint="9223372036854775807"
+for ((entry_index = 0; entry_index < ${#entries[@]}; entry_index += 1)); do
+  entry="${entries[entry_index]}"
+  if [[ ! "${entry}" =~ ^([1-9][0-9]{0,18}):([1-9][0-9]{0,18})$ ]]; then
+    printf '%s\n' "${error_message}" >&2
+    exit 1
+  fi
+
+  for id in "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}"; do
+    if (( ${#id} == 19 )) && [[ "${id}" > "${max_bigint}" ]]; then
+      printf '%s\n' "${error_message}" >&2
+      exit 1
+    fi
+  done
+
+  for ((prior_index = 0; prior_index < entry_index; prior_index += 1)); do
+    if [[ "${entry}" == "${entries[prior_index]}" ]]; then
+      printf '%s\n' "${error_message}" >&2
+      exit 1
+    fi
+  done
+done
