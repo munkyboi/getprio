@@ -153,6 +153,8 @@ DROP TABLE IF EXISTS booking_sms_alert_payments CASCADE;
 DROP TABLE IF EXISTS booking_otps CASCADE;
 DROP TABLE IF EXISTS vendor_availability_exceptions CASCADE;
 DROP TABLE IF EXISTS vendor_availability_blocks CASCADE;
+DROP TABLE IF EXISTS resource_booking_price_confirmation_events CASCADE;
+DROP TABLE IF EXISTS resource_booking_price_confirmations CASCADE;
 DROP TABLE IF EXISTS vendor_services CASCADE;
 DROP TABLE IF EXISTS location_services CASCADE;
 DROP TABLE IF EXISTS service_counter_assignments CASCADE;

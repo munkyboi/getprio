@@ -2,6 +2,7 @@ const { createQueueTicketDetailsService } = require("../services/queueTicketDeta
 const queueTicketDetailsService = createQueueTicketDetailsService({ pool: require("../config/db").pool });
 const serviceDeactivationService = require("../services/serviceDeactivationService");
 const queueServiceCatalogService = require("../services/queueServiceCatalogService");
+const resourceBookingPriceConfirmationService = require("../services/resourceBookingPriceConfirmationService");
 const ticketServicePlanService = require("../services/ticketServicePlanService");
 const { projectOperationalBooking } = require("./vendorBookingReadModel");
 const permissions = require("../services/permissions");
@@ -686,6 +687,23 @@ router.get("/tenant/:tenantSlug/booking-configuration",asyncHandler(async(req,re
  const tenant=await getAuthorizedTenant(req.user,req.params.tenantSlug);
  assertTenantPermission(req.user,tenant._id,'tenant.service.manage');
  res.json(await require('../services/bookingSelectionServiceV4').configurationSummary(require('../config/db').pool,tenant._id));
+}));
+router.get('/tenant/:tenantSlug/locations/:locationSlug/services/:serviceSlug/resource-price-confirmation', asyncHandler(async(req,res)=>{
+ const tenant=await getAuthorizedTenant(req.user,req.params.tenantSlug);
+ assertTenantPermission(req.user,tenant._id,'tenant.service.manage');
+ res.setHeader('Cache-Control','no-store');
+ res.json(await resourceBookingPriceConfirmationService.getPreview({
+  tenantId:tenant._id,locationSlug:req.params.locationSlug,serviceSlug:req.params.serviceSlug
+ }));
+}));
+router.post('/tenant/:tenantSlug/locations/:locationSlug/services/:serviceSlug/resource-price-confirmation', asyncHandler(async(req,res)=>{
+ const tenant=await getAuthorizedTenant(req.user,req.params.tenantSlug);
+ assertTenantPermission(req.user,tenant._id,'tenant.service.manage');
+ res.setHeader('Cache-Control','no-store');
+ res.json(await resourceBookingPriceConfirmationService.confirm({
+  tenantId:tenant._id,locationSlug:req.params.locationSlug,serviceSlug:req.params.serviceSlug,
+  actorUserId:req.user._id,body:req.body
+ }));
 }));
 router.get("/tenant/:tenantSlug/services", asyncHandler((req, res) => handleListServices({ req, res, getAuthorizedTenant, assertTenantPermission, vendorServiceRepository, locationServiceRepository })));
 router.get(
