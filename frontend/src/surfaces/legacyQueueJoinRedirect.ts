@@ -12,7 +12,7 @@ export function resolveLegacyQueueJoinRedirect(
     // Check the original address first so malformed queue paths cannot be
     // interpreted as a different valid queue.
     for (const character of currentHref) {
-      const code = character.charCodeAt(0);
+      const code = character.codePointAt(0) ?? 0;
       if (character === "\\" || character === "%" || code <= 32 || code === 127) return null;
     }
     const rawPath = /^[a-z][a-z\d+.-]*:\/\/[^/?#]+([^?#]*)/i.exec(currentHref)?.[1];

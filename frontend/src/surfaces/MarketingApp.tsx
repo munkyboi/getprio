@@ -30,7 +30,7 @@ function LegacyQueueJoinRedirect() {
   useEffect(() => {
     if (destination) window.location.replace(destination);
   }, [destination]);
-  return destination ? <p role="status">Opening your queue…</p> : <NotFoundPage />;
+  return destination ? <output>Opening your queue…</output> : <NotFoundPage />;
 }
 
 export default function MarketingApp() {
