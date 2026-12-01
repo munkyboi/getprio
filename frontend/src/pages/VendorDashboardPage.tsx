@@ -6634,6 +6634,25 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
       navigate(workspacePath("services", "administration", `?${params.toString()}`), { state: { ...withoutPolicyReviewTarget(location.state), policyReviewTarget: target } });
     });
   }
+  function renderResourceConfigurationBody(admin: boolean) {
+    if (!hasLocationResourceContext(token, selectedTenantSlug, selectedLocationSlug, admin, resourceSetupAllowed)) {
+      return <OperationEmpty
+        title="Select a location"
+        text="Choose a location to configure its resource pools and service requirements."
+      />;
+    }
+    return <VendorResourceConfiguration
+      key={`${selectedTenantSlug}:${selectedLocationSlug}`}
+      token={token}
+      tenantSlug={selectedTenantSlug}
+      locationSlug={selectedLocationSlug}
+      locationName={selectedLocation?.name || selectedLocationSlug}
+      onBusyChange={setResourceConfigurationBusy}
+      onDialogChange={setResourceConfigurationDialogOpen}
+      onDiscard={(id) => unsavedForm.current.discardId(id)}
+      onReviewQueuePolicy={queuePolicyVisible ? reviewLocationQueuePolicy : undefined}
+    />;
+  }
   function renderTenantsPage() {
     const admin = isOwner || isAdmin;
     return (
@@ -6725,24 +6744,7 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
             </div>
           </ConfigTabsContent>
           <ConfigTabsContent value="resources" keepMounted>
-            {hasLocationResourceContext(token, selectedTenantSlug, selectedLocationSlug, admin, resourceSetupAllowed) ? (
-              <VendorResourceConfiguration
-                key={`${selectedTenantSlug}:${selectedLocationSlug}`}
-                token={token}
-                tenantSlug={selectedTenantSlug}
-                locationSlug={selectedLocationSlug}
-                locationName={selectedLocation?.name || selectedLocationSlug}
-                onBusyChange={setResourceConfigurationBusy}
-                onDialogChange={setResourceConfigurationDialogOpen}
-                onDiscard={(id) => unsavedForm.current.discardId(id)}
-                onReviewQueuePolicy={queuePolicyVisible ? reviewLocationQueuePolicy : undefined}
-              />
-            ) : (
-              <OperationEmpty
-                title="Select a location"
-                text="Choose a location to configure its resource pools and service requirements."
-              />
-            )}
+            {renderResourceConfigurationBody(admin)}
           </ConfigTabsContent>
           <ConfigTabsContent value="counters" keepMounted>
             <div className="ops-stack">
