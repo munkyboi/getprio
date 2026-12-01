@@ -22,7 +22,23 @@ type Props = {
   onChanged: (result: ResourceConfiguration) => void;
   onRefresh: () => void;
   onDialogChange?: (opened: boolean) => void;
+  onReviewQueuePolicy?: (serviceId: string) => void;
 };
+
+export function resourcePolicyBlockGuidance(reasonCode: string): string {
+  switch (reasonCode) {
+    case "SERVICE_POLICY_NOT_CONFIGURED": return "An explicit queue policy has not been saved for this service at this location.";
+    case "NAMED_RESOURCES_UNAVAILABLE": return "Review the named resources assigned to this service and its pool.";
+    case "REQUIRED_EXTRA_NOT_READY": return "A required add-on needs its own ready queue policy and resource setup.";
+    case "REQUIRED_EXTRA_DURATION_EXCEEDS_PARENT": return "A required add-on lasts longer than this service allows. Review their duration policies.";
+    case "INVALID_DURATION_POLICY": return "The saved duration policy needs correction.";
+    case "INVALID_SERVICE_POLICY":
+    case "UNSUPPORTED_SERVICE_POLICY": return "The saved queue policy needs correction.";
+    case "RESOURCE_REQUIREMENT_INVALID": return "Review how many pool units this service requires.";
+    case "WORKFLOW_SERVICE_NOT_READY": return "Review this service’s queue workflow assignment.";
+    default: return "Review this service’s queue policy and resource setup.";
+  }
+}
 
 // A rate-limit response is definitive and does not invalidate the resource revision.
 // Other client errors may reflect changed setup, so require a refreshed revision.
@@ -32,7 +48,7 @@ export function failedRevisionAfterActivationError(cause: ApiError, revision: st
 
 export function LocalResourceActivation({
   configuration, poolId, tenant, location, token, disabled, visible = true,
-  onBusy, onChanged, onRefresh, onDialogChange,
+  onBusy, onChanged, onRefresh, onDialogChange, onReviewQueuePolicy,
 }: Props) {
   const [opened, setOpened] = useState(false);
   const [working, setWorking] = useState(false);
@@ -110,6 +126,10 @@ export function LocalResourceActivation({
     (capability?.available
       ? "Activation details are unavailable. Refresh resources and review this pool."
       : "Resource tracking activation is unavailable for this location. Contact support if your setup is complete.");
+  const blockReason: { code: string; message: string; diagnostic?: { reasonCode: string; serviceId: string; serviceName: string } } | null | undefined = record?.blockReason;
+  const diagnostic = record?.status === "blocked" && blockReason?.code === "SERVICE_POLICY_SETUP_REQUIRED"
+    ? blockReason.diagnostic : undefined;
+  const serviceName = diagnostic?.serviceName.trim() || configuration?.services.find((service) => service.id === diagnostic?.serviceId)?.name || "this service";
 
   return (
     <div className="queue-stack">
@@ -118,6 +138,16 @@ export function LocalResourceActivation({
       ) : (
         <>
           {!allowed && !pending.current ? <p className="request-metadata">{unavailableReason}</p> : null}
+          {diagnostic && !pending.current ? (
+            <div className="queue-stack">
+              <p className="request-metadata"><strong>{serviceName}:</strong> {resourcePolicyBlockGuidance(diagnostic.reasonCode)}</p>
+              {onReviewQueuePolicy && diagnostic.serviceId.trim() ? (
+                <Button type="button" variant="outline" className="v:h-auto v:min-h-11 v:w-full v:min-w-0 v:whitespace-normal v:[overflow-wrap:anywhere] v:py-2.5" disabled={disabled || working || uncertain} onClick={() => onReviewQueuePolicy(diagnostic.serviceId)}>
+                  Review {serviceName} queue policy
+                </Button>
+              ) : null}
+            </div>
+          ) : null}
           {failedRevision === currentRevision ? <p className="request-metadata">Review refreshed resource settings before trying again.</p> : null}
           <Button
             type="button"

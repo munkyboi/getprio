@@ -38,6 +38,7 @@ type Props = {
   onBusyChange?: (busy: boolean) => void;
   onDiscard?: (id: string) => void;
   onDialogChange?: (opened: boolean) => void;
+  onReviewQueuePolicy?: (serviceId: string) => void;
 };
 type Transition =
   | { type: "edit"; editor: ResourceEditor }
@@ -481,6 +482,7 @@ export function VendorResourceConfiguration(props: Readonly<Props>) {
                           disabled={controlsDisabled}
                           onBusy={setBusy}
                           onDialogChange={setActivationDialogOpen}
+                          onReviewQueuePolicy={props.onReviewQueuePolicy}
                           onChanged={(result) => {
                             queryClient.setQueryData(queryKey, result);
                             void queryClient.invalidateQueries({

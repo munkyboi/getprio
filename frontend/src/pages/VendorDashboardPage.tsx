@@ -7,7 +7,7 @@ import { ResourceReadStatus } from '../vendor/ResourceReadStatus';
 import { clearQueueReview, initialQueueLocation } from '../vendor/queueReviewRoute';
 import { SkippedQueueRequests } from "../vendor/SkippedQueueRequests";
 import { CounterQueueControls } from "../vendor/CounterQueueControls";
-import { QueueServicePolicyEditor } from '../vendor/QueueServicePolicyEditor';
+import { QueueServicePolicyEditor, scopedPolicyReviewTarget, type PolicyReviewTarget } from '../vendor/QueueServicePolicyEditor';
 import { NamedQueuePanel } from "../vendor/NamedQueuePanel";
 import { ButtonGroup, ButtonGroupSeparator } from "../vendor/components/ui/button-group";
 import { DateExceptionsGrid } from "../vendor/DateExceptionsGrid";
@@ -2248,6 +2248,13 @@ function VendorDashboardContent() {
   const [resourceConfigurationBusy, setResourceConfigurationBusy] = useState(false);
   const [resourceConfigurationDialogOpen, setResourceConfigurationDialogOpen] = useState(false);
   const [servicesTab, setServicesTab] = useState<"catalog" | "weekly" | "exceptions" | "queue-policy">("catalog");
+  const [policyReviewTarget, setPolicyReviewTarget] = useState<PolicyReviewTarget | null>(null);
+  useEffect(() => {
+    setPolicyReviewTarget((current) => scopedPolicyReviewTarget(current, selectedTenantSlug, selectedLocationSlug));
+  }, [selectedTenantSlug, selectedLocationSlug]);
+  useEffect(() => {
+    if (currentSection !== "services") setPolicyReviewTarget(null);
+  }, [currentSection]);
   const [availabilityBlockDialogOpen, setAvailabilityBlockDialogOpen] = useState(false);
   const [editingAvailabilityBlockId, setEditingAvailabilityBlockId] = useState("");
   const [availabilityBlockForm, setAvailabilityBlockForm] = useState<SaveVendorAvailabilityBlockRequest>(emptyAvailabilityBlockForm);
@@ -6716,6 +6723,14 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
                 onBusyChange={setResourceConfigurationBusy}
                 onDialogChange={setResourceConfigurationDialogOpen}
                 onDiscard={(id) => unsavedForm.current.discardId(id)}
+                onReviewQueuePolicy={queuePolicyVisible ? (serviceId) => requestLocationLeave(() => {
+                  const params = new URLSearchParams(location.search);
+                  params.set("business", selectedTenantSlug);
+                  params.set("location", selectedLocationSlug);
+                  setPolicyReviewTarget({ tenant: selectedTenantSlug, location: selectedLocationSlug, serviceId, key: crypto.randomUUID() });
+                  setServicesTab("queue-policy");
+                  navigate(workspacePath("services", "administration", `?${params.toString()}`));
+                }) : undefined}
               />
             ) : (
               <OperationEmpty
@@ -7594,7 +7609,10 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
     );
     const availabilityReady = hasReadyAvailability(availabilityQuery.data, availabilityQuery.error, catalogReady);
     const activeServices = services.filter((service) => service.isActive).length;
-    const changeTab = (value: unknown) => selectServicesTab(value, servicesTab, canLeaveFeature, (next) => setServicesTab(next as typeof servicesTab));
+    const changeTab = (value: unknown) => selectServicesTab(value, servicesTab, canLeaveFeature, (next) => {
+      if (next !== "queue-policy") setPolicyReviewTarget(null);
+      setServicesTab(next as typeof servicesTab);
+    });
     const remove = (
       title: string,
       description: string,
@@ -7794,7 +7812,7 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
             {queuePolicyVisible?<ConfigTabsContent value="queue-policy">
               <OperationQueryState loading={servicesQuery.isPending} error={servicesQuery.error} onRetry={()=>void servicesQuery.refetch()}/>
               <OperationQueryState loading={locationServicesQuery.isPending} error={locationServicesQuery.error} onRetry={()=>void locationServicesQuery.refetch()}/>
-              <QueueServicePolicyEditor key={`${selectedTenantSlug}:${selectedLocationSlug}`} token={token} tenant={selectedTenantSlug} location={selectedLocationSlug} services={servicesQuery.data?.services || []} assignments={locationServicesQuery.data?.locationServices || []} locations={locations} servicesReady={catalogReady} assignmentsReady={assignmentsReady} canManage={resourceSetupAllowed&&(isOwner||isAdmin)} onBusy={value=>setBusyAction(value?'queue-service-policy':'')} onCloseForm={()=>unsavedForm.current.discardId('queue-service-policy')} onNotice={showSuccessNotification}/>
+              <QueueServicePolicyEditor key={`${selectedTenantSlug}:${selectedLocationSlug}`} token={token} tenant={selectedTenantSlug} location={selectedLocationSlug} services={servicesQuery.data?.services || []} assignments={locationServicesQuery.data?.locationServices || []} locations={locations} servicesReady={catalogReady} assignmentsReady={assignmentsReady} canManage={resourceSetupAllowed&&(isOwner||isAdmin)} reviewTarget={scopedPolicyReviewTarget(policyReviewTarget, selectedTenantSlug, selectedLocationSlug)} onReviewTargetHandled={key=>setPolicyReviewTarget(current=>current?.key===key?null:current)} onBusy={value=>setBusyAction(value?'queue-service-policy':'')} onCloseForm={()=>unsavedForm.current.discardId('queue-service-policy')} onNotice={showSuccessNotification}/>
             </ConfigTabsContent>:null}
           </ConfigTabs>
         </div>
