@@ -11,6 +11,40 @@ import type {
 } from "@shared";
 import { apiRequest } from "./client";
 
+export interface ResourceBookingPricePreview {
+  locationServiceId: string;
+  serviceId: string;
+  serviceName: string;
+  locationSlug: string;
+  serviceSlug: string;
+  pricingBasis: "flat_per_booking" | "per_selected_resource_duration_unit";
+  effectiveUnitCents: number;
+  currency: string;
+  durationMinutes: number | null;
+  durationVersion: string | null;
+  expectedRevision: string;
+  supported: boolean;
+  reasonCode: string | null;
+  confirmationStatus: "confirmed" | "unconfirmed" | "stale";
+  confirmedAt: string | null;
+  confirmedByUserId: string | null;
+}
+
+function resourceBookingPricePath(tenantSlug: string, locationSlug: string, serviceSlug: string) {
+  return `/vendor/tenant/${encodeURIComponent(tenantSlug)}/locations/${encodeURIComponent(locationSlug)}/services/${encodeURIComponent(serviceSlug)}/resource-price-confirmation`;
+}
+
+export function getResourceBookingPricePreview(token: string, tenantSlug: string, locationSlug: string, serviceSlug: string, signal?: AbortSignal) {
+  return apiRequest<ResourceBookingPricePreview>(resourceBookingPricePath(tenantSlug, locationSlug, serviceSlug), { token, signal });
+}
+
+export function confirmResourceBookingPrice(token: string, tenantSlug: string, locationSlug: string, serviceSlug: string, preview: ResourceBookingPricePreview) {
+  return apiRequest<ResourceBookingPricePreview, { pricingBasis: ResourceBookingPricePreview["pricingBasis"]; expectedRevision: string }>(
+    resourceBookingPricePath(tenantSlug, locationSlug, serviceSlug),
+    { method: "POST", token, body: { pricingBasis: preview.pricingBasis, expectedRevision: preview.expectedRevision } }
+  );
+}
+
 export function getServices(token: string, tenantSlug: string) {
   return apiRequest<import("@shared").VendorServicesResponse>(`/vendor/tenant/${tenantSlug}/services`, { token });
 }
