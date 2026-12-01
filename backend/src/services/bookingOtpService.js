@@ -148,7 +148,14 @@ async function requestBookingOtp({ tenant, payload, channel }) {
     if(sanitizedPayload.selectionContractVersion===4){
       const v4=require('./bookingSelectionServiceV4');
       const scope=await v4.resolvePublicScope(tenant.slug,sanitizedPayload.locationSlug);
+      await require('./resourceBookingPriceAdmission').lockScope(client,scope);
       sanitizedPayload.serverPriceQuote=await v4.quote(client,scope,sanitizedPayload);
+    }else if(require('./resourceBookingPriceAdmission').couldApplyToTenant(tenant._id)){
+      const v4=require('./bookingSelectionServiceV4');
+      const scope=await v4.resolvePublicScope(tenant.slug,sanitizedPayload.locationSlug,{catalogOnly:true});
+      await require('./resourceBookingPriceAdmission').lockScope(client,scope);
+      await require('./resourceBookingPriceAdmission').assertLegacyAllowed(client,scope,
+        (sanitizedPayload.bundleItems||[{serviceSlug:sanitizedPayload.serviceSlug}]).map(item=>item.serviceSlug));
     }
     return bookingOtpRepository.createOtp({
     tenantId: tenant._id,

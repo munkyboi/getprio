@@ -1,5 +1,26 @@
 const db = require('../config/db');
 
+// Read all resource-backed offerings for one branch at once. The confirmation
+// is deliberately joined without filtering so unconfirmed services cannot
+// disappear from the legacy-booking exclusion set.
+async function readResourceOfferings(client, {tenantId, locationId}) {
+  const result = await (client || db.pool).query(`
+    SELECT s.id::text AS service_id, s.slug, s.name,
+      s.pricing_basis, COALESCE(l.price_amount_cents,s.price_amount_cents) AS effective_unit_cents,
+      s.currency, c.pricing_basis AS confirmed_basis,
+      c.effective_unit_cents AS confirmed_unit_cents, c.currency AS confirmed_currency,
+      c.duration_version AS confirmed_duration_version
+    FROM vendor_services s
+    JOIN location_services l ON (l.service_id,l.tenant_id)=(s.id,s.tenant_id)
+    JOIN service_resource_requirements r ON
+      (r.service_id,r.tenant_id,r.location_id)=(s.id,s.tenant_id,l.location_id)
+    LEFT JOIN resource_booking_price_confirmations c ON c.location_service_id=l.id
+    WHERE s.tenant_id=$1 AND l.location_id=$2 AND s.is_active AND l.is_active
+    ORDER BY s.id
+  `, [tenantId, locationId]);
+  return result.rows;
+}
+
 async function readOffering(client, {tenantId, locationSlug, serviceSlug}, {lock = false} = {}) {
   const result = await (client || db.pool).query(`
     SELECT l.id::text AS location_service_id, l.tenant_id::text AS tenant_id,
@@ -58,4 +79,4 @@ async function saveConfirmation(client, offering, selected, actorUserId) {
   return result.rows[0];
 }
 
-module.exports = {readOffering, readConfirmation, saveConfirmation};
+module.exports = {readOffering, readConfirmation, readResourceOfferings, saveConfirmation};

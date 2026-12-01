@@ -882,6 +882,10 @@ async function evaluateComposedBookingSlots({
     throw error;
   }
 
+  if (!existingBooking) await require('./resourceBookingPriceAdmission').assertLegacyAllowed(
+    db.pool, {tenantId:String(tenant._id),locationId:String(location._id)},
+    (items||[]).map(item=>item?.serviceSlug));
+
   const plan = await loadComposedBookingPlan({ tenant, location, items, executionMode, existingBooking });
   const slotIntervalMinutes = Number(slotIntervalMinutesValue || (plan.items.length === 1 ? plan.items[0].durationMinutes : 30));
   if (!Number.isInteger(slotIntervalMinutes) || slotIntervalMinutes < 15 || slotIntervalMinutes > 24 * 60) {
@@ -1174,6 +1178,7 @@ async function createCustomerBooking({ user, body }) {
     throw error;
   }
   const requestedBundleItems = normalizeBookingBundleItems(body, serviceSlug);
+  if(!isV4)await require('./resourceBookingPriceAdmission').assertLegacyAllowed(db.pool,v4Scope,requestedBundleItems.map(item=>item.serviceSlug));
   if(!isV4&&v4.enabled()){
     const state=await v4.readiness(db.pool,v4Scope);
     if(requestedBundleItems.some(item=>state.rows?.some(row=>row.slug===item.serviceSlug)))
@@ -1278,6 +1283,7 @@ async function createCustomerBooking({ user, body }) {
     assertVerifiedPayloadMatchesRequest(lockedVerification.payload,body);
     if(lockedVerification.otpId!==verifiedBooking.otpId)throw Object.assign(new Error('Please verify this booking again.'),{statusCode:409});
     await entitlementAdmissionService.admit({tenantId:tenant._id,featureKey:'booking',client,lockPolicy:true});
+    if(!isV4)await require('./resourceBookingPriceAdmission').assertLegacyAllowed(client,v4Scope,requestedBundleItems.map(item=>item.serviceSlug));
     if(!isV4&&v4.enabled()){
       const lockedReadiness=await v4.readiness(client,v4Scope);
       if(requestedBundleItems.some(item=>lockedReadiness.rows?.some(row=>row.slug===item.serviceSlug)))
