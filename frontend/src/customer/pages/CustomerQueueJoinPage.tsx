@@ -24,6 +24,16 @@ function JoinView({ model: m, issued }: { model: JoinQueuePresentationModel; iss
   const snapshot = m.queueSnapshot;
   const close = () => navigate(m.back, { replace: true, state: { restoreJoinFocus: true } });
   const blocked = m.submitting || m.queueJoinUnavailable || (m.shouldUseTurnstile && !m.turnstileReady);
+  const waitingForSecurity = m.shouldUseTurnstile && !m.turnstileReady && !m.queueJoinUnavailable;
+  let joinButtonLabel = m.canSkipOtp ? "Get priority number" : "Send verification code";
+  if (m.submitting) joinButtonLabel = m.canSkipOtp ? "Joining…" : "Sending code…";
+  else if (waitingForSecurity) joinButtonLabel = "Waiting for security check";
+  let securityFeedback = null;
+  if (waitingForSecurity && step === "details" && !m.otp && !issued) {
+    securityFeedback = m.turnstileError ? (
+      <Alert data-intent="error"><Info /><div><p>{m.turnstileError}</p><Button type="button" variant="outline" onClick={m.retryTurnstile}>Retry security check</Button></div></Alert>
+    ) : <p role="status">Preparing security check…</p>;
+  }
   const title = issued ? "You’re in the queue" : m.otp ? "Verify your email" : step === "confirm" ? "Join queue" : "Your details";
   const footer = issued ? (
     <Button onClick={() => navigate(issued.path, { replace: true, state: issued.state })}>View issued ticket</Button>
@@ -32,13 +42,14 @@ function JoinView({ model: m, issued }: { model: JoinQueuePresentationModel; iss
   ) : step === "confirm" ? (
     <><Button variant="outline" disabled={m.submitting} onClick={close}>Cancel and return</Button><Button disabled={!snapshot || m.submitting || m.queueJoinUnavailable} onClick={() => setStep("details")}>Continue</Button></>
   ) : (
-    <><Button variant="outline" disabled={m.submitting} onClick={close}>Cancel and return</Button><Button form="customer-join-details" type="submit" disabled={blocked}>{m.submitting ? (m.canSkipOtp ? "Joining…" : "Sending code…") : m.canSkipOtp ? "Get priority number" : "Send verification code"}</Button></>
+    <><Button variant="outline" disabled={m.submitting} onClick={close}>Cancel and return</Button><Button form="customer-join-details" type="submit" disabled={blocked}>{joinButtonLabel}</Button></>
   );
 
   return <>
     <CustomerVendorDetailsPage />
     <ControlledDrawer title={title} description={`${m.pageTitle}${m.locationName ? ` · ${m.locationName}` : ""}`} open containFocus busy={m.submitting} onOpenChange={(open) => { if (!open) close(); }} footer={footer}>
       {m.shouldUseTurnstile ? <div ref={m.turnstileContainerRef} /> : null}
+      {securityFeedback}
       {!m.tenantInfo || !snapshot ? (m.error ? <CustomerError error={m.error} retry={() => window.location.reload()} /> : <p role="status">Loading queue…</p>) : <div className="customer-join-drawer-content">
         <BusinessMedia variant="join" theme={resolveVendorProfileMedia(snapshot.publicBoardTheme?.theme, snapshot.businessProfileTheme?.theme)} name={m.pageTitle} />
         <section className="customer-join-context" aria-label="Selected queue">
