@@ -177,6 +177,83 @@ test("verified V4 OTP retains its trusted server quote for booking submission", 
   }
 });
 
+test("V4 OTP rechecks booking readiness and price inside the insert transaction before delivery", async () => {
+  const previousEnabled = process.env.BOOKING_SELECTION_V4_ENABLED;
+  process.env.BOOKING_SELECTION_V4_ENABLED = "1";
+  const events = [];
+  let ready = true;
+  let turnUnreadyOnScopeResolution = true;
+  const client = { transaction: true, query: async () => ({ rows: [require('./helpers/maintenanceFixture.cjs').row] }) };
+  const quote = { contractVersion: 4, catalogVersion: "a".repeat(64), currency: "PHP", totalCents: 35000, lines: [] };
+  const v4Mock = {
+    assertEnabled: () => {},
+    sanitizePublicSelections: selections => selections,
+    resolvePublicScope: async () => {
+      if (turnUnreadyOnScopeResolution) ready = false;
+      return { tenantId: "6", locationId: "6" };
+    },
+    quote: async (usedClient) => {
+      assert.equal(usedClient, client);
+      events.push("quote");
+      if (!ready) throw Object.assign(new Error("Service setup changed"), { code: "BOOKING_V4_NOT_ENABLED", statusCode: 409 });
+      return quote;
+    }
+  };
+  const service = requireWithMocks("../src/services/bookingOtpService.js", {
+    "../config/env": { jwtSecret: "test-secret" },
+    "../config/db": {
+      pool: { transaction: false },
+      withTransaction: async (callback) => {
+        events.push("transaction:start");
+        try {
+          const result = await callback(client);
+          events.push("transaction:commit");
+          return result;
+        } catch (error) {
+          events.push("transaction:rollback");
+          throw error;
+        }
+      }
+    },
+    "./bookingSelectionServiceV4": v4Mock,
+    "../repositories/bookingOtps": {
+      createOtp: async (input, options) => {
+        assert.equal(options.client, client);
+        assert.deepEqual(input.payload.serverPriceQuote, quote);
+        events.push("otp:insert");
+        return { _id: "otp-1", createdAt: new Date(), expiresAt: input.expiresAt,
+          deliveryChannel: input.deliveryChannel, deliveryTarget: input.deliveryTarget };
+      }
+    },
+    "./notificationService": {
+      sendEmail: async () => { events.push("email:send"); },
+      sendSms: async () => { throw Error("Unexpected SMS"); }
+    }
+  });
+  const request = { tenant: { _id: "6", slug: "berdugo", name: "Berdugo" }, payload: {
+    tenantSlug: "berdugo", locationSlug: "main", serviceSlug: "signature-skin-fade",
+    scheduledStartAt: "2030-12-01T10:00:00.000Z", customerName: "Customer", customerEmail: "customer@example.com",
+    selectionContractVersion: 4, catalogVersion: "a".repeat(64), serviceSelections: []
+  } };
+  const v4Path = require.resolve("../src/services/bookingSelectionServiceV4.js");
+  const previousV4 = require.cache[v4Path];
+  require.cache[v4Path] = { id: v4Path, filename: v4Path, loaded: true, exports: v4Mock };
+  try {
+    await assert.rejects(service.requestBookingOtp(request), { code: "BOOKING_V4_NOT_ENABLED" });
+    assert.deepEqual(events, ["transaction:start", "quote", "transaction:rollback"]);
+    events.length = 0;
+    turnUnreadyOnScopeResolution = false;
+    ready = true;
+    await service.requestBookingOtp(request);
+    assert.deepEqual(events, ["transaction:start", "quote", "otp:insert", "transaction:commit", "email:send"]);
+  } finally {
+    if (previousV4) require.cache[v4Path] = previousV4;
+    else delete require.cache[v4Path];
+    if (previousEnabled === undefined) delete process.env.BOOKING_SELECTION_V4_ENABLED;
+    else process.env.BOOKING_SELECTION_V4_ENABLED = previousEnabled;
+  }
+});
+
 test("booking OTP service rejects invalid payloads, resend cooldowns, and verification mismatches", async () => {
   const crypto = require("node:crypto");
   const originalRandomInt = crypto.randomInt;

@@ -687,7 +687,6 @@ router.get("/bookings/resource-catalog", asyncHandler(async(req,res)=>{
  const v4=require('../services/bookingSelectionServiceV4');
  if(!v4.enabled())return res.json({contractVersion:4,enabled:false,services:[]});
  const scope=await v4.resolvePublicScope(String(req.query.tenantSlug||''),String(req.query.locationSlug||''),{catalogOnly:true});
- if(!v4.enabledForScope(scope))return res.json({contractVersion:4,enabled:false,services:[]});
  res.json(await v4.catalog(require('../config/db').pool,scope));
 }));
 router.post("/bookings/resource-slots", asyncHandler(async(req,res)=>{

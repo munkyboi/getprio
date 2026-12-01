@@ -1145,7 +1145,6 @@ async function createCustomerBooking({ user, body }) {
   }
 
   const v4Scope={tenantId:String(tenant._id),locationId:String(location._id)};
-  if(isV4)v4.assertEnabled(v4Scope);
 
   const v4Hash=isV4?v4.commandHash('create',body):null;
   if(isV4){
@@ -1153,6 +1152,7 @@ async function createCustomerBooking({ user, body }) {
     if(actor.rows.length!==1)throw Object.assign(new Error('Booking access is unavailable.'),{statusCode:403});
     const replay=await v4.readReceipt(db.pool,v4Scope,String(user._id),body.requestKey,v4Hash);
     if(replay)return replay.booking;
+    await v4.assertReady(db.pool,v4Scope);
     // An exact completed command remains replayable after its original start.
     // Only fresh resource bookings must still have a future scheduled time.
     if(scheduledStartAt.getTime()<=Date.now()) {
@@ -1174,10 +1174,10 @@ async function createCustomerBooking({ user, body }) {
     throw error;
   }
   const requestedBundleItems = normalizeBookingBundleItems(body, serviceSlug);
-  if(!isV4&&v4.enabledForScope(v4Scope)){
-    const mapped=(await db.pool.query(`SELECT 1 FROM service_resource_requirements r JOIN vendor_services s ON(s.id,s.tenant_id)=(r.service_id,r.tenant_id)
-      WHERE r.tenant_id=$1 AND r.location_id=$2 AND s.slug=ANY($3::text[]) LIMIT 1`,[tenant._id,location._id,requestedBundleItems.map(item=>item.serviceSlug)])).rows;
-    if(mapped.length)throw Object.assign(new Error('Choose resources and duration in the resource booking form for this service.'),{statusCode:409,code:'BOOKING_RESOURCE_SELECTION_REQUIRED'});
+  if(!isV4&&v4.enabled()){
+    const state=await v4.readiness(db.pool,v4Scope);
+    if(requestedBundleItems.some(item=>state.rows?.some(row=>row.slug===item.serviceSlug)))
+      throw Object.assign(new Error('Choose resources and duration in the resource booking form for this service.'),{statusCode:409,code:'BOOKING_RESOURCE_SELECTION_REQUIRED'});
   }
 
   if (requestedBundleItems[0]?.serviceSlug !== serviceSlug) {
@@ -1278,6 +1278,11 @@ async function createCustomerBooking({ user, body }) {
     assertVerifiedPayloadMatchesRequest(lockedVerification.payload,body);
     if(lockedVerification.otpId!==verifiedBooking.otpId)throw Object.assign(new Error('Please verify this booking again.'),{statusCode:409});
     await entitlementAdmissionService.admit({tenantId:tenant._id,featureKey:'booking',client,lockPolicy:true});
+    if(!isV4&&v4.enabled()){
+      const lockedReadiness=await v4.readiness(client,v4Scope);
+      if(requestedBundleItems.some(item=>lockedReadiness.rows?.some(row=>row.slug===item.serviceSlug)))
+        throw Object.assign(new Error('Choose resources and duration in the resource booking form for this service.'),{statusCode:409,code:'BOOKING_RESOURCE_SELECTION_REQUIRED'});
+    }
     const lockedSelectionCapture=isV4?await v4.capturePlan(client,v4Scope,body):null;
     const lockedPriceQuote=isV4?await v4.quote(client,v4Scope,body):null;
     if(isV4&&(!lockedVerification.payload.serverPriceQuote||v4.commandHash('quote',lockedPriceQuote)!==v4.commandHash('quote',lockedVerification.payload.serverPriceQuote)))

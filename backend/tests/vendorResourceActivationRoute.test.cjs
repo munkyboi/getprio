@@ -43,7 +43,11 @@ try{
  const production={NODE_ENV:'production',API_ENVIRONMENT:'sandbox',VENDOR_RESOURCE_ACTIVATION_ENABLED:'1',VENDOR_RESOURCE_ACTIVATION_PRODUCTION_SCOPES:'1:10'};
  assert.equal(service.enabled(production),true);assert.equal(service.scopeEnabled({tenantId:'1',locationId:'10'},production),true);
  for(const scope of [{tenantId:'1',locationId:'11'},{tenantId:'2',locationId:'10'},{tenantId:'11',locationId:'1'}])assert.equal(service.scopeEnabled(scope,production),false);
- for(const scopes of ['', '1:10,', '1:*', '*:10', '01:10', '1:010', '1:10,1:10', '1:10, 2:20', '9223372036854775808:10', '1:9223372036854775808', Array.from({length:21},(_,i)=>String(i+1)+':10').join(',')])assert.equal(service.enabled({...production,VENDOR_RESOURCE_ACTIVATION_PRODUCTION_SCOPES:scopes}),false,scopes);
+ for(const scopes of ['1:10,', '1:*', '*:10', '01:10', '1:010', '1:10,1:10', '1:10, 2:20', '1:10\n2:20', '9223372036854775808:10', '1:9223372036854775808', Array.from({length:21},(_,i)=>String(i+1)+':10').join(',')])assert.equal(service.enabled({...production,VENDOR_RESOURCE_ACTIVATION_PRODUCTION_SCOPES:scopes}),false,scopes);
+ const generic={...production,VENDOR_RESOURCE_ACTIVATION_PRODUCTION_SCOPES:''};
+ assert.equal(service.enabled(generic),true);
+ for(const scope of [{tenantId:'1',locationId:'10'},{tenantId:'2',locationId:'20'}])assert.equal(service.scopeEnabled(scope,generic),true);
+ for(const scope of [null,{tenantId:'0',locationId:'10'},{tenantId:'2',locationId:'20x'},{tenantId:'9223372036854775808',locationId:'20'}])assert.equal(service.scopeEnabled(scope,generic),false);
  assert.equal(service.enabled({...production,API_ENVIRONMENT:'staging'}),true);
  assert.equal(service.enabled({...production,API_ENVIRONMENT:undefined}),true);
  assert.equal(service.enabled({...production,VENDOR_RESOURCE_ACTIVATION_ENABLED:'0'}),false);
@@ -67,9 +71,44 @@ try{
  process.env.VENDOR_RESOURCE_ACTIVATION_PRODUCTION_SCOPES='1:10';
  for(const [extra,status]of [[{role:'staff'},403],[{planDenied:true},403],[{live:true},409],[{bookingPromise:true},409],[{pool:{id:'13',capacity:2,tracking_enabled:false,revision:2,archived_at:null}},409]]){reset(extra);assert.equal((await request()).status,status);assert.equal(state.pool.tracking_enabled,false);assert.equal(state.audits,0);}
  process.env.VENDOR_RESOURCE_ACTIVATION_PRODUCTION_SCOPES='1:10';reset();const productionResult=await request();assert.equal(productionResult.status,200);assert.equal(state.pool.tracking_enabled,true);assert.deepEqual(await request(),productionResult);assert.equal(state.audits,1);assert.equal(events,1);
+ process.env.VENDOR_RESOURCE_ACTIVATION_PRODUCTION_SCOPES='';
+ for(const [extra,status]of [[{role:'staff'},403],[{planDenied:true},403],[{live:true},409],[{bookingPromise:true},409],[{badPolicy:true},409],[{noMembers:true},409]]){reset(extra);assert.equal((await request()).status,status,JSON.stringify(extra));assert.equal(state.pool.tracking_enabled,false);assert.equal(state.audits,0);assert.equal(events,0);}
+ reset();assert.equal((await request({url:route.replace('/club/','/foreign/')})).status,403);
+ reset();assert.equal((await request()).status,200);assert.equal(state.pool.tracking_enabled,true);assert.equal(state.audits,1);assert.equal(events,1);
  process.env.NODE_ENV='test';process.env.LOCAL_API_PROFILE='core';delete process.env.VENDOR_RESOURCE_ACTIVATION_PRODUCTION_SCOPES;
  for(const role of ['owner','admin']){reset({role});const r=await request();assert.equal(r.status,200,JSON.stringify(r));assert.equal(state.pool.tracking_enabled,true);assert.equal(state.pool.revision,2);assert.equal(state.audits,1);assert.equal(events,1);const replay=await request();assert.deepEqual(replay,r);assert.equal(state.audits,1);assert.equal(events,1);assert.equal((await request({input:{...body,expectedPoolRevision:'2'}})).status,409);assert.equal(sqls.filter(x=>x.sql.startsWith('UPDATE location_resource_pools')).length,1);assert.ok(sqls.some(x=>x.sql.includes('FOR NO KEY UPDATE')));assert.ok(!sqls.some(x=>/UPDATE.*(?:subscription|booking|tenant_membership)|four-court|local_pool_demo_scopes/.test(x.sql)));}
  console.log('PASS real mounted activation flag/auth/role/scope/revisions/retry/rollback/audit/SSE; no actual DB');
 }finally{await new Promise(r=>server.close(r));await require('./src/config/db').pool.end();}})().catch(e=>{console.error(e);process.exitCode=1;});`;
 const r=spawnSync(process.execPath,['--import','tsx','-e',script],{cwd:path.resolve(__dirname,'..'),encoding:'utf8',timeout:30000,env:{...process.env,NODE_ENV:'test',API_ENVIRONMENT:'sandbox',LOCAL_API_PROFILE:'',LOCAL_API_ORIGIN:'http://127.0.0.1:5091',LOCAL_POOL_DEMO_ENABLED:'0',VENDOR_RESOURCE_ACTIVATION_ENABLED:'1',JWT_SECRET:'offline-activation-contract-test-secret',DATABASE_URL:'postgresql://test:test@127.0.0.1:1/getprio_local_pool_demo_offline',AUTH_COOKIE_SECURE:'false'}});assert.equal(r.status,0,r.stdout+'\n'+r.stderr);
+});
+
+test('generic production gate still checks each vendor pool and its explicit service policy',async()=>{
+ const {loadModuleWithMocks}=require('./helpers/loadModuleWithMocks.cjs');
+ const original={NODE_ENV:process.env.NODE_ENV,VENDOR_RESOURCE_ACTIVATION_ENABLED:process.env.VENDOR_RESOURCE_ACTIVATION_ENABLED,
+  VENDOR_RESOURCE_ACTIVATION_PRODUCTION_SCOPES:process.env.VENDOR_RESOURCE_ACTIVATION_PRODUCTION_SCOPES};
+ process.env.NODE_ENV='production';process.env.VENDOR_RESOURCE_ACTIVATION_ENABLED='1';process.env.VENDOR_RESOURCE_ACTIVATION_PRODUCTION_SCOPES='';
+ const configuration={labels:{service:'Service',resources:'Resources',duration:'Duration',extras:'Extras'},assignment:{mode:'named',allocationIdentity:'named_member'},duration:{mode:'fixed',visible:true,baseMinutes:30,minCount:1,maxCount:1,stepCount:1,defaultCount:1},extras:[],execution:{resourceStart:'together',extraStart:'with_parent',extraContainment:'within_parent',selectedExtraResolution:'explicit_required'}};
+ const service=loadModuleWithMocks(require.resolve('../src/services/vendorResourceActivationService'),{
+  '../config/db':{},'../repositories/resourceLedger':{},'../repositories/queueCommandReceipt':{},
+  './securityAuditService':{},'./queueEvents':{},
+  './vendorQueueTransactionService':{readAuthorizedVendorQueueActor:async()=>({tenantMemberships:[{role:'owner'}]})},
+  './permissions':{userHasPermission:()=>true},
+  './queueWorkflowService':{read:async()=>({mode:'linear',stages:[]})}
+ });
+ const client={query:async(sql,args)=>{
+  if(sql.includes('SELECT t.id FROM tenants'))return{rows:[{id:args[0]}]};
+  if(sql.includes("to_regclass('public.queue_plan_command_receipts')"))return{rows:[{receipts:true,audit_ready:true,tracking_supported:true}]};
+  if(sql.includes('SELECT s.id::text'))return{rows:[{id:'1',name:'Service',pool_id:'13',units_required:1,capacity:4,tracking_enabled:false,archived_at:null,active_members:4,configuration:args[0]==='1'?configuration:null}]};
+  if(sql.includes('SELECT 1 FROM service_resource_requirements')||sql.includes('SELECT 1 FROM resource_allocations')||sql.includes('SELECT 1 FROM booking_v4_reservations'))return{rows:[]};
+  if(sql.includes('to_regclass(format'))return{rows:[{available:true}]};
+  throw Error(`Unexpected query ${sql}`);
+ }};
+ try{
+  const pool={id:'13',revision:1,capacity:4,tracking_enabled:false,archived_at:null};
+  const ready=await service.describe(client,{tenantId:'1',locationId:'10',actorUserId:'7'},[pool]);
+  const unready=await service.describe(client,{tenantId:'2',locationId:'20',actorUserId:'8'},[pool]);
+  assert.equal(ready.pools[0].status,'ready');
+  assert.equal(unready.pools[0].status,'blocked');
+  assert.equal(unready.pools[0].blockReason.code,'SERVICE_POLICY_SETUP_REQUIRED');
+ }finally{for(const [key,value]of Object.entries(original)){if(value===undefined)delete process.env[key];else process.env[key]=value;}}
 });

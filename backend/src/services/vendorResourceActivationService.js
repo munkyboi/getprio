@@ -13,7 +13,10 @@ function fail(block,statusCode=409){throw Object.assign(new Error(block.message)
 const unavailable=()=>reason('VENDOR_ACTIVATION_UNAVAILABLE','Resource activation is unavailable in this environment.');
 function productionScopes(source){
  const raw=source.VENDOR_RESOURCE_ACTIVATION_PRODUCTION_SCOPES;
- if(typeof raw!=='string'||!raw||raw.length>1024)return null;
+ if(typeof raw!=='string'||raw.length>1024)return null;
+ // An explicitly blank list enables readiness-gated activation for any vendor.
+ // An absent or malformed value remains disabled.
+ if(raw==='')return new Set();
  const entries=raw.split(',');
  if(entries.length>20)return null;
  const scopes=new Set();
@@ -23,6 +26,12 @@ function productionScopes(source){
   scopes.add(entry);
  }
  return scopes;
+}
+function validScope(scope){
+ return ['tenantId','locationId'].every(key=>{
+  const value=String(scope?.[key]??'');
+  return /^[1-9]\d{0,18}$/u.test(value)&&BigInt(value)<=9223372036854775807n;
+ });
 }
 function enabled(source=process.env){
  if(source.VENDOR_RESOURCE_ACTIVATION_ENABLED!=='1')return false;
@@ -34,7 +43,9 @@ function enabled(source=process.env){
 function scopeEnabled(scope,source=process.env){
  if(!enabled(source))return false;
  if(source.NODE_ENV!=='production')return true;
- return productionScopes(source)?.has(`${scope.tenantId}:${scope.locationId}`)===true;
+ if(!validScope(scope))return false;
+ const scopes=productionScopes(source);
+ return scopes?.size===0||scopes?.has(`${scope.tenantId}:${scope.locationId}`)===true;
 }
 async function capability(client,scope){
  if(!scopeEnabled(scope)||!await authorize(client,scope))return false;
