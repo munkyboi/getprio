@@ -66,3 +66,12 @@ test('activation diagnostics distinguish named members, required extras, duratio
   assert.equal(block.diagnostic.serviceId,'1',example.name);
  }
 });
+
+test('malformed persisted workflow stages retain the original blocker without a diagnostic or exception',async()=>{
+ const original={code:'SERVICE_POLICY_SETUP_REQUIRED',message:'Save an explicit service policy with ready required extras for a mapped service before enabling tracking.'};
+ for(const stages of [[null],[undefined],[{}],[{serviceIds:null}],[42]]){
+  const {service,client}=fixture({'10':[row('1','13')]},{mode:'multi_station',stages});
+  const block=await service.blocker(client,{tenantId:'1',locationId:'10'},pool('13'),[row('1','13')]);
+  assert.deepEqual(block,original);
+ }
+});

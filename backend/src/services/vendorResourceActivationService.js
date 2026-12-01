@@ -70,6 +70,8 @@ function configured(row,targetPoolId,rows,workflow){return minimum.evaluate(row,
 // Readiness diagnostics describe a failed proof; they never decide eligibility.
 // Only the vendor-authorized activation response receives these service details.
 function policyDiagnostic(poolId,rows,workflow){
+ // A malformed persisted workflow cannot support a trustworthy service diagnosis.
+ if(workflow?.mode==='multi_station'&&(!Array.isArray(workflow.stages)||workflow.stages.some(stage=>!Array.isArray(stage?.serviceIds))))return null;
  const candidates=rows.filter(row=>row.pool_id===String(poolId));
  if(!candidates.length)return null;
  const failures=candidates.map(row=>{
@@ -82,7 +84,7 @@ function policyDiagnostic(poolId,rows,workflow){
    if(!reasonCode){
     reasonCode=minimum.evaluate(row,rows,{activatingPoolId:String(poolId),workflow}).reasonCode;
     if(reasonCode==='RESOURCE_SELECTION_INFEASIBLE'){
-     const inWorkflow=workflow?.mode==='linear'||workflow?.mode==='multi_station'&&Array.isArray(workflow.stages)&&workflow.stages.filter(stage=>Array.isArray(stage.serviceIds)&&stage.serviceIds.includes(String(row.id))).length===1;
+     const inWorkflow=workflow?.mode==='linear'||workflow?.mode==='multi_station'&&Array.isArray(workflow.stages)&&workflow.stages.filter(stage=>Array.isArray(stage?.serviceIds)&&stage.serviceIds.includes(String(row.id))).length===1;
      if(!inWorkflow)reasonCode='WORKFLOW_SERVICE_NOT_READY';
      else if(configuration.extras.some(extra=>extra.selection==='required'&&(()=>{
       const child=rows.find(item=>String(item.id)===extra.serviceId);
