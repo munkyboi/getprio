@@ -10,7 +10,7 @@ import {
   QueuePoliciesGrid,
   type QueuePolicyService,
 } from "./QueuePoliciesGrid";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import type {
   QueueServiceConfigurationV4,
@@ -34,6 +34,32 @@ import { serviceCatalogItems } from "./ServiceCatalog";
 import { namedPolicyReady, namedPolicyVerificationRequired, policyAssignmentChoices, readPolicyNamedCapability, type QueuePolicyNamedCapability } from "./queuePolicyNamedCapability";
 
 export type PolicySection = "general" | "duration" | "resources";
+export type PolicyReviewTarget = { tenant: string; location: string; serviceId: string; key: string };
+export function policyReviewTargetFromNavigation(state: unknown, search: string): PolicyReviewTarget | null {
+  if (!state || typeof state !== "object" || !("policyReviewTarget" in state)) return null;
+  const target = state.policyReviewTarget;
+  if (!target || typeof target !== "object" || !("tenant" in target) || !("location" in target) || !("serviceId" in target) || !("key" in target)) return null;
+  if (typeof target.tenant !== "string" || typeof target.location !== "string" || typeof target.serviceId !== "string" || typeof target.key !== "string") return null;
+  const params = new URLSearchParams(search);
+  return target.tenant && target.location && target.serviceId && target.key && params.get("business") === target.tenant && params.get("location") === target.location
+    ? target as PolicyReviewTarget : null;
+}
+export function withoutPolicyReviewTarget(state: unknown): Record<string, unknown> {
+  if (!state || typeof state !== "object") return {};
+  const { policyReviewTarget: _reviewTarget, ...rest } = state as Record<string, unknown>;
+  return rest;
+}
+export function policyReviewLocation(target: PolicyReviewTarget | null, tenant: string, locations: Array<{ slug: string }>, fallback: string): string {
+  return target?.tenant === tenant && locations.some((item) => item.slug === target.location) ? target.location : fallback;
+}
+export function scopedPolicyReviewTarget(target: PolicyReviewTarget | null, tenant: string, location: string): PolicyReviewTarget | null {
+  return target?.tenant === tenant && target.location === location ? target : null;
+}
+export function policyReviewDisposition(target: PolicyReviewTarget | null, servicesReady: boolean, assignmentsReady: boolean, canManage: boolean, offeredServiceIds: string[]): "waiting" | "denied" | "missing" | "open" {
+  if (!target || !servicesReady || !assignmentsReady) return "waiting";
+  if (!canManage) return "denied";
+  return offeredServiceIds.includes(target.serviceId) ? "open" : "missing";
+}
 export class PolicyValidationError extends Error {
   constructor(
     message: string,
@@ -172,6 +198,8 @@ export function QueueServicePolicyEditor({
   servicesReady,
   assignmentsReady,
   canManage,
+  reviewTarget,
+  onReviewTargetHandled,
   onBusy,
   onCloseForm,
   onNotice,
@@ -185,13 +213,15 @@ export function QueueServicePolicyEditor({
   servicesReady: boolean;
   assignmentsReady: boolean;
   canManage: boolean;
+  reviewTarget?: PolicyReviewTarget | null;
+  onReviewTargetHandled?: (key: string) => void;
   onBusy: (busy: boolean) => void;
   onCloseForm: () => void;
   onNotice: (title: string, message: string) => void;
 }) {
   const client = useQueryClient();
   const selectedLocation = locations.find(item => item.slug === location);
-  const offeredServices = servicesReady ? serviceCatalogItems(services, assignments, selectedLocation?.id, "location", assignmentsReady) : [];
+  const offeredServices = useMemo(() => servicesReady ? serviceCatalogItems(services, assignments, selectedLocation?.id, "location", assignmentsReady) : [], [servicesReady, services, assignments, selectedLocation?.id, assignmentsReady]);
   const [section, setSection] = useState<PolicySection>("general");
   const [validationIssue, setValidationIssue] =
     useState<PolicyValidationError | null>(null);
@@ -226,6 +256,8 @@ export function QueueServicePolicyEditor({
     return () => window.removeEventListener("beforeunload", warn);
   }, [unknown]);
   const loadingPolicy = useRef(false);
+  const handledReviewTarget = useRef<string | null>(null);
+  const latestLoad = useRef<(targetId?: string) => Promise<void>>(async () => {});
   const pending = useRef<{
     body: QueueServiceConfigurationWriteV4;
     key: string;
@@ -285,6 +317,20 @@ export function QueueServicePolicyEditor({
     setOptions(null);
     onCloseForm();
   }
+  latestLoad.current = load;
+  useEffect(() => {
+    if (!reviewTarget || !servicesReady || !assignmentsReady || busy || unknown || draft || loadingPolicy.current || handledReviewTarget.current === reviewTarget.key) return;
+    handledReviewTarget.current = reviewTarget.key;
+    const disposition = policyReviewDisposition(reviewTarget, servicesReady, assignmentsReady, canManage, offeredServices.map((service) => service.id));
+    if (disposition === "denied") {
+      setError("Service management permission is required to review this queue policy.");
+    } else if (disposition === "missing") {
+      setError("This service is no longer offered at the selected location. Refresh its location assignment.");
+    } else if (disposition === "open") {
+      void latestLoad.current(reviewTarget.serviceId);
+    }
+    onReviewTargetHandled?.(reviewTarget.key);
+  }, [reviewTarget, servicesReady, assignmentsReady, busy, unknown, draft, canManage, offeredServices, onReviewTargetHandled]);
   async function save() {
     if (!record || !draft || !canManage || busy) return;
     setError("");
