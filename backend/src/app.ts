@@ -37,6 +37,9 @@ const allowedOrigins = new Set([
   ...browserSurfaceUrlsModule.surfaceOriginSet(env, "marketing")
 ]);
 const app = express();
+// Only the local Nginx hop may supply the sanitized visitor address. A direct
+// connection to Express cannot choose its own rate-limit identity via XFF.
+app.set("trust proxy", "loopback");
 app.use(developerApiEnvironmentModule.localApiRequestGuard());
 const { createRequestContextMiddleware } = requestContextModule;
 const { createCsrfProtection } = csrfProtectionModule;

@@ -3,6 +3,7 @@
 set -euo pipefail
 
 site_file="${NGINX_SITE_FILE:-/etc/nginx/sites-available/getprio}"
+realip_include="${NGINX_REALIP_INCLUDE_FILE:-/etc/nginx/snippets/getprio-cloudflare-realip.conf}"
 developer_site_file="${NGINX_DEVELOPER_SITE_FILE:-/etc/nginx/sites-available/getprio-developer-portal}"
 config_dir="${NGINX_CONFIG_DIR:-}"
 app_root="${NGINX_APP_ROOT:-${DO_APP_DIR:-/var/www/getprio}}"
@@ -104,5 +105,46 @@ if ! grep -Fq 'proxy_pass http://127.0.0.1:5000;' <<<"$site_contents" \
   echo "API ingress proxy or sandbox isolation header is missing." >&2
   exit 1
 fi
+
+python3 "$(dirname "$0")/install-cloudflare-realip.py" --check --output "$realip_include"
+python3 - "$site_file" "$developer_site_file" "$config_dir" "$realip_include" <<'PY'
+import pathlib
+import re
+import sys
+
+site, developer, config_dir, include = sys.argv[1:]
+paths = [pathlib.Path(site), pathlib.Path(developer)]
+if config_dir and pathlib.Path(config_dir).is_dir():
+    paths.extend(path for path in pathlib.Path(config_dir).rglob("*") if path.is_file())
+checked = 0
+for path in set(paths):
+    text = path.read_text(errors="replace")
+    for match in re.finditer(r"\bserver\s*\{", text):
+        depth = 0
+        end = None
+        for index in range(match.end() - 1, len(text)):
+            depth += text[index] == "{"
+            depth -= text[index] == "}"
+            if depth == 0:
+                end = index + 1
+                break
+        block = text[match.start():end] if end else ""
+        names = re.search(r"\bserver_name\s+([^;]+);", block)
+        if not names or not {"api.getprio.online", "sandbox-api.getprio.online"}.intersection(names.group(1).split()):
+            continue
+        if "proxy_pass http://127.0.0.1:5000;" not in block:
+            continue
+        checked += 1
+        required = [
+            f"include {include};",
+            "proxy_set_header X-Real-IP $remote_addr;",
+            "proxy_set_header X-Forwarded-For $remote_addr;",
+            "proxy_set_header CF-Connecting-IP $remote_addr;",
+        ]
+        if any(block.count(item) != 1 for item in required) or "$proxy_add_x_forwarded_for" in block:
+            raise SystemExit("API ingress does not have the required sanitized client IP routing")
+if checked == 0:
+    raise SystemExit("No API ingress proxy was verified")
+PY
 
 echo "Production host routing verified: marketing, customer, vendor, platform, developers, API and sandbox API."
