@@ -66,6 +66,7 @@ function DrawerContent({ className, children, nested = false, ...props }: Drawer
       <DrawerPortal>
         {nested ? (
           <DrawerClose
+            nativeButton={false}
             render={<div data-slot="customer-drawer-backdrop" aria-hidden="true" tabIndex={-1} className="customer-drawer-backdrop customer-drawer-nested-backdrop" />}
           />
         ) : <DrawerOverlay />}
