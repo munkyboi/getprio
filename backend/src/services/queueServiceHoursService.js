@@ -64,11 +64,16 @@ function stageDurations(items,workflow,executionMode='parallel') {
     // Version 2 booking services run their members together and then advance.
     // Older sequential plans retain one resource at a time; extras overlap parents.
     const serviceGroups=executionMode==='sequential'?bookingServiceStageGroups(items):null;
-    const minutes=executionMode==='sequential'
-      ?serviceGroups
-        ?serviceGroups.reduce((sum,group)=>sum+Math.max(0,...group.filter(item=>selected.includes(item)).map(item=>item.durationMinutes)),0)
-        :selected.reduce((sum,item)=>sum+item.durationMinutes,0)
-      :Math.max(...selected.map(item=>item.durationMinutes));
+    let minutes;
+    if (executionMode==='sequential') {
+      if (serviceGroups) {
+        minutes=serviceGroups.reduce((sum,group)=>sum+Math.max(0,...group.filter(item=>selected.includes(item)).map(item=>item.durationMinutes)),0);
+      } else {
+        minutes=selected.reduce((sum,item)=>sum+item.durationMinutes,0);
+      }
+    } else {
+      minutes=Math.max(...selected.map(item=>item.durationMinutes));
+    }
     return selected.length?[{stageId:stage.stageId,durationMinutes:minutes}]:[];
   });
 }
@@ -130,13 +135,21 @@ function remainingDuration(items,workflow,attempts,current,{retrySelectionId,exe
     const retryIndex=stageRoots.findIndex(item=>item.selectionId===retrySelectionId);
     if(retryIndex<0)throw unavailable();
     const groups=executionMode==='sequential'?bookingServiceStageGroups(stageRoots):null;
-    currentMinutes=executionMode==='sequential'
-      ?groups
-        ?groups.slice(groups.findIndex(group=>group.some(item=>item.selectionId===retrySelectionId)))
-          .reduce((sum,group,index)=>sum+(index===0&&!serviceStageStart
-            ?stageRoots[retryIndex].durationMinutes:Math.max(...group.map(item=>item.durationMinutes))),0)
-        :stageRoots.slice(retryIndex).reduce((sum,item)=>sum+item.durationMinutes,0)
-      :stageRoots[retryIndex].durationMinutes;
+    if (executionMode==='sequential') {
+      if (groups) {
+        const remainingGroups=groups.slice(groups.findIndex(group=>group.some(item=>item.selectionId===retrySelectionId)));
+        currentMinutes=remainingGroups.reduce((sum,group,index)=>{
+          const groupMinutes=index===0&&!serviceStageStart
+            ?stageRoots[retryIndex].durationMinutes
+            :Math.max(...group.map(item=>item.durationMinutes));
+          return sum+groupMinutes;
+        },0);
+      } else {
+        currentMinutes=stageRoots.slice(retryIndex).reduce((sum,item)=>sum+item.durationMinutes,0);
+      }
+    } else {
+      currentMinutes=stageRoots[retryIndex].durationMinutes;
+    }
   }
   return currentMinutes+durations.slice(index+1).reduce((sum,stage)=>sum+stage.durationMinutes,0);
 }

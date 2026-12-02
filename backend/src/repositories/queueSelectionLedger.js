@@ -272,9 +272,11 @@ async function reserveState(client, scope, ticketId, state, retry = false) {
   const rootStarts = new Map();
   const serviceStarts = serviceGroups ? groupedStarts(serviceGroups, p.observed_at) : null;
   for (const child of children) {
-    const childStart = serviceStarts ? serviceStarts.get(child.id) : !sequential ? p.observed_at : child.selection_kind === 'resource'
-      ? cursor
-      : rootStarts.get(child.parent_executed_selection_id);
+    let childStart;
+    if (serviceStarts) childStart = serviceStarts.get(child.id);
+    else if (!sequential) childStart = p.observed_at;
+    else if (child.selection_kind === 'resource') childStart = cursor;
+    else childStart = rootStarts.get(child.parent_executed_selection_id);
     if (!childStart) fail('INVALID_STATE','The selected extra has no ordered parent resource.');
     // Include overlapping sibling reservations in this group when checking
     // capacity. In parallel mode they share a start and consume capacity
@@ -411,11 +413,12 @@ async function allocateState(
   const serviceGroups = sequential ? bookingServiceGroups(p, children) : null;
   let selectedRoot = null;
   if (sequential) selectedRoot = roots.find((root) => root.state === 'protected') || null;
-  const targetChildren = serviceGroups && selectedRoot
-    ? serviceGroups.find(group => group.roots.some(root => root.id === selectedRoot.id)).members
-    : sequential && selectedRoot
-    ? children.filter((child) => child.id === selectedRoot.id || child.parent_executed_selection_id === selectedRoot.selection_id)
-    : children;
+  let targetChildren = children;
+  if (serviceGroups && selectedRoot) {
+    targetChildren = serviceGroups.find(group => group.roots.some(root => root.id === selectedRoot.id)).members;
+  } else if (sequential && selectedRoot) {
+    targetChildren = children.filter((child) => child.id === selectedRoot.id || child.parent_executed_selection_id === selectedRoot.selection_id);
+  }
   if (
     !children.length || !identityMatches || group.expected_members.length !== reservations.length ||
     !targetChildren.length || targetChildren.some((c) => c.state !== "protected" || !reservations.some((r) =>
@@ -802,8 +805,10 @@ async function reprotectSequentialRemainder(client, scope, ticketId, state) {
   let cursor = p.observed_at;
   const serviceStarts = serviceGroups ? groupedStarts(serviceGroups, p.observed_at) : null;
   for (const child of remaining) {
-    const start = serviceStarts ? serviceStarts.get(child.id) : child.selection_kind === 'resource'
-      ? cursor : rootStarts.get(child.parent_executed_selection_id);
+    let start;
+    if (serviceStarts) start = serviceStarts.get(child.id);
+    else if (child.selection_kind === 'resource') start = cursor;
+    else start = rootStarts.get(child.parent_executed_selection_id);
     if (!start) fail('INVALID_STATE', 'The remaining extra has no parent service.');
     const end = await capacity(client, scope, state, child, null, start);
     const reservation = (await client.query(`INSERT INTO resource_ledger_reservations(tenant_id,location_id,ticket_id,pool_id,
