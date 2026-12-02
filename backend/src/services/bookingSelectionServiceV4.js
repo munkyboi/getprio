@@ -222,6 +222,7 @@ async function capturePlan(client,scope,body,{readyState,priceStatuses}={}){
  if(body.selectionContractVersion!==4||!['parallel','sequential'].includes(executionMode)||body.bookingQuantity&&body.bookingQuantity!==1)
    fail('UNSUPPORTED_BOOKING_SELECTION','Choose parallel or back-to-back scheduling for resource bookings.',400);
  const {publicCatalogVersion,selections,captured}=await capturePricingSelection(client,scope,body,{readyState:state,priceStatuses});
+ if(executionMode==='sequential')captured.items=captured.items.map(item=>({...item,bookingScheduleVersion:2}));
  const intervals=future.scheduledIntervals(captured.items,body.scheduledStartAt,executionMode);
  const intervalById=new Map(intervals.map(interval=>[interval.selectionId,interval]));
  captured.items=captured.items.map(item=>({...item,scheduledStartAt:intervalById.get(item.selectionId).startsAt.toISOString(),scheduledEndAt:intervalById.get(item.selectionId).endsAt.toISOString()}));
@@ -245,7 +246,7 @@ async function capturePricingSelection(client,scope,body,{readyState,priceStatus
  if(body.catalogVersion!==publicCatalogVersion)fail('BOOKING_CATALOG_CHANGED','The service settings changed. Review your choices.');
  const selections=normalizePublicSelections(body.serviceSelections,raw);
  priceAdmission.assertSelected(priceStatuses===undefined?await priceAdmission.statuses(client,scope,raw):priceStatuses,selections);
- const captured=await captureV4.capture(client,scope,selections,raw.catalogRevision);
+ const captured=await captureV4.capture(client,scope,selections,raw.catalogRevision,{bookingExecutionMode:body.executionMode||'parallel'});
  return{publicCatalogVersion,selections,captured};
 }
 const MAX_STORED_CENTS=2147483647;

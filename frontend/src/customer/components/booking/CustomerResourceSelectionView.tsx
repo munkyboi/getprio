@@ -24,19 +24,27 @@ function Choice({
   label,
   checked,
   disabled,
+  unavailableReason,
   onChange,
 }: {
   label: string;
   checked: boolean;
   disabled: boolean;
+  unavailableReason?: string;
   onChange: (v: boolean) => void;
 }) {
   return (
     <label className="customer-resource-choice">
       <Checkbox checked={checked} disabled={disabled} onCheckedChange={onChange} />
-      <span className="customer-resource-choice-label">{label}</span>
+      <span className="customer-resource-choice-label">{label}{unavailableReason ? ` · ${unavailableReason}` : ""}</span>
     </label>
   );
+}
+function unavailableMemberReason(occupied: boolean, executionMode: "parallel" | "sequential"): string | undefined {
+  if (!occupied) return undefined;
+  return executionMode === "parallel"
+    ? "Already selected for a simultaneous service"
+    : "Already selected in this service";
 }
 function Count({
   label,
@@ -150,12 +158,15 @@ export function CustomerResourceSelectionView({
                     const selectedResource = root.resources.find(
                       (v) => v.resourceMemberId === r.id,
                     );
+                    const occupied = !selectedResource && m.isMemberOccupied(s.id, r.id);
+                    const unavailableReason = unavailableMemberReason(occupied, m.executionMode);
                     return (
                       <div className="customer-resource-member-row" key={r.id}>
                         <Choice
                           label={r.name}
                           checked={Boolean(selectedResource)}
-                          disabled={m.disabled}
+                          disabled={m.disabled || occupied}
+                          unavailableReason={unavailableReason}
                           onChange={(checked) =>
                             m.selectMembers(
                               s,
@@ -182,6 +193,11 @@ export function CustomerResourceSelectionView({
                           ),
                           "Duration count",
                           `${r.name} duration count`,
+                        ) : null}
+                        {selectedResource && m.conflictingMemberIds?.has(r.id) ? (
+                          <p role="alert" className="customer-booking-warning">
+                            {r.name} is assigned more than once at the same time. Choose a different option.
+                          </p>
                         ) : null}
                       </div>
                     );
@@ -250,16 +266,15 @@ export function CustomerResourceSelectionView({
                               <FieldLegend>Choose {extra.name} staff, rooms, or equipment</FieldLegend>
                               {extra.resources
                                 .filter((r) => r.enabled)
-                                .map((r) => (
-                                  <Choice
+                                .map((r) => {
+                                  const checked = selected.resourceMemberIds?.includes(r.id) || false;
+                                  const occupied = !checked && m.isMemberOccupied(s.id, r.id);
+                                  return <Choice
                                     key={r.id}
                                     label={r.name}
-                                    checked={
-                                      selected.resourceMemberIds?.includes(
-                                        r.id,
-                                      ) || false
-                                    }
-                                    disabled={m.disabled}
+                                    checked={checked}
+                                    disabled={m.disabled || occupied}
+                                    unavailableReason={unavailableMemberReason(occupied, m.executionMode)}
                                     onChange={(checked) => {
                                       const ids = checked
                                         ? [
@@ -276,8 +291,8 @@ export function CustomerResourceSelectionView({
                                         resourceMemberIds: ids,
                                       });
                                     }}
-                                  />
-                                ))}
+                                  />;
+                                })}
                             </FieldSet>
                           ) : null}
                           <div className="customer-resource-controls">

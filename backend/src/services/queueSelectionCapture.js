@@ -285,7 +285,7 @@ async function capture(
   scope,
   selections,
   expectedCatalogRevision,
-  { workflowOverride, allowConfiguredV4 = false, allowNamedExtrasV1 = false, validatedV4Extras } = {},
+  { workflowOverride, allowConfiguredV4 = false, allowNamedExtrasV1 = false, validatedV4Extras, bookingExecutionMode } = {},
 ) {
   validateSelections(selections, { complete: true, allowNamedExtrasV1 });
   const data = await catalogData(client, scope);
@@ -299,6 +299,8 @@ async function capture(
       409,
     );
   const workflow = workflowOverride || data.workflow;
+  if (bookingExecutionMode === "sequential" && (!allowConfiguredV4 || workflow.mode !== "linear"))
+    fail("INVALID_BOOKING_SCHEDULE", "Back-to-back booking requires a linear service workflow.");
   const byId = new Map(data.services.map((service) => [service.id, service]));
   const captured = [],
     items = [];
@@ -498,33 +500,36 @@ async function capture(
     const leaves = items.filter((item) =>
       stage.serviceSelectionIds.includes(item.serviceSelectionId),
     );
-    const named = leaves
-      .filter((item) => item.resourceMemberId)
-      .map((item) => item.resourceMemberId);
-    if (new Set(named).size !== named.length)
-      fail(
-        "NAMED_RESOURCE_DUPLICATE",
-        "A named member cannot be selected twice for the same simultaneous stage.",
-      );
-    for (const leaf of leaves) {
-      if (leaf.resourceMemberId && leaves.some(other => other.resource.poolId === leaf.resource.poolId && !other.resourceMemberId))
-        fail("EXTRA_RESOURCE_CONFLICT", "Anonymous and named demand cannot prove distinct physical members in the same simultaneous pool.");
-    }
-    const totals = new Map();
-    for (const leaf of leaves)
-      totals.set(
-        leaf.resource.poolId,
-        (totals.get(leaf.resource.poolId) || 0) + leaf.resource.totalUnits,
-      );
-    for (const [poolId, units] of totals)
-      if (
-        units >
-        data.services.find((service) => service.pool_id === poolId).capacity
-      )
+    const simultaneousGroups = bookingExecutionMode === "sequential"
+      ? stage.serviceSelectionIds.map((serviceSelectionId) => leaves.filter((item) => item.serviceSelectionId === serviceSelectionId))
+      : [leaves];
+    for (const group of simultaneousGroups) {
+      const named = group.filter((item) => item.resourceMemberId).map((item) => item.resourceMemberId);
+      if (new Set(named).size !== named.length)
         fail(
-          "RESOURCE_CAPACITY_EXCEEDED",
-          "Combined required children exceed configured pool capacity.",
+          "NAMED_RESOURCE_DUPLICATE",
+          "A named member cannot be selected twice for the same simultaneous stage.",
         );
+      for (const leaf of group) {
+        if (leaf.resourceMemberId && group.some(other => other.resource.poolId === leaf.resource.poolId && !other.resourceMemberId))
+          fail("EXTRA_RESOURCE_CONFLICT", "Anonymous and named demand cannot prove distinct physical members in the same simultaneous pool.");
+      }
+      const totals = new Map();
+      for (const leaf of group)
+        totals.set(
+          leaf.resource.poolId,
+          (totals.get(leaf.resource.poolId) || 0) + leaf.resource.totalUnits,
+        );
+      for (const [poolId, units] of totals)
+        if (
+          units >
+          data.services.find((service) => service.pool_id === poolId).capacity
+        )
+          fail(
+            "RESOURCE_CAPACITY_EXCEEDED",
+            "Combined required children exceed configured pool capacity.",
+          );
+    }
     for (const leaf of leaves) leaf.stageId = stage.stageId;
   }
   return {

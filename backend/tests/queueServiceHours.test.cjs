@@ -33,6 +33,20 @@ test('sequential resource services add durations while extras remain inside thei
  const items=[resource('one',60),{selectionId:'extra-one',selectionKind:'extra',parentResourceSelectionId:'one',serviceSelectionId:'service-one',serviceId:'extra',durationMinutes:20},resource('two',30)];
  assert.equal(hours.durationMinutes(items,{mode:'linear',stages:[]},'sequential'),90);
 });
+test('marked booking service stages overlap their members and retain later services in remaining hours',()=>{
+ const first={serviceSelectionId:'first',bookingScheduleVersion:2,stageId:'stage'};
+ const second={serviceSelectionId:'second',bookingScheduleVersion:2,stageId:'stage'};
+ const items=[resource('court-a',60,first),resource('court-b',30,first),resource('later',30,second)];
+ const workflow={mode:'linear',stages:[]};
+ const attempts=[{id:'attempt',stage_id:'stage',ordinal:1,state:'called'}];
+ assert.equal(hours.durationMinutes(items,workflow,'sequential'),90);
+ assert.equal(hours.durationMinutes(items,workflow,'parallel'),60);
+ assert.equal(hours.remainingDuration(items,workflow,attempts,attempts[0],{executionMode:'sequential',retrySelectionId:'court-b'}),60);
+ assert.equal(hours.remainingDuration(items,workflow,attempts,attempts[0],{executionMode:'sequential',retrySelectionId:'court-b',serviceStageStart:true}),90);
+ assert.equal(hours.remainingDuration(items,workflow,attempts,attempts[0],{executionMode:'sequential',retrySelectionId:'later'}),30);
+ assert.equal(hours.durationMinutes(items.map(({bookingScheduleVersion,...item})=>item),workflow,'sequential'),120);
+ assert.throws(()=>hours.durationMinutes([{...items[0],bookingScheduleVersion:1},...items.slice(1)],workflow,'sequential'),{code:'STORE_HOURS_UNAVAILABLE'});
+});
 test('ordered selected stages sum their parallel maxima; extras inherit root stage rather than own service mapping',()=>{
  const workflow={mode:'multi_station',stages:[{stageId:'a',serviceIds:['one','two']},{stageId:'unused',serviceIds:['unused']},{stageId:'b',serviceIds:['three']}]};
  const items=[resource('one',30,{stageId:'a'}),resource('two',45,{stageId:'a'}),resource('three',20,{stageId:'b'}),{selectionId:'extra',selectionKind:'extra',parentResourceSelectionId:'one',serviceSelectionId:'service-one',serviceId:'unmapped-extra',stageId:'a',durationMinutes:15}];

@@ -1,5 +1,5 @@
-import BookingSelectionEditorV4, { type BookingSelectionPresentationModel } from "../components/BookingSelectionEditorV4";
-import type {BookingCatalogV4,BookingResourcePriceQuoteV4,BookingServiceSelectionV4} from "@shared/bookingSelectionV4";
+import BookingSelectionEditorV4, { findBookingNamedMemberConflict, type BookingSelectionPresentationModel } from "../components/BookingSelectionEditorV4";
+import type {BookingCatalogV4,BookingCatalogServiceV4,BookingResourceLeafV4,BookingResourcePriceQuoteV4,BookingServiceSelectionV4} from "@shared/bookingSelectionV4";
 import {API_BASE_URL} from "../api/client";
 import { OtpInputField } from "../components/OtpInputField";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
@@ -71,9 +71,79 @@ type ResourceBookingQuoteState =
   | { status: "loading"; key: string }
   | { status: "error"; key: string; message: string; code?: string }
   | { status: "ready"; key: string; quote: BookingResourcePriceQuoteV4 };
+type ResourceBookingQuoteStatus = "idle" | "loading" | "ready" | "error" | "conflict";
+
+export function getResourceBookingQuoteStatus(conflict: boolean, requestKey: string, resourceQuoteState: ResourceBookingQuoteState): ResourceBookingQuoteStatus {
+  if (conflict) return "conflict";
+  if (!requestKey) return "idle";
+  if (resourceQuoteState.key !== requestKey) return "loading";
+  if (resourceQuoteState.status === "error" && resourceQuoteState.code === "NAMED_RESOURCE_DUPLICATE") return "conflict";
+  return resourceQuoteState.status;
+}
+
+export function getResourceBookingQuoteError(conflictMessage: string, status: ResourceBookingQuoteStatus, resourceQuoteState: ResourceBookingQuoteState, requestKey: string, executionMode: "parallel" | "sequential"): string {
+  if (conflictMessage) return conflictMessage;
+  if (status === "conflict" && resourceQuoteState.status === "error" && resourceQuoteState.code === "NAMED_RESOURCE_DUPLICATE") {
+    return executionMode === "parallel"
+      ? "A staff member, room, or piece of equipment is selected more than once for services that start together. Choose different options or schedule the services back-to-back."
+      : "A staff member, room, or piece of equipment is selected more than once within the same service. Choose a different option.";
+  }
+  if (status === "error" && resourceQuoteState.status === "error" && resourceQuoteState.key === requestKey) return resourceQuoteState.message;
+  return "";
+}
+
+export function getResourceScheduleSegments(catalog: BookingCatalogV4, service: BookingCatalogServiceV4, resource: BookingResourceLeafV4, stageStart: number): Array<{label:string;startsAt:string;endsAt:string}> {
+  const end = stageStart + service.duration.baseMinutes * resource.durationCount * 60000;
+  const member = service.resources.find(item => item.id === resource.resourceMemberId);
+  const parent = {label: `${service.name} · ${member?.name || service.name}`, startsAt: new Date(stageStart).toISOString(), endsAt: new Date(end).toISOString()};
+  const extras = resource.extras.flatMap(extra => {
+    const extraService = catalog.services.find(item => item.id === extra.serviceId);
+    if (!extraService) return [];
+    const extraEnd = new Date(stageStart + extraService.duration.baseMinutes * extra.durationCount * 60000).toISOString();
+    const ids = extra.resourceMemberIds?.length ? extra.resourceMemberIds : [null];
+    return ids.map(id => ({
+      label: `${extraService.name} · ${extraService.resources.find(item => item.id === id)?.name || extraService.name}`,
+      startsAt: new Date(stageStart).toISOString(),
+      endsAt: extraEnd,
+    }));
+  });
+  return [parent, ...extras];
+}
 
 export function createResourceBookingQuoteKey({tenantSlug,locationSlug,catalogVersion,serviceSelections,executionMode}:{tenantSlug:string;locationSlug:string;catalogVersion:string;serviceSelections:BookingServiceSelectionV4[];executionMode:"parallel"|"sequential"}):string {
   return JSON.stringify([tenantSlug,locationSlug,catalogVersion,executionMode,serviceSelections]);
+}
+
+export function getBookingNamedMemberConflictMessage(
+  conflict:ReturnType<typeof findBookingNamedMemberConflict>,
+):string {
+  if(!conflict)return "";
+  return conflict.sameService
+    ? `${conflict.memberName} is selected more than once for ${conflict.serviceName}. Choose a different staff member, room, or piece of equipment.`
+    : `${conflict.memberName} is selected for both ${conflict.serviceName} and ${conflict.otherServiceName} at the same time. Choose a different option or schedule the services back-to-back.`;
+}
+
+export function getResourceBookingStageDurations(
+  catalog:BookingCatalogV4|null,
+  selections:BookingServiceSelectionV4[],
+):number[] {
+  return selections.map(root => {
+    const service=catalog?.services.find(item=>item.id===root.serviceId);
+    if(!service)return 0;
+    return Math.max(0,...root.resources.flatMap(resource => [
+      service.duration.baseMinutes * resource.durationCount,
+      ...resource.extras.map(extra => {
+        const extraService=catalog?.services.find(item=>item.id===extra.serviceId);
+        return (extraService?.duration.baseMinutes||0) * extra.durationCount;
+      }),
+    ]));
+  });
+}
+
+export function getResourceBookingVisitDurationMinutes(stageDurations:number[],executionMode:"parallel"|"sequential"):number {
+  return executionMode==="sequential"
+    ? stageDurations.reduce((total,duration)=>total+duration,0)
+    : Math.max(0,...stageDurations);
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -144,13 +214,17 @@ export function isIncompleteSelectionResponse(error: unknown): boolean {
     typeof candidate.message === "string" &&
     candidate.message === "Each service needs a valid selection identity and resource selections.";
 }
+export function isNamedMemberDuplicateResponse(error: unknown): boolean {
+  return Boolean(error && typeof error === "object" && (error as { code?: unknown }).code === "NAMED_RESOURCE_DUPLICATE");
+}
 
 export function canRequestCustomerBookingSlots(
   resourceMode: boolean,
   catalog: BookingCatalogV4 | null,
   selections: BookingServiceSelectionV4[],
+  executionMode: "parallel" | "sequential" = "parallel",
 ): boolean {
-  return !resourceMode || isCompleteCustomerBookingSelection(catalog, selections);
+  return !resourceMode || (isCompleteCustomerBookingSelection(catalog, selections) && !findBookingNamedMemberConflict(catalog, selections, executionMode));
 }
 
 export function getCustomerBookingFlowAvailability(
@@ -295,7 +369,7 @@ export interface BookingRequestPresentationModel {
   resourceBooking: boolean;
   showBookingTypeTabs: boolean;
   resourceCatalog: BookingCatalogV4 | null;
-  resourceQuoteStatus: "idle" | "loading" | "ready" | "error";
+  resourceQuoteStatus: "idle" | "loading" | "ready" | "error" | "conflict";
   resourceQuoteRows: Array<{serviceId:string;serviceName:string;amountCents:number|null;currency:string}>;
   resourceQuoteTotalCents: number | null;
   resourceQuoteCurrency: string;
@@ -315,6 +389,7 @@ export interface BookingRequestPresentationModel {
   resourceExecutionMode: "parallel" | "sequential";
   changeResourceExecutionMode: (value: "parallel" | "sequential") => void;
   resourceSelectionCount: number;
+  resourceSelectedServiceCount: number;
   resourceVisitDurationMinutes: number;
   resourceScheduleSegments: Array<{label:string;startsAt:string;endsAt:string}>;
   bundleVisitDurationMinutes: number;
@@ -408,10 +483,14 @@ export default function BookingRequestPage({ renderPresentation, renderResourceS
   const effectiveResourceBooking=Boolean(hasResourceBookingServices&&(resourceBooking||bookingFlowAvailability.resourceOnly));
   const resourceMode=Boolean(hasResourceBookingServices&&effectiveResourceBooking);
   const resourceSelectionComplete=isCompleteCustomerBookingSelection(resourceCatalog,resourceSelections);
+  const resourceNamedMemberConflict = resourceMode
+    ? findBookingNamedMemberConflict(resourceCatalog,resourceSelections,resourceExecutionMode)
+    : null;
+  const resourceNamedMemberConflictMessage=getBookingNamedMemberConflictMessage(resourceNamedMemberConflict);
   const resourceSelectionIncomplete=Boolean(resourceMode&&resourceSelections.length&&!resourceSelectionComplete);
   const resourceCatalogVersion=resourceCatalog?.catalogVersion;
   const resourcePayload=useMemo(()=>resourceMode?{selectionContractVersion:4 as const,catalogVersion:resourceCatalogVersion!,serviceSelections:resourceSelections,requestKey:resourceRequestKey}:{} ,[resourceMode,resourceCatalogVersion,resourceSelections,resourceRequestKey]);
-  const resourceQuoteRequestKey = resourceMode && vendor && selectedLocationSlug && resourceCatalogVersion && resourceSelectionComplete
+  const resourceQuoteRequestKey = resourceMode && vendor && selectedLocationSlug && resourceCatalogVersion && resourceSelectionComplete && !resourceNamedMemberConflict
     ? createResourceBookingQuoteKey({tenantSlug:vendor.slug,locationSlug:selectedLocationSlug,catalogVersion:resourceCatalogVersion,serviceSelections:resourceSelections,executionMode:resourceExecutionMode})
     : "";
   const [resourceQuoteRetry,setResourceQuoteRetry]=useState(0);
@@ -419,17 +498,13 @@ export default function BookingRequestPage({ renderPresentation, renderResourceS
   const currentResourceQuote = resourceQuoteState.status === "ready" && resourceQuoteState.key === resourceQuoteRequestKey
     ? resourceQuoteState.quote
     : null;
-  const resourceQuoteStatus = resourceQuoteRequestKey
-    ? resourceQuoteState.key === resourceQuoteRequestKey ? resourceQuoteState.status : "loading"
-    : "idle";
+  const resourceQuoteStatus = getResourceBookingQuoteStatus(Boolean(resourceNamedMemberConflict), resourceQuoteRequestKey, resourceQuoteState);
   const selectedResourceQuoteRows = resourceSelections.map(root => {
     const service=resourceCatalog?.services.find(item=>item.id===root.serviceId);
     const line=currentResourceQuote?.lines.find(item=>item.serviceId===root.serviceId);
     return {serviceId:root.serviceId,serviceName:service?.name||"Selected service",amountCents:line?.amountCents??null,currency:currentResourceQuote?.currency||"PHP"};
   });
-  const resourceQuoteError = resourceQuoteStatus === "error" && resourceQuoteState.status === "error" && resourceQuoteState.key === resourceQuoteRequestKey
-    ? resourceQuoteState.message
-    : "";
+  const resourceQuoteError = getResourceBookingQuoteError(resourceNamedMemberConflictMessage, resourceQuoteStatus, resourceQuoteState, resourceQuoteRequestKey, resourceExecutionMode);
 
   useEffect(() => {
     if (!resourceQuoteRequestKey || !resourceMode || !token || !vendor || !resourceCatalogVersion || bookingId) {
@@ -493,6 +568,7 @@ export default function BookingRequestPage({ renderPresentation, renderResourceS
   },[token,vendor,selectedLocationSlug,bookingId,catalogRetry]);
   const changeResourceSelections=(next:BookingServiceSelectionV4[])=>{
     setResourceSelectionError("");
+    setError("");
     setResourceSelections(next);setExecutionMode('parallel');setBookingQuantity(1);
     const slugs=next.map(root=>resourceCatalog?.services.find(service=>service.id===root.serviceId)?.slug||'').filter(Boolean);
     setSelectedBundleServiceSlugs(slugs);setSelectedServiceSlug(slugs[0]||'');setSelectedSlotStartAt('');
@@ -731,7 +807,7 @@ export default function BookingRequestPage({ renderPresentation, renderResourceS
       return;
     }
 
-    if (!canRequestCustomerBookingSlots(resourceMode, resourceCatalog, resourceSelections)) {
+    if (!canRequestCustomerBookingSlots(resourceMode, resourceCatalog, resourceSelections, resourceExecutionMode)) {
       setSlots([]);
       setSlotsLoading(false);
       setSelectedSlotStartAt("");
@@ -776,7 +852,11 @@ export default function BookingRequestPage({ renderPresentation, renderResourceS
           return;
         }
         setSlots([]);
-        if (isIncompleteSelectionResponse(slotError)) {
+        if (isNamedMemberDuplicateResponse(slotError)) {
+          setResourceSelectionError(resourceExecutionMode === "parallel"
+            ? "A staff member, room, or piece of equipment is selected more than once for services that start together. Choose different options or schedule the services back-to-back."
+            : "A staff member, room, or piece of equipment is selected more than once within the same service. Choose a different option.");
+        } else if (isIncompleteSelectionResponse(slotError)) {
           setResourceSelectionError("Finish selecting staff, rooms, or equipment for each service, including required add-ons, to see available times.");
         } else {
           setError(getErrorMessage(slotError));
@@ -847,29 +927,20 @@ export default function BookingRequestPage({ renderPresentation, renderResourceS
     const duration = service.durationMinutes * getBundleItemQuantity(service);
     return executionMode === "sequential" ? total + duration : Math.max(total, duration);
   }, 0);
-  const resourceDurations = resourceSelections.flatMap(root => {
-    const service = resourceCatalog?.services.find(item => item.id === root.serviceId);
-    return service ? root.resources.map(resource => service.duration.baseMinutes * resource.durationCount) : [];
-  });
-  const resourceSelectionCount = resourceDurations.length;
-  const resourceVisitDurationMinutes = resourceDurations.length
-    ? resourceExecutionMode === "sequential"
-      ? resourceDurations.reduce((total, duration) => total + duration, 0)
-      : Math.max(...resourceDurations)
-    : 0;
+  const resourceStageDurations = getResourceBookingStageDurations(resourceCatalog,resourceSelections);
+  const resourceSelectionCount = resourceSelections.reduce((total, root) => total + root.resources.length, 0);
+  const resourceVisitDurationMinutes = getResourceBookingVisitDurationMinutes(resourceStageDurations,resourceExecutionMode);
   let resourceScheduleCursor = selectedSlot ? toTimestamp(selectedSlot.startAt) : Number.NaN;
   const resourceScheduleSegments = resourceMode && Number.isFinite(resourceScheduleCursor)
-    ? resourceSelections.flatMap(root => {
+    ? resourceSelections.flatMap((root, rootIndex) => {
       const service = resourceCatalog?.services.find(item => item.id === root.serviceId);
-      if (!service) return [];
-      return root.resources.map(resource => {
-        const duration = service.duration.baseMinutes * resource.durationCount;
-        const start = resourceExecutionMode === "sequential" ? resourceScheduleCursor : toTimestamp(selectedSlot!.startAt);
-        const end = start + duration * 60000;
-        if (resourceExecutionMode === "sequential") resourceScheduleCursor = end;
-        const member = service.resources.find(item => item.id === resource.resourceMemberId);
-        return {label: `${service.name} · ${member?.name || service.name}`, startsAt: new Date(start).toISOString(), endsAt: new Date(end).toISOString()};
-      });
+      if (!service || !resourceCatalog) return [];
+      const stageStart = resourceExecutionMode === "sequential" ? resourceScheduleCursor : toTimestamp(selectedSlot!.startAt);
+      const segments = root.resources.flatMap(resource => getResourceScheduleSegments(resourceCatalog, service, resource, stageStart));
+      if (resourceExecutionMode === "sequential") {
+        resourceScheduleCursor = stageStart + (resourceStageDurations[rootIndex] || 0) * 60000;
+      }
+      return segments;
     })
     : [];
   const slotPickerLabel = resourceMode?"Available start times for your selected services":`Available start times — ${formatDuration(bundleVisitDurationMinutes || selectedService?.durationMinutes || 0)} booking`;
@@ -1167,8 +1238,9 @@ export default function BookingRequestPage({ renderPresentation, renderResourceS
       executionMode,
       changeExecutionMode: (value) => { setExecutionMode(value); setSelectedSlotStartAt(""); },
       resourceExecutionMode,
-      changeResourceExecutionMode: (value) => { setResourceExecutionMode(value); setSelectedSlotStartAt(""); },
+      changeResourceExecutionMode: (value) => { setResourceExecutionMode(value); setResourceSelectionError(""); setError(""); setSelectedSlotStartAt(""); },
       resourceSelectionCount,
+      resourceSelectedServiceCount: resourceSelections.length,
       resourceVisitDurationMinutes, resourceScheduleSegments,
       bundleVisitDurationMinutes, selectedBundleServices,
       bookingDate, setBookingDate, slots, slotsLoading, selectedSlot,

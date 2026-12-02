@@ -18,6 +18,8 @@ const model = (service, resources) => ({
   catalog: { services: [service], enabled: true },
   value: [{ serviceSelectionId: 'selection', serviceId: service.id, resources }],
   disabled: false,
+  executionMode: 'parallel',
+  isMemberOccupied() { return false; },
   toggleService() {}, selectMembers() {}, updateResource() {}, toggleExtra() {}, updateExtra() {},
 });
 const render = (service, resources) => renderToStaticMarkup(React.createElement(CustomerResourceSelectionView, { model: model(service, resources) }));
@@ -40,6 +42,41 @@ test('two selected courts retain separate accessible controls and fixed duration
   assert.match(html, /60 minutes total/);
   const fixed = render({ ...namedService, duration: { ...duration, maxCount: 1 } }, [resource('first', 'court-1', 1)]);
   assert.doesNotMatch(fixed, /customer-resource-duration/);
+});
+
+test('a simultaneous duplicate names the affected choice beside its selection', () => {
+  const presentation = model(namedService, [resource('first', 'court-1', 1)]);
+  presentation.conflictingMemberIds = new Set(['court-1']);
+  const html = renderToStaticMarkup(React.createElement(CustomerResourceSelectionView, { model: presentation }));
+  assert.match(html, /Court 1 is assigned more than once at the same time/);
+  assert.match(html, /role="alert"/);
+  assert.doesNotMatch(html, /Court 2 is assigned more than once/);
+});
+
+test('occupied members show why they cannot be added while checked members remain removable', () => {
+  const presentation = model(namedService, [resource('first', 'court-1', 1)]);
+  presentation.isMemberOccupied = (_, id) => id === 'court-2';
+  const html = renderToStaticMarkup(React.createElement(CustomerResourceSelectionView, { model: presentation }));
+  assert.match(html, /Court 2 · Already selected for a simultaneous service/);
+  assert.match(html, /disabled[^>]*>[\s\S]*Court 2 · Already selected/);
+  assert.match(html, /checked[^>]*>[\s\S]*Court 1/);
+  const sequential = { ...presentation, executionMode: 'sequential' };
+  const sequentialHtml = renderToStaticMarkup(React.createElement(CustomerResourceSelectionView, { model: sequential }));
+  assert.match(sequentialHtml, /Court 2 · Already selected in this service/);
+});
+
+test('named add-on choices use the same occupancy rule', () => {
+  const extra = { ...namedService, id: 'extra', slug: 'extra', name: 'Equipment', resources: [
+    { id: 'court-1', name: 'Court 1', enabled: true }, { id: 'court-2', name: 'Court 2', enabled: true },
+  ] };
+  const service = { ...namedService, extras: [{ serviceId: 'extra', required: true }] };
+  const selection = resource('first', 'court-1', 1, [{ extraSelectionId: 'extra-choice', serviceId: 'extra', quantity: 1, durationCount: 1, durationVersion: duration.version, resourceMemberIds: ['court-2'] }]);
+  const presentation = model(service, [selection]);
+  presentation.catalog.services.push(extra);
+  presentation.isMemberOccupied = (_, id) => id === 'court-1' || id === 'court-2';
+  const html = renderToStaticMarkup(React.createElement(CustomerResourceSelectionView, { model: presentation }));
+  assert.match(html, /Court 1 · Already selected for a simultaneous service/);
+  assert.match(html, /checked[^>]*>[\s\S]*Court 2/);
 });
 
 test('named extras remain associated with the selected member below the choices', () => {
