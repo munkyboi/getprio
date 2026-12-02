@@ -3,12 +3,17 @@
 set -euo pipefail
 
 site_file="${NGINX_SITE_FILE:-/etc/nginx/sites-available/getprio}"
+realip_include="${NGINX_REALIP_INCLUDE_FILE:-/etc/nginx/snippets/getprio-cloudflare-realip.conf}"
 app_root="${NGINX_APP_ROOT:-${DO_APP_DIR:-/var/www/getprio}}"
 while [[ "$app_root" != "/" && "$app_root" == */ ]]; do
   app_root="${app_root%/}"
 done
 if [[ "$site_file" != /* || "$app_root" != /* || ! -f "$site_file" ]]; then
   echo "An existing absolute Nginx site file and application root are required." >&2
+  exit 1
+fi
+if [[ ! "$realip_include" =~ ^/[A-Za-z0-9_./-]+$ ]]; then
+  echo "A safe absolute Cloudflare CIDR include path is required." >&2
   exit 1
 fi
 
@@ -24,14 +29,45 @@ else
 fi
 
 tmp_file="$(mktemp)"
-trap 'rm -f "$tmp_file"' EXIT
-python3 - "$site_file" "$app_root" "$tmp_file" <<'PY'
+old_site="$(mktemp)"
+old_realip="$(mktemp)"
+had_realip=0
+trap 'rm -f "$tmp_file" "$old_site" "$old_realip"' EXIT
+cp -p "$site_file" "$old_site"
+if [[ -f "$realip_include" ]]; then
+  cp -p "$realip_include" "$old_realip"
+  had_realip=1
+fi
+restore_realip() {
+  if [[ "$had_realip" == "1" ]]; then
+    run_privileged install -m 644 "$old_realip" "$realip_include"
+  else
+    run_privileged rm -f "$realip_include"
+  fi
+}
+
+# The deployment workflow already calls this script before restarting the API.
+# Prepare the trusted-peer list before installing a site that includes it.
+if grep -Fq 'proxy_pass http://127.0.0.1:5000;' "$site_file"; then
+  realip_args=(--output "$realip_include")
+  if [[ -n "${NGINX_REALIP_V4_SOURCE:-}" || -n "${NGINX_REALIP_V6_SOURCE:-}" ]]; then
+    if [[ -z "${NGINX_REALIP_V4_SOURCE:-}" || -z "${NGINX_REALIP_V6_SOURCE:-}" ]]; then
+      echo "Both Cloudflare CIDR sources are required for an override." >&2
+      exit 1
+    fi
+    realip_args+=(--source-v4 "$NGINX_REALIP_V4_SOURCE" --source-v6 "$NGINX_REALIP_V6_SOURCE")
+  fi
+  run_privileged python3 "$(dirname "$0")/install-cloudflare-realip.py" "${realip_args[@]}"
+fi
+
+python3 - "$site_file" "$app_root" "$tmp_file" "$realip_include" <<'PY'
 import pathlib
 import re
 import sys
 import os
 
-source, root, target = map(pathlib.Path, sys.argv[1:])
+source, root, target = map(pathlib.Path, sys.argv[1:4])
+realip_include = sys.argv[4]
 text = source.read_text()
 mapping = {
     "getprio.online": f"{root}/frontend/dist",
@@ -45,6 +81,19 @@ changed_https = []
 ssl_template = None
 out = []
 cursor = 0
+def secure_api_block(block):
+    if "proxy_pass http://127.0.0.1:5000;" not in block:
+        return block
+    names = re.search(r"\bserver_name\s+([^;]+);", block)
+    if not names or not {"api.getprio.online", "sandbox-api.getprio.online"}.intersection(names.group(1).split()):
+        return block
+    block = re.sub(rf"\binclude\s+(?:{re.escape(realip_include)}|[^;]*getprio-cloudflare-realip\.conf);", "", block)
+    block = re.sub(r"(\bserver_name\s+[^;]+;)", rf"\1\n  include {realip_include};", block, count=1)
+    for header in ("X-Real-IP", "X-Forwarded-For", "CF-Connecting-IP", "X-Forwarded-Host", "X-Forwarded-Proto", "X-Forwarded-Port", "Forwarded"):
+        block = re.sub(rf"\bproxy_set_header\s+{header}\s+[^;]+;", "", block, flags=re.I)
+    block = block.replace("proxy_pass http://127.0.0.1:5000;", "proxy_pass http://127.0.0.1:5000;\n    proxy_set_header X-Real-IP $remote_addr;\n    proxy_set_header X-Forwarded-For $remote_addr;\n    proxy_set_header CF-Connecting-IP $remote_addr;\n    proxy_set_header X-Forwarded-Host $host;\n    proxy_set_header X-Forwarded-Proto $scheme;\n    proxy_set_header X-Forwarded-Port $server_port;\n    proxy_set_header Forwarded \"\";")
+    return block
+
 for match in server_start.finditer(text):
     if match.start() < cursor:
         continue
@@ -60,7 +109,7 @@ for match in server_start.finditer(text):
                 break
     if end is None:
         raise SystemExit("Unbalanced Nginx server block.")
-    block = text[match.start():end]
+    block = secure_api_block(text[match.start():end])
     if re.search(r"\blisten\s+(?:\[::\]:)?443(?:\s+ssl)?\s*;", block):
         ssl_template = ssl_template or block
     names = re.search(r"\bserver_name\s+([^;]+);", block)
@@ -125,9 +174,23 @@ if os.environ.get("NGINX_REQUIRE_HTTPS", "0") == "1":
 pathlib.Path(target).write_text("".join(out))
 PY
 
-run_privileged install -m 644 "$tmp_file" "$site_file"
+if ! run_privileged install -m 644 "$tmp_file" "$site_file"; then
+  restore_realip
+  exit 1
+fi
 if [[ "${NGINX_SKIP_RELOAD:-0}" != "1" ]]; then
-  run_privileged nginx -t
-  run_privileged systemctl reload nginx
+  if ! run_privileged nginx -t; then
+    run_privileged install -m 644 "$old_site" "$site_file"
+    restore_realip
+    echo "Nginx validation failed; previous site restored without reload." >&2
+    exit 1
+  fi
+  if ! run_privileged systemctl reload nginx; then
+    run_privileged install -m 644 "$old_site" "$site_file"
+    restore_realip
+    run_privileged nginx -t && run_privileged systemctl reload nginx || true
+    echo "Nginx reload failed; previous site and CIDR include restored." >&2
+    exit 1
+  fi
 fi
 echo "Production static host roots configured in $site_file."
