@@ -9,7 +9,7 @@ const bookingSelections = require('../src/services/bookingSelectionServiceV4');
 const databaseUrl = process.env.RESOURCE_LEDGER_TEST_DATABASE_URL;
 const databaseRoot = path.resolve(__dirname, '../../database');
 
-test('linked V4 booking transfers simultaneous service members and releases each reservation',
+test('linked V4 booking reuses a named member in a later service and releases each reservation',
   {skip: !databaseUrl}, async () => {
     const url = new URL(databaseUrl);
     assert.equal(url.hostname, '127.0.0.1');
@@ -38,7 +38,7 @@ test('linked V4 booking transfers simultaneous service members and releases each
       for (const migration of migrations) {
         await pool.query(fs.readFileSync(path.join(databaseRoot, 'migrations', migration.trim()), 'utf8'));
       }
-      const memberA = randomUUID(), memberB = randomUUID(), memberC = randomUUID();
+      const memberA = randomUUID(), memberB = randomUUID();
       const stageId = randomUUID(), stageAttemptId = randomUUID(), draftId = randomUUID();
       const started = new Date(Date.now() - 5*60000), firstEnd = new Date(started.getTime() + 60*60000);
       const finalEnd = new Date(firstEnd.getTime() + 30*60000);
@@ -49,7 +49,7 @@ test('linked V4 booking transfers simultaneous service members and releases each
         resource:{poolId:'201',poolRevision:1,requirementRevision:1,unitsRequired:1,totalUnits:1},
       });
       const items = [first('first-a',memberA,'service-one',101,60),first('first-b',memberB,'service-one',101,60),
-        first('later-a',memberC,'service-two',102,30)];
+        first('later-a',memberA,'service-two',102,30)];
       const serviceSelections = [
         {serviceSelectionId:'service-one',serviceId:'101',stageId},
         {serviceSelectionId:'service-two',serviceId:'102',stageId},
@@ -64,9 +64,9 @@ test('linked V4 booking transfers simultaneous service members and releases each
           FROM generate_series(0,6) day`);
         await client.query("INSERT INTO vendor_services(id,tenant_id,name,slug,duration_minutes) VALUES(101,1,'First service','first',60),(102,1,'Later service','later',30)");
         await client.query('INSERT INTO location_services(tenant_id,location_id,service_id) VALUES(1,10,101),(1,10,102)');
-        await client.query("INSERT INTO location_resource_pools(id,tenant_id,location_id,name,capacity,tracking_enabled) VALUES(201,1,10,'People',3,TRUE)");
+        await client.query("INSERT INTO location_resource_pools(id,tenant_id,location_id,name,capacity,tracking_enabled) VALUES(201,1,10,'People',2,TRUE)");
         await client.query('INSERT INTO service_resource_requirements(tenant_id,location_id,service_id,pool_id,units_required) VALUES(1,10,101,201,1),(1,10,102,201,1)');
-        for (const [member,name] of [[memberA,'A'],[memberB,'B'],[memberC,'C']]) {
+        for (const [member,name] of [[memberA,'A'],[memberB,'B']]) {
           await client.query('INSERT INTO resource_pool_members(id,tenant_id,location_id,pool_id,name) VALUES($1,1,10,201,$2)',[member,name]);
           await client.query("INSERT INTO resource_pool_member_versions(member_id,pool_id,tenant_id,location_id,revision,name,is_active,actor_user_id,actor_role) VALUES($1,201,1,10,1,$2,TRUE,1,'admin')",[member,name]);
         }
@@ -96,9 +96,9 @@ test('linked V4 booking transfers simultaneous service members and releases each
         await client.query("INSERT INTO bookings(id,reference,tenant_id,location_id,service_id,customer_name,scheduled_start_at,scheduled_end_at,status,execution_mode,selection_contract_version,selection_revision,selection_payment_required) VALUES(499,'BKG-499',1,10,102,'Other customer',$1,$2,'confirmed','parallel',4,1,FALSE)",[outsideStart,outsideEnd]);
         await client.query("INSERT INTO booking_v4_selection_versions(booking_id,revision,tenant_id,location_id,scheduled_start_at,scheduled_end_at,snapshot,actor_user_id) VALUES(499,1,1,10,$1,$2,'{}',1)",[outsideStart,outsideEnd]);
         await client.query(`INSERT INTO booking_v4_selection_leaves(booking_id,selection_revision,selection_id,tenant_id,location_id,service_id,pool_id,resource_member_id,resource_member_revision,units,duration_minutes,starts_at,ends_at,snapshot)
-          VALUES(499,1,'other-c',1,10,102,201,$1,1,1,5,$2,$3,'{}')`,[memberC,outsideStart,outsideEnd]);
+          VALUES(499,1,'other-c',1,10,102,201,$1,1,1,5,$2,$3,'{}')`,[memberA,outsideStart,outsideEnd]);
         await client.query(`INSERT INTO booking_v4_reservations(booking_id,selection_revision,selection_id,tenant_id,location_id,pool_id,resource_member_id,units,starts_at,ends_at)
-          VALUES(499,1,'other-c',1,10,201,$1,1,$2,$3)`,[memberC,outsideStart,outsideEnd]);
+          VALUES(499,1,'other-c',1,10,201,$1,1,$2,$3)`,[memberA,outsideStart,outsideEnd]);
       });
       await assert.rejects(transaction(client => ledger.reserve(client,scope,'301')),{code:'RESOURCE_CAPACITY_UNAVAILABLE'});
       assert.deepEqual((await states()).map(row=>row.state),['protected','protected','protected','protected']);
