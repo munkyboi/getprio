@@ -49,6 +49,40 @@ async function load(client, scope, ticketId) {
   return { p, children, pools };
 }
 
+function bookingServiceGroups(p, children) {
+  if (p.source !== 'booking' || p.contract_version !== 4 || p.execution_mode !== 'sequential') return null;
+  const snapshotGroups = serviceHours.bookingServiceStageGroups(p.items || []);
+  if (!snapshotGroups) return null;
+  const bySelection = new Map(children.map(child => [child.selection_id, child]));
+  const groups = snapshotGroups.map(snapshotRoots => {
+    const roots = snapshotRoots.map(item => bySelection.get(item.selectionId)).filter(Boolean);
+    const rootIds = new Set(roots.map(root => root.selection_id));
+    const members = children.filter(child => rootIds.has(child.selection_id)
+      || rootIds.has(child.parent_executed_selection_id));
+    return { roots, members, durationMinutes: Math.max(0, ...roots.map(root => root.duration_minutes)) };
+  }).filter(group => group.roots.length);
+  const groupedIds = new Set(groups.flatMap(group => group.members.map(member => member.id)));
+  if (groupedIds.size !== children.length)
+    fail('INVALID_STATE', 'The booking service stage selections need reconciliation.');
+  return groups;
+}
+
+function sequentialMinutes(groups, roots) {
+  return groups
+    ? groups.reduce((sum, group) => sum + group.durationMinutes, 0)
+    : roots.reduce((sum, root) => sum + root.duration_minutes, 0);
+}
+
+function groupedStarts(groups, observedAt) {
+  const starts = new Map();
+  let cursor = observedAt;
+  for (const group of groups) {
+    for (const member of group.members) starts.set(member.id, cursor);
+    cursor = new Date(cursor.getTime() + group.durationMinutes * 60000);
+  }
+  return starts;
+}
+
 async function validateDemand(client, scope, state, children) {
   for (const child of children) {
     const frozen = child.snapshot,
@@ -208,8 +242,9 @@ async function reserveState(client, scope, ticketId, state, retry = false) {
   const id = randomUUID();
   const sequential = p.execution_mode === 'sequential';
   const roots = children.filter((child) => child.selection_kind === 'resource');
+  const serviceGroups = sequential ? bookingServiceGroups(p, children) : null;
   const protectedMinutes = sequential
-    ? roots.reduce((sum, root) => sum + root.duration_minutes, 0)
+    ? sequentialMinutes(serviceGroups, roots)
     : Math.max(...roots.map((root) => root.duration_minutes));
   const expiresAt = new Date(p.observed_at.getTime() + protectedMinutes * 60000 + 300000);
   const attempt = (
@@ -235,10 +270,13 @@ async function reserveState(client, scope, ticketId, state, retry = false) {
   const members = [];
   let cursor = p.observed_at;
   const rootStarts = new Map();
+  const serviceStarts = serviceGroups ? groupedStarts(serviceGroups, p.observed_at) : null;
   for (const child of children) {
-    const childStart = !sequential ? p.observed_at : child.selection_kind === 'resource'
-      ? cursor
-      : rootStarts.get(child.parent_executed_selection_id);
+    let childStart;
+    if (serviceStarts) childStart = serviceStarts.get(child.id);
+    else if (!sequential) childStart = p.observed_at;
+    else if (child.selection_kind === 'resource') childStart = cursor;
+    else childStart = rootStarts.get(child.parent_executed_selection_id);
     if (!childStart) fail('INVALID_STATE','The selected extra has no ordered parent resource.');
     // Include overlapping sibling reservations in this group when checking
     // capacity. In parallel mode they share a start and consume capacity
@@ -277,7 +315,7 @@ async function reserveState(client, scope, ticketId, state, retry = false) {
       "UPDATE queue_child_attempts SET state='protected',revision=revision+1 WHERE id=$1",
       [child.id],
     );
-    if (sequential && child.selection_kind === 'resource') {
+    if (sequential && !serviceStarts && child.selection_kind === 'resource') {
       rootStarts.set(child.selection_id, childStart);
       cursor = new Date(childStart.getTime() + child.duration_minutes * 60000);
     }
@@ -309,13 +347,15 @@ async function sequentialNextState(client, scope, ticketId) {
   if (p.execution_mode !== 'sequential' || p.status !== 'called' || !p.stage_started_at)
     fail('INVALID_STATE', 'Only a started back-to-back service can continue.');
   const roots = children.filter(child => child.selection_kind === 'resource');
-  const nextIndex = roots.findIndex(child => child.state === 'protected');
-  if (nextIndex < 1 || !roots.slice(0, nextIndex).every(child => child.state === 'completed')
+  const groups = bookingServiceGroups(p, children);
+  const ordered = groups || roots.map(root => ({roots:[root],members:children.filter(child => child.id === root.id
+    || child.parent_executed_selection_id === root.selection_id)}));
+  const nextIndex = ordered.findIndex(group => group.roots.some(root => root.state === 'protected'));
+  if (nextIndex < 1 || !ordered.slice(0, nextIndex).every(group => group.members.every(child => child.state === 'completed'))
     || children.some(child => child.state === 'in_service'))
     fail('INVALID_STATE', 'Complete the current service before starting the next one.');
-  const nextRoot = roots[nextIndex];
-  const nextChildren = children.filter(child => child.id === nextRoot.id
-    || child.parent_executed_selection_id === nextRoot.selection_id);
+  const nextRoot = ordered[nextIndex].roots[0];
+  const nextChildren = ordered[nextIndex].members;
   if (nextChildren.some(child => child.state !== 'protected'))
     fail('INVALID_STATE', 'The next service selections need reconciliation.');
   const active = (await client.query(`SELECT 1 FROM resource_allocations WHERE tenant_id=$1 AND location_id=$2
@@ -370,11 +410,15 @@ async function allocateState(
     children.every((c) => reservations.some((r) => group.expected_members.some((m) =>
       m.childAttemptId === c.id && m.reservationId === r.id && r.child_attempt_id === c.id)));
   const roots = children.filter((child) => child.selection_kind === 'resource');
+  const serviceGroups = sequential ? bookingServiceGroups(p, children) : null;
   let selectedRoot = null;
   if (sequential) selectedRoot = roots.find((root) => root.state === 'protected') || null;
-  const targetChildren = sequential && selectedRoot
-    ? children.filter((child) => child.id === selectedRoot.id || child.parent_executed_selection_id === selectedRoot.selection_id)
-    : children;
+  let targetChildren = children;
+  if (serviceGroups && selectedRoot) {
+    targetChildren = serviceGroups.find(group => group.roots.some(root => root.id === selectedRoot.id)).members;
+  } else if (sequential && selectedRoot) {
+    targetChildren = children.filter((child) => child.id === selectedRoot.id || child.parent_executed_selection_id === selectedRoot.selection_id);
+  }
   if (
     !children.length || !identityMatches || group.expected_members.length !== reservations.length ||
     !targetChildren.length || targetChildren.some((c) => c.state !== "protected" || !reservations.some((r) =>
@@ -392,7 +436,10 @@ async function allocateState(
     [id, ...scope, ticketId, group.id, p.stage_attempt_id, p.observed_at],
   );
   if (sequentialAdvance && selectedRoot) {
-    serviceHours.assertFits(await serviceHours.readWindow(client,{tenantId:String(scope[0]),locationId:String(scope[1])},{observedAt:p.observed_at}),selectedRoot.duration_minutes);
+    const duration=serviceGroups
+      ? serviceGroups.find(group=>group.roots.some(root=>root.id===selectedRoot.id)).durationMinutes
+      : selectedRoot.duration_minutes;
+    serviceHours.assertFits(await serviceHours.readWindow(client,{tenantId:String(scope[0]),locationId:String(scope[1])},{observedAt:p.observed_at}),duration);
   }
   for (const child of targetChildren) {
     const end = await capacity(client, scope, state, child, group.id, p.observed_at),
@@ -620,7 +667,9 @@ async function releaseChild(client, scope, ticketId, body) {
   if (p.execution_mode === 'sequential' && body.outcome === 'completed' && child.selection_kind === 'resource') {
     const refreshed = await load(client, scope, ticketId);
     const nextRoot = refreshed.children.find((candidate) => candidate.selection_kind === 'resource' && candidate.state === 'protected');
-    if (nextRoot) {
+    const groups = bookingServiceGroups(refreshed.p, refreshed.children);
+    const currentGroup = groups?.find(group => group.roots.some(root => root.selection_id === child.selection_id));
+    if (nextRoot && (!currentGroup || currentGroup.members.every(member => member.state === 'completed'))) {
       await client.query('SAVEPOINT sequential_next_activation');
       try {
         nextResource = await advanceSequential(client, scope, ticketId);
@@ -741,7 +790,8 @@ async function reprotectSequentialRemainder(client, scope, ticketId, state) {
     AND ticket_id=$3 AND child_attempt_id=ANY($4::uuid[]) AND state='protected'`,
   [...scope, ticketId, remaining.map(child => child.id)]);
   const groupId = randomUUID();
-  const minutes = roots.reduce((sum, root) => sum + root.duration_minutes, 0);
+  const serviceGroups = bookingServiceGroups(p, remaining);
+  const minutes = sequentialMinutes(serviceGroups, roots);
   const expiresAt = new Date(p.observed_at.getTime() + minutes * 60000 + 300000);
   const attempt = (await client.query(`SELECT count(*)::int+1 AS n FROM queue_reservation_groups
     WHERE tenant_id=$1 AND location_id=$2 AND ticket_id=$3 AND stage_attempt_id=$4`,
@@ -753,9 +803,12 @@ async function reprotectSequentialRemainder(client, scope, ticketId, state) {
   const members = [];
   const rootStarts = new Map();
   let cursor = p.observed_at;
+  const serviceStarts = serviceGroups ? groupedStarts(serviceGroups, p.observed_at) : null;
   for (const child of remaining) {
-    const start = child.selection_kind === 'resource'
-      ? cursor : rootStarts.get(child.parent_executed_selection_id);
+    let start;
+    if (serviceStarts) start = serviceStarts.get(child.id);
+    else if (child.selection_kind === 'resource') start = cursor;
+    else start = rootStarts.get(child.parent_executed_selection_id);
     if (!start) fail('INVALID_STATE', 'The remaining extra has no parent service.');
     const end = await capacity(client, scope, state, child, null, start);
     const reservation = (await client.query(`INSERT INTO resource_ledger_reservations(tenant_id,location_id,ticket_id,pool_id,
@@ -766,7 +819,7 @@ async function reprotectSequentialRemainder(client, scope, ticketId, state) {
       child.snapshot.resource.requirementRevision, child.units, start, end, groupId,
       child.selection_id, child.resource_member_id, child.id, p.revision, p.stage_attempt_id])).rows[0];
     members.push({ lineId: child.selection_id, childAttemptId: child.id, reservationId: reservation.id });
-    if (child.selection_kind === 'resource') {
+    if (!serviceStarts && child.selection_kind === 'resource') {
       rootStarts.set(child.selection_id, start);
       cursor = end;
     }
@@ -838,7 +891,12 @@ async function completeAll(client, scope, ticketId, body) {
       child.stage_attempt_id === initial.p.stage_attempt_id &&
       !["completed", "in_service"].includes(child.state),
   );
-  if (unresolved.length)
+  const groups = bookingServiceGroups(initial.p, initial.children);
+  const activeGroup = groups?.find(group => group.members.some(child => child.state === 'in_service'));
+  const activeIndex = activeGroup ? groups.indexOf(activeGroup) : -1;
+  const futureIds = new Set(activeIndex < 0 ? [] : groups.slice(activeIndex + 1)
+    .flatMap(group => group.members.filter(child => child.state === 'protected').map(child => child.id)));
+  if (unresolved.some(child => !futureIds.has(child.id)))
     fail(
       "REQUIRED_EXTRAS_UNFINISHED",
       "Every current resource and required extra must be active or completed before completing the request.",

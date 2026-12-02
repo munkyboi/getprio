@@ -4566,6 +4566,93 @@ test(
         await assert.rejects(commands.execute(context,{draftId:plan.id,action:'recall',operationKey:randomUUID(),body:guarded(plan,{reason:'Must not recall an old Queue Day'})}),{code:'RECALL_QUEUE_DAY_CHANGED'});assert.equal((await pool.query('SELECT status FROM tickets WHERE id=$1',[plan.ticketId])).rows[0].status,'skipped');
         recallNoDay=false;await pool.query("UPDATE store_locations SET queue_lifecycle_mode='enforced' WHERE id=10");await pool.query("UPDATE tickets SET date_key='20261017' WHERE id=$1",[plan.ticketId]);plan=(await commands.execute(context,{draftId:plan.id,action:'recall',operationKey:randomUUID(),body:guarded(plan,{reason:'Back to the same test Queue Day'})})).plan;plan=await finishRecovery(await startRecovery(await callRecovery(plan)));assert.equal(plan.state,'served');
       });
+      await t.test('linked v2 booking reserves and runs simultaneous members before the next service',async()=>{
+        const workflow=(await workflowService.get(context)).workflow;
+        await workflowService.put(context,{expectedConfigurationRevision:workflow.configurationRevision,mode:'linear',stations:[],stages:[]},randomUUID());
+        const catalog=await selections4.readCatalog(pool,scope);
+        const first=catalog.services.find(service=>service.id==='1');
+        const later=catalog.services.find(service=>service.id==='10000');
+        const members=first.resourceMembers.filter(member=>member.isActive&&!member.archivedAt).slice(0,2);
+        assert.equal(members.length,2);
+        const input=[{serviceSelectionId:'booked-first',serviceId:'1',resources:members.map((member,index)=>({
+          resourceSelectionId:`booked-member-${index}`,resourceMemberId:member.id,quantity:1,durationCount:1,
+          durationPolicyRevision:first.durationPolicy.revision,extras:[]}))},
+          {serviceSelectionId:'booked-later',serviceId:'10000',resources:[{resourceSelectionId:'booked-later-resource',
+            resourceMemberId:null,quantity:1,durationCount:1,durationPolicyRevision:later.durationPolicy.revision,extras:[]}]}];
+        const captured=await selections4.capture(pool,scope,input,catalog.catalogRevision);
+        const adapter=loadModuleWithMocks(require.resolve('../src/services/bookingQueuePlanAdapterV4'),{
+          './bookingSelectionServiceV4':{assertCurrentProtection:async(_client,booking)=>({revision:'1',snapshot:{
+            executionMode:'sequential',scheduledStartAt:new Date().toISOString(),catalogVersion:catalog.catalogRevision,
+            internalSelections:input,captured:{...captured,items:captured.items.map(item=>({
+              ...item,...(booking.markV2?{bookingScheduleVersion:2}:{})}))}}}),assertSchedule:async()=>{}},
+        });
+        const linkedLedger=nestedLedger;
+        const priorHours=(await pool.query('SELECT weekday,opens_at,closes_at,is_closed FROM store_hours WHERE location_id=10')).rows;
+        try {
+          await pool.query(`UPDATE store_hours SET opens_at=(clock_timestamp() AT TIME ZONE 'Asia/Manila' - interval '10 minutes')::time,
+            closes_at=(clock_timestamp() AT TIME ZONE 'Asia/Manila' + $1::int * interval '1 minute')::time,is_closed=FALSE WHERE location_id=10`,
+            [first.durationPolicy.baseMinutes+later.durationPolicy.baseMinutes+1]);
+          const seed=async(markV2)=>transaction({permission:'tenant.queue.operate'},async client=>{
+            const ticket=(await client.query("INSERT INTO tickets(tenant_id,location_id,ticket_number,status) VALUES(1,10,'Linked booking QA','waiting') RETURNING id::text")).rows[0];
+            // This queue suite has the linked-plan tables but no booking V4
+            // reservation schema. Exercise the adapter/ledger without conversion.
+            await adapter.captureLinkedPlan(client,{tenant:context.tenant,location:context.location,ticket:{_id:ticket.id},
+              booking:{_id:null,markV2,customerName:'Linked booking QA'},actorUserId:'1',actorRole:'admin'});
+            await client.query("UPDATE tickets SET status='called',service_counter_id=1 WHERE id=$1",[ticket.id]);
+            return ticket.id;
+          });
+          const oldTicket=await seed(false);
+          await assert.rejects(transaction({permission:'tenant.queue.operate'},client=>linkedLedger.reserve(client,['1','10'],oldTicket)),
+            {code:'SERVICE_DURATION_EXCEEDS_STORE_HOURS'});
+          const ticketId=await seed(true);
+          const linkedPlan=(await pool.query('SELECT source,booking_id,items FROM ticket_service_plans WHERE ticket_id=$1',[ticketId])).rows[0];
+          assert.equal(linkedPlan.source,'booking');
+          assert.equal(linkedPlan.booking_id,null);
+          assert.ok(linkedPlan.items.every(item=>item.bookingScheduleVersion===2));
+          const reservation=await transaction({permission:'tenant.queue.operate'},client=>linkedLedger.reserve(client,['1','10'],ticketId));
+          const holds=(await pool.query(`SELECT c.selection_id,r.starts_at,r.ends_at FROM resource_ledger_reservations r
+            JOIN queue_child_attempts c ON c.id=r.child_attempt_id WHERE r.ticket_id=$1`,[ticketId])).rows;
+          assert.equal(holds.length,3);
+          const hold=id=>holds.find(row=>row.selection_id===id);
+          assert.equal(hold('booked-member-0').starts_at.getTime(),hold('booked-member-1').starts_at.getTime());
+          assert.equal(hold('booked-later-resource').starts_at.getTime()-hold('booked-member-0').starts_at.getTime(),
+            captured.items.find(item=>item.selectionId==='booked-member-0').durationMinutes*60000);
+          const started=await transaction({permission:'tenant.queue.operate'},client=>linkedLedger.allocate(client,['1','10'],ticketId,reservation.reservationGroupId));
+          const roots=async()=> (await pool.query("SELECT id,selection_id,state,revision::text FROM queue_child_attempts WHERE ticket_id=$1 AND is_current AND selection_kind='resource'",[ticketId])).rows;
+          const state=async id=>(await roots()).find(row=>row.selection_id===id);
+          assert.equal((await state('booked-member-0')).state,'in_service');
+          assert.equal((await state('booked-member-1')).state,'in_service');
+          assert.equal((await state('booked-later-resource')).state,'protected');
+          const one=await state('booked-member-0');
+          const firstDone=await transaction({permission:'tenant.queue.operate'},client=>linkedLedger.releaseChild(client,['1','10'],ticketId,{
+            childAttemptId:one.id,expectedChildRevision:one.revision,allocationGroupId:started.allocationGroupId,outcome:'completed'}));
+          assert.equal(firstDone.nextResource,undefined);
+          assert.equal((await state('booked-member-1')).state,'in_service');
+          const two=await state('booked-member-1');
+          const advanced=await transaction({permission:'tenant.queue.operate'},client=>linkedLedger.releaseChild(client,['1','10'],ticketId,{
+            childAttemptId:two.id,expectedChildRevision:two.revision,allocationGroupId:started.allocationGroupId,outcome:'completed'}));
+          assert.ok(advanced.nextResource);
+          const next=await state('booked-later-resource');assert.equal(next.state,'in_service');
+          const nextGroup=(await pool.query('SELECT group_id FROM resource_allocations WHERE child_attempt_id=$1 AND released_at IS NULL',[next.id])).rows[0];
+          const done=await transaction({permission:'tenant.queue.operate'},client=>linkedLedger.completeAll(client,['1','10'],ticketId,{allocationGroupId:nextGroup.group_id}));
+          assert.equal(done.stageCompleted,true);
+          const batchTicket=await seed(true);
+          const batchReservation=await transaction({permission:'tenant.queue.operate'},client=>linkedLedger.reserve(client,['1','10'],batchTicket));
+          const batchStart=await transaction({permission:'tenant.queue.operate'},client=>linkedLedger.allocate(client,['1','10'],batchTicket,batchReservation.reservationGroupId));
+          const batchAdvance=await transaction({permission:'tenant.queue.operate'},client=>linkedLedger.completeAll(client,['1','10'],batchTicket,{
+            allocationGroupId:batchStart.allocationGroupId}));
+          assert.equal(batchAdvance.stageCompleted,false);
+          assert.ok(batchAdvance.nextResource);
+          const batchStates=(await pool.query("SELECT selection_id,state FROM queue_child_attempts WHERE ticket_id=$1 AND is_current AND selection_kind='resource'",[batchTicket])).rows;
+          assert.deepEqual(batchStates.filter(row=>row.state==='in_service').map(row=>row.selection_id),['booked-later-resource']);
+          const batchLater=(await pool.query("SELECT a.group_id FROM resource_allocations a JOIN queue_child_attempts c ON c.id=a.child_attempt_id WHERE a.ticket_id=$1 AND a.released_at IS NULL AND c.selection_id='booked-later-resource'",[batchTicket])).rows[0];
+          assert.equal((await transaction({permission:'tenant.queue.operate'},client=>linkedLedger.completeAll(client,['1','10'],batchTicket,{
+            allocationGroupId:batchLater.group_id}))).stageCompleted,true);
+        } finally {
+          for(const row of priorHours)await pool.query('UPDATE store_hours SET opens_at=$2,closes_at=$3,is_closed=$4 WHERE location_id=10 AND weekday=$1',
+            [row.weekday,row.opens_at,row.closes_at,row.is_closed]);
+        }
+      });
       await t.test('sequential nested Start activates only the first resource tree and completion advances the next root atomically',async()=>{
         const workflow=(await workflowService.get(context)).workflow;
         await workflowService.put(context,{expectedConfigurationRevision:workflow.configurationRevision,mode:'linear',stations:[],stages:[]},randomUUID());
