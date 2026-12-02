@@ -176,6 +176,9 @@ export function isIncompleteSelectionResponse(error: unknown): boolean {
     typeof candidate.message === "string" &&
     candidate.message === "Each service needs a valid selection identity and resource selections.";
 }
+export function isNamedMemberDuplicateResponse(error: unknown): boolean {
+  return Boolean(error && typeof error === "object" && (error as { code?: unknown }).code === "NAMED_RESOURCE_DUPLICATE");
+}
 
 export function canRequestCustomerBookingSlots(
   resourceMode: boolean,
@@ -540,6 +543,7 @@ export default function BookingRequestPage({ renderPresentation, renderResourceS
   },[token,vendor,selectedLocationSlug,bookingId,catalogRetry]);
   const changeResourceSelections=(next:BookingServiceSelectionV4[])=>{
     setResourceSelectionError("");
+    setError("");
     setResourceSelections(next);setExecutionMode('parallel');setBookingQuantity(1);
     const slugs=next.map(root=>resourceCatalog?.services.find(service=>service.id===root.serviceId)?.slug||'').filter(Boolean);
     setSelectedBundleServiceSlugs(slugs);setSelectedServiceSlug(slugs[0]||'');setSelectedSlotStartAt('');
@@ -823,7 +827,11 @@ export default function BookingRequestPage({ renderPresentation, renderResourceS
           return;
         }
         setSlots([]);
-        if (isIncompleteSelectionResponse(slotError)) {
+        if (isNamedMemberDuplicateResponse(slotError)) {
+          setResourceSelectionError(resourceExecutionMode === "parallel"
+            ? "A staff member, room, or piece of equipment is selected more than once for services that start together. Choose different options or schedule the services back-to-back."
+            : "A staff member, room, or piece of equipment is selected more than once within the same service. Choose a different option.");
+        } else if (isIncompleteSelectionResponse(slotError)) {
           setResourceSelectionError("Finish selecting staff, rooms, or equipment for each service, including required add-ons, to see available times.");
         } else {
           setError(getErrorMessage(slotError));
@@ -1222,7 +1230,7 @@ export default function BookingRequestPage({ renderPresentation, renderResourceS
       executionMode,
       changeExecutionMode: (value) => { setExecutionMode(value); setSelectedSlotStartAt(""); },
       resourceExecutionMode,
-      changeResourceExecutionMode: (value) => { setResourceExecutionMode(value); setSelectedSlotStartAt(""); },
+      changeResourceExecutionMode: (value) => { setResourceExecutionMode(value); setResourceSelectionError(""); setError(""); setSelectedSlotStartAt(""); },
       resourceSelectionCount,
       resourceVisitDurationMinutes, resourceScheduleSegments,
       bundleVisitDurationMinutes, selectedBundleServices,

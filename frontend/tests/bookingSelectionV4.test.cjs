@@ -131,6 +131,45 @@ test('reused named members block simultaneous quotes and slots but may be reused
  assert.equal(findBookingNamedMemberConflict(catalog,withinService,'sequential').sameService,true);
  assert.equal(bookingPage.canRequestCustomerBookingSlots(true,catalog,withinService,'sequential'),false);
 });
+test('parallel choices lock an occupied member, back-to-back allows reuse, and checked choices can be removed',()=>{
+ const first={serviceSelectionId:'first',serviceId:'1',resources:[resource('first-r','court1',1)]};
+ const second={serviceSelectionId:'second',serviceId:'2',resources:[]};
+ let changed;
+ const parallel=editorModel([first,second],'parallel',next=>{changed=next;});
+ assert.equal(parallel.isMemberOccupied('2','court1'),true);
+ parallel.selectMembers({...service,id:'2'},['court1']);
+ assert.deepEqual(changed[1].resources,[],'controller rejects an occupied choice even if a UI sends it');
+ parallel.selectMembers(twoCourts,[]);
+ assert.deepEqual(changed[0].resources,[],'the selected option remains removable');
+ const sequential=editorModel([first,second],'sequential',next=>{changed=next;});
+ assert.equal(sequential.isMemberOccupied('2','court1'),false);
+ sequential.selectMembers({...service,id:'2'},['court1']);
+ assert.equal(changed[1].resources[0].resourceMemberId,'court1');
+});
+test('named add-ons share occupancy with their service stage',()=>{
+ const first={serviceSelectionId:'first',serviceId:'1',resources:[resource('first-r','court1',1)]};
+ const extra={extraSelectionId:'extra',serviceId:'3',quantity:1,durationCount:1,durationVersion:'a'.repeat(64),resourceMemberIds:[]};
+ const second={serviceSelectionId:'second',serviceId:'2',resources:[{...resource('second-r','court2',1),extras:[extra]}]};
+ let changed;
+ const model=editorModel([first,second],'parallel',next=>{changed=next;});
+ assert.equal(model.isMemberOccupied('2','court1'),true);
+ model.updateExtra('2',second.resources[0],{...extra,resourceMemberIds:['court1'],quantity:1});
+ assert.deepEqual(changed[1].resources[0].extras[0].resourceMemberIds,[]);
+ assert.equal(changed[1].resources[0].extras[0].quantity,0);
+ const within=editorModel([{...second,resources:[{...second.resources[0],resourceMemberId:'court1'}]}],'sequential',next=>{changed=next;});
+ assert.equal(within.isMemberOccupied('2','court1'),true);
+ within.updateExtra('2',{...second.resources[0],resourceMemberId:'court1'},{...extra,resourceMemberIds:['court1'],quantity:1});
+ assert.deepEqual(changed[0].resources[0].extras[0].resourceMemberIds,[]);
+});
+test('slot duplicate errors remain selection feedback and edits clear stale global errors',()=>{
+ assert.equal(bookingPage.isNamedMemberDuplicateResponse({code:'NAMED_RESOURCE_DUPLICATE'}),true);
+ assert.equal(bookingPage.isNamedMemberDuplicateResponse({code:'BOOKING_PRICE_UNAVAILABLE'}),false);
+ const source=fs.readFileSync(require.resolve('../src/pages/BookingRequestPage.tsx'),'utf8');
+ const edit=source.slice(source.indexOf('const changeResourceSelections='),source.indexOf('\n\n  useEffect',source.indexOf('const changeResourceSelections=')));
+ assert.match(edit,/setResourceSelectionError\(""\);\s*setError\(""\)/);
+ assert.match(source,/if \(isNamedMemberDuplicateResponse\(slotError\)\) \{\s*setResourceSelectionError/);
+ assert.match(source,/changeResourceExecutionMode: \(value\) => \{[^}]*setResourceSelectionError\(""\); setError\(""\)/);
+});
 test('back-to-back visit stages start members together and advance by the longest selected duration',()=>{
  const extra={...service,id:'3',name:'Equipment',duration:{...service.duration,baseMinutes:90},resources:[{id:'equipment1',name:'Equipment 1',enabled:true}]};
  const catalog={contractVersion:4,enabled:true,services:[twoCourts,{...service,id:'2',name:'Massage',duration:{...service.duration,baseMinutes:30}},extra]};
