@@ -9,13 +9,13 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import {
-  Sheet,
-  SheetClose,
-  SheetContent,
-  SheetDescription,
-  SheetTitle,
-  SheetTrigger,
-} from "../shadcn/sheet";
+  CustomerDrawer,
+  CustomerDrawerClose,
+  CustomerDrawerContent,
+  CustomerDrawerDescription,
+  CustomerDrawerTitle,
+  CustomerDrawerTrigger,
+} from "../shadcn/drawer";
 import { CustomerDialog } from "../details/CustomerDialog";
 import { Button } from "../ui";
 import { ResponsiveDrawer } from "../vendor/ResponsiveDrawer";
@@ -89,12 +89,12 @@ export function PersonalInfoDrawer({
         trigger={trigger}
         footer={
           <>
-            <SheetClose
+            <CustomerDrawerClose
               disabled={blocked}
               render={<Button variant="outline" />}
             >
               Cancel
-            </SheetClose>
+            </CustomerDrawerClose>
             {footer}
           </>
         }
@@ -161,7 +161,7 @@ export function PersonalInfoChildDrawer({
 
   return (
     <>
-      <Sheet
+      <CustomerDrawer
         open={open}
         onOpenChange={(nextOpen, details) => {
           if (!nextOpen && (busy || dirty)) {
@@ -172,7 +172,7 @@ export function PersonalInfoChildDrawer({
           setOpen(nextOpen);
         }}
       >
-        <SheetTrigger
+        <CustomerDrawerTrigger
           render={
             <Button
               type="button"
@@ -182,21 +182,21 @@ export function PersonalInfoChildDrawer({
           }
         >
           {trigger}
-        </SheetTrigger>
-        <SheetContent showCloseButton={false} className="customer-vendor-drawer">
+        </CustomerDrawerTrigger>
+        <CustomerDrawerContent nested>
           <header>
             <div>
-              <SheetTitle>{title}</SheetTitle>
-              <SheetDescription>{description}</SheetDescription>
+              <CustomerDrawerTitle>{title}</CustomerDrawerTitle>
+              <CustomerDrawerDescription>{description}</CustomerDrawerDescription>
             </div>
-            <SheetClose
+            <CustomerDrawerClose
               disabled={busy}
               render={
                 <Button type="button" variant="ghost" size="icon" aria-label="Close drawer" />
               }
             >
               <IconX />
-            </SheetClose>
+            </CustomerDrawerClose>
           </header>
           <div className="customer-drawer-body">
             <ChildFooterTarget.Provider value={footerTarget}>
@@ -204,13 +204,13 @@ export function PersonalInfoChildDrawer({
             </ChildFooterTarget.Provider>
           </div>
           <footer className="customer-drawer-footer">
-            <SheetClose disabled={busy} render={<Button type="button" variant="outline" />}>
+            <CustomerDrawerClose disabled={busy} render={<Button type="button" variant="outline" />}>
               Back to Personal info
-            </SheetClose>
+            </CustomerDrawerClose>
             <div className="customer-drawer-action-target" ref={setFooterTarget} />
           </footer>
-        </SheetContent>
-      </Sheet>
+        </CustomerDrawerContent>
+      </CustomerDrawer>
       <CustomerDialog
         title="Discard unsaved changes?"
         description="Your changes have not been saved."

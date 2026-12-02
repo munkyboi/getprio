@@ -5,11 +5,11 @@ export function CustomerDrawerActions({ children }: { children: ReactNode }) {
   const target = useContext(FooterTarget);
   return target ? createPortal(children, target) : children;
 }
-import { Sheet, SheetTrigger, SheetClose, SheetContent, SheetTitle, SheetDescription } from "../shadcn/sheet";
+import { CustomerDrawer, CustomerDrawerTrigger, CustomerDrawerClose, CustomerDrawerContent, CustomerDrawerTitle, CustomerDrawerDescription } from "../shadcn/drawer";
 import { X as IconX } from "lucide-react";
 import { Button } from "../ui";
 
-// One mounted dialog changes placement through CSS, preserving content on resize.
+// One mounted drawer changes placement through CSS, preserving content on resize.
 export function ResponsiveDrawer({
   title,
   open,
@@ -35,7 +35,7 @@ export function ResponsiveDrawer({
 }) {
   const [footerTarget, setFooterTarget] = useState<HTMLDivElement | null>(null);
   return (
-    <Sheet
+    <CustomerDrawer
       open={open}
       onOpenChange={(value, details) => {
         if (!value && (busy || canClose?.() === false)) {
@@ -45,25 +45,23 @@ export function ResponsiveDrawer({
         onOpenChange?.(value);
       }}
     >
-      <SheetTrigger aria-label={title} render={<Button type="button" variant={triggerVariant} />}>
+      <CustomerDrawerTrigger aria-label={title} render={<Button type="button" variant={triggerVariant} />}>
         {trigger}
-      </SheetTrigger>
-        <SheetContent showCloseButton={false} className="customer-vendor-drawer">
+      </CustomerDrawerTrigger>
+        <CustomerDrawerContent>
           <header>
             <div>
-              <SheetTitle>{title}</SheetTitle>
-              {description ? (
-                <SheetDescription>{description}</SheetDescription>
-              ) : null}
+              <CustomerDrawerTitle>{title}</CustomerDrawerTitle>
+              <CustomerDrawerDescription>{description || "Review details and available actions."}</CustomerDrawerDescription>
             </div>
-            <SheetClose
+            <CustomerDrawerClose
               disabled={busy}
               render={
                 <Button type="button" variant="ghost" size="icon" aria-label="Close drawer" />
               }
             >
               <IconX />
-            </SheetClose>
+            </CustomerDrawerClose>
           </header>
           <div className="customer-drawer-body">
             <FooterTarget.Provider value={footerTarget}>
@@ -76,15 +74,15 @@ export function ResponsiveDrawer({
               ref={setFooterTarget}
             />
             {footer || (
-              <SheetClose
+              <CustomerDrawerClose
                 disabled={busy}
                 render={<Button type="button" variant={triggerVariant} />}
               >
                 Close
-              </SheetClose>
+              </CustomerDrawerClose>
             )}
           </footer>
-        </SheetContent>
-    </Sheet>
+        </CustomerDrawerContent>
+    </CustomerDrawer>
   );
 }

@@ -31,6 +31,7 @@ html[data-customer-theme] body,
 }
 html[data-customer-theme] body {
   --mantine-color-dimmed: var(--muted);
+  position: relative;
 }
 .customer-topbar {
   color: var(--text);
@@ -1054,13 +1055,6 @@ html[data-customer-theme="dark"] {
     border-left: 0;
     border-top: 1px solid var(--line);
   }
-  /* Customer drawers are bottom sheets on phones, regardless of desktop side. */
-  html[data-customer-theme] [data-slot="sheet-content"].customer-vendor-drawer[data-starting-style],
-  html[data-customer-theme] [data-slot="sheet-content"].customer-vendor-drawer[data-ending-style] {
-    --tw-translate-x: 0 !important;
-    --tw-translate-y: 2.5rem !important;
-    translate: 0 2.5rem !important;
-  }
   .customer-vendor-details {
     padding-bottom: 0;
   }
@@ -1084,7 +1078,6 @@ html[data-customer-theme="dark"] {
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  html[data-customer-theme] [data-slot="sheet-content"].customer-vendor-drawer,
   html[data-customer-theme] .customer-drawer-backdrop {
     transition-duration: 0ms !important;
   }
@@ -3687,16 +3680,13 @@ html[data-customer-theme="dark"] .customer-empty-light {
 .customer-mobile-web .booking-unit-stepper [data-slot=input-group-addon] { padding:0; margin:0; }
 .customer-mobile-web .booking-unit-stepper [data-slot=button] { width:44px; height:42px; min-height:42px; border:0; padding:0; }
 .customer-mobile-web .booking-unit-stepper [data-slot=input-group-control] { min-height:42px; height:42px; padding:0; text-align:center; font-weight:700; font-size:14px; }
-.customer-mobile-web .booking-service-actions>[data-slot=sheet-trigger],
+.customer-mobile-web .booking-service-actions>[data-slot=customer-drawer-trigger],
 .customer-mobile-web .booking-service-actions>[data-slot=button] { color:var(--text); }
 
 .customer-mobile-web .customer-review-viewport{overflow:hidden;min-width:0}.customer-mobile-web .customer-review-track{display:flex;touch-action:pan-y pinch-zoom}.customer-mobile-web .customer-review-track>.native-review-card{flex:0 0 100%;min-width:0;box-sizing:border-box}
 
 .customer-mobile-web .customer-resource-card>.customer-resource-choice{padding:0;border:0;justify-content:flex-start;font:700 18px/1.35 var(--font-display);background:transparent}.customer-mobile-web .customer-resource-members{display:flex;flex-wrap:wrap;gap:8px}.customer-mobile-web .customer-resource-members>legend{font-size:14px;margin-bottom:8px}.customer-mobile-web .customer-resource-members>.customer-resource-choice{display:inline-flex;min-height:44px;border:1px solid var(--line);padding:8px 12px;border-radius:10px;font-size:14px}.customer-mobile-web .customer-resource-members>.customer-resource-choice:has([aria-checked=true]){border-color:var(--primary);background:var(--secondary)}
 .customer-mobile-web .customer-resource-members { display:grid; grid-template-columns:minmax(0,1fr); }
-
-/* Registry component adaptations to the frozen Customer design. */
-html[data-customer-theme] [data-slot="sheet-content"].customer-vendor-drawer { gap:0; max-width:none; padding:0; }
 
 /* Queue join uses the same vendor cover and centered overlapping logo as the profile. */
 .customer-join-drawer-content { display: flex; flex-direction: column; gap: 20px; }
@@ -3921,6 +3911,86 @@ html[data-customer-theme] [data-slot="field-label"].customer-switch-row:hover { 
 .customer-vendor-drawer .customer-review-header { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
 .customer-vendor-drawer .customer-review-header small { color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .customer-vendor-drawer .customer-review-textarea { field-sizing: fixed; min-block-size: 64px; max-block-size: 200px; resize: none; overflow-y: auto; }
+
+/* Base UI Drawer: shared Customer anatomy and gesture-aware nested stacking. */
+.customer-drawer-viewport {
+  position: fixed;
+  inset: 0;
+  z-index: 1001;
+  pointer-events: none;
+}
+.customer-drawer-nested-backdrop { z-index: 1002; background: rgb(0 0 0 / .12); }
+.customer-drawer-nested-viewport { z-index: 1003; }
+html[data-customer-theme] [data-slot="customer-drawer-popup"].customer-vendor-drawer {
+  pointer-events: auto;
+  max-width: none;
+  padding: 0;
+  transform: translateX(var(--drawer-swipe-movement-x, 0px));
+  transition: transform 300ms ease;
+  will-change: transform;
+}
+html[data-customer-theme] [data-slot="customer-drawer-popup"][data-starting-style],
+html[data-customer-theme] [data-slot="customer-drawer-popup"][data-ending-style] {
+  transform: translateX(100%);
+}
+.customer-drawer-content {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+.customer-drawer-grabber { display: none; }
+.customer-vendor-drawer [data-slot="customer-drawer-description"] {
+  display: block;
+  margin: 6px 0 0;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.4;
+}
+html[data-customer-theme] [data-slot="customer-drawer-backdrop"] {
+  opacity: calc(1 - var(--drawer-swipe-progress, 0));
+  transition: opacity 300ms ease;
+}
+html[data-customer-theme] [data-slot="customer-drawer-backdrop"][data-starting-style],
+html[data-customer-theme] [data-slot="customer-drawer-backdrop"][data-ending-style] { opacity: 0; }
+@media (max-width: 959px) {
+  html[data-customer-theme] [data-slot="customer-drawer-popup"].customer-vendor-drawer {
+    max-height: min(85dvh, calc(100dvh - 24px));
+    transform: translateY(var(--drawer-swipe-movement-y, 0px));
+    transform-origin: center bottom;
+  }
+  html[data-customer-theme] [data-slot="customer-drawer-popup"][data-nested] {
+    max-height: min(78dvh, calc(100dvh - 48px));
+  }
+  html[data-customer-theme] [data-slot="customer-drawer-popup"][data-nested-drawer-open] {
+    transform: translateY(calc(-20px + var(--drawer-swipe-movement-y, 0px))) scale(.96);
+    filter: brightness(.83);
+  }
+  html[data-customer-theme] [data-slot="customer-drawer-popup"][data-starting-style],
+  html[data-customer-theme] [data-slot="customer-drawer-popup"][data-ending-style] {
+    transform: translateY(100%);
+  }
+  .customer-drawer-grabber {
+    display: flex;
+    justify-content: center;
+    flex: none;
+    padding: 10px 0 2px;
+    touch-action: none;
+  }
+  .customer-drawer-grabber span { display: block; width: 36px; height: 4px; border-radius: 4px; background: var(--muted); opacity: .65; }
+  .customer-vendor-drawer header { padding-top: 12px; }
+  .customer-vendor-drawer .customer-drawer-footer { padding-bottom: calc(20px + env(safe-area-inset-bottom)); }
+}
+@media (prefers-reduced-motion: reduce) {
+  html[data-customer-theme] [data-slot="customer-drawer-popup"],
+  html[data-customer-theme] [data-slot="customer-drawer-backdrop"] { transition-duration: 0ms !important; }
+}
+@media (min-width: 960px) {
+  html[data-customer-theme] [data-slot="customer-drawer-popup"][data-nested-drawer-open] {
+    transform: translateX(calc(-16px + var(--drawer-swipe-movement-x, 0px))) scale(.97);
+    filter: brightness(.88);
+  }
+}
 
 .customer-mobile-web .customer-record-card.customer-history-row { border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: transparent; padding: 20px 0; }
 .customer-mobile-web .customer-record-card.customer-history-row:hover { background: var(--customer-hover); }

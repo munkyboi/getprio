@@ -124,18 +124,21 @@ test('booking summary reports actual selections and keeps V4 price pending vendo
  assert.doesNotMatch(selectionView,/Amount confirmed by vendor/);
 });
 
-test('all Customer drawers enter upward on mobile while desktop direction remains side-based',()=>{
+test('Customer drawers use gesture-aware bottom and side directions with nested stacking',()=>{
  const css=fs.readFileSync(path.join(__dirname,'../src/customer/customer-theme.css'),'utf8');
- const rule=css.match(/@media \(max-width: 959px\) \{[\s\S]*?\/\* Customer drawers are bottom sheets[\s\S]*?\n\}/);
- assert.ok(rule,'mobile drawer transition override is present');
- assert.match(rule[0],/\[data-slot="sheet-content"\]\.customer-vendor-drawer\[data-starting-style\]/);
- assert.match(rule[0],/\[data-slot="sheet-content"\]\.customer-vendor-drawer\[data-ending-style\]/);
- assert.match(rule[0],/translate: 0 2\.5rem !important/);
- assert.match(rule[0],/--tw-translate-x: 0 !important/);
- assert.doesNotMatch(css.slice(0,css.indexOf('/* Customer drawers are bottom sheets')),/\.vendor-navigation-sheet/);
- const sheet=fs.readFileSync(path.join(__dirname,'../src/customer/components/shadcn/sheet.tsx'),'utf8');
- assert.match(sheet,/data-\[side=right\]:data-ending-style:translate-x-\[2\.5rem\]/,'desktop right-side drawer direction stays intact');
- assert.match(css,/@media \(prefers-reduced-motion: reduce\) \{\s*html\[data-customer-theme\] \[data-slot="sheet-content"\]\.customer-vendor-drawer,[\s\S]*?transition-duration: 0ms !important;/);
+ const drawer=fs.readFileSync(path.join(__dirname,'../src/customer/components/shadcn/drawer.tsx'),'utf8');
+ assert.match(drawer,/@base-ui\/react\/drawer/);
+ assert.match(drawer,/return mobile \? "down" : "right"/);
+ assert.match(drawer,/DrawerPrimitive\.(Portal|Viewport|Popup|Content)/);
+ assert.match(css,/\[data-slot="customer-drawer-popup"\]\[data-starting-style\]/);
+ assert.match(css,/\[data-slot="customer-drawer-popup"\]\[data-ending-style\]/);
+ assert.match(css,/\[data-slot="customer-drawer-popup"\]\[data-nested-drawer-open\]/);
+ assert.match(css,/html\[data-customer-theme\] body \{[^}]*position: relative;/);
+ assert.match(css,/@media \(prefers-reduced-motion: reduce\)[\s\S]*?\[data-slot="customer-drawer-popup"\]/);
+ for(const file of ['components/vendor/ResponsiveDrawer.tsx','components/details/ControlledDrawer.tsx','components/security/PersonalInfoDrawer.tsx','components/booking/CustomerBookingView.tsx','pages/CustomerJoinEntryPage.tsx']){
+   const source=fs.readFileSync(path.join(__dirname,'../src/customer',file),'utf8');
+   assert.doesNotMatch(source,/shadcn\/sheet/,`${file} must use the real Drawer foundation`);
+ }
 });
 
 test('payment QR is centered with a 600px desktop maximum and Customer selection details stay grouped',()=>{

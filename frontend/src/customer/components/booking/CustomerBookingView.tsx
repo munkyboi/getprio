@@ -8,7 +8,7 @@ import { Field, FieldGroup, FieldLabel } from "../shadcn/field";
 import { Textarea } from "../shadcn/textarea";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
-import { Sheet, SheetClose, SheetContent, SheetTitle, SheetDescription } from "../shadcn/sheet";
+import { CustomerDrawer, CustomerDrawerClose, CustomerDrawerContent, CustomerDrawerTitle, CustomerDrawerDescription } from "../shadcn/drawer";
 import {
   ArrowLeft as IconArrowLeft,
   Check as IconCheck,
@@ -422,17 +422,23 @@ export function CustomerBookingView({
               : "Verify email to continue"}
         </Button>
       </footer>
-      <Sheet
+      <CustomerDrawer
         open={verificationOpen && Boolean(m.otp)}
-        onOpenChange={setVerificationOpen}
+        onOpenChange={(next, details) => {
+          if (!next && m.submitting) details.cancel();
+          else setVerificationOpen(next);
+        }}
       >
-          <SheetContent showCloseButton={false}
-            className="customer-vendor-drawer customer-booking-verification"
+          <CustomerDrawerContent
+            className="customer-booking-verification"
             finalFocus={submitRef}
           >
             <header>
-              <SheetTitle>Verify your email</SheetTitle>
-              <SheetClose
+              <div>
+                <CustomerDrawerTitle>Verify your email</CustomerDrawerTitle>
+                <CustomerDrawerDescription>Enter the code sent to {m.otp?.deliveryTarget}.</CustomerDrawerDescription>
+              </div>
+              <CustomerDrawerClose
                 render={
                   <Button type="button"
                     variant="ghost"
@@ -442,13 +448,10 @@ export function CustomerBookingView({
                 }
               >
                 <IconX />
-              </SheetClose>
+              </CustomerDrawerClose>
             </header>
             <div className="customer-drawer-body">
-              <SheetDescription>
-                Enter the code sent to {m.otp?.deliveryTarget}.
-              </SheetDescription>
-              <form onSubmit={submitWhenSlotsReady}>
+              <form id="customer-booking-verify" onSubmit={submitWhenSlotsReady}>
                 <CustomerOtpField
                   label="Email verification code"
                   name="booking-email-code"
@@ -469,16 +472,20 @@ export function CustomerBookingView({
                 >
                   {m.resendOtpLabel}
                 </Button>
-                <Button
-                  type="submit"
-                  disabled={m.submitting || m.slotsLoading || m.otpCode.length !== 6}
-                >
-                  {m.submitting ? "Processing…" : "Verify and submit booking"}
-                </Button>
               </form>
             </div>
-          </SheetContent>
-      </Sheet>
+            <footer className="customer-drawer-footer">
+              <CustomerDrawerClose disabled={m.submitting} render={<Button type="button" variant="outline" />}>Cancel verification</CustomerDrawerClose>
+              <Button
+                type="submit"
+                form="customer-booking-verify"
+                disabled={m.submitting || m.slotsLoading || m.otpCode.length !== 6}
+              >
+                {m.submitting ? "Processing…" : "Verify and submit booking"}
+              </Button>
+            </footer>
+          </CustomerDrawerContent>
+      </CustomerDrawer>
     </section>
   );
 }
