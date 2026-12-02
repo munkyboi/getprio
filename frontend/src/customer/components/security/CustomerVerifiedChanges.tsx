@@ -79,6 +79,107 @@ function Messages({ error, success }: { error: string; success?: string }) {
     </>
   );
 }
+function CustomerEmailStartStep({ model: m }: Readonly<{ model: EmailChangePresentationModel }>) {
+  return (
+    <>
+      <p>Current email: {m.currentEmail || "Not set"}</p>
+      <Field className="customer-shadcn-field"><FieldLabel className="customer-field">
+        New email address
+        <Input
+          type="email"
+          autoComplete="email"
+          required
+          disabled={m.busy}
+          value={m.newEmail}
+          onChange={(e) => m.setNewEmail(e.target.value)}
+        />
+      </FieldLabel></Field>
+      <ToggleGroup className="customer-action-row" value={[m.method]} onValueChange={(values) => { const value=values[0]; if (value === "current_email" || value === "mfa") m.setMethod(value); }}>
+        <ToggleGroupItem variant="outline" className="customer-button customer-button-outline customer-button-default" value="current_email" disabled={m.busy}>
+          I can access my current email
+        </ToggleGroupItem>
+        <ToggleGroupItem variant="outline" className="customer-button customer-button-outline customer-button-default" value="mfa" disabled={m.busy}>
+          I can’t access it
+        </ToggleGroupItem>
+      </ToggleGroup>
+      {m.method === "mfa" ? (
+        <>
+          <PasswordField
+            label="Current password"
+            value={m.password}
+            onChange={m.setPassword}
+            disabled={m.busy}
+            required
+          />
+          <CustomerOtpField
+            label="Authenticator code"
+            value={m.totpCode}
+            onChange={m.setTotpCode}
+            disabled={m.busy}
+            onVerify={m.startChange}
+            autoVerifyEnabled={Boolean(m.newEmail.trim() && m.password)}
+            required
+          />
+        </>
+      ) : (
+        <Alert data-intent="info">
+          <IconInfoCircle />
+          We’ll send a one-time code to your current email first.
+        </Alert>
+      )}
+      <PersonalInfoChildActions>
+        <Button
+          disabled={
+            m.busy ||
+            !m.newEmail.trim() ||
+            (m.method === "mfa" && (!m.password || m.totpCode.length !== 6))
+          }
+          onClick={() => void m.startChange()}
+        >
+          {m.busy ? "Sending…" : "Continue"}
+        </Button>
+      </PersonalInfoChildActions>
+    </>
+  );
+}
+
+function CustomerEmailVerificationStep({ model: m }: Readonly<{ model: EmailChangePresentationModel }>) {
+  if (!m.challenge || (m.step !== "current_email" && m.step !== "new_email")) return null;
+  const isCurrentEmail = m.step === "current_email";
+  const verify = isCurrentEmail ? m.verifyCurrent : m.verifyNew;
+  let actionLabel = isCurrentEmail ? "Verify current email" : "Verify new email";
+  if (m.busy) actionLabel = "Verifying…";
+  return (
+    <>
+      <p>
+        Enter the code sent to {m.challenge.deliveryTarget}. It expires in
+        10 minutes.
+      </p>
+      <CustomerOtpField
+        label={isCurrentEmail ? "Current email code" : "New email code"}
+        value={m.code}
+        onChange={m.setCode}
+        disabled={m.busy}
+        onVerify={verify}
+        verificationKey={`${m.challenge.challengeId}:${isCurrentEmail ? "current" : "new"}`}
+      />
+      <div className="customer-action-row">
+        <Button variant="outline" disabled={m.busy} onClick={m.reset}>
+          Cancel
+        </Button>
+        <PersonalInfoChildActions>
+          <Button
+            disabled={m.busy || m.code.length !== 6}
+            onClick={() => void verify()}
+          >
+            {actionLabel}
+          </Button>
+        </PersonalInfoChildActions>
+      </div>
+    </>
+  );
+}
+
 export function CustomerEmailChangeView({
   model: m,
 }: {
@@ -105,111 +206,9 @@ export function CustomerEmailChangeView({
       onDiscard={discard}
     >
       <section className="customer-page-stack">
-      <Messages error={m.error} success={m.success} />
-      {m.step === "start" ? (
-        <>
-          <p>Current email: {m.currentEmail || "Not set"}</p>
-          <Field className="customer-shadcn-field"><FieldLabel className="customer-field">
-            New email address
-            <Input
-              type="email"
-              autoComplete="email"
-              required
-              disabled={m.busy}
-              value={m.newEmail}
-              onChange={(e) => m.setNewEmail(e.target.value)}
-            />
-          </FieldLabel></Field>
-          <ToggleGroup className="customer-action-row" value={[m.method]} onValueChange={(values) => { const value=values[0]; if (value === "current_email" || value === "mfa") m.setMethod(value); }}>
-            <ToggleGroupItem variant="outline" className="customer-button customer-button-outline customer-button-default" value="current_email" disabled={m.busy}>
-              I can access my current email
-            </ToggleGroupItem>
-            <ToggleGroupItem variant="outline" className="customer-button customer-button-outline customer-button-default" value="mfa" disabled={m.busy}>
-              I can’t access it
-            </ToggleGroupItem>
-          </ToggleGroup>
-          {m.method === "mfa" ? (
-            <>
-              <PasswordField
-                label="Current password"
-                value={m.password}
-                onChange={m.setPassword}
-                disabled={m.busy}
-                required
-              />
-              <CustomerOtpField
-                label="Authenticator code"
-                value={m.totpCode}
-                onChange={m.setTotpCode}
-                disabled={m.busy}
-                onVerify={m.startChange}
-                autoVerifyEnabled={Boolean(m.newEmail.trim() && m.password)}
-                required
-              />
-            </>
-          ) : (
-            <Alert data-intent="info">
-              <IconInfoCircle />
-              We’ll send a one-time code to your current email first.
-            </Alert>
-          )}
-          <PersonalInfoChildActions>
-            <Button
-              disabled={
-                m.busy ||
-                !m.newEmail.trim() ||
-                (m.method === "mfa" && (!m.password || m.totpCode.length !== 6))
-              }
-              onClick={() => void m.startChange()}
-            >
-              {m.busy ? "Sending…" : "Continue"}
-            </Button>
-          </PersonalInfoChildActions>
-        </>
-      ) : null}
-      {m.challenge && (m.step === "current_email" || m.step === "new_email") ? (
-        <>
-          <p>
-            Enter the code sent to {m.challenge.deliveryTarget}. It expires in
-            10 minutes.
-          </p>
-          <CustomerOtpField
-            label={
-              m.step === "current_email"
-                ? "Current email code"
-                : "New email code"
-            }
-            value={m.code}
-            onChange={m.setCode}
-            disabled={m.busy}
-            onVerify={
-              m.step === "current_email" ? m.verifyCurrent : m.verifyNew
-            }
-            verificationKey={`${m.challenge.challengeId}:${m.step === "current_email" ? "current" : "new"}`}
-          />
-          <div className="customer-action-row">
-            <Button variant="outline" disabled={m.busy} onClick={m.reset}>
-              Cancel
-            </Button>
-            <PersonalInfoChildActions>
-              <Button
-                disabled={m.busy || m.code.length !== 6}
-                onClick={() =>
-                  void (m.step === "current_email"
-                    ? m.verifyCurrent()
-                    : m.verifyNew())
-                }
-              >
-                {m.busy
-                  ? "Verifying…"
-                  : m.step === "current_email"
-                    ? "Verify current email"
-                    : "Verify new email"}
-              </Button>
-            </PersonalInfoChildActions>
-          </div>
-        </>
-      ) : null}
+        <Messages error={m.error} success={m.success} />
+        {m.step === "start" ? <CustomerEmailStartStep model={m} /> : null}
+        <CustomerEmailVerificationStep model={m} />
       </section>
     </PersonalInfoChildDrawer>
   );

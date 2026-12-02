@@ -146,7 +146,7 @@ export function PersonalInfoChildDrawer({
   busy,
   dirty,
   onDiscard,
-}: {
+}: Readonly<{
   title: string;
   description: string;
   trigger: string;
@@ -154,7 +154,7 @@ export function PersonalInfoChildDrawer({
   busy: boolean;
   dirty: boolean;
   onDiscard: () => void;
-}) {
+}>) {
   const [open, setOpen] = useState(false);
   const [discard, setDiscard] = useState(false);
   const [footerTarget, setFooterTarget] = useState<HTMLDivElement | null>(null);
