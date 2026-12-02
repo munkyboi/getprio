@@ -31,6 +31,7 @@ html[data-customer-theme] body,
 }
 html[data-customer-theme] body {
   --mantine-color-dimmed: var(--muted);
+  position: relative;
 }
 .customer-topbar {
   color: var(--text);
@@ -3912,7 +3913,6 @@ html[data-customer-theme] [data-slot="field-label"].customer-switch-row:hover { 
 .customer-vendor-drawer .customer-review-textarea { field-sizing: fixed; min-block-size: 64px; max-block-size: 200px; resize: none; overflow-y: auto; }
 
 /* Base UI Drawer: shared Customer anatomy and gesture-aware nested stacking. */
-html[data-customer-theme] body { position: relative; }
 .customer-drawer-viewport {
   position: fixed;
   inset: 0;

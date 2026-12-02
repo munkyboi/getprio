@@ -133,7 +133,7 @@ test('Customer drawers use gesture-aware bottom and side directions with nested 
  assert.match(css,/\[data-slot="customer-drawer-popup"\]\[data-starting-style\]/);
  assert.match(css,/\[data-slot="customer-drawer-popup"\]\[data-ending-style\]/);
  assert.match(css,/\[data-slot="customer-drawer-popup"\]\[data-nested-drawer-open\]/);
- assert.match(css,/html\[data-customer-theme\] body \{ position: relative; \}/);
+ assert.match(css,/html\[data-customer-theme\] body \{[^}]*position: relative;/);
  assert.match(css,/@media \(prefers-reduced-motion: reduce\)[\s\S]*?\[data-slot="customer-drawer-popup"\]/);
  for(const file of ['components/vendor/ResponsiveDrawer.tsx','components/details/ControlledDrawer.tsx','components/security/PersonalInfoDrawer.tsx','components/booking/CustomerBookingView.tsx','pages/CustomerJoinEntryPage.tsx']){
    const source=fs.readFileSync(path.join(__dirname,'../src/customer',file),'utf8');

@@ -11,8 +11,9 @@ type DrawerContextValue = { showSwipeHandle: boolean };
 const DrawerContext = React.createContext<DrawerContextValue | null>(null);
 
 function Drawer({ showSwipeHandle = false, ...props }: DrawerPrimitive.Root.Props & { showSwipeHandle?: boolean }) {
+  const contextValue = React.useMemo(() => ({ showSwipeHandle }), [showSwipeHandle]);
   return (
-    <DrawerContext.Provider value={{ showSwipeHandle }}>
+    <DrawerContext.Provider value={contextValue}>
       <DrawerPrimitive.Root data-slot="customer-drawer" {...props} />
     </DrawerContext.Provider>
   );
