@@ -102,6 +102,13 @@ const amount = (cents: number, currency = "PHP") =>
     currency,
     maximumFractionDigits: 2,
   }).format(cents / 100);
+export function getResourceQuoteRowAmountLabel(amountCents: number | null, currency: string, status: BookingRequestPresentationModel["resourceQuoteStatus"]): string {
+  if (amountCents !== null) return amount(amountCents, currency);
+  if (status === "loading") return "Calculating…";
+  if (status === "conflict") return "Change selection to see price";
+  if (status === "error") return "Price unavailable";
+  return "Complete selections";
+}
 export function CustomerBookingView({
   model: m,
 }: {
@@ -320,7 +327,7 @@ export function CustomerBookingView({
             </Alert>
           ) : null}
           {m.resourceMode && m.resourceQuoteStatus === "conflict"
-            ? <p role="status">Change the overlapping selection to see available times.</p>
+            ? <p><output>Change the overlapping selection to see available times.</output></p>
             : <CustomerBookingSlots slots={visibleSlots} loading={m.slotsLoading} hasPreviousSlots={refreshingSlots} locked={locked} selectedSlot={selectedSlot} onSelect={slot=>m.setSelectedSlotStartAt(String(slot.startAt))}/>}
           {shouldShowStandaloneSelectedTime(Boolean(selectedSlot),hasResourceSchedulePreview) ? <p className="booking-selected-time">{formatBookingScheduleTimeRange(selectedSlot!.startAt,selectedSlot!.endAt)}</p> : null}
         </section>
@@ -387,7 +394,7 @@ export function CustomerBookingView({
               : "Choose an available time"}
           </p>
           {m.resourceMode
-            ? m.resourceQuoteRows.map(row=><p key={row.serviceId}>{row.serviceName} · {row.amountCents===null?m.resourceQuoteStatus==="loading"?"Calculating…":m.resourceQuoteStatus==="conflict"?"Change selection to see price":m.resourceQuoteStatus==="error"?"Price unavailable":"Complete selections":amount(row.amountCents,row.currency)}</p>)
+            ? m.resourceQuoteRows.map(row=><p key={row.serviceId}>{row.serviceName} · {getResourceQuoteRowAmountLabel(row.amountCents,row.currency,m.resourceQuoteStatus)}</p>)
             : m.selectedBundleServices.map(service=><p key={service.slug}>{service.name} · {m.getBundleItemQuantity(service)} {service.bookingQuantityLabel||"units"}</p>)}
         </CollapsibleContent></Collapsible>
       </FieldGroup></form>

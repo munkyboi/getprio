@@ -17,6 +17,15 @@ export function isBookingNamedMemberOccupied(value:BookingServiceSelectionV4[],e
  return value.some(root=>(executionMode==='parallel'||root.serviceId===serviceId)&&root.resources.some(resource=>
   resource.resourceMemberId===memberId||resource.extras.some(extra=>extra.resourceMemberIds?.includes(memberId))));
 }
+function selectedNamedMembers(catalog:BookingCatalogV4,service:BookingCatalogServiceV4,resource:BookingResourceLeafV4):Array<{id:string;name:string}> {
+ const members:Array<{id:string;name:string}>=[];
+ if(resource.resourceMemberId)members.push({id:resource.resourceMemberId,name:service.resources.find(item=>item.id===resource.resourceMemberId)?.name||'Selected option'});
+ for(const extra of resource.extras){
+  const extraService=catalog.services.find(item=>item.id===extra.serviceId);
+  for(const id of extra.resourceMemberIds||[])members.push({id,name:extraService?.resources.find(item=>item.id===id)?.name||'Selected option'});
+ }
+ return members;
+}
 export function findBookingNamedMemberConflict(catalog:BookingCatalogV4|null,value:BookingServiceSelectionV4[],executionMode:'parallel'|'sequential'):{
  memberId:string;memberName:string;serviceName:string;otherServiceName:string;sameService:boolean;
 }|null {
@@ -27,13 +36,7 @@ export function findBookingNamedMemberConflict(catalog:BookingCatalogV4|null,val
   if(!service)continue;
   const seen=executionMode==='parallel'?shared:new Map<string,{serviceId:string;serviceName:string;memberName:string}>();
   for(const resource of root.resources){
-   const members:Array<{id:string;name:string}>=[];
-   if(resource.resourceMemberId)members.push({id:resource.resourceMemberId,name:service.resources.find(item=>item.id===resource.resourceMemberId)?.name||'Selected option'});
-   for(const extra of resource.extras){
-    const extraService=catalog.services.find(item=>item.id===extra.serviceId);
-    for(const id of extra.resourceMemberIds||[])members.push({id,name:extraService?.resources.find(item=>item.id===id)?.name||'Selected option'});
-   }
-   for(const member of members){
+   for(const member of selectedNamedMembers(catalog,service,resource)){
     const previous=seen.get(member.id);
     if(previous)return {memberId:member.id,memberName:member.name,serviceName:previous.serviceName,otherServiceName:service.name,sameService:previous.serviceId===root.serviceId};
     seen.set(member.id,{serviceId:root.serviceId,serviceName:service.name,memberName:member.name});

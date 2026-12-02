@@ -1,5 +1,5 @@
 import BookingSelectionEditorV4, { findBookingNamedMemberConflict, type BookingSelectionPresentationModel } from "../components/BookingSelectionEditorV4";
-import type {BookingCatalogV4,BookingResourcePriceQuoteV4,BookingServiceSelectionV4} from "@shared/bookingSelectionV4";
+import type {BookingCatalogV4,BookingCatalogServiceV4,BookingResourceLeafV4,BookingResourcePriceQuoteV4,BookingServiceSelectionV4} from "@shared/bookingSelectionV4";
 import {API_BASE_URL} from "../api/client";
 import { OtpInputField } from "../components/OtpInputField";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
@@ -71,6 +71,44 @@ type ResourceBookingQuoteState =
   | { status: "loading"; key: string }
   | { status: "error"; key: string; message: string; code?: string }
   | { status: "ready"; key: string; quote: BookingResourcePriceQuoteV4 };
+type ResourceBookingQuoteStatus = "idle" | "loading" | "ready" | "error" | "conflict";
+
+export function getResourceBookingQuoteStatus(conflict: boolean, requestKey: string, resourceQuoteState: ResourceBookingQuoteState): ResourceBookingQuoteStatus {
+  if (conflict) return "conflict";
+  if (!requestKey) return "idle";
+  if (resourceQuoteState.key !== requestKey) return "loading";
+  if (resourceQuoteState.status === "error" && resourceQuoteState.code === "NAMED_RESOURCE_DUPLICATE") return "conflict";
+  return resourceQuoteState.status;
+}
+
+export function getResourceBookingQuoteError(conflictMessage: string, status: ResourceBookingQuoteStatus, resourceQuoteState: ResourceBookingQuoteState, requestKey: string, executionMode: "parallel" | "sequential"): string {
+  if (conflictMessage) return conflictMessage;
+  if (status === "conflict" && resourceQuoteState.status === "error" && resourceQuoteState.code === "NAMED_RESOURCE_DUPLICATE") {
+    return executionMode === "parallel"
+      ? "A staff member, room, or piece of equipment is selected more than once for services that start together. Choose different options or schedule the services back-to-back."
+      : "A staff member, room, or piece of equipment is selected more than once within the same service. Choose a different option.";
+  }
+  if (status === "error" && resourceQuoteState.status === "error" && resourceQuoteState.key === requestKey) return resourceQuoteState.message;
+  return "";
+}
+
+export function getResourceScheduleSegments(catalog: BookingCatalogV4, service: BookingCatalogServiceV4, resource: BookingResourceLeafV4, stageStart: number): Array<{label:string;startsAt:string;endsAt:string}> {
+  const end = stageStart + service.duration.baseMinutes * resource.durationCount * 60000;
+  const member = service.resources.find(item => item.id === resource.resourceMemberId);
+  const parent = {label: `${service.name} · ${member?.name || service.name}`, startsAt: new Date(stageStart).toISOString(), endsAt: new Date(end).toISOString()};
+  const extras = resource.extras.flatMap(extra => {
+    const extraService = catalog.services.find(item => item.id === extra.serviceId);
+    if (!extraService) return [];
+    const extraEnd = new Date(stageStart + extraService.duration.baseMinutes * extra.durationCount * 60000).toISOString();
+    const ids = extra.resourceMemberIds?.length ? extra.resourceMemberIds : [null];
+    return ids.map(id => ({
+      label: `${extraService.name} · ${extraService.resources.find(item => item.id === id)?.name || extraService.name}`,
+      startsAt: new Date(stageStart).toISOString(),
+      endsAt: extraEnd,
+    }));
+  });
+  return [parent, ...extras];
+}
 
 export function createResourceBookingQuoteKey({tenantSlug,locationSlug,catalogVersion,serviceSelections,executionMode}:{tenantSlug:string;locationSlug:string;catalogVersion:string;serviceSelections:BookingServiceSelectionV4[];executionMode:"parallel"|"sequential"}):string {
   return JSON.stringify([tenantSlug,locationSlug,catalogVersion,executionMode,serviceSelections]);
@@ -459,27 +497,13 @@ export default function BookingRequestPage({ renderPresentation, renderResourceS
   const currentResourceQuote = resourceQuoteState.status === "ready" && resourceQuoteState.key === resourceQuoteRequestKey
     ? resourceQuoteState.quote
     : null;
-  const resourceQuoteStatus = resourceNamedMemberConflict
-    ? "conflict"
-    : resourceQuoteRequestKey
-      ? resourceQuoteState.key === resourceQuoteRequestKey
-        ? resourceQuoteState.status === "error" && resourceQuoteState.code === "NAMED_RESOURCE_DUPLICATE" ? "conflict" : resourceQuoteState.status
-        : "loading"
-      : "idle";
+  const resourceQuoteStatus = getResourceBookingQuoteStatus(Boolean(resourceNamedMemberConflict), resourceQuoteRequestKey, resourceQuoteState);
   const selectedResourceQuoteRows = resourceSelections.map(root => {
     const service=resourceCatalog?.services.find(item=>item.id===root.serviceId);
     const line=currentResourceQuote?.lines.find(item=>item.serviceId===root.serviceId);
     return {serviceId:root.serviceId,serviceName:service?.name||"Selected service",amountCents:line?.amountCents??null,currency:currentResourceQuote?.currency||"PHP"};
   });
-  const resourceQuoteError = resourceNamedMemberConflictMessage || (
-    resourceQuoteStatus === "conflict" && resourceQuoteState.status === "error" && resourceQuoteState.code === "NAMED_RESOURCE_DUPLICATE"
-      ? resourceExecutionMode === "parallel"
-        ? "A staff member, room, or piece of equipment is selected more than once for services that start together. Choose different options or schedule the services back-to-back."
-        : "A staff member, room, or piece of equipment is selected more than once within the same service. Choose a different option."
-      : resourceQuoteStatus === "error" && resourceQuoteState.status === "error" && resourceQuoteState.key === resourceQuoteRequestKey
-        ? resourceQuoteState.message
-        : ""
-  );
+  const resourceQuoteError = getResourceBookingQuoteError(resourceNamedMemberConflictMessage, resourceQuoteStatus, resourceQuoteState, resourceQuoteRequestKey, resourceExecutionMode);
 
   useEffect(() => {
     if (!resourceQuoteRequestKey || !resourceMode || !token || !vendor || !resourceCatalogVersion || bookingId) {
@@ -909,26 +933,9 @@ export default function BookingRequestPage({ renderPresentation, renderResourceS
   const resourceScheduleSegments = resourceMode && Number.isFinite(resourceScheduleCursor)
     ? resourceSelections.flatMap((root, rootIndex) => {
       const service = resourceCatalog?.services.find(item => item.id === root.serviceId);
-      if (!service) return [];
+      if (!service || !resourceCatalog) return [];
       const stageStart = resourceExecutionMode === "sequential" ? resourceScheduleCursor : toTimestamp(selectedSlot!.startAt);
-      const segments = root.resources.flatMap(resource => {
-        const duration = service.duration.baseMinutes * resource.durationCount;
-        const end = stageStart + duration * 60000;
-        const member = service.resources.find(item => item.id === resource.resourceMemberId);
-        const parent = {label: `${service.name} · ${member?.name || service.name}`, startsAt: new Date(stageStart).toISOString(), endsAt: new Date(end).toISOString()};
-        const extras = resource.extras.flatMap(extra => {
-          const extraService = resourceCatalog?.services.find(item => item.id === extra.serviceId);
-          if (!extraService) return [];
-          const extraEnd = new Date(stageStart + extraService.duration.baseMinutes * extra.durationCount * 60000).toISOString();
-          const ids = extra.resourceMemberIds?.length ? extra.resourceMemberIds : [null];
-          return ids.map(id => ({
-            label: `${extraService.name} · ${extraService.resources.find(item => item.id === id)?.name || extraService.name}`,
-            startsAt: new Date(stageStart).toISOString(),
-            endsAt: extraEnd,
-          }));
-        });
-        return [parent,...extras];
-      });
+      const segments = root.resources.flatMap(resource => getResourceScheduleSegments(resourceCatalog, service, resource, stageStart));
       if (resourceExecutionMode === "sequential") {
         resourceScheduleCursor = stageStart + (resourceStageDurations[rootIndex] || 0) * 60000;
       }

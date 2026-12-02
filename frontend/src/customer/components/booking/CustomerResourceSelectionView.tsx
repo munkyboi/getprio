@@ -40,6 +40,12 @@ function Choice({
     </label>
   );
 }
+function unavailableMemberReason(occupied: boolean, executionMode: "parallel" | "sequential"): string | undefined {
+  if (!occupied) return undefined;
+  return executionMode === "parallel"
+    ? "Already selected for a simultaneous service"
+    : "Already selected in this service";
+}
 function Count({
   label,
   accessibleLabel = label,
@@ -153,9 +159,7 @@ export function CustomerResourceSelectionView({
                       (v) => v.resourceMemberId === r.id,
                     );
                     const occupied = !selectedResource && m.isMemberOccupied(s.id, r.id);
-                    const unavailableReason = occupied ? m.executionMode === "parallel"
-                      ? "Already selected for a simultaneous service"
-                      : "Already selected in this service" : undefined;
+                    const unavailableReason = unavailableMemberReason(occupied, m.executionMode);
                     return (
                       <div className="customer-resource-member-row" key={r.id}>
                         <Choice
@@ -270,9 +274,7 @@ export function CustomerResourceSelectionView({
                                     label={r.name}
                                     checked={checked}
                                     disabled={m.disabled || occupied}
-                                    unavailableReason={occupied ? m.executionMode === "parallel"
-                                      ? "Already selected for a simultaneous service"
-                                      : "Already selected in this service" : undefined}
+                                    unavailableReason={unavailableMemberReason(occupied, m.executionMode)}
                                     onChange={(checked) => {
                                       const ids = checked
                                         ? [

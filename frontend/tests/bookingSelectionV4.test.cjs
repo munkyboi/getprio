@@ -195,6 +195,37 @@ test('selection conflicts do not present a missing vendor price or retry action'
  assert.match(page,/resourceQuoteState\.code === "NAMED_RESOURCE_DUPLICATE"/);
  assert.match(view,/m\.resourceQuoteStatus === "conflict"/);
 });
+test('quote labels distinguish stale, duplicate-member, and real price failures',()=>{
+ const {getResourceBookingQuoteStatus:getStatus,getResourceBookingQuoteError:getError}=bookingPage;
+ const {getResourceQuoteRowAmountLabel:getRowLabel}=require('../src/customer/components/booking/CustomerBookingView.tsx');
+ const loading={status:'loading',key:'old'};
+ const duplicate={status:'error',key:'current',code:'NAMED_RESOURCE_DUPLICATE',message:'duplicate'};
+ const priceError={status:'error',key:'current',code:'PRICE_UNAVAILABLE',message:'Could not confirm price'};
+ assert.equal(getStatus(false,'current',loading),'loading');
+ assert.equal(getStatus(false,'current',duplicate),'conflict');
+ assert.equal(getStatus(false,'current',priceError),'error');
+ assert.equal(getStatus(true,'current',priceError),'conflict');
+ assert.equal(getError('Named conflict','conflict',priceError,'current','parallel'),'Named conflict');
+ assert.match(getError('','conflict',duplicate,'current','parallel'),/schedule the services back-to-back/);
+ assert.match(getError('','conflict',duplicate,'current','sequential'),/within the same service/);
+ assert.equal(getError('','error',priceError,'current','parallel'),'Could not confirm price');
+ assert.equal(getError('','error',priceError,'old','parallel'),'');
+ assert.equal(getRowLabel(null,'PHP','loading'),'Calculating…');
+ assert.equal(getRowLabel(null,'PHP','conflict'),'Change selection to see price');
+ assert.equal(getRowLabel(null,'PHP','error'),'Price unavailable');
+ assert.equal(getRowLabel(null,'PHP','idle'),'Complete selections');
+ assert.match(getRowLabel(45000,'PHP','ready'),/450/);
+});
+test('schedule preview preserves simultaneous named extras and each selected member duration',()=>{
+ const extra={...service,id:'extra',name:'Equipment',resources:[{id:'equipment',name:'Equipment A',enabled:true}],duration:{...service.duration,baseMinutes:30}};
+ const catalog={contractVersion:4,enabled:true,services:[twoCourts,extra]};
+ const leaf={...resource('court-1','court1',2),extras:[{extraSelectionId:'extra-1',serviceId:'extra',quantity:1,durationCount:1,durationVersion:'a'.repeat(64),resourceMemberIds:['equipment']}]};
+ const start=Date.parse('2026-12-02T10:00:00Z');
+ assert.deepEqual(bookingPage.getResourceScheduleSegments(catalog,twoCourts,leaf,start),[
+  {label:'Court rental · Court 1',startsAt:'2026-12-02T10:00:00.000Z',endsAt:'2026-12-02T12:00:00.000Z'},
+  {label:'Equipment · Equipment A',startsAt:'2026-12-02T10:00:00.000Z',endsAt:'2026-12-02T10:30:00.000Z'},
+ ]);
+});
 test('submitted route always fetches authoritative booking detail even when POST state already matches',()=>{
  const source=fs.readFileSync(require.resolve('../src/pages/BookingRequestPage.tsx'),'utf8');
  const start=source.indexOf('useEffect(() => {\n    if (!bookingId || !token) return;');
