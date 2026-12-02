@@ -6,7 +6,7 @@ import {
   ScanLine as IconScan,
   ArrowRight as IconArrowRight,
 } from "lucide-react";
-import { Sheet, SheetClose, SheetContent, SheetTitle } from "../components/shadcn/sheet";
+import { CustomerDrawer, CustomerDrawerClose, CustomerDrawerContent, CustomerDrawerTitle, CustomerDrawerDescription } from "../components/shadcn/drawer";
 import { appUrl } from "../../surfaces/surfaceConfig";
 import { Button, Card, Input, Alert } from "../components/ui";
 import { CustomerPage } from "../components/account/CustomerPage";
@@ -120,13 +120,16 @@ export default function CustomerJoinEntryPage() {
         <CardFooter data-slot="card-footer"><Button type="submit" form="customer-find-queue">Find queue<IconArrowRight /></Button></CardFooter>
       </Card>
       <Link to="/vendors?intent=join">Explore vendors instead</Link>
-      <Sheet open={camera} onOpenChange={setCamera}>
-          <SheetContent showCloseButton={false} className="customer-vendor-drawer">
+      <CustomerDrawer open={camera} onOpenChange={setCamera}>
+          <CustomerDrawerContent>
             <header>
-              <SheetTitle>Scan queue QR code</SheetTitle>
-              <SheetClose render={<Button variant="ghost" />}>
+              <div>
+                <CustomerDrawerTitle>Scan queue QR code</CustomerDrawerTitle>
+                <CustomerDrawerDescription>Point your camera at the business queue code.</CustomerDrawerDescription>
+              </div>
+              <CustomerDrawerClose render={<Button variant="ghost" />}>
                 Close
-              </SheetClose>
+              </CustomerDrawerClose>
             </header>
             <div className="customer-drawer-body">
               <video
@@ -138,8 +141,11 @@ export default function CustomerJoinEntryPage() {
               />
               <p>Point your camera at the business&apos;s GetPrio queue QR code.</p>
             </div>
-          </SheetContent>
-      </Sheet>
+            <footer className="customer-drawer-footer">
+              <CustomerDrawerClose render={<Button variant="outline" />}>Cancel scan</CustomerDrawerClose>
+            </footer>
+          </CustomerDrawerContent>
+      </CustomerDrawer>
     </CustomerPage>
   );
 }

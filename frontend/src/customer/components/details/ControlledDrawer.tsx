@@ -1,5 +1,5 @@
 import { useRef, type KeyboardEvent, type ReactNode } from "react";
-import { Sheet, SheetClose, SheetContent, SheetTitle, SheetDescription } from "../shadcn/sheet";
+import { CustomerDrawer, CustomerDrawerClose, CustomerDrawerContent, CustomerDrawerTitle, CustomerDrawerDescription } from "../shadcn/drawer";
 import { X as IconX } from "lucide-react";
 import { Button } from "../ui";
 export function ControlledDrawer({
@@ -33,34 +33,36 @@ export function ControlledDrawer({
     else if (!event.shiftKey && (index === -1 || index === elements.length - 1)) { event.preventDefault(); elements[0].focus(); }
   }
   return (
-    <Sheet
+    <CustomerDrawer
       open={open}
-      onOpenChange={(v) => {
-        if (!busy) onOpenChange(v);
+      onOpenChange={(v, details) => {
+        if (busy && !v) details.cancel();
+        else onOpenChange(v);
       }}
     >
-        <SheetContent showCloseButton={false} className="customer-vendor-drawer" initialFocus={containFocus ? closeRef : undefined} onKeyDown={handleKeyDown}>
+        <CustomerDrawerContent initialFocus={containFocus ? closeRef : undefined} onKeyDown={handleKeyDown}>
           <header>
             <div>
-              <SheetTitle>{title}</SheetTitle>
-              {description ? (
-                <SheetDescription>{description}</SheetDescription>
-              ) : null}
+              <CustomerDrawerTitle>{title}</CustomerDrawerTitle>
+              <CustomerDrawerDescription>{description || "Review details and available actions."}</CustomerDrawerDescription>
             </div>
-            <SheetClose
+            <CustomerDrawerClose
               disabled={busy}
               render={
                 <Button ref={closeRef} variant="ghost" size="icon" aria-label="Close drawer" />
               }
             >
               <IconX />
-            </SheetClose>
+            </CustomerDrawerClose>
           </header>
           <div className="customer-drawer-body">{children}</div>
-          {footer ? (
-            <footer className="customer-drawer-footer">{footer}</footer>
-          ) : null}
-        </SheetContent>
-    </Sheet>
+          <footer className="customer-drawer-footer">
+            {footer}
+            <CustomerDrawerClose disabled={busy} render={<Button type="button" variant="outline" />}>
+              Close
+            </CustomerDrawerClose>
+          </footer>
+        </CustomerDrawerContent>
+    </CustomerDrawer>
   );
 }
