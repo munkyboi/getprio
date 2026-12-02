@@ -48,7 +48,13 @@ async function buildFrontendSurface(output, root, deploymentSha, surface) {
 async function buildPlatformSurface(output, root, deploymentSha) {
   await execFileAsync("npm", ["--prefix", "platform-dashboard-shadcn", "run", "build", "--", "--outDir", output, "--emptyOutDir"], {
     cwd: root,
-    env: { ...process.env, NODE_OPTIONS: process.env.NODE_OPTIONS || "--max-old-space-size=4096", VITE_API_URL: API_ORIGIN, VITE_DEPLOY_SHA: deploymentSha }
+    env: {
+      ...process.env,
+      NODE_OPTIONS: process.env.NODE_OPTIONS || "--max-old-space-size=4096",
+      VITE_API_URL: API_ORIGIN,
+      VITE_DEPLOY_SHA: deploymentSha,
+      VITE_PLATFORM_DATA_SOURCE: "live"
+    }
   });
 }
 
@@ -57,12 +63,14 @@ async function validateMaterializedSite(site, output, deploymentSha) {
   const html = await fs.readFile(index, "utf8");
   const files = await fs.readdir(output, { recursive: true });
   let productionBound = false;
+  let platformAuthGate = false;
   for (const file of files) {
     const candidate = path.join(output, file);
     if (!(await fs.stat(candidate)).isFile()) continue;
     const contents = await fs.readFile(candidate, "utf8").catch(() => "");
     if (/https?:\/\/(?:127\.0\.0\.1|localhost):(?:5091|5190|5191|5192|5193|5194)/u.test(contents)) fail(`Frozen ${site} artifact still contains a local runtime origin.`);
     productionBound ||= containsProductionApiReference(contents);
+    if (site === "platform" && file.endsWith(".js")) platformAuthGate ||= contents.includes("Checking Platform session…");
     if (contents.includes(TURNSTILE_PLACEHOLDER)) {
       const siteKey = process.env.TURNSTILE_SITE_KEY || process.env.VITE_TURNSTILE_SITE_KEY || "";
       if (process.env.TURNSTILE_SECRET_KEY && !siteKey) fail("TURNSTILE_SECRET_KEY is configured but TURNSTILE_SITE_KEY is missing.");
@@ -71,6 +79,7 @@ async function validateMaterializedSite(site, output, deploymentSha) {
   }
   if (!productionBound) fail(`${site} artifact is not production-bound.`);
   if (site === "platform") {
+    if (!platformAuthGate) fail("Platform production artifact is missing the live authentication gate.");
     const revisionMeta = /(<meta\b[^>]*\bname=["']getprio-deploy-sha["'][^>]*\bcontent=["'])([a-f\d]{40})(["'])/iu;
     const rewritten = revisionMeta.test(html)
       ? html.replace(revisionMeta, `$1${deploymentSha}$3`)
@@ -139,4 +148,4 @@ if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(new URL(im
   }
 }
 
-export { containsProductionApiReference };
+export { containsProductionApiReference, validateMaterializedSite };
