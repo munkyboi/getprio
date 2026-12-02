@@ -114,9 +114,9 @@ class BrowserSessionClient {
     if (this.cookies.size) {
       headers.Cookie = [...this.cookies].map(([name, value]) => `${name}=${value}`).join("; ");
     }
-    if (this.csrfToken && !["GET", "HEAD", "OPTIONS"].includes(method)) {
-      headers["X-CSRF-Token"] = this.csrfToken;
+    if (!["GET", "HEAD", "OPTIONS"].includes(method)) {
       headers.Origin ||= new URL(PLATFORM_BASE_URL).origin;
+      if (this.csrfToken) headers["X-CSRF-Token"] = this.csrfToken;
     }
 
     const result = await requestJson(url, { ...options, headers });

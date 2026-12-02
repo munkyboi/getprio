@@ -66,10 +66,19 @@ test("platform smoke waits for the deployed revision and authenticates cookie-ba
       path: request.url,
       body,
       authorization: request.headers.authorization,
-      cookie: request.headers.cookie || ""
+      cookie: request.headers.cookie || "",
+      origin: request.headers.origin || "",
+      csrfToken: request.headers["x-csrf-token"] || ""
     });
     response.setHeader("content-type", "application/json");
 
+    if (request.url === "/api/auth/login" || request.url === "/api/auth/mfa/verify") {
+      if (request.headers.origin !== `http://${request.headers.host}`) {
+        response.writeHead(403);
+        response.end(JSON.stringify({ code: "CSRF_VALIDATION_FAILED" }));
+        return;
+      }
+    }
     if (request.url === "/api/auth/login") {
       if (body.email === "smoke-mfa@example.test") {
         response.end(JSON.stringify({ mfaRequired: true, challengeToken: "challenge-token" }));
@@ -191,6 +200,9 @@ test("platform smoke waits for the deployed revision and authenticates cookie-ba
   const requestPaths = requests.map(({ path: requestPath }) => requestPath);
   assert.ok(requestPaths.indexOf("/api/auth/login") < requestPaths.indexOf("/api/platform/release-readiness/read-model"));
   assert.ok(requestPaths.includes("/api/auth/mfa/verify"));
+  const preAuthPosts = requests.filter(({ path: requestPath }) => ["/api/auth/login", "/api/auth/mfa/verify"].includes(requestPath));
+  assert.equal(preAuthPosts.length, 3);
+  assert.ok(preAuthPosts.every(({ origin: requestOrigin, csrfToken }) => requestOrigin === origin && !csrfToken));
   const protectedReads = requests.filter(({ path: requestPath }) => requestPath === "/api/platform/release-readiness/read-model");
   assert.equal(protectedReads.length, 2);
   assert.ok(protectedReads[0].cookie.includes("__Host-prio_access=direct-access"));
