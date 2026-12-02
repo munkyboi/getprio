@@ -2,7 +2,11 @@ import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "
 import { ToggleGroup, ToggleGroupItem } from "../shadcn/toggle-group";
 import { Field, FieldLabel } from "../shadcn/field";
 import { useId, useState } from "react";
-import { PersonalInfoChildDrawer, usePersonalInfoCommand } from "./PersonalInfoDrawer";
+import {
+  PersonalInfoChildActions,
+  PersonalInfoChildDrawer,
+  usePersonalInfoCommand,
+} from "./PersonalInfoDrawer";
 import type { EmailChangePresentationModel } from "../../../components/EmailChangePanel";
 import type { PhoneChangePresentationModel } from "../../../components/PhoneChangePanel";
 import type { EmailMfaPresentationModel } from "../../../components/EmailMfaSettingsPanel";
@@ -149,16 +153,18 @@ export function CustomerEmailChangeView({
               We’ll send a one-time code to your current email first.
             </Alert>
           )}
-          <Button
-            disabled={
-              m.busy ||
-              !m.newEmail.trim() ||
-              (m.method === "mfa" && (!m.password || m.totpCode.length !== 6))
-            }
-            onClick={() => void m.startChange()}
-          >
-            Continue
-          </Button>
+          <PersonalInfoChildActions>
+            <Button
+              disabled={
+                m.busy ||
+                !m.newEmail.trim() ||
+                (m.method === "mfa" && (!m.password || m.totpCode.length !== 6))
+              }
+              onClick={() => void m.startChange()}
+            >
+              {m.busy ? "Sending…" : "Continue"}
+            </Button>
+          </PersonalInfoChildActions>
         </>
       ) : null}
       {m.challenge && (m.step === "current_email" || m.step === "new_email") ? (
@@ -185,18 +191,22 @@ export function CustomerEmailChangeView({
             <Button variant="outline" disabled={m.busy} onClick={m.reset}>
               Cancel
             </Button>
-            <Button
-              disabled={m.busy || m.code.length !== 6}
-              onClick={() =>
-                void (m.step === "current_email"
-                  ? m.verifyCurrent()
-                  : m.verifyNew())
-              }
-            >
-              {m.step === "current_email"
-                ? "Verify current email"
-                : "Verify new email"}
-            </Button>
+            <PersonalInfoChildActions>
+              <Button
+                disabled={m.busy || m.code.length !== 6}
+                onClick={() =>
+                  void (m.step === "current_email"
+                    ? m.verifyCurrent()
+                    : m.verifyNew())
+                }
+              >
+                {m.busy
+                  ? "Verifying…"
+                  : m.step === "current_email"
+                    ? "Verify current email"
+                    : "Verify new email"}
+              </Button>
+            </PersonalInfoChildActions>
           </div>
         </>
       ) : null}
@@ -268,16 +278,18 @@ export function CustomerPhoneChangeView({
               required when you confirm it.
             </p>
           )}
-          <Button
-            disabled={
-              m.busy ||
-              !m.newPhone.trim() ||
-              (m.method === "totp" && m.totpCode.length !== 6)
-            }
-            onClick={() => void m.startChange()}
-          >
-            Continue
-          </Button>
+          <PersonalInfoChildActions>
+            <Button
+              disabled={
+                m.busy ||
+                !m.newPhone.trim() ||
+                (m.method === "totp" && m.totpCode.length !== 6)
+              }
+              onClick={() => void m.startChange()}
+            >
+              {m.busy ? "Sending…" : "Continue"}
+            </Button>
+          </PersonalInfoChildActions>
         </>
       ) : (
         <>
@@ -301,12 +313,14 @@ export function CustomerPhoneChangeView({
             <Button variant="outline" disabled={m.busy} onClick={m.reset}>
               Cancel
             </Button>
-            <Button
-              disabled={m.busy || m.code.length !== 6 || !m.password}
-              onClick={() => void m.verifyEmail()}
-            >
-              Confirm phone number
-            </Button>
+            <PersonalInfoChildActions>
+              <Button
+                disabled={m.busy || m.code.length !== 6 || !m.password}
+                onClick={() => void m.verifyEmail()}
+              >
+                {m.busy ? "Verifying…" : "Confirm phone number"}
+              </Button>
+            </PersonalInfoChildActions>
           </div>
         </>
       )}

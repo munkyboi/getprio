@@ -7,6 +7,7 @@ import {
   useRef,
   type ReactNode,
 } from "react";
+import { createPortal } from "react-dom";
 import {
   Sheet,
   SheetClose,
@@ -23,6 +24,11 @@ type CommandState = { busy: boolean; dirty: boolean; discard?: () => void };
 const CommandContext = createContext<
   ((key: string, state: CommandState | null) => void) | null
 >(null);
+const ChildFooterTarget = createContext<HTMLDivElement | null>(null);
+export function PersonalInfoChildActions({ children }: { children: ReactNode }) {
+  const target = useContext(ChildFooterTarget);
+  return target ? createPortal(children, target) : null;
+}
 // Observe existing controller state only; commands and OTP effects stay in their owners.
 export function usePersonalInfoCommand(
   key: string,
@@ -151,6 +157,7 @@ export function PersonalInfoChildDrawer({
 }) {
   const [open, setOpen] = useState(false);
   const [discard, setDiscard] = useState(false);
+  const [footerTarget, setFooterTarget] = useState<HTMLDivElement | null>(null);
 
   return (
     <>
@@ -191,11 +198,16 @@ export function PersonalInfoChildDrawer({
               <IconX />
             </SheetClose>
           </header>
-          <div className="customer-drawer-body">{children}</div>
+          <div className="customer-drawer-body">
+            <ChildFooterTarget.Provider value={footerTarget}>
+              {children}
+            </ChildFooterTarget.Provider>
+          </div>
           <footer className="customer-drawer-footer">
             <SheetClose disabled={busy} render={<Button type="button" variant="outline" />}>
               Back to Personal info
             </SheetClose>
+            <div className="customer-drawer-action-target" ref={setFooterTarget} />
           </footer>
         </SheetContent>
       </Sheet>
