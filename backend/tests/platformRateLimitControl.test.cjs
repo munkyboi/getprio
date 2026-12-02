@@ -1,0 +1,191 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const express = require("express");
+const { requireWithMocks } = require("./testSupport.cjs");
+const middleware = require("../src/services/platformRateLimitMiddleware");
+const permissions = require("../src/services/permissions");
+const { createCsrfProtection } = require("../src/middleware/csrfProtection");
+const { LOCAL_ACCESS_COOKIE, CSRF_COOKIE, signCsrfToken } = require("../src/services/browserSessionService");
+
+async function withServer(app, run) {
+  const server = app.listen(0, "127.0.0.1");
+  await new Promise((resolve) => server.once("listening", resolve));
+  try { await run(`http://127.0.0.1:${server.address().port}`); }
+  finally { await new Promise((resolve) => server.close(resolve)); }
+}
+
+test("only exact authenticated recovery and dedicated auth paths survive an exhausted aggregate bucket", async () => {
+  const app = express();
+  app.use("/api", middleware.createRecoveryLimiter({ limit: 3 }));
+  app.use("/api", middleware.createRecoveryMutationLimiter({ limit: 2 }));
+  app.use("/api", middleware.createAggregateLimiter({ limit: 2 }));
+  app.use((_req, res) => res.json({ ok: true }));
+  await withServer(app, async (root) => {
+    for (let n = 0; n < 2; n++) assert.equal((await fetch(`${root}/api/public/vendors`)).status, 200);
+    const blocked = await fetch(`${root}/api/public/vendors`);
+    assert.equal(blocked.status, 429);
+    assert.equal(blocked.headers.get("x-getprio-rate-limit-class"), "aggregate-api");
+    assert.equal((await blocked.json()).code, "AGGREGATE_API_RATE_LIMITED");
+    assert.ok(blocked.headers.get("ratelimit-limit") || blocked.headers.get("ratelimit"));
+    assert.ok(blocked.headers.get("retry-after"));
+    for (const path of ["/api/auth/me", "/api/v1/auth/me"]) assert.equal((await fetch(root + path)).status, 200);
+    for (const path of ["/api/mobile/auth/me", "/api/authentic/me", "/api/platform/rate-limit-recovery/extra"]) {
+      assert.equal((await fetch(root + path)).headers.get("x-getprio-rate-limit-class"), "aggregate-api");
+    }
+    assert.equal((await fetch(`${root}/api/platform/rate-limit-recovery?refresh=1`)).status, 200);
+    assert.equal((await fetch(`${root}/api/platform/rate-limit-recovery`, { method: "PUT" })).status, 200);
+    assert.equal((await fetch(`${root}/api/platform/rate-limit-recovery`, { method: "DELETE" })).status, 200);
+    const recoveryBlocked = await fetch(`${root}/api/platform/rate-limit-recovery`);
+    assert.equal(recoveryBlocked.status, 429);
+    assert.equal(recoveryBlocked.headers.get("x-getprio-rate-limit-class"), "platform-recovery");
+    assert.equal((await fetch(`${root}/api/platform/rate-limit-recovery`, { method: "POST" })).headers.get("x-getprio-rate-limit-class"), "aggregate-api");
+  });
+});
+
+test("recovery mutations have a stricter independent budget", async () => {
+  const app = express();
+  app.use("/api", middleware.createRecoveryLimiter({ limit: 30 }));
+  app.use("/api", middleware.createRecoveryMutationLimiter({ limit: 2 }));
+  app.use("/api", middleware.createAggregateLimiter({ limit: 1 }));
+  app.use((_req, res) => res.json({ ok: true }));
+  await withServer(app, async (root) => {
+    const url = `${root}/api/platform/rate-limit-recovery`;
+    assert.equal((await fetch(`${root}/api/public/vendors`)).status, 200);
+    assert.equal((await fetch(`${root}/api/public/vendors`)).status, 429);
+    assert.equal((await fetch(url, { method: "PUT" })).status, 200);
+    assert.equal((await fetch(url, { method: "DELETE" })).status, 200);
+    const blocked = await fetch(url, { method: "PUT" });
+    assert.equal(blocked.status, 429);
+    assert.equal(blocked.headers.get("x-getprio-rate-limit-class"), "platform-recovery-mutation");
+    assert.equal((await fetch(url)).status, 200);
+  });
+});
+
+test("policy validates bounds and revisions, expires, resets, and fails safe when storage fails", async () => {
+  let row = { revision: 0, override_limit: null, expires_at: null, updated_at: null };
+  const audits = [];
+  const repository = {
+    read: async () => row,
+    write: async ({ limit, durationMinutes, reason }) => {
+      row = { revision: row.revision + 1, override_limit: limit,
+        expires_at: limit === null ? null : new Date(Date.now() + durationMinutes * 60000),
+        change_reason: reason, updated_at: new Date() };
+      return row;
+    }
+  };
+  const service = requireWithMocks("../src/services/platformRateLimitPolicy", {
+    "../config/db": { withTransaction: async (callback) => callback({}) },
+    "../repositories/platformRateLimitPolicy": repository,
+    "./securityAuditService": { record: async (entry) => audits.push(entry) }
+  });
+  const input = { expectedRevision: 0, reason: "Temporary testing allowance", actorId: 7, sessionId: 8 };
+  for (const invalid of [{ limit: 999, durationMinutes: 10 }, { limit: 5001, durationMinutes: 10 },
+    { limit: 2000, durationMinutes: 61 }, { limit: 2000, durationMinutes: 0 }, { limit: "2000", durationMinutes: 10 }]) {
+    await assert.rejects(service.change({ ...input, ...invalid }), { code: "INVALID_RATE_LIMIT_POLICY" });
+  }
+  const updated = await service.change({ ...input, limit: 2000, durationMinutes: 10 });
+  assert.equal(updated.effectiveLimit, 2000);
+  assert.equal(await service.effectiveLimit(), 2000);
+  await assert.rejects(service.change({ ...input, limit: 3000, durationMinutes: 10 }), { code: "POLICY_REVISION_CONFLICT" });
+  assert.equal(audits.length, 1);
+  row.expires_at = new Date(Date.now() - 1);
+  assert.equal(service.asStatus(row).effectiveLimit, 1000);
+  assert.equal(await service.effectiveLimit(), 1000);
+  const reset = await service.change({ ...input, expectedRevision: 1, reset: true });
+  assert.equal(reset.effectiveLimit, 1000);
+  assert.equal(reset.revision, 2);
+  assert.equal(audits.length, 2);
+  repository.read = async () => { throw new Error("database unavailable"); };
+  assert.equal(await service.effectiveLimit(), 1000);
+});
+
+test("concurrent policy edits with one expected revision accept exactly one audited change", async () => {
+  let row = { revision: 0, override_limit: null, expires_at: null };
+  let release = Promise.resolve();
+  const audits = [];
+  const service = requireWithMocks("../src/services/platformRateLimitPolicy", {
+    "../config/db": { withTransaction: async (callback) => {
+      const previous = release;
+      let unlock;
+      release = new Promise((resolve) => { unlock = resolve; });
+      await previous;
+      try { return await callback({}); } finally { unlock(); }
+    } },
+    "../repositories/platformRateLimitPolicy": {
+      read: async () => row,
+      write: async ({ limit, durationMinutes }) => {
+        row = { revision: row.revision + 1, override_limit: limit,
+          expires_at: new Date(Date.now() + durationMinutes * 60000) };
+        return row;
+      }
+    },
+    "./securityAuditService": { record: async (entry) => audits.push(entry) }
+  });
+  const request = { limit: 2000, durationMinutes: 10, expectedRevision: 0,
+    reason: "Temporary test allowance", actorId: 7, sessionId: 8 };
+  const results = await Promise.allSettled([service.change(request), service.change({ ...request, limit: 3000 })]);
+  assert.deepEqual(results.map((result) => result.status), ["fulfilled", "rejected"]);
+  assert.equal(results[1].reason.code, "POLICY_REVISION_CONFLICT");
+  assert.equal(row.revision, 1);
+  assert.equal(audits.length, 1);
+});
+
+test("Platform recovery routes enforce role, verified MFA, idempotency, and no-store", async () => {
+  const calls = [];
+  const policy = {
+    getStatus: async () => { calls.push("read"); return { effectiveLimit: 1000 }; },
+    change: async (input) => { calls.push(input); return { effectiveLimit: input.reset ? 1000 : input.limit }; }
+  };
+  const router = requireWithMocks("../src/routes/platformRoutes", {
+    "../middleware/auth": {
+      authenticate: (req, _res, next) => {
+        req.user = { _id: 7, roles: [req.get("x-test-role") || "customer"], mfaEnabled: req.get("x-test-mfa") === "yes" };
+        req.auth = { sessionId: "8", session: { mfaVerifiedAt: req.get("x-test-mfa") === "yes" ? new Date() : null } };
+        next();
+      },
+      requirePlatformPermission: (permission) => (req, _res, next) => {
+        try { permissions.assertPermission(req.user, permission); next(); } catch (error) { next(error); }
+      }
+    },
+    "../middleware/idempotency": { requireIdempotency: () => (req, res, next) => {
+      if (!req.get("idempotency-key")) return res.status(400).json({ code: "IDEMPOTENCY_REQUIRED" });
+      next();
+    } },
+    "../services/platformRateLimitPolicy": policy
+  });
+  const app = express();
+  app.use(express.json());
+  app.use(createCsrfProtection({ allowedOrigins: ["https://platform.getprio.online"], csrfSecret: "recovery-test", authCookieSecure: false }));
+  app.use("/api/platform", router);
+  app.use((error, _req, res, _next) => res.status(error.statusCode || 500).json({ code: error.code }));
+  await withServer(app, async (root) => {
+    const url = `${root}/api/platform/rate-limit-recovery`;
+    for (const role of ["customer", "vendor_admin", "platform_release_observer"]) {
+      assert.equal((await fetch(url, { headers: { "x-test-role": role, "x-test-mfa": "yes" } })).status, 403);
+    }
+    assert.equal((await fetch(url, { headers: { "x-test-role": "platform_admin" } })).status, 403);
+    assert.equal(calls.length, 0);
+    const read = await fetch(url, { headers: { "x-test-role": "platform_admin", "x-test-mfa": "yes" } });
+    assert.equal(read.status, 200);
+    assert.equal(read.headers.get("cache-control"), "no-store");
+    const csrfToken = signCsrfToken("7", "recovery-test");
+    const protectedHeaders = { "x-test-role": "platform_admin", "x-test-mfa": "yes", "idempotency-key": "test-csrf",
+      "content-type": "application/json", origin: "https://platform.getprio.online",
+      cookie: `${LOCAL_ACCESS_COOKIE}=local-session; ${CSRF_COOKIE}=${encodeURIComponent(csrfToken)}` };
+    const denied = await fetch(url, { method: "PUT", headers: protectedHeaders,
+      body: JSON.stringify({ limit: 2000, durationMinutes: 20, expectedRevision: 0, reason: "Temporary testing" }) });
+    assert.equal(denied.status, 403);
+    assert.equal((await denied.json()).code, "CSRF_VALIDATION_FAILED");
+    assert.equal(calls.length, 1);
+    const write = await fetch(url, { method: "PUT", headers: { ...protectedHeaders,
+      "idempotency-key": "test-1", "x-csrf-token": csrfToken },
+      body: JSON.stringify({ limit: 2000, durationMinutes: 20, expectedRevision: 0, reason: "Temporary testing" }) });
+    assert.equal(write.status, 200);
+    assert.equal(calls.at(-1).limit, 2000);
+    const reset = await fetch(url, { method: "DELETE", headers: { "x-test-role": "platform_admin", "x-test-mfa": "yes",
+      "idempotency-key": "test-2", "content-type": "application/json" },
+      body: JSON.stringify({ expectedRevision: 1, reason: "Testing finished" }) });
+    assert.equal(reset.status, 200);
+    assert.equal(calls.at(-1).reset, true);
+  });
+});
