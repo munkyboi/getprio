@@ -165,6 +165,7 @@ DROP TABLE IF EXISTS plan_feature_entitlements CASCADE;
 DROP TABLE IF EXISTS queue_join_payments CASCADE;
 DROP TABLE IF EXISTS queue_fee_settings CASCADE;
 DROP TABLE IF EXISTS platform_settings CASCADE;
+DROP TABLE IF EXISTS platform_api_rate_limit_policy CASCADE;
 DROP TABLE IF EXISTS public_board_themes CASCADE;
 DROP TABLE IF EXISTS public_board_assets CASCADE;
 DROP TABLE IF EXISTS push_subscriptions CASCADE;

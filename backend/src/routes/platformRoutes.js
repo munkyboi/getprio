@@ -52,6 +52,7 @@ const accountDeletionAdminService = require("../services/accountDeletionAdminSer
 const passwordResetService = require("../services/passwordResetService");
 const notificationService = require("../services/notificationService");
 const passwordResetTokenRepository = require("../repositories/passwordResetTokens");
+const platformRateLimitPolicy = require("../services/platformRateLimitPolicy");
 
 const router = express.Router();
 
@@ -87,6 +88,42 @@ router.post("/release-readiness/evidence", asyncHandler(async (req, res) => {
 }));
 
 router.use(authenticate);
+function requireVerifiedPlatformAdmin(req, _res, next) {
+  if (!(req.user?.roles || []).includes("platform_admin") || !req.user?.mfaEnabled || !req.auth?.session?.mfaVerifiedAt) {
+    const error = new Error("Verified Platform Admin access is required.");
+    error.statusCode = 403;
+    error.code = "PLATFORM_MFA_REQUIRED";
+    return next(error);
+  }
+  return next();
+}
+
+router.get("/rate-limit-recovery", requirePlatformPermission("platform.settings.manage"), requireVerifiedPlatformAdmin, asyncHandler(async (_req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  return res.json(await platformRateLimitPolicy.getStatus());
+}));
+
+router.put("/rate-limit-recovery", requirePlatformPermission("platform.settings.manage"), requireVerifiedPlatformAdmin,
+  requireIdempotency("platform.api_rate_limit.update"), asyncHandler(async (req, res) => {
+    const status = await platformRateLimitPolicy.change({
+      limit: req.body?.limit, durationMinutes: req.body?.durationMinutes,
+      expectedRevision: req.body?.expectedRevision, reason: req.body?.reason,
+      actorId: req.user._id, sessionId: req.auth.sessionId
+    });
+    res.setHeader("Cache-Control", "no-store");
+    return res.json(status);
+  }));
+
+router.delete("/rate-limit-recovery", requirePlatformPermission("platform.settings.manage"), requireVerifiedPlatformAdmin,
+  requireIdempotency("platform.api_rate_limit.reset"), asyncHandler(async (req, res) => {
+    const status = await platformRateLimitPolicy.change({
+      expectedRevision: req.body?.expectedRevision, reason: req.body?.reason,
+      actorId: req.user._id, sessionId: req.auth.sessionId, reset: true
+    });
+    res.setHeader("Cache-Control", "no-store");
+    return res.json(status);
+  }));
+
 router.use('/maintenance', require('./platformMaintenanceRoutes'));
 router.use('/resource-inventory', require('./platformResourceInventoryRoutes'));
 router.use('/ai-inference', require('./platformAiInferenceRoutes'));

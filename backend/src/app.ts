@@ -31,6 +31,7 @@ import requestLogPathModule from "./middleware/requestLogPath";
 import browserSurfaceUrlsModule from "./services/browserSurfaceUrls";
 import developerApiEnvironmentModule from "./services/developerApiEnvironment";
 import localRateLimitPolicy from "./services/localRateLimitPolicy";
+import platformRateLimitMiddleware from "./services/platformRateLimitMiddleware";
 
 const allowedOrigins = new Set([
   ...browserSurfaceUrlsModule.browserAllowedOrigins(env),
@@ -44,17 +45,9 @@ app.use(developerApiEnvironmentModule.localApiRequestGuard());
 const { createRequestContextMiddleware } = requestContextModule;
 const { createCsrfProtection } = csrfProtectionModule;
 const localRateLimit = localRateLimitPolicy.localRateLimit;
-const apiRateLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000,
-  // The disposable local preview may have several browser tabs open while
-  // validating the dashboard. Keep production protection unchanged, but do
-  // not let the preview throttle its own read-only polling.
-  limit: localRateLimit(1_000, 10_000, process.env),
-  standardHeaders: true,
-  legacyHeaders: false,
-  keyGenerator: (req) => ipKeyGenerator(req.ip || req.socket.remoteAddress || "unknown"),
-  message: { message: "Too many requests. Please try again later." }
-});
+const recoveryRateLimiter = platformRateLimitMiddleware.createRecoveryLimiter();
+const recoveryMutationRateLimiter = platformRateLimitMiddleware.createRecoveryMutationLimiter();
+const apiRateLimiter = platformRateLimitMiddleware.createAggregateLimiter();
 // Keep every non-/api route behind a bounded request budget before any public
 // surface middleware runs. The dedicated /api limiter below retains its
 // existing quota; preflights are excluded so CORS behavior is unchanged.
@@ -77,6 +70,8 @@ app.use(globalRateLimiter);
 app.use(browserSurfaceUrlsModule.createBrowserCorsMiddleware(env, cors));
 // Allowed browser clients must be able to read throttling responses and honor
 // Retry-After. CORS also completes preflights without consuming API quota.
+app.use("/api", recoveryRateLimiter);
+app.use("/api", recoveryMutationRateLimiter);
 app.use("/api", apiRateLimiter);
 app.use("/api/billing/webhooks", paymongoWebhookRoutes);
 app.use(express.json());

@@ -163,4 +163,5 @@
 20261129_add_vendor_resource_pricing_basis.sql
 20261130_vendor_queue_draft_execution_mode.sql
 20261201_resource_booking_price_confirmations.sql
+20261202_platform_api_rate_limit_policy.sql
 20261202_resource_named_member_interval_exclusion.sql
