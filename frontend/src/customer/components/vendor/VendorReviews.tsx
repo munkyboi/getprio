@@ -30,19 +30,21 @@ export function VendorReviews({ slug }: { slug: string }) {
     <>
       {query.data?.reviews.map((review) => (
         <Card className="customer-vendor-review" key={review.id}>
-          <strong>{review.customer_display_name}</strong>
-          <p
-            className="customer-rating-stars"
-            aria-label={`${review.stars} out of 5 stars`}
-          >
-            {[1, 2, 3, 4, 5].map((star) => (
-              <IconStar
-                key={star}
-                aria-hidden="true"
-                data-filled={star <= review.stars}
-              />
-            ))}
-          </p>
+          <div className="customer-vendor-review-heading">
+            <strong>{review.customer_display_name}</strong>
+            <p
+              className="customer-rating-stars"
+              aria-label={`${review.stars} out of 5 stars`}
+            >
+              {[1, 2, 3, 4, 5].map((star) => (
+                <IconStar
+                  key={star}
+                  aria-hidden="true"
+                  data-filled={star <= review.stars}
+                />
+              ))}
+            </p>
+          </div>
           <p>{review.comment || "No written review."}</p>
           {review.vendor_reply ? (
             <p>

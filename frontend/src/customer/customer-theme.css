@@ -1096,9 +1096,23 @@ html[data-customer-theme="dark"] {
   justify-content: space-between;
   margin-top: 24px;
 }
-.customer-drawer-body .customer-vendor-review {
-  padding: 16px;
+html[data-customer-theme] .customer-drawer-body .customer-vendor-review[data-slot="card"] {
+  padding: 20px 16px 16px;
   margin-top: 12px;
+}
+.customer-drawer-body .customer-vendor-review-heading {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 12px;
+}
+.customer-drawer-body .customer-vendor-review-heading strong {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.customer-drawer-body .customer-vendor-review-heading .customer-rating-stars {
+  margin: 0;
+  flex-shrink: 0;
 }
 .customer-vendor-content :where(h2, h3) {
   font-family: inherit;
