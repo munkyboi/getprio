@@ -57,10 +57,11 @@ export function ControlledDrawer({
           </header>
           <div className="customer-drawer-body">{children}</div>
           <footer className="customer-drawer-footer">
-            {footer}
-            <CustomerDrawerClose disabled={busy} render={<Button type="button" variant="outline" />}>
-              Close
-            </CustomerDrawerClose>
+            {footer || (
+              <CustomerDrawerClose disabled={busy} render={<Button type="button" variant="outline" />}>
+                Close
+              </CustomerDrawerClose>
+            )}
           </footer>
         </CustomerDrawerContent>
     </CustomerDrawer>
