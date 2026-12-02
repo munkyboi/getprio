@@ -969,6 +969,31 @@ function createHttpPlatformApi(baseUrl = API_BASE_URL): PlatformApi {
 export const httpPlatformApi = createHttpPlatformApi()
 export const platformApi: PlatformApi = import.meta.env.VITE_PLATFORM_DATA_SOURCE === "live" ? httpPlatformApi : fixturePlatformApi
 
+export interface PlatformRateLimitRecoveryStatus {
+  baselineLimit: number
+  maxLimit: number
+  windowMinutes: number
+  maxDurationMinutes: number
+  revision: number
+  overrideLimit: number | null
+  effectiveLimit: number
+  expiresAt: string | null
+  updatedAt: string | null
+  reason: string | null
+}
+
+// This endpoint has its own strict server limit and stays available when the
+// ordinary aggregate API bucket is exhausted. Keep it outside read models.
+export const platformRateLimitRecoveryApi = {
+  read: () => readPlatformControl<PlatformRateLimitRecoveryStatus>('/platform/rate-limit-recovery'),
+  update: (limit: number, durationMinutes: number, expectedRevision: number, reason: string) =>
+    writePlatform<PlatformRateLimitRecoveryStatus>(API_BASE_URL, '/platform/rate-limit-recovery',
+      { limit, durationMinutes, expectedRevision, reason }, crypto.randomUUID(), 'PUT'),
+  reset: (expectedRevision: number, reason: string) =>
+    writePlatform<PlatformRateLimitRecoveryStatus>(API_BASE_URL, '/platform/rate-limit-recovery',
+      { expectedRevision, reason }, crypto.randomUUID(), 'DELETE'),
+}
+
 async function readPlatformControl<T>(path: string): Promise<T> {
   const response = await fetchWithSessionRefresh(() => fetch(`${API_BASE_URL}${path}`, { credentials: 'include', cache: 'no-store', headers: { Accept: 'application/json' } }))
   const payload = await response.json()
