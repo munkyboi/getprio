@@ -2,7 +2,11 @@ import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "
 import { ToggleGroup, ToggleGroupItem } from "../shadcn/toggle-group";
 import { Field, FieldLabel } from "../shadcn/field";
 import { useId, useState } from "react";
-import { usePersonalInfoCommand } from "./PersonalInfoDrawer";
+import {
+  PersonalInfoChildActions,
+  PersonalInfoChildDrawer,
+  usePersonalInfoCommand,
+} from "./PersonalInfoDrawer";
 import type { EmailChangePresentationModel } from "../../../components/EmailChangePanel";
 import type { PhoneChangePresentationModel } from "../../../components/PhoneChangePanel";
 import type { EmailMfaPresentationModel } from "../../../components/EmailMfaSettingsPanel";
@@ -75,124 +79,138 @@ function Messages({ error, success }: { error: string; success?: string }) {
     </>
   );
 }
+function CustomerEmailStartStep({ model: m }: Readonly<{ model: EmailChangePresentationModel }>) {
+  return (
+    <>
+      <p>Current email: {m.currentEmail || "Not set"}</p>
+      <Field className="customer-shadcn-field"><FieldLabel className="customer-field">
+        New email address
+        <Input
+          type="email"
+          autoComplete="email"
+          required
+          disabled={m.busy}
+          value={m.newEmail}
+          onChange={(e) => m.setNewEmail(e.target.value)}
+        />
+      </FieldLabel></Field>
+      <ToggleGroup className="customer-action-row" value={[m.method]} onValueChange={(values) => { const value=values[0]; if (value === "current_email" || value === "mfa") m.setMethod(value); }}>
+        <ToggleGroupItem variant="outline" className="customer-button customer-button-outline customer-button-default" value="current_email" disabled={m.busy}>
+          I can access my current email
+        </ToggleGroupItem>
+        <ToggleGroupItem variant="outline" className="customer-button customer-button-outline customer-button-default" value="mfa" disabled={m.busy}>
+          I can’t access it
+        </ToggleGroupItem>
+      </ToggleGroup>
+      {m.method === "mfa" ? (
+        <>
+          <PasswordField
+            label="Current password"
+            value={m.password}
+            onChange={m.setPassword}
+            disabled={m.busy}
+            required
+          />
+          <CustomerOtpField
+            label="Authenticator code"
+            value={m.totpCode}
+            onChange={m.setTotpCode}
+            disabled={m.busy}
+            onVerify={m.startChange}
+            autoVerifyEnabled={Boolean(m.newEmail.trim() && m.password)}
+            required
+          />
+        </>
+      ) : (
+        <Alert data-intent="info">
+          <IconInfoCircle />
+          We’ll send a one-time code to your current email first.
+        </Alert>
+      )}
+      <PersonalInfoChildActions>
+        <Button
+          disabled={
+            m.busy ||
+            !m.newEmail.trim() ||
+            (m.method === "mfa" && (!m.password || m.totpCode.length !== 6))
+          }
+          onClick={() => void m.startChange()}
+        >
+          {m.busy ? "Sending…" : "Continue"}
+        </Button>
+      </PersonalInfoChildActions>
+    </>
+  );
+}
+
+function CustomerEmailVerificationStep({ model: m }: Readonly<{ model: EmailChangePresentationModel }>) {
+  if (!m.challenge || (m.step !== "current_email" && m.step !== "new_email")) return null;
+  const isCurrentEmail = m.step === "current_email";
+  const verify = isCurrentEmail ? m.verifyCurrent : m.verifyNew;
+  let actionLabel = isCurrentEmail ? "Verify current email" : "Verify new email";
+  if (m.busy) actionLabel = "Verifying…";
+  return (
+    <>
+      <p>
+        Enter the code sent to {m.challenge.deliveryTarget}. It expires in
+        10 minutes.
+      </p>
+      <CustomerOtpField
+        label={isCurrentEmail ? "Current email code" : "New email code"}
+        value={m.code}
+        onChange={m.setCode}
+        disabled={m.busy}
+        onVerify={verify}
+        verificationKey={`${m.challenge.challengeId}:${isCurrentEmail ? "current" : "new"}`}
+      />
+      <div className="customer-action-row">
+        <Button variant="outline" disabled={m.busy} onClick={m.reset}>
+          Cancel
+        </Button>
+        <PersonalInfoChildActions>
+          <Button
+            disabled={m.busy || m.code.length !== 6}
+            onClick={() => void verify()}
+          >
+            {actionLabel}
+          </Button>
+        </PersonalInfoChildActions>
+      </div>
+    </>
+  );
+}
+
 export function CustomerEmailChangeView({
   model: m,
 }: {
   model: EmailChangePresentationModel;
 }) {
-  usePersonalInfoCommand(
-    "email",
-    m.busy,
-    Boolean(m.newEmail || m.password || m.totpCode || m.code || m.challenge),
-    m.reset,
-  );
+  const dirty =
+    m.step !== "complete" &&
+    Boolean(m.newEmail || m.password || m.totpCode || m.code || m.challenge);
+  const discard = () => {
+    m.reset();
+    m.setNewEmail("");
+    m.setPassword("");
+    m.setTotpCode("");
+    m.setCode("");
+  };
+  usePersonalInfoCommand("email", m.busy, dirty, discard);
   return (
-    <section className="customer-page-stack">
-      <h2>Change email address</h2>
-      <p>
-        Your current email stays active until both verification steps are
-        complete.
-      </p>
-      <Messages error={m.error} success={m.success} />
-      {m.step === "start" ? (
-        <>
-          <p>Current email: {m.currentEmail || "Not set"}</p>
-          <Field className="customer-shadcn-field"><FieldLabel className="customer-field">
-            New email address
-            <Input
-              type="email"
-              autoComplete="email"
-              required
-              disabled={m.busy}
-              value={m.newEmail}
-              onChange={(e) => m.setNewEmail(e.target.value)}
-            />
-          </FieldLabel></Field>
-          <ToggleGroup className="customer-action-row" value={[m.method]} onValueChange={(values) => { const value=values[0]; if (value === "current_email" || value === "mfa") m.setMethod(value); }}>
-            <ToggleGroupItem variant="outline" className="customer-button customer-button-outline customer-button-default" value="current_email" disabled={m.busy}>
-              I can access my current email
-            </ToggleGroupItem>
-            <ToggleGroupItem variant="outline" className="customer-button customer-button-outline customer-button-default" value="mfa" disabled={m.busy}>
-              I can’t access it
-            </ToggleGroupItem>
-          </ToggleGroup>
-          {m.method === "mfa" ? (
-            <>
-              <PasswordField
-                label="Current password"
-                value={m.password}
-                onChange={m.setPassword}
-                disabled={m.busy}
-                required
-              />
-              <CustomerOtpField
-                label="Authenticator code"
-                value={m.totpCode}
-                onChange={m.setTotpCode}
-                disabled={m.busy}
-                onVerify={m.startChange}
-                autoVerifyEnabled={Boolean(m.newEmail.trim() && m.password)}
-                required
-              />
-            </>
-          ) : (
-            <Alert data-intent="info">
-              <IconInfoCircle />
-              We’ll send a one-time code to your current email first.
-            </Alert>
-          )}
-          <Button
-            disabled={
-              m.busy ||
-              !m.newEmail.trim() ||
-              (m.method === "mfa" && (!m.password || m.totpCode.length !== 6))
-            }
-            onClick={() => void m.startChange()}
-          >
-            Continue
-          </Button>
-        </>
-      ) : null}
-      {m.challenge && (m.step === "current_email" || m.step === "new_email") ? (
-        <>
-          <p>
-            Enter the code sent to {m.challenge.deliveryTarget}. It expires in
-            10 minutes.
-          </p>
-          <CustomerOtpField
-            label={
-              m.step === "current_email"
-                ? "Current email code"
-                : "New email code"
-            }
-            value={m.code}
-            onChange={m.setCode}
-            disabled={m.busy}
-            onVerify={
-              m.step === "current_email" ? m.verifyCurrent : m.verifyNew
-            }
-            verificationKey={`${m.challenge.challengeId}:${m.step === "current_email" ? "current" : "new"}`}
-          />
-          <div className="customer-action-row">
-            <Button variant="outline" disabled={m.busy} onClick={m.reset}>
-              Cancel
-            </Button>
-            <Button
-              disabled={m.busy || m.code.length !== 6}
-              onClick={() =>
-                void (m.step === "current_email"
-                  ? m.verifyCurrent()
-                  : m.verifyNew())
-              }
-            >
-              {m.step === "current_email"
-                ? "Verify current email"
-                : "Verify new email"}
-            </Button>
-          </div>
-        </>
-      ) : null}
-    </section>
+    <PersonalInfoChildDrawer
+      title="Change email address"
+      description="Your current email stays active until both verification steps are complete."
+      trigger="Change email"
+      busy={m.busy}
+      dirty={dirty}
+      onDiscard={discard}
+    >
+      <section className="customer-page-stack">
+        <Messages error={m.error} success={m.success} />
+        {m.step === "start" ? <CustomerEmailStartStep model={m} /> : null}
+        <CustomerEmailVerificationStep model={m} />
+      </section>
+    </PersonalInfoChildDrawer>
   );
 }
 export function CustomerPhoneChangeView({
@@ -200,18 +218,27 @@ export function CustomerPhoneChangeView({
 }: {
   model: PhoneChangePresentationModel;
 }) {
-  usePersonalInfoCommand(
-    "phone",
-    m.busy,
-    Boolean(m.newPhone || m.password || m.totpCode || m.code || m.challenge),
-    m.reset,
-  );
+  const dirty =
+    Boolean(m.newPhone || m.password || m.totpCode || m.code || m.challenge) &&
+    (!m.success || m.newPhone.trim() !== (m.currentPhone || "").trim());
+  const discard = () => {
+    m.reset();
+    m.setNewPhone("");
+    m.setPassword("");
+    m.setTotpCode("");
+    m.setCode("");
+  };
+  usePersonalInfoCommand("phone", m.busy, dirty, discard);
   return (
-    <section className="customer-page-stack">
-      <h2>Change phone number</h2>
-      <p>
-        Verify the change with your authenticator or your email and password.
-      </p>
+    <PersonalInfoChildDrawer
+      title="Change phone number"
+      description="Verify the change with your authenticator or your email and password."
+      trigger="Change phone"
+      busy={m.busy}
+      dirty={dirty}
+      onDiscard={discard}
+    >
+      <section className="customer-page-stack">
       <Messages error={m.error} success={m.success} />
       {!m.challenge ? (
         <>
@@ -250,16 +277,18 @@ export function CustomerPhoneChangeView({
               required when you confirm it.
             </p>
           )}
-          <Button
-            disabled={
-              m.busy ||
-              !m.newPhone.trim() ||
-              (m.method === "totp" && m.totpCode.length !== 6)
-            }
-            onClick={() => void m.startChange()}
-          >
-            Continue
-          </Button>
+          <PersonalInfoChildActions>
+            <Button
+              disabled={
+                m.busy ||
+                !m.newPhone.trim() ||
+                (m.method === "totp" && m.totpCode.length !== 6)
+              }
+              onClick={() => void m.startChange()}
+            >
+              {m.busy ? "Sending…" : "Continue"}
+            </Button>
+          </PersonalInfoChildActions>
         </>
       ) : (
         <>
@@ -283,16 +312,19 @@ export function CustomerPhoneChangeView({
             <Button variant="outline" disabled={m.busy} onClick={m.reset}>
               Cancel
             </Button>
-            <Button
-              disabled={m.busy || m.code.length !== 6 || !m.password}
-              onClick={() => void m.verifyEmail()}
-            >
-              Confirm phone number
-            </Button>
+            <PersonalInfoChildActions>
+              <Button
+                disabled={m.busy || m.code.length !== 6 || !m.password}
+                onClick={() => void m.verifyEmail()}
+              >
+                {m.busy ? "Verifying…" : "Confirm phone number"}
+              </Button>
+            </PersonalInfoChildActions>
           </div>
         </>
       )}
-    </section>
+      </section>
+    </PersonalInfoChildDrawer>
   );
 }
 export function CustomerEmailMfaView({
