@@ -109,7 +109,7 @@ export function getResourceQuoteRowAmountLabel(amountCents: number | null, curre
   if (status === "error") return "Price unavailable";
   return "Complete selections";
 }
-export function CustomerResourceSchedulingOptions({selectedServiceCount,executionMode,visitDurationMinutes,selectionIncomplete,locked,onChange}:{selectedServiceCount:number;executionMode:"parallel"|"sequential";visitDurationMinutes:number;selectionIncomplete:boolean;locked:boolean;onChange:(value:"parallel"|"sequential")=>void}) {
+export function CustomerResourceSchedulingOptions({selectedServiceCount,executionMode,visitDurationMinutes,selectionIncomplete,locked,onChange}:Readonly<{selectedServiceCount:number;executionMode:"parallel"|"sequential";visitDurationMinutes:number;selectionIncomplete:boolean;locked:boolean;onChange:(value:"parallel"|"sequential")=>void}>) {
   if (selectedServiceCount < 2) return null;
   return <Card className="booking-scheduling-panel booking-timing-options">
     <h2>How should these services be scheduled?</h2>
