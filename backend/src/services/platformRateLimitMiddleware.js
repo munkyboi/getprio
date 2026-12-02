@@ -2,6 +2,7 @@ const { ipKeyGenerator, rateLimit } = require("express-rate-limit");
 const policy = require("./platformRateLimitPolicy");
 
 const RECOVERY_PATH = "/api/platform/rate-limit-recovery";
+const RECOVERY_PATHS = new Set([RECOVERY_PATH, "/api/v1/platform/rate-limit-recovery"]);
 const RECOVERY_METHODS = new Set(["GET", "PUT", "DELETE"]);
 const MUTATION_METHODS = new Set(["PUT", "DELETE"]);
 
@@ -14,7 +15,7 @@ function protectedAuthPath(req) {
 }
 
 function recoveryPath(req) {
-  return rawPath(req) === RECOVERY_PATH && RECOVERY_METHODS.has(req.method);
+  return RECOVERY_PATHS.has(rawPath(req)) && RECOVERY_METHODS.has(req.method);
 }
 
 function keyGenerator(req) {

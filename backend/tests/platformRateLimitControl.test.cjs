@@ -30,16 +30,78 @@ test("only exact authenticated recovery and dedicated auth paths survive an exha
     assert.ok(blocked.headers.get("ratelimit-limit") || blocked.headers.get("ratelimit"));
     assert.ok(blocked.headers.get("retry-after"));
     for (const path of ["/api/auth/me", "/api/v1/auth/me"]) assert.equal((await fetch(root + path)).status, 200);
-    for (const path of ["/api/mobile/auth/me", "/api/authentic/me", "/api/platform/rate-limit-recovery/extra"]) {
+    for (const path of ["/api/mobile/auth/me", "/api/authentic/me", "/api/platform/rate-limit-recovery/extra",
+      "/api/v1/platform/rate-limit-recovery/extra", "/api/v1/platform/rate-limit-recovery/"]) {
       assert.equal((await fetch(root + path)).headers.get("x-getprio-rate-limit-class"), "aggregate-api");
     }
     assert.equal((await fetch(`${root}/api/platform/rate-limit-recovery?refresh=1`)).status, 200);
-    assert.equal((await fetch(`${root}/api/platform/rate-limit-recovery`, { method: "PUT" })).status, 200);
+    assert.equal((await fetch(`${root}/api/v1/platform/rate-limit-recovery`, { method: "PUT" })).status, 200);
     assert.equal((await fetch(`${root}/api/platform/rate-limit-recovery`, { method: "DELETE" })).status, 200);
-    const recoveryBlocked = await fetch(`${root}/api/platform/rate-limit-recovery`);
+    const recoveryBlocked = await fetch(`${root}/api/v1/platform/rate-limit-recovery`);
     assert.equal(recoveryBlocked.status, 429);
     assert.equal(recoveryBlocked.headers.get("x-getprio-rate-limit-class"), "platform-recovery");
     assert.equal((await fetch(`${root}/api/platform/rate-limit-recovery`, { method: "POST" })).headers.get("x-getprio-rate-limit-class"), "aggregate-api");
+  });
+});
+
+test("mounted Platform recovery aliases keep authorization and share strict caps after aggregate exhaustion", async () => {
+  const calls = [];
+  const policy = {
+    getStatus: async () => { calls.push("read"); return { effectiveLimit: 1000 }; },
+    change: async (input) => { calls.push(input); return { effectiveLimit: input.reset ? 1000 : input.limit }; }
+  };
+  const router = requireWithMocks("../src/routes/platformRoutes", {
+    "../middleware/auth": {
+      authenticate: (req, _res, next) => {
+        const role = req.get("x-test-role");
+        if (!role) return next(Object.assign(new Error("Authentication required."), { statusCode: 401 }));
+        req.user = { _id: 7, roles: [role], mfaEnabled: req.get("x-test-mfa") === "yes" };
+        req.auth = { sessionId: "8", session: { mfaVerifiedAt: req.get("x-test-mfa") === "yes" ? new Date() : null } };
+        next();
+      },
+      requirePlatformPermission: (permission) => (req, _res, next) => {
+        try { permissions.assertPermission(req.user, permission); next(); } catch (error) { next(error); }
+      }
+    },
+    "../middleware/idempotency": { requireIdempotency: () => (req, res, next) => {
+      if (!req.get("idempotency-key")) return res.status(400).json({ code: "IDEMPOTENCY_REQUIRED" });
+      next();
+    } },
+    "../services/platformRateLimitPolicy": policy
+  });
+  const app = express();
+  app.use("/api", middleware.createRecoveryLimiter({ limit: 8 }));
+  app.use("/api", middleware.createRecoveryMutationLimiter({ limit: 2 }));
+  app.use("/api", middleware.createAggregateLimiter({ limit: 1 }));
+  app.use(express.json());
+  app.use("/api/platform", router);
+  app.use("/api/v1/platform", router);
+  app.use((error, _req, res, _next) => res.status(error.statusCode || 500).json({ code: error.code }));
+  await withServer(app, async (root) => {
+    const canonical = `${root}/api/platform/rate-limit-recovery`;
+    const alias = `${root}/api/v1/platform/rate-limit-recovery`;
+    const admin = { "x-test-role": "platform_admin", "x-test-mfa": "yes" };
+    assert.equal((await fetch(`${root}/api/public/vendors`)).status, 404);
+    assert.equal((await fetch(`${root}/api/public/vendors`)).status, 429);
+    assert.equal((await fetch(canonical, { headers: admin })).status, 200);
+    assert.equal((await fetch(alias, { headers: admin })).status, 200);
+    assert.equal((await fetch(alias, { headers: { ...admin, "x-test-role": "vendor_admin" } })).status, 403);
+    assert.equal((await fetch(canonical)).status, 401);
+    assert.equal((await fetch(canonical, { method: "PUT", headers: { ...admin, "idempotency-key": "one",
+      "content-type": "application/json" }, body: JSON.stringify({ limit: 2000 }) })).status, 200);
+    assert.equal((await fetch(alias, { method: "DELETE", headers: { ...admin, "idempotency-key": "two" } })).status, 200);
+    const mutationBlocked = await fetch(alias, { method: "PUT", headers: { ...admin, "idempotency-key": "three" } });
+    assert.equal(mutationBlocked.status, 429);
+    assert.equal(mutationBlocked.headers.get("x-getprio-rate-limit-class"), "platform-recovery-mutation");
+    assert.equal((await fetch(alias, { headers: admin })).status, 200);
+    const recoveryBlocked = await fetch(canonical, { headers: admin });
+    assert.equal(recoveryBlocked.status, 429);
+    assert.equal(recoveryBlocked.headers.get("x-getprio-rate-limit-class"), "platform-recovery");
+    for (const path of ["/api/v1/platform/rate-limit-recovery/extra", "/api/v1/platform/rate-limit-recovery/"]) {
+      assert.equal((await fetch(root + path, { headers: admin })).headers.get("x-getprio-rate-limit-class"), "aggregate-api");
+    }
+    assert.equal((await fetch(alias, { method: "POST", headers: admin })).headers.get("x-getprio-rate-limit-class"), "aggregate-api");
+    assert.equal(calls.length, 5);
   });
 });
 
