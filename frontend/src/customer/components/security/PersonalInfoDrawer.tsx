@@ -7,10 +7,18 @@ import {
   useRef,
   type ReactNode,
 } from "react";
-import { SheetClose } from "../shadcn/sheet";
+import {
+  Sheet,
+  SheetClose,
+  SheetContent,
+  SheetDescription,
+  SheetTitle,
+  SheetTrigger,
+} from "../shadcn/sheet";
 import { CustomerDialog } from "../details/CustomerDialog";
 import { Button } from "../ui";
 import { ResponsiveDrawer } from "../vendor/ResponsiveDrawer";
+import { X as IconX } from "lucide-react";
 type CommandState = { busy: boolean; dirty: boolean; discard?: () => void };
 const CommandContext = createContext<
   ((key: string, state: CommandState | null) => void) | null
@@ -121,5 +129,98 @@ export function PersonalInfoDrawer({
         }
       />
     </CommandContext.Provider>
+  );
+}
+
+export function PersonalInfoChildDrawer({
+  title,
+  description,
+  trigger,
+  children,
+  busy,
+  dirty,
+  onDiscard,
+}: {
+  title: string;
+  description: string;
+  trigger: string;
+  children: ReactNode;
+  busy: boolean;
+  dirty: boolean;
+  onDiscard: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [discard, setDiscard] = useState(false);
+
+  return (
+    <>
+      <Sheet
+        open={open}
+        onOpenChange={(nextOpen, details) => {
+          if (!nextOpen && (busy || dirty)) {
+            details.cancel();
+            if (!busy) setDiscard(true);
+            return;
+          }
+          setOpen(nextOpen);
+        }}
+      >
+        <SheetTrigger
+          render={
+            <Button
+              type="button"
+              variant="link"
+              className="customer-contact-change-link"
+            />
+          }
+        >
+          {trigger}
+        </SheetTrigger>
+        <SheetContent showCloseButton={false} className="customer-vendor-drawer">
+          <header>
+            <div>
+              <SheetTitle>{title}</SheetTitle>
+              <SheetDescription>{description}</SheetDescription>
+            </div>
+            <SheetClose
+              disabled={busy}
+              render={
+                <Button type="button" variant="ghost" size="icon" aria-label="Close drawer" />
+              }
+            >
+              <IconX />
+            </SheetClose>
+          </header>
+          <div className="customer-drawer-body">{children}</div>
+          <footer className="customer-drawer-footer">
+            <SheetClose disabled={busy} render={<Button type="button" variant="outline" />}>
+              Back to Personal info
+            </SheetClose>
+          </footer>
+        </SheetContent>
+      </Sheet>
+      <CustomerDialog
+        title="Discard unsaved changes?"
+        description="Your changes have not been saved."
+        open={discard}
+        onOpenChange={setDiscard}
+        footer={
+          <>
+            <Button variant="outline" onClick={() => setDiscard(false)}>
+              Keep editing
+            </Button>
+            <Button
+              onClick={() => {
+                onDiscard();
+                setDiscard(false);
+                setOpen(false);
+              }}
+            >
+              Discard changes
+            </Button>
+          </>
+        }
+      />
+    </>
   );
 }

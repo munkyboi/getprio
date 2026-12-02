@@ -2,7 +2,7 @@ import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "
 import { ToggleGroup, ToggleGroupItem } from "../shadcn/toggle-group";
 import { Field, FieldLabel } from "../shadcn/field";
 import { useId, useState } from "react";
-import { usePersonalInfoCommand } from "./PersonalInfoDrawer";
+import { PersonalInfoChildDrawer, usePersonalInfoCommand } from "./PersonalInfoDrawer";
 import type { EmailChangePresentationModel } from "../../../components/EmailChangePanel";
 import type { PhoneChangePresentationModel } from "../../../components/PhoneChangePanel";
 import type { EmailMfaPresentationModel } from "../../../components/EmailMfaSettingsPanel";
@@ -80,19 +80,27 @@ export function CustomerEmailChangeView({
 }: {
   model: EmailChangePresentationModel;
 }) {
-  usePersonalInfoCommand(
-    "email",
-    m.busy,
-    Boolean(m.newEmail || m.password || m.totpCode || m.code || m.challenge),
-    m.reset,
-  );
+  const dirty =
+    m.step !== "complete" &&
+    Boolean(m.newEmail || m.password || m.totpCode || m.code || m.challenge);
+  const discard = () => {
+    m.reset();
+    m.setNewEmail("");
+    m.setPassword("");
+    m.setTotpCode("");
+    m.setCode("");
+  };
+  usePersonalInfoCommand("email", m.busy, dirty, discard);
   return (
-    <section className="customer-page-stack">
-      <h2>Change email address</h2>
-      <p>
-        Your current email stays active until both verification steps are
-        complete.
-      </p>
+    <PersonalInfoChildDrawer
+      title="Change email address"
+      description="Your current email stays active until both verification steps are complete."
+      trigger="Change email"
+      busy={m.busy}
+      dirty={dirty}
+      onDiscard={discard}
+    >
+      <section className="customer-page-stack">
       <Messages error={m.error} success={m.success} />
       {m.step === "start" ? (
         <>
@@ -192,7 +200,8 @@ export function CustomerEmailChangeView({
           </div>
         </>
       ) : null}
-    </section>
+      </section>
+    </PersonalInfoChildDrawer>
   );
 }
 export function CustomerPhoneChangeView({
@@ -200,18 +209,27 @@ export function CustomerPhoneChangeView({
 }: {
   model: PhoneChangePresentationModel;
 }) {
-  usePersonalInfoCommand(
-    "phone",
-    m.busy,
-    Boolean(m.newPhone || m.password || m.totpCode || m.code || m.challenge),
-    m.reset,
-  );
+  const dirty =
+    Boolean(m.newPhone || m.password || m.totpCode || m.code || m.challenge) &&
+    (!m.success || m.newPhone.trim() !== (m.currentPhone || "").trim());
+  const discard = () => {
+    m.reset();
+    m.setNewPhone("");
+    m.setPassword("");
+    m.setTotpCode("");
+    m.setCode("");
+  };
+  usePersonalInfoCommand("phone", m.busy, dirty, discard);
   return (
-    <section className="customer-page-stack">
-      <h2>Change phone number</h2>
-      <p>
-        Verify the change with your authenticator or your email and password.
-      </p>
+    <PersonalInfoChildDrawer
+      title="Change phone number"
+      description="Verify the change with your authenticator or your email and password."
+      trigger="Change phone"
+      busy={m.busy}
+      dirty={dirty}
+      onDiscard={discard}
+    >
+      <section className="customer-page-stack">
       <Messages error={m.error} success={m.success} />
       {!m.challenge ? (
         <>
@@ -292,7 +310,8 @@ export function CustomerPhoneChangeView({
           </div>
         </>
       )}
-    </section>
+      </section>
+    </PersonalInfoChildDrawer>
   );
 }
 export function CustomerEmailMfaView({

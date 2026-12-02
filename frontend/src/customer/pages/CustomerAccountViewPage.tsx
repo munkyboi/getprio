@@ -1,6 +1,5 @@
 import { customerTicketStatus } from "../utils/customerTicketStatus";
 import { CustomerLoading } from "../components/CustomerFallbackPresentations";
-import { Collapsible, CollapsibleTrigger, CollapsibleContent } from "../components/shadcn/collapsible";
 import { Field, FieldLabel, FieldGroup, FieldContent, FieldDescription } from "../components/shadcn/field";
 import { CustomerDialog } from "../components/details/CustomerDialog";
 import { CustomerSecurityTask } from "../components/security/CustomerSecurityView";
@@ -450,19 +449,13 @@ function AccountView({
                 Email
                 <Input readOnly value={m.account?.user.email || m.user.email || ""} />
               </FieldLabel>
-                <Collapsible className="customer-verified-change">
-                  <CollapsibleTrigger render={<Button variant="link" className="customer-contact-change-link" />}>Change email</CollapsibleTrigger>
-                  <CollapsibleContent keepMounted>{m.emailChange}</CollapsibleContent>
-                </Collapsible>
+                {m.emailChange}
               </Field>
               <Field className="customer-shadcn-field customer-contact-field"><FieldLabel className="customer-field">
                 Phone
                 <Input readOnly value={m.account?.user.phone || m.user.phone || ""} />
               </FieldLabel>
-                <Collapsible className="customer-verified-change">
-                  <CollapsibleTrigger render={<Button variant="link" className="customer-contact-change-link" />}>Change phone</CollapsibleTrigger>
-                  <CollapsibleContent keepMounted>
-                  <PhoneChangePanel
+                <PhoneChangePanel
                     token={token || ""}
                     currentPhone={m.account?.user.phone || m.user.phone}
                     onCompleted={async () => {
@@ -473,8 +466,6 @@ function AccountView({
                       <CustomerPhoneChangeView model={model} />
                     )}
                   />
-                  </CollapsibleContent>
-                </Collapsible>
               </Field>
             </PersonalInfoDrawer>
             <ResponsiveDrawer
