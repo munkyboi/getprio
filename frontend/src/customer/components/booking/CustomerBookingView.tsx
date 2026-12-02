@@ -109,6 +109,18 @@ export function getResourceQuoteRowAmountLabel(amountCents: number | null, curre
   if (status === "error") return "Price unavailable";
   return "Complete selections";
 }
+export function CustomerResourceSchedulingOptions({selectedServiceCount,executionMode,visitDurationMinutes,selectionIncomplete,locked,onChange}:{selectedServiceCount:number;executionMode:"parallel"|"sequential";visitDurationMinutes:number;selectionIncomplete:boolean;locked:boolean;onChange:(value:"parallel"|"sequential")=>void}) {
+  if (selectedServiceCount < 2) return null;
+  return <Card className="booking-scheduling-panel booking-timing-options">
+    <h2>How should these services be scheduled?</h2>
+    <p>Choose whether selected services start together or one after another.</p>
+    <ToggleGroup className="customer-timing-toggle-group" value={[executionMode]} onValueChange={(values) => { if (values[0] === "parallel" || values[0] === "sequential") onChange(values[0]); }}>
+      <ToggleGroupItem type="button" value="parallel" disabled={locked}><IconLayers /><span><strong>In parallel</strong><small>All selected services start at the chosen time. The visit lasts as long as the longest selection.</small></span>{executionMode === "parallel" ? <IconCircleCheck /> : <IconCircle />}</ToggleGroupItem>
+      <ToggleGroupItem type="button" value="sequential" disabled={locked}><IconListOrdered /><span><strong>Back-to-back</strong><small>Services run in the order shown. Each starts when the previous one ends.</small></span>{executionMode === "sequential" ? <IconCircleCheck /> : <IconCircle />}</ToggleGroupItem>
+    </ToggleGroup>
+    {!selectionIncomplete && visitDurationMinutes > 0 ? <p className="customer-booking-duration-summary">{visitDurationMinutes} minute{visitDurationMinutes === 1 ? "" : "s"} total · {executionMode === "parallel" ? "In parallel" : "Back-to-back"}</p> : null}
+  </Card>;
+}
 export function CustomerBookingView({
   model: m,
 }: {
@@ -280,17 +292,7 @@ export function CustomerBookingView({
             This vendor has not published bookable services yet.
           </p>
         ) : null}
-        {m.resourceMode && m.resourceSelectionCount > 1 ? (
-          <Card className="booking-scheduling-panel booking-timing-options">
-            <h2>How should these services be scheduled?</h2>
-            <p>Choose whether selected services start together or one after another.</p>
-            <ToggleGroup className="customer-timing-toggle-group" value={[m.resourceExecutionMode]} onValueChange={(values) => { if (values[0] === "parallel" || values[0] === "sequential") m.changeResourceExecutionMode(values[0]); }}>
-              <ToggleGroupItem type="button" value="parallel" disabled={locked}><IconLayers /><span><strong>In parallel</strong><small>All selected services start at the chosen time. The visit lasts as long as the longest selection.</small></span>{m.resourceExecutionMode === "parallel" ? <IconCircleCheck /> : <IconCircle />}</ToggleGroupItem>
-              <ToggleGroupItem type="button" value="sequential" disabled={locked}><IconListOrdered /><span><strong>Back-to-back</strong><small>Services run in the order shown. Each starts when the previous one ends.</small></span>{m.resourceExecutionMode === "sequential" ? <IconCircleCheck /> : <IconCircle />}</ToggleGroupItem>
-            </ToggleGroup>
-            {m.resourceVisitDurationMinutes ? <p className="customer-booking-duration-summary">{m.resourceVisitDurationMinutes} minute{m.resourceVisitDurationMinutes === 1 ? "" : "s"} total · {m.resourceExecutionMode === "parallel" ? "In parallel" : "Back-to-back"}</p> : null}
-          </Card>
-        ) : null}
+        {m.resourceMode ? <CustomerResourceSchedulingOptions selectedServiceCount={m.resourceSelectedServiceCount} executionMode={m.resourceExecutionMode} visitDurationMinutes={m.resourceVisitDurationMinutes} selectionIncomplete={m.resourceSelectionIncomplete} locked={locked} onChange={m.changeResourceExecutionMode} /> : null}
         {m.resourceSelectionIncomplete ? <Alert className="customer-booking-warning" role="status">Finish selecting staff, rooms, or equipment for each service, including required add-ons, to see available times.</Alert> : null}
         {m.resourceSelectionError ? <Alert className="customer-booking-warning" role="alert">{m.resourceSelectionError}</Alert> : null}
         {m.resourceMode&&m.resourceQuoteStatus==="conflict" ? <Alert className="customer-booking-warning" role="alert">{m.resourceQuoteError}</Alert> : null}

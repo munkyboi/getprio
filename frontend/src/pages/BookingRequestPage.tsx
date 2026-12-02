@@ -389,6 +389,7 @@ export interface BookingRequestPresentationModel {
   resourceExecutionMode: "parallel" | "sequential";
   changeResourceExecutionMode: (value: "parallel" | "sequential") => void;
   resourceSelectionCount: number;
+  resourceSelectedServiceCount: number;
   resourceVisitDurationMinutes: number;
   resourceScheduleSegments: Array<{label:string;startsAt:string;endsAt:string}>;
   bundleVisitDurationMinutes: number;
@@ -1239,6 +1240,7 @@ export default function BookingRequestPage({ renderPresentation, renderResourceS
       resourceExecutionMode,
       changeResourceExecutionMode: (value) => { setResourceExecutionMode(value); setResourceSelectionError(""); setError(""); setSelectedSlotStartAt(""); },
       resourceSelectionCount,
+      resourceSelectedServiceCount: resourceSelections.length,
       resourceVisitDurationMinutes, resourceScheduleSegments,
       bundleVisitDurationMinutes, selectedBundleServices,
       bookingDate, setBookingDate, slots, slotsLoading, selectedSlot,
