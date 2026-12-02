@@ -65,6 +65,13 @@ def main():
     output = pathlib.Path(args.output)
     if not output.is_absolute():
         parser.error("output must be absolute")
+    # The deployment invokes this program with root privileges. Only the
+    # dedicated Nginx include may be read or replaced in that mode; alternate
+    # paths are for non-privileged fixture tests.
+    if os.geteuid() == 0 and (args.output != DEFAULT_OUTPUT or output.parent.is_symlink()):
+        parser.error("privileged output must be the dedicated Nginx include")
+    if output.is_symlink():
+        parser.error("output must not be a symlink")
     if args.check:
         validate_include(output)
         return

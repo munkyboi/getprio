@@ -50,6 +50,24 @@ test('invalid or stale CIDR sources fail closed without replacing the previous i
   assert.notEqual(run('python3', [installer, '--check', '--output', include]).status, 0);
 });
 
+test('privileged installer refuses alternate output paths and symlink outputs', () => {
+  const { root, include } = fixture();
+  const pretendRoot = [
+    '-c',
+    'import os, runpy, sys; script, output = sys.argv[1:3]; os.geteuid = lambda: 0; sys.argv = [script, "--output", output]; runpy.run_path(script, run_name="__main__")',
+    installer,
+    include,
+  ];
+  const rootAttempt = run('python3', pretendRoot);
+  assert.notEqual(rootAttempt.status, 0);
+  assert.match(rootAttempt.stderr, /privileged output must be the dedicated Nginx include/u);
+  const link = path.join(root, 'link.conf');
+  fs.symlinkSync(include, link);
+  const linkAttempt = run('python3', [installer, '--check', '--output', link]);
+  assert.notEqual(linkAttempt.status, 0);
+  assert.match(linkAttempt.stderr, /output must not be a symlink/u);
+});
+
 test('configuration refuses an invalid CIDR update before changing a site', () => {
   const { root, v4, v6, include } = fixture();
   const site = path.join(root, 'getprio.conf');
