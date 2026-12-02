@@ -20,10 +20,10 @@ function errorMessage(error: unknown) {
   return error instanceof Error ? error.message : "The rate limit policy is unavailable."
 }
 
-export function PlatformRateLimitRecovery({ onBack, onSessionExpired }: {
+export function PlatformRateLimitRecovery({ onBack, onSessionExpired }: Readonly<{
   onBack: () => void
   onSessionExpired: () => void
-}) {
+}>) {
   const [status, setStatus] = useState<PlatformRateLimitRecoveryStatus | null>(null)
   const [limit, setLimit] = useState("")
   const [duration, setDuration] = useState("15")
@@ -55,7 +55,9 @@ export function PlatformRateLimitRecovery({ onBack, onSessionExpired }: {
 
   const parsedLimit = Number(limit)
   const parsedDuration = Number(duration)
-  const validReason = reason.trim().length >= 8 && reason.trim().length <= 500
+  const normalizedReason = reason.replace(/\s+/g, " ").trim()
+  const validReason = normalizedReason.length >= 8 && normalizedReason.length <= 500 &&
+    ![...normalizedReason].some(character => character.codePointAt(0)! < 32 || character.codePointAt(0) === 127)
   const validLimit = status !== null && Number.isSafeInteger(parsedLimit) && parsedLimit >= status.baselineLimit && parsedLimit <= status.maxLimit
   const validDuration = status !== null && Number.isSafeInteger(parsedDuration) && parsedDuration >= 1 && parsedDuration <= status.maxDurationMinutes
 
@@ -66,8 +68,8 @@ export function PlatformRateLimitRecovery({ onBack, onSessionExpired }: {
     setNotice(null)
     try {
       const next = reset
-        ? await platformRateLimitRecoveryApi.reset(status.revision, reason.trim())
-        : await platformRateLimitRecoveryApi.update(parsedLimit, parsedDuration, status.revision, reason.trim())
+        ? await platformRateLimitRecoveryApi.reset(status.revision, normalizedReason)
+        : await platformRateLimitRecoveryApi.update(parsedLimit, parsedDuration, status.revision, normalizedReason)
       setStatus(next)
       setLimit(String(next.overrideLimit ?? next.baselineLimit))
       setReason("")
@@ -87,8 +89,8 @@ export function PlatformRateLimitRecovery({ onBack, onSessionExpired }: {
     </div>
     <div><p className="text-xs font-semibold uppercase tracking-[0.14em] text-muted-foreground">Platform recovery</p><h1 className="mt-1 text-3xl font-semibold">API rate limit</h1><p className="mt-2 text-muted-foreground">Temporarily raise the shared API request limit while investigating a rate limit. The change expires automatically.</p></div>
     {error ? <Alert variant="destructive" role="alert"><AlertTriangle /><AlertTitle>Could not load or change the limit</AlertTitle><AlertDescription>{error}</AlertDescription></Alert> : null}
-    {notice ? <Alert role="status"><ShieldCheck /><AlertTitle>Policy updated</AlertTitle><AlertDescription>{notice}</AlertDescription></Alert> : null}
-    {loading ? <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground"><LoaderCircle className="size-4 animate-spin" /> Loading current policy…</p> : null}
+    {notice ? <output className="block"><Alert><ShieldCheck /><AlertTitle>Policy updated</AlertTitle><AlertDescription>{notice}</AlertDescription></Alert></output> : null}
+    {loading ? <output className="flex items-center gap-2 text-sm text-muted-foreground"><LoaderCircle className="size-4 animate-spin" /> Loading current policy…</output> : null}
     {status ? <>
       <Card><CardHeader><CardTitle>Current policy</CardTitle><CardDescription>Requests across Customer, Vendor, and Platform use this shared 15 minute window. Sign-in, verification, booking, and queue actions can also have separate limits.</CardDescription></CardHeader><CardContent><dl className="grid gap-3 text-sm sm:grid-cols-2">
         <div><dt className="text-muted-foreground">Effective limit</dt><dd className="font-semibold">{status.effectiveLimit.toLocaleString()} requests / {status.windowMinutes} min</dd></div>
