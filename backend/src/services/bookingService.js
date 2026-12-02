@@ -751,10 +751,14 @@ function applySelectionDurations(plan,snapshot){
   if(roots.length!==plan.items.length||plan.items.some((item,index)=>String(item.service._id)!==roots[index].serviceId))
     throw Object.assign(new Error('The selected resources must match the booking services in order.'),{statusCode:400,code:'BOOKING_SELECTION_SERVICE_MISMATCH'});
   const executionMode=snapshot.executionMode||plan.executionMode;
-  return{...plan,executionMode,items:plan.items.map((item,index)=>{const resources=snapshot.captured.items.filter(leaf=>leaf.serviceSelectionId===roots[index].serviceSelectionId&&leaf.selectionKind==='resource');
+  const serviceStages=executionMode==='sequential'&&snapshot.captured.items.every(leaf=>leaf.bookingScheduleVersion===2);
+  return{...plan,executionMode,items:plan.items.map((item,index)=>{const leaves=snapshot.captured.items.filter(leaf=>leaf.serviceSelectionId===roots[index].serviceSelectionId);
+    const resources=leaves.filter(leaf=>leaf.selectionKind==='resource');
     if(!resources.length)throw Object.assign(new Error('The selected resources must match the booking services in order.'),{statusCode:400,code:'BOOKING_SELECTION_SERVICE_MISMATCH'});
     const durations=resources.map(leaf=>leaf.durationMinutes);
-    return{...item,bookingQuantity:1,durationMinutes:executionMode==='sequential'?durations.reduce((sum,duration)=>sum+duration,0):Math.max(...durations)};})};
+    const durationMinutes=serviceStages?Math.max(...leaves.map(leaf=>leaf.durationMinutes))
+      :executionMode==='sequential'?durations.reduce((sum,duration)=>sum+duration,0):Math.max(...durations);
+    return{...item,bookingQuantity:1,durationMinutes};})};
 }
 function materializeComposedPlanAt({ plan, scheduledStartAt }) {
   let cursorAt = new Date(scheduledStartAt);
@@ -2084,6 +2088,8 @@ module.exports = {
   _getCheckInWindowState: getCheckInWindowState,
   createComposedBookingPlan: loadComposedBookingPlan,
   materializeComposedBookingPlanAt: materializeComposedPlanAt,
+  applySelectionDurations,
+  snapshotBookingBundleItems,
   applyQuotedBundlePrices,
   cancelCustomerBooking,
   assertServiceScheduleAvailability,
