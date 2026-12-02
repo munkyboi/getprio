@@ -53,6 +53,7 @@ import { PlanMatrix } from "@/components/plan-matrix"
 import { TenantAllowancePosture } from "@/components/tenant-allowance-posture"
 import { PlatformHelpCenterManager } from "@/components/platform-help-center"
 import { PlatformSettingsEditor } from "@/components/platform-settings-editor"
+import { PlatformRateLimitRecovery } from "@/components/platform-rate-limit-recovery"
 import { PlatformMaintenance } from "@/components/platform-maintenance"
 import { PlatformAiInference } from "@/components/platform-ai-inference"
 import { PlatformLogin } from "@/components/platform-login"
@@ -134,6 +135,7 @@ const routePathByLabel: Record<string, string> = {
   "Help Center / Guides": "/help-center/guides",
   "Help Center / FAQs": "/help-center/faqs",
   Settings: "/settings",
+  "Rate limit recovery": "/rate-limit-recovery",
   "My account": "/my-account",
 }
 
@@ -1585,6 +1587,7 @@ function App() {
   }, [])
   useEffect(() => {
     if (usesLiveData && authStatus !== "authenticated") return
+    if (activeRoute === "Rate limit recovery") return
     let mounted = true
     const load = async () => {
       setError(null)
@@ -1676,7 +1679,7 @@ function App() {
     }
     load().catch(() => mounted && setError("Unable to load the Platform read model."))
     return () => { mounted = false }
-  }, [authStatus, refreshToken, usersPage, usersSearch])
+  }, [activeRoute, authStatus, refreshToken, usersPage, usersSearch])
 
   useEffect(() => {
     const hasBackgroundWork = accountDeletionQueue?.requests.some((request) =>
@@ -1851,10 +1854,14 @@ function App() {
   const routeLabel = useMemo(() => isHelpCenterRoute ? activeRoute.replace("Help Center / ", "") : activeRoute === "Overview" ? "Platform control plane" : activeRoute, [activeRoute, isHelpCenterRoute])
 
   if (usesLiveData && authStatus === "checking") return <div className="grid min-h-screen place-items-center bg-background text-sm text-muted-foreground">Checking Platform session…</div>
-  if (usesLiveData && authStatus === "unavailable") return <div className="grid min-h-screen place-items-center bg-background px-4"><Alert variant="destructive" className="max-w-lg"><AlertTriangle /><AlertTitle>Authentication service unavailable</AlertTitle><AlertDescription>{authError || "Unable to verify the Platform session."}</AlertDescription></Alert></div>
+  if (usesLiveData && authStatus === "unavailable") return <div className="grid min-h-screen place-items-center bg-background px-4"><Alert variant="destructive" className="max-w-lg"><AlertTriangle /><AlertTitle>Authentication service unavailable</AlertTitle><AlertDescription>{authError || "Unable to verify the Platform session."}<span className="mt-3 block"><Button variant="outline" className="h-11" onClick={() => window.location.reload()}>Retry session check</Button></span></AlertDescription></Alert></div>
   if (usesLiveData && authStatus === "mfa-enrollment-required") return <div className="min-h-screen bg-background px-4 py-8 md:px-8"><div className="mx-auto grid max-w-4xl gap-5"><Alert variant="destructive"><ShieldCheck /><AlertTitle>Set up required MFA to continue</AlertTitle><AlertDescription>{authError || "Your account needs a security method before Platform access can continue."}</AlertDescription></Alert><PlatformAccountSettings live mfaEnrollmentOnly onMfaEnrollmentComplete={() => { setAuthError(null); setAuthStatus("authenticated") }} onPasswordChanged={() => { setAuthStatus("signed-out"); setViewer(null) }} onSessionExpired={handleAccountSessionExpired} /></div></div>
   if (usesLiveData && authStatus === "forbidden") return <div className="grid min-h-screen place-items-center bg-background px-4"><Alert variant="destructive" className="max-w-lg"><ShieldCheck /><AlertTitle>Platform access denied</AlertTitle><AlertDescription>{authError || "Your session is valid, but this account is not authorized to access the Platform dashboard."}</AlertDescription></Alert></div>
   if (usesLiveData && authStatus === "signed-out") return <PlatformLogin dark={dark} onToggleTheme={() => setDark((value) => !value)} onAuthenticated={handleAuthenticated} />
+  if (activeRoute === "Rate limit recovery") return <div className="min-h-screen bg-background text-foreground">
+    <header className="flex min-h-14 items-center justify-between gap-3 border-b px-4 sm:px-6"><span className="font-semibold">GetPrio Platform</span><div className="flex items-center gap-2"><Button variant="ghost" size="icon" aria-label={dark ? "Switch to light theme" : "Switch to dark theme"} onClick={() => setDark(value => !value)}>{dark ? <Sun /> : <Moon />}</Button><Button variant="outline" className="h-11" onClick={() => void handleLogout()}>Log out</Button></div></header>
+    <PlatformRateLimitRecovery onBack={() => navigate("Settings")} onSessionExpired={handleAccountSessionExpired} />
+  </div>
 
   const activeViewer = viewer || { user: { id: "fixture", displayName: "Carlo Abella", role: "Platform Admin" }, capabilities: fixtureCapabilities, navigation: ["overview", "operations", "developer", "billing", "trust", "settings"] as PlatformViewerContext["navigation"], sessionExpiresAt: "" }
   const availableCapabilities = new Set(activeViewer.capabilities)
@@ -1880,7 +1887,7 @@ function App() {
                 : activeRoute === "My account" ? <PlatformAccountSettings live={usesLiveData} onPasswordChanged={() => { setAuthStatus("signed-out"); setViewer(null) }} onSessionExpired={handleAccountSessionExpired} />
                 : isHelpCenterRoute && viewer && availableCapabilities.has("platform.help_center.manage") ? <PlatformHelpCenterManager page={activeRoute.replace("Help Center / ", "").toLowerCase() as "overview" | "topics" | "guides" | "faqs"} onNavigate={(page) => navigate(`Help Center / ${page[0].toUpperCase()}${page.slice(1)}`)} />
                   : activeRoute === "Service health" ? <ServiceHealthPage health={serviceHealth} error={error} maintenance={viewer ? <PlatformMaintenance live={usesLiveData} editable={usesLiveData && availableCapabilities.has("platform.settings.manage")} /> : <p className="text-sm text-muted-foreground">Waiting for Platform authorization…</p>} />
-                  : error ? <Alert variant="destructive"><AlertTriangle /><AlertTitle>Platform unavailable</AlertTitle><AlertDescription>{error}</AlertDescription></Alert>
+                  : error ? <Alert variant="destructive"><AlertTriangle /><AlertTitle>Platform unavailable</AlertTitle><AlertDescription>{error}<span className="mt-3 block"><Button variant="outline" className="h-11" onClick={() => navigate("Rate limit recovery")}>Open rate limit recovery</Button></span></AlertDescription></Alert>
                     : overview && viewer && serviceHealth && queueOperations && tenants && releaseReadiness
                       ? activeRoute === "Overview" ? <Overview overview={overview} health={serviceHealth} viewer={viewer} />
                           : activeRoute === "Queues & recovery" ? <QueueOperations operations={queueOperations} onPreview={handleQueueRepairPreview} onExecute={handleQueueRepairExecute} />
@@ -1890,7 +1897,7 @@ function App() {
                                   : activeRoute === "Billing & credits" && billing ? <Billing billing={billing} canSuspend={availableCapabilities.has("platform.subscription_lifecycle.manage")} canResolveRefunds={availableCapabilities.has("platform.credit_adjustments.manage")} canResolveDisputes={availableCapabilities.has("platform.credit_disputes.manage")} onPreviewSuspend={handleSubscriptionSuspendPreview} onExecuteSuspend={handleSubscriptionSuspendExecute} onPreviewCreditCase={handleCreditCasePreview} onResolveCreditRefund={handleCreditRefundResolve} onResolveCreditDispute={handleCreditDisputeResolve} />
                                     : activeRoute === "Moderation" && moderation ? <Moderation moderation={moderation} canManage={availableCapabilities.has("platform.settings.manage")} onPreview={handleModerationPreview} onExecute={handleModerationExecute} />
                                       : activeRoute === "Release readiness" ? <ReleaseReadiness readiness={releaseReadiness} />
-                                        : activeRoute === "Settings" && settings ? <PlatformSettingsEditor settings={settings.settings} controls={settings.controls} editable={usesLiveData && availableCapabilities.has("platform.settings.manage")} onSave={handlePlatformSettingsSave} onRefresh={requestPlatformRefresh} />
+                                        : activeRoute === "Settings" && settings ? <div className="grid gap-5"><Card><CardHeader><CardTitle>API rate limit recovery</CardTitle><CardDescription>View the shared API limit or temporarily raise it during an incident. Changes require verified Platform Admin access and are audited.</CardDescription></CardHeader><CardContent><Button variant="outline" className="h-11" onClick={() => navigate("Rate limit recovery")}>Manage API rate limit <ArrowUpRight data-icon="inline-end" /></Button></CardContent></Card><PlatformSettingsEditor settings={settings.settings} controls={settings.controls} editable={usesLiveData && availableCapabilities.has("platform.settings.manage")} onSave={handlePlatformSettingsSave} onRefresh={requestPlatformRefresh} /></div>
                                           : activeRoute === "Developer projects" && developerProject && selectedProjectId ? <DeveloperProjects project={developerProject} projects={developerProjects} selectedProjectId={selectedProjectId} onProjectChange={selectDeveloperProject} projectLoading={developerProjectLoading} onWebhookAction={handleDeveloperWebhookAction} onDeveloperApprovalReview={handleDeveloperApprovalReview} onSandboxAction={handleSandboxAction} onRateLimitUpdate={handleRateLimitUpdate} onRevokeApiKey={handleDeveloperApiKeyRevoke} />
                                             : <RoutePlaceholder route={activeRoute} />
                       : <div className="grid min-h-[420px] place-items-center text-sm text-muted-foreground">Loading Platform overview…</div>}
