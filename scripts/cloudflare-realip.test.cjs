@@ -18,36 +18,42 @@ function fixture() {
   return { root, v4, v6, include };
 }
 
-function run(command, args, env) {
-  return spawnSync(command, args, { encoding: 'utf8', env: { ...process.env, ...env } });
+function runPython(args) {
+  return spawnSync('/usr/bin/python3', args, { encoding: 'utf8', shell: false });
+}
+
+function runConfigure(env) {
+  // The child PATH supplies only the fake nginx/sudo commands used to force a
+  // rollback; the launched Bash executable and script remain fixed paths.
+  return spawnSync('/bin/bash', [configure], { encoding: 'utf8', shell: false, env: { ...process.env, ...env } });
 }
 
 test('official-source format creates a fresh IPv4 and IPv6 trust include', () => {
   const { v4, v6, include } = fixture();
   const args = [installer, '--output', include, '--source-v4', `file://${v4}`, '--source-v6', `file://${v6}`];
-  assert.equal(run('python3', args).status, 0);
+  assert.equal(runPython(args).status, 0);
   const content = fs.readFileSync(include, 'utf8');
   assert.equal((content.match(/^set_real_ip_from /gm) || []).length, 15);
   assert.match(content, /real_ip_header CF-Connecting-IP;/);
-  assert.equal(run('python3', [installer, '--check', '--output', include]).status, 0);
-  assert.equal(run('python3', args).status, 0);
+  assert.equal(runPython([installer, '--check', '--output', include]).status, 0);
+  assert.equal(runPython(args).status, 0);
   assert.equal(fs.readFileSync(include, 'utf8'), content);
 });
 
 test('invalid or stale CIDR sources fail closed without replacing the previous include', () => {
   const { v4, v6, include } = fixture();
   const args = [installer, '--output', include, '--source-v4', `file://${v4}`, '--source-v6', `file://${v6}`];
-  assert.equal(run('python3', args).status, 0);
+  assert.equal(runPython(args).status, 0);
   const previous = fs.readFileSync(include, 'utf8');
   const old = new Date(Date.now() - 26 * 60 * 60 * 1000);
   fs.utimesSync(include, old, old);
-  assert.notEqual(run('python3', [installer, '--check', '--output', include]).status, 0);
+  assert.notEqual(runPython([installer, '--check', '--output', include]).status, 0);
   fs.writeFileSync(v4, '0.0.0.0/0\n');
-  assert.notEqual(run('python3', args).status, 0);
+  assert.notEqual(runPython(args).status, 0);
   assert.equal(fs.readFileSync(include, 'utf8'), previous);
-  assert.notEqual(run('python3', [installer, '--check', '--output', include]).status, 0);
+  assert.notEqual(runPython([installer, '--check', '--output', include]).status, 0);
   fs.writeFileSync(include, previous.replace('real_ip_recursive off;', 'allow all;\nreal_ip_recursive off;'));
-  assert.notEqual(run('python3', [installer, '--check', '--output', include]).status, 0);
+  assert.notEqual(runPython([installer, '--check', '--output', include]).status, 0);
 });
 
 test('privileged installer refuses alternate output paths and symlink outputs', () => {
@@ -58,12 +64,12 @@ test('privileged installer refuses alternate output paths and symlink outputs', 
     installer,
     include,
   ];
-  const rootAttempt = run('python3', pretendRoot);
+  const rootAttempt = runPython(pretendRoot);
   assert.notEqual(rootAttempt.status, 0);
   assert.match(rootAttempt.stderr, /privileged output must be the dedicated Nginx include/u);
   const link = path.join(root, 'link.conf');
   fs.symlinkSync(include, link);
-  const linkAttempt = run('python3', [installer, '--check', '--output', link]);
+  const linkAttempt = runPython([installer, '--check', '--output', link]);
   assert.notEqual(linkAttempt.status, 0);
   assert.match(linkAttempt.stderr, /output must not be a symlink/u);
 });
@@ -74,7 +80,7 @@ test('configuration refuses an invalid CIDR update before changing a site', () =
   const original = 'server { server_name api.getprio.online sandbox-api.getprio.online; proxy_pass http://127.0.0.1:5000; proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for; }\n';
   fs.writeFileSync(site, original);
   fs.writeFileSync(v6, '::/0\n');
-  const result = run('bash', [configure], {
+  const result = runConfigure({
     NGINX_SITE_FILE: site, NGINX_APP_ROOT: '/srv/getprio', NGINX_REQUIRE_ALL: '0',
     NGINX_SKIP_RELOAD: '1', NGINX_REALIP_INCLUDE_FILE: include,
     NGINX_REALIP_V4_SOURCE: `file://${v4}`, NGINX_REALIP_V6_SOURCE: `file://${v6}`,
@@ -99,7 +105,7 @@ test('failed Nginx validation restores both the site and previous trust list', (
     const file = path.join(bin, name);
     fs.writeFileSync(file, body, { mode: 0o755 });
   }
-  const result = run('bash', [configure], {
+  const result = runConfigure({
     PATH: `${bin}:${process.env.PATH}`, NGINX_SITE_FILE: site, NGINX_APP_ROOT: '/srv/getprio',
     NGINX_REQUIRE_ALL: '0', NGINX_REALIP_INCLUDE_FILE: include,
     NGINX_REALIP_V4_SOURCE: `file://${v4}`, NGINX_REALIP_V6_SOURCE: `file://${v6}`,
