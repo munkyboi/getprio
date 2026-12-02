@@ -1021,7 +1021,7 @@ function PlatformSidebar({ activeRoute, dark, onRouteChange, viewer, onLogout }:
         </SidebarHeader>
         <SidebarContent className="overflow-hidden">
           <ScrollArea className="min-h-0 flex-1">
-            {viewer ? navGroups.map((group) => { const items = group.items.filter((item) => capabilities.has(item.capability)); return items.length ? <SidebarGroup key={group.label}><SidebarGroupLabel>{group.label}</SidebarGroupLabel><SidebarGroupContent><SidebarMenu>{items.map((item) => <PlatformNavigationItem key={item.label} item={item} activeRoute={activeRoute} onRouteChange={onRouteChange} />)}</SidebarMenu></SidebarGroupContent></SidebarGroup> : null }) : <SidebarGroup><SidebarGroupLabel>Recovery</SidebarGroupLabel><SidebarGroupContent><SidebarMenu><SidebarMenuItem><SidebarMenuButton isActive={activeRoute === "Rate limit recovery"} onClick={() => onRouteChange("Rate limit recovery")}><ShieldCheck /><span>API rate limit</span></SidebarMenuButton></SidebarMenuItem><SidebarMenuItem><SidebarMenuButton onClick={() => onRouteChange("Settings")}><Settings2 /><span>Back to Platform</span></SidebarMenuButton></SidebarMenuItem></SidebarMenu></SidebarGroupContent></SidebarGroup>}
+            {viewer ? navGroups.map((group) => { const items = group.items.filter((item) => capabilities.has(item.capability)); return items.length ? <SidebarGroup key={group.label}><SidebarGroupLabel>{group.label}</SidebarGroupLabel><SidebarGroupContent><SidebarMenu>{items.map((item) => <PlatformNavigationItem key={item.label} item={item} activeRoute={activeRoute} onRouteChange={onRouteChange} />)}</SidebarMenu></SidebarGroupContent></SidebarGroup> : null }) : <SidebarGroup><SidebarGroupLabel>Recovery</SidebarGroupLabel><SidebarGroupContent><SidebarMenu><SidebarMenuItem><SidebarMenuButton isActive={activeRoute === "Rate limit recovery"} onClick={() => onRouteChange("Rate limit recovery")}><ShieldCheck /><span>API rate limit</span></SidebarMenuButton></SidebarMenuItem>{activeRoute === "Rate limit recovery" ? <SidebarMenuItem><SidebarMenuButton onClick={() => onRouteChange("Settings")}><Settings2 /><span>Back to Platform</span></SidebarMenuButton></SidebarMenuItem> : null}</SidebarMenu></SidebarGroupContent></SidebarGroup>}
           </ScrollArea>
         </SidebarContent>
         <SidebarFooter className="p-3">
@@ -1875,11 +1875,15 @@ function App() {
     </SidebarProvider>
   </TooltipProvider>
 
-  const activeViewer = viewer || { user: { id: "fixture", displayName: "Carlo Abella", role: "Platform Admin" }, capabilities: fixtureCapabilities, navigation: ["overview", "operations", "developer", "billing", "trust", "settings"] as PlatformViewerContext["navigation"], sessionExpiresAt: "" }
-  const availableCapabilities = new Set(activeViewer.capabilities)
+  const activeViewer = viewer || (!usesLiveData ? { user: { id: "fixture", displayName: "Carlo Abella", role: "Platform Admin" }, capabilities: fixtureCapabilities, navigation: ["overview", "operations", "developer", "billing", "trust", "settings"] as PlatformViewerContext["navigation"], sessionExpiresAt: "" } : null)
+  const availableCapabilities = new Set(activeViewer?.capabilities ?? [])
 
   let mainContent: ReactNode
-  if (activeRoute === "AI Inference") {
+  if (usesLiveData && !viewer) {
+    mainContent = error
+      ? <Alert variant="destructive"><AlertTriangle /><AlertTitle>Platform unavailable</AlertTitle><AlertDescription>{error}<span className="mt-3 block"><Button variant="outline" className="h-11" onClick={() => navigate("Rate limit recovery")}>Open rate limit recovery</Button></span></AlertDescription></Alert>
+      : <div className="grid min-h-[420px] place-items-center text-sm text-muted-foreground">Loading Platform navigation…</div>
+  } else if (activeRoute === "AI Inference") {
     mainContent = <PlatformAiInference live={usesLiveData} canRead={availableCapabilities.has("platform.ai_inference.read")} canManage={availableCapabilities.has("platform.ai_inference.manage")} canReadResources={availableCapabilities.has("platform.resource_inventory.read")} onSessionExpired={handleAccountSessionExpired} />
   } else if (activeRoute === "My account") {
     mainContent = <PlatformAccountSettings live={usesLiveData} onPasswordChanged={() => { setAuthStatus("signed-out"); setViewer(null) }} onSessionExpired={handleAccountSessionExpired} />

@@ -16,6 +16,8 @@ test("recovery route bypasses the aggregate-limited dashboard read models", () =
   assert.match(app, /if \(isRecoveryRoute\) return <TooltipProvider>[^]*?<SidebarProvider defaultOpen>[^]*?<PlatformSidebar[^]*?viewer=\{viewer\}[^]*?<SidebarInset[^]*?<PlatformRateLimitRecovery/)
   assert.match(app, /viewer \? navGroups\.map[^]*?<SidebarGroupLabel>Recovery<\/SidebarGroupLabel>/)
   assert.match(app, /viewer\?\.user\.displayName \?\? "Platform session"/)
+  assert.match(app, /const activeViewer = viewer \|\| \(!usesLiveData \? \{ user: \{ id: "fixture"/)
+  assert.match(app, /if \(usesLiveData && !viewer\) \{[^]*?Loading Platform navigation/)
   assert.match(app, /else if \(error\) \{[^]*?Open rate limit recovery/)
   assert.match(app, /else if \(activeRoute === "Settings" && settings\) mainContent = <div[^]*?Manage API rate limit/)
 })
