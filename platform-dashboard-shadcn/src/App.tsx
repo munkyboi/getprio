@@ -1009,8 +1009,8 @@ function PlatformNavigationItem({ item, activeRoute, onRouteChange }: { item: Na
   </SidebarMenuItem>
 }
 
-function PlatformSidebar({ activeRoute, dark, onRouteChange, viewer, onLogout }: { activeRoute: string; dark: boolean; onRouteChange: (route: string) => void; viewer: PlatformViewerContext; onLogout: () => void }) {
-  const capabilities = new Set(viewer.capabilities)
+function PlatformSidebar({ activeRoute, dark, onRouteChange, viewer, onLogout }: { activeRoute: string; dark: boolean; onRouteChange: (route: string) => void; viewer: PlatformViewerContext | null; onLogout: () => void }) {
+  const capabilities = new Set(viewer?.capabilities ?? [])
   const [signOutOpen, setSignOutOpen] = useState(false)
   return (
     <>
@@ -1021,7 +1021,7 @@ function PlatformSidebar({ activeRoute, dark, onRouteChange, viewer, onLogout }:
         </SidebarHeader>
         <SidebarContent className="overflow-hidden">
           <ScrollArea className="min-h-0 flex-1">
-            {navGroups.map((group) => { const items = group.items.filter((item) => capabilities.has(item.capability)); return items.length ? <SidebarGroup key={group.label}><SidebarGroupLabel>{group.label}</SidebarGroupLabel><SidebarGroupContent><SidebarMenu>{items.map((item) => <PlatformNavigationItem key={item.label} item={item} activeRoute={activeRoute} onRouteChange={onRouteChange} />)}</SidebarMenu></SidebarGroupContent></SidebarGroup> : null })}
+            {viewer ? navGroups.map((group) => { const items = group.items.filter((item) => capabilities.has(item.capability)); return items.length ? <SidebarGroup key={group.label}><SidebarGroupLabel>{group.label}</SidebarGroupLabel><SidebarGroupContent><SidebarMenu>{items.map((item) => <PlatformNavigationItem key={item.label} item={item} activeRoute={activeRoute} onRouteChange={onRouteChange} />)}</SidebarMenu></SidebarGroupContent></SidebarGroup> : null }) : <SidebarGroup><SidebarGroupLabel>Recovery</SidebarGroupLabel><SidebarGroupContent><SidebarMenu><SidebarMenuItem><SidebarMenuButton isActive={activeRoute === "Rate limit recovery"} onClick={() => onRouteChange("Rate limit recovery")}><ShieldCheck /><span>API rate limit</span></SidebarMenuButton></SidebarMenuItem>{activeRoute === "Rate limit recovery" ? <SidebarMenuItem><SidebarMenuButton onClick={() => onRouteChange("Settings")}><Settings2 /><span>Back to Platform</span></SidebarMenuButton></SidebarMenuItem> : null}</SidebarMenu></SidebarGroupContent></SidebarGroup>}
           </ScrollArea>
         </SidebarContent>
         <SidebarFooter className="p-3">
@@ -1029,17 +1029,17 @@ function PlatformSidebar({ activeRoute, dark, onRouteChange, viewer, onLogout }:
             <SidebarMenuItem>
               <DropdownMenu>
                 <DropdownMenuTrigger render={<SidebarMenuButton size="lg" aria-label="Open account menu" />}>
-                  <span className="grid size-7 shrink-0 place-items-center rounded-full bg-brand-subtle text-xs font-semibold text-foreground">{viewer.user.displayName.split(" ").map((part) => part[0]).join("").slice(0, 2).toUpperCase()}</span>
-                  <span className="grid min-w-0 flex-1 text-left leading-tight"><span className="truncate font-medium">{viewer.user.displayName}</span><span className="truncate text-xs text-sidebar-foreground/60">{viewer.user.role}</span></span>
+                  <span className="grid size-7 shrink-0 place-items-center rounded-full bg-brand-subtle text-xs font-semibold text-foreground">{viewer ? viewer.user.displayName.split(" ").map((part) => part[0]).join("").slice(0, 2).toUpperCase() : <ShieldCheck className="size-4" />}</span>
+                  <span className="grid min-w-0 flex-1 text-left leading-tight"><span className="truncate font-medium">{viewer?.user.displayName ?? "Platform session"}</span><span className="truncate text-xs text-sidebar-foreground/60">{viewer?.user.role ?? "Recovery mode"}</span></span>
                   <ChevronDown className="ml-auto size-4 text-sidebar-foreground/50" />
                 </DropdownMenuTrigger>
                 <DropdownMenuContent side="top" align="end" sideOffset={8} className="min-w-56">
                   <DropdownMenuGroup>
-                    <DropdownMenuLabel className="grid gap-1"><span className="truncate font-medium">{viewer.user.displayName}</span><span className="truncate text-xs font-normal text-muted-foreground">{viewer.user.role}</span></DropdownMenuLabel>
+                    <DropdownMenuLabel className="grid gap-1"><span className="truncate font-medium">{viewer?.user.displayName ?? "Platform session"}</span><span className="truncate text-xs font-normal text-muted-foreground">{viewer?.user.role ?? "Recovery mode"}</span></DropdownMenuLabel>
                   </DropdownMenuGroup>
                   <DropdownMenuSeparator />
                   <DropdownMenuGroup>
-                    <DropdownMenuItem onClick={() => onRouteChange("My account")}>My account</DropdownMenuItem>
+                    {viewer ? <DropdownMenuItem onClick={() => onRouteChange("My account")}>My account</DropdownMenuItem> : null}
                   </DropdownMenuGroup>
                   <DropdownMenuSeparator />
                   <DropdownMenuGroup>
@@ -1859,16 +1859,31 @@ function App() {
   if (usesLiveData && authStatus === "mfa-enrollment-required") return <div className="min-h-screen bg-background px-4 py-8 md:px-8"><div className="mx-auto grid max-w-4xl gap-5"><Alert variant="destructive"><ShieldCheck /><AlertTitle>Set up required MFA to continue</AlertTitle><AlertDescription>{authError || "Your account needs a security method before Platform access can continue."}</AlertDescription></Alert><PlatformAccountSettings live mfaEnrollmentOnly onMfaEnrollmentComplete={() => { setAuthError(null); setAuthStatus("authenticated") }} onPasswordChanged={() => { setAuthStatus("signed-out"); setViewer(null) }} onSessionExpired={handleAccountSessionExpired} /></div></div>
   if (usesLiveData && authStatus === "forbidden") return <div className="grid min-h-screen place-items-center bg-background px-4"><Alert variant="destructive" className="max-w-lg"><ShieldCheck /><AlertTitle>Platform access denied</AlertTitle><AlertDescription>{authError || "Your session is valid, but this account is not authorized to access the Platform dashboard."}</AlertDescription></Alert></div>
   if (usesLiveData && authStatus === "signed-out") return <PlatformLogin dark={dark} onToggleTheme={() => setDark((value) => !value)} onAuthenticated={handleAuthenticated} />
-  if (isRecoveryRoute) return <div className="min-h-screen bg-background text-foreground">
-    <header className="flex min-h-14 items-center justify-between gap-3 border-b px-4 sm:px-6"><span className="font-semibold">GetPrio Platform</span><div className="flex items-center gap-2"><Button variant="ghost" size="icon" aria-label={dark ? "Switch to light theme" : "Switch to dark theme"} onClick={() => setDark(value => !value)}>{dark ? <Sun /> : <Moon />}</Button><Button variant="outline" className="h-11" onClick={() => void handleLogout()}>Log out</Button></div></header>
-    <PlatformRateLimitRecovery onBack={() => navigate("Settings")} onSessionExpired={handleAccountSessionExpired} />
-  </div>
+  if (isRecoveryRoute) return <TooltipProvider>
+    <SidebarProvider defaultOpen>
+      <PlatformSidebar activeRoute={activeRoute} dark={dark} viewer={viewer} onRouteChange={navigate} onLogout={handleLogout} />
+      <SidebarInset className="min-w-0">
+        <header className="sticky top-0 z-10 flex h-14 shrink-0 items-center gap-2 border-b bg-background/95 px-4 backdrop-blur supports-[backdrop-filter]:bg-background/80 md:px-6">
+          <SidebarTrigger className="-ml-1" aria-label="Toggle Platform navigation"><PanelLeft data-icon="inline-start" /></SidebarTrigger>
+          <Separator orientation="vertical" className="mr-1 h-4" />
+          <div className="flex min-w-0 items-center gap-2 text-sm"><span className="font-medium">API rate limit</span><span className="hidden text-muted-foreground sm:inline">Platform recovery</span></div>
+          <div className="ml-auto flex items-center gap-1"><Button variant="ghost" size="icon" aria-label={dark ? "Switch to light theme" : "Switch to dark theme"} onClick={() => setDark(value => !value)}>{dark ? <Sun /> : <Moon />}</Button></div>
+        </header>
+        <main className="min-w-0 flex-1 p-4 md:p-6 lg:p-8"><div className="mx-auto max-w-[1440px]"><PlatformRateLimitRecovery onBack={() => navigate("Settings")} onSessionExpired={handleAccountSessionExpired} /></div></main>
+        <footer className="border-t px-4 py-3 text-center text-xs text-muted-foreground md:px-6">© 2026 MNK-Labs Software Development Services</footer>
+      </SidebarInset>
+    </SidebarProvider>
+  </TooltipProvider>
 
-  const activeViewer = viewer || { user: { id: "fixture", displayName: "Carlo Abella", role: "Platform Admin" }, capabilities: fixtureCapabilities, navigation: ["overview", "operations", "developer", "billing", "trust", "settings"] as PlatformViewerContext["navigation"], sessionExpiresAt: "" }
-  const availableCapabilities = new Set(activeViewer.capabilities)
+  const activeViewer = viewer || (!usesLiveData ? { user: { id: "fixture", displayName: "Carlo Abella", role: "Platform Admin" }, capabilities: fixtureCapabilities, navigation: ["overview", "operations", "developer", "billing", "trust", "settings"] as PlatformViewerContext["navigation"], sessionExpiresAt: "" } : null)
+  const availableCapabilities = new Set(activeViewer?.capabilities ?? [])
 
   let mainContent: ReactNode
-  if (activeRoute === "AI Inference") {
+  if (usesLiveData && !viewer) {
+    mainContent = error
+      ? <Alert variant="destructive"><AlertTriangle /><AlertTitle>Platform unavailable</AlertTitle><AlertDescription>{error}<span className="mt-3 block"><Button variant="outline" className="h-11" onClick={() => navigate("Rate limit recovery")}>Open rate limit recovery</Button></span></AlertDescription></Alert>
+      : <div className="grid min-h-[420px] place-items-center text-sm text-muted-foreground">Loading Platform navigation…</div>
+  } else if (activeRoute === "AI Inference") {
     mainContent = <PlatformAiInference live={usesLiveData} canRead={availableCapabilities.has("platform.ai_inference.read")} canManage={availableCapabilities.has("platform.ai_inference.manage")} canReadResources={availableCapabilities.has("platform.resource_inventory.read")} onSessionExpired={handleAccountSessionExpired} />
   } else if (activeRoute === "My account") {
     mainContent = <PlatformAccountSettings live={usesLiveData} onPasswordChanged={() => { setAuthStatus("signed-out"); setViewer(null) }} onSessionExpired={handleAccountSessionExpired} />

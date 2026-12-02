@@ -82,16 +82,15 @@ export function PlatformRateLimitRecovery({ onBack, onSessionExpired }: Readonly
     }
   }
 
-  return <div className="mx-auto grid max-w-3xl gap-5 px-4 py-6 sm:px-6">
-    <div className="flex flex-wrap items-center justify-between gap-3">
-      <Button variant="outline" className="h-11" onClick={onBack}><ArrowLeft data-icon="inline-start" /> Back to Platform</Button>
+  return <div className="grid gap-6">
+    <div className="flex flex-wrap items-start justify-between gap-4">
+      <div className="grid gap-2"><Button variant="ghost" size="sm" className="-ml-3 w-fit" onClick={onBack}><ArrowLeft data-icon="inline-start" /> Settings</Button><h1 className="text-3xl font-semibold tracking-tight md:text-4xl">API rate limit</h1><p className="max-w-2xl text-muted-foreground">Temporarily raise the shared API request limit while investigating a rate limit. The change expires automatically.</p></div>
       <Button variant="outline" className="h-11" onClick={() => void load()} disabled={loading || busy}><RefreshCw data-icon="inline-start" /> Refresh policy</Button>
     </div>
-    <div><p className="text-xs font-semibold uppercase tracking-[0.14em] text-muted-foreground">Platform recovery</p><h1 className="mt-1 text-3xl font-semibold">API rate limit</h1><p className="mt-2 text-muted-foreground">Temporarily raise the shared API request limit while investigating a rate limit. The change expires automatically.</p></div>
     {error ? <Alert variant="destructive" role="alert"><AlertTriangle /><AlertTitle>Could not load or change the limit</AlertTitle><AlertDescription>{error}</AlertDescription></Alert> : null}
     {notice ? <output className="block"><Alert><ShieldCheck /><AlertTitle>Policy updated</AlertTitle><AlertDescription>{notice}</AlertDescription></Alert></output> : null}
     {loading ? <output className="flex items-center gap-2 text-sm text-muted-foreground"><LoaderCircle className="size-4 animate-spin" /> Loading current policy…</output> : null}
-    {status ? <>
+    {status ? <div className="grid min-w-0 items-start gap-5 xl:grid-cols-2">
       <Card><CardHeader><CardTitle>Current policy</CardTitle><CardDescription>Requests across Customer, Vendor, and Platform use this shared 15 minute window. Sign-in, verification, booking, and queue actions can also have separate limits.</CardDescription></CardHeader><CardContent><dl className="grid gap-3 text-sm sm:grid-cols-2">
         <div><dt className="text-muted-foreground">Effective limit</dt><dd className="font-semibold">{status.effectiveLimit.toLocaleString()} requests / {status.windowMinutes} min</dd></div>
         <div><dt className="text-muted-foreground">Standard limit</dt><dd>{status.baselineLimit.toLocaleString()} requests / {status.windowMinutes} min</dd></div>
@@ -106,6 +105,6 @@ export function PlatformRateLimitRecovery({ onBack, onSessionExpired }: Readonly
         <div className="grid gap-2"><label htmlFor="aggregate-reason" className="text-sm font-medium">Audit reason for either action</label><Textarea id="aggregate-reason" value={reason} onChange={event => setReason(event.target.value)} minLength={8} maxLength={500} placeholder="Explain why this temporary change is needed" disabled={busy} /><p className="text-xs text-muted-foreground">8–500 characters. Every change and reset is audited.</p></div>
         <div className="flex flex-col gap-2 sm:flex-row"><Button className="h-11" disabled={busy || !validReason || !validLimit || !validDuration} onClick={() => void submit(false)}>{busy ? "Saving…" : "Apply temporary limit"}</Button><Button variant="outline" className="h-11" disabled={busy || !validReason || status.overrideLimit === null} onClick={() => void submit(true)}>Restore standard limit</Button></div>
       </CardContent></Card>
-    </> : null}
+    </div> : null}
   </div>
 }
