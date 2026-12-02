@@ -35,6 +35,46 @@ test('the actual API limits distinct sanitized client addresses separately and t
       } finally {
         await new Promise(resolve => server.close(resolve));
       }
+
+      // The Nginx contract replaces caller X-Forwarded-Host with $host. Express
+      // uses that header for req.hostname once loopback proxy trust is enabled.
+      const Module = require('node:module');
+      const express = require('express');
+      const originalLoad = Module._load;
+      Module._load = function(request, parent, isMain) {
+        if (parent?.filename.endsWith('/routes/accountRoutes.js')) {
+          if (request === '../middleware/auth') return {
+            authenticate: (req, _res, next) => { req.user = { _id: 'owner-1' }; next(); },
+            assertTenantPermission: () => {},
+          };
+          if (request === '../services/ticketBarcodeService') return {
+            issueForOwner: async () => ({ barcode: 'test-only' }),
+          };
+        }
+        return originalLoad.apply(this, arguments);
+      };
+      delete require.cache[require.resolve('./src/routes/accountRoutes.js')];
+      let accountRoutes;
+      try { accountRoutes = require('./src/routes/accountRoutes.js'); }
+      finally { Module._load = originalLoad; }
+      const routed = express();
+      routed.set('trust proxy', 'loopback');
+      routed.use('/api/account', accountRoutes);
+      routed.use((error, _req, res, _next) => res.status(error.statusCode || 500).json({ message: error.message }));
+      const routeServer = await new Promise(resolve => {
+        const listener = routed.listen(0, '127.0.0.1', () => resolve(listener));
+      });
+      try {
+        const barcodeUrl = 'http://127.0.0.1:' + routeServer.address().port + '/api/account/queue/tickets/ticket-1/barcode';
+        const call = async forwardedHost => fetch(barcodeUrl, {
+          method: 'POST',
+          headers: { Host: 'sandbox-api.getprio.online', 'X-Forwarded-Host': forwardedHost },
+        });
+        assert.equal((await call('sandbox-api.getprio.online')).status, 404);
+        assert.equal((await call('api.getprio.online')).status, 200);
+      } finally {
+        await new Promise(resolve => routeServer.close(resolve));
+      }
     })().catch(error => { console.error(error); process.exitCode = 1; });
   `;
   const result = spawnSync(process.execPath, ['--import', 'tsx', '-e', script], {

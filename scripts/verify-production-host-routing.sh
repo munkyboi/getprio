@@ -140,6 +140,10 @@ for path in set(paths):
             "proxy_set_header X-Real-IP $remote_addr;",
             "proxy_set_header X-Forwarded-For $remote_addr;",
             "proxy_set_header CF-Connecting-IP $remote_addr;",
+            "proxy_set_header X-Forwarded-Host $host;",
+            "proxy_set_header X-Forwarded-Proto $scheme;",
+            "proxy_set_header X-Forwarded-Port $server_port;",
+            'proxy_set_header Forwarded "";',
         ]
         if any(block.count(item) != 1 for item in required) or "$proxy_add_x_forwarded_for" in block:
             raise SystemExit("API ingress does not have the required sanitized client IP routing")

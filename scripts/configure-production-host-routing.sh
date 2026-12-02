@@ -89,9 +89,9 @@ def secure_api_block(block):
         return block
     block = re.sub(rf"\binclude\s+(?:{re.escape(realip_include)}|[^;]*getprio-cloudflare-realip\.conf);", "", block)
     block = re.sub(r"(\bserver_name\s+[^;]+;)", rf"\1\n  include {realip_include};", block, count=1)
-    for header in ("X-Real-IP", "X-Forwarded-For", "CF-Connecting-IP"):
+    for header in ("X-Real-IP", "X-Forwarded-For", "CF-Connecting-IP", "X-Forwarded-Host", "X-Forwarded-Proto", "X-Forwarded-Port", "Forwarded"):
         block = re.sub(rf"\bproxy_set_header\s+{header}\s+[^;]+;", "", block, flags=re.I)
-    block = block.replace("proxy_pass http://127.0.0.1:5000;", "proxy_pass http://127.0.0.1:5000;\n    proxy_set_header X-Real-IP $remote_addr;\n    proxy_set_header X-Forwarded-For $remote_addr;\n    proxy_set_header CF-Connecting-IP $remote_addr;")
+    block = block.replace("proxy_pass http://127.0.0.1:5000;", "proxy_pass http://127.0.0.1:5000;\n    proxy_set_header X-Real-IP $remote_addr;\n    proxy_set_header X-Forwarded-For $remote_addr;\n    proxy_set_header CF-Connecting-IP $remote_addr;\n    proxy_set_header X-Forwarded-Host $host;\n    proxy_set_header X-Forwarded-Proto $scheme;\n    proxy_set_header X-Forwarded-Port $server_port;\n    proxy_set_header Forwarded \"\";")
     return block
 
 for match in server_start.finditer(text):

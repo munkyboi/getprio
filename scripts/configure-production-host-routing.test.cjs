@@ -22,8 +22,11 @@ assert.match(output, /server_name platform\.getprio\.online;\s+root \/srv\/getpr
 assert.match(output, /proxy_pass http:\/\/127\.0\.0\.1:5000;/u);
 assert.match(output, /proxy_set_header X-Forwarded-For \$remote_addr;/u);
 assert.match(output, /proxy_set_header CF-Connecting-IP \$remote_addr;/u);
+assert.match(output, /proxy_set_header X-Forwarded-Host \$host;/u);
+assert.match(output, /proxy_set_header X-Forwarded-Proto \$scheme;/u);
+assert.match(output, /proxy_set_header X-Forwarded-Port \$server_port;/u);
 assert.ok(fs.existsSync(realip));
-fs.writeFileSync(site, `server {\n  listen 443 ssl;\n  server_name api.getprio.online sandbox-api.getprio.online;\n  location / {\n    proxy_pass http://127.0.0.1:5000;\n    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;\n    proxy_set_header CF-Connecting-IP $http_cf_connecting_ip;\n  }\n}\n`);
+fs.writeFileSync(site, `server {\n  listen 443 ssl;\n  server_name api.getprio.online sandbox-api.getprio.online;\n  location / {\n    proxy_pass http://127.0.0.1:5000;\n    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;\n    proxy_set_header CF-Connecting-IP $http_cf_connecting_ip;\n    proxy_set_header X-Forwarded-Host $http_x_forwarded_host;\n    proxy_set_header X-Forwarded-Proto $http_x_forwarded_proto;\n    proxy_set_header X-Forwarded-Port $http_x_forwarded_port;\n    proxy_set_header Forwarded $http_forwarded;\n  }\n}\n`);
 const apiEnv = { ...process.env, ...realipEnv, NGINX_SITE_FILE: site, NGINX_APP_ROOT: "/srv/getprio", NGINX_SKIP_RELOAD: "1", NGINX_REQUIRE_ALL: "0" };
 execFileSync(script, { env: apiEnv, stdio: "pipe" });
 execFileSync(script, { env: apiEnv, stdio: "pipe" });
@@ -31,13 +34,19 @@ const securedApi = fs.readFileSync(site, "utf8");
 assert.equal((securedApi.match(/include .*realip\.conf;/gu) || []).length, 1);
 assert.equal((securedApi.match(/proxy_set_header X-Forwarded-For \$remote_addr;/gu) || []).length, 1);
 assert.equal((securedApi.match(/proxy_set_header CF-Connecting-IP \$remote_addr;/gu) || []).length, 1);
-assert.doesNotMatch(securedApi, /\$proxy_add_x_forwarded_for|\$http_cf_connecting_ip/u);
+assert.equal((securedApi.match(/proxy_set_header X-Forwarded-Host \$host;/gu) || []).length, 1);
+assert.equal((securedApi.match(/proxy_set_header X-Forwarded-Proto \$scheme;/gu) || []).length, 1);
+assert.equal((securedApi.match(/proxy_set_header X-Forwarded-Port \$server_port;/gu) || []).length, 1);
+assert.equal((securedApi.match(/proxy_set_header Forwarded "";/gu) || []).length, 1);
+assert.doesNotMatch(securedApi, /\$proxy_add_x_forwarded_for|\$http_cf_connecting_ip|\$http_x_forwarded_host|\$http_x_forwarded_proto|\$http_x_forwarded_port|\$http_forwarded/u);
 
 fs.copyFileSync(path.resolve(__dirname, "../deploy/nginx/getprio-51xx-surfaces.conf"), site);
 execFileSync(script, { env: { ...apiEnv, NGINX_REQUIRE_ALL: "1" }, stdio: "pipe" });
 const configuredTemplate = fs.readFileSync(site, "utf8");
 assert.match(configuredTemplate, /server_name api\.getprio\.online sandbox-api\.getprio\.online;[\s\S]*?include .*realip\.conf;/u);
 assert.doesNotMatch(configuredTemplate, /\$proxy_add_x_forwarded_for/u);
+assert.equal((configuredTemplate.match(/proxy_set_header X-Forwarded-Host \$host;/gu) || []).length, 1);
+assert.equal((configuredTemplate.match(/proxy_set_header X-Forwarded-Proto \$scheme;/gu) || []).length, 1);
 
 fs.writeFileSync(site, `server {\n  listen 443 ssl;\n  server_name getprio.online app.getprio.online vendor.getprio.online;\n  root /old/frontend/dist;\n}\n`);
 execFileSync(script, { env: { ...process.env, ...realipEnv, NGINX_SITE_FILE: site, NGINX_APP_ROOT: "/srv/getprio", NGINX_SKIP_RELOAD: "1", NGINX_REQUIRE_ALL: "0" }, stdio: "pipe" });
