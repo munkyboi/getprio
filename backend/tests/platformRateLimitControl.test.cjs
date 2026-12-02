@@ -15,6 +15,28 @@ async function withServer(app, run) {
   finally { await new Promise((resolve) => server.close(resolve)); }
 }
 
+function platformRouterForTest(policy) {
+  return requireWithMocks("../src/routes/platformRoutes", {
+    "../middleware/auth": {
+      authenticate: (req, _res, next) => {
+        const role = req.get("x-test-role");
+        if (!role) return next(Object.assign(new Error("Authentication required."), { statusCode: 401 }));
+        req.user = { _id: 7, roles: [role], mfaEnabled: req.get("x-test-mfa") === "yes" };
+        req.auth = { sessionId: "8", session: { mfaVerifiedAt: req.get("x-test-mfa") === "yes" ? new Date() : null } };
+        next();
+      },
+      requirePlatformPermission: (permission) => (req, _res, next) => {
+        try { permissions.assertPermission(req.user, permission); next(); } catch (error) { next(error); }
+      }
+    },
+    "../middleware/idempotency": { requireIdempotency: () => (req, res, next) => {
+      if (!req.get("idempotency-key")) return res.status(400).json({ code: "IDEMPOTENCY_REQUIRED" });
+      next();
+    } },
+    "../services/platformRateLimitPolicy": policy
+  });
+}
+
 test("only exact authenticated recovery and dedicated auth paths survive an exhausted aggregate bucket", async () => {
   const app = express();
   app.use("/api", middleware.createRecoveryLimiter({ limit: 3 }));
@@ -50,25 +72,7 @@ test("mounted Platform recovery aliases keep authorization and share strict caps
     getStatus: async () => { calls.push("read"); return { effectiveLimit: 1000 }; },
     change: async (input) => { calls.push(input); return { effectiveLimit: input.reset ? 1000 : input.limit }; }
   };
-  const router = requireWithMocks("../src/routes/platformRoutes", {
-    "../middleware/auth": {
-      authenticate: (req, _res, next) => {
-        const role = req.get("x-test-role");
-        if (!role) return next(Object.assign(new Error("Authentication required."), { statusCode: 401 }));
-        req.user = { _id: 7, roles: [role], mfaEnabled: req.get("x-test-mfa") === "yes" };
-        req.auth = { sessionId: "8", session: { mfaVerifiedAt: req.get("x-test-mfa") === "yes" ? new Date() : null } };
-        next();
-      },
-      requirePlatformPermission: (permission) => (req, _res, next) => {
-        try { permissions.assertPermission(req.user, permission); next(); } catch (error) { next(error); }
-      }
-    },
-    "../middleware/idempotency": { requireIdempotency: () => (req, res, next) => {
-      if (!req.get("idempotency-key")) return res.status(400).json({ code: "IDEMPOTENCY_REQUIRED" });
-      next();
-    } },
-    "../services/platformRateLimitPolicy": policy
-  });
+  const router = platformRouterForTest(policy);
   const app = express();
   app.use("/api", middleware.createRecoveryLimiter({ limit: 8 }));
   app.use("/api", middleware.createRecoveryMutationLimiter({ limit: 2 }));
@@ -163,6 +167,60 @@ test("policy validates bounds and revisions, expires, resets, and fails safe whe
   assert.equal(await service.effectiveLimit(), 1000);
 });
 
+test("stalled policy reads have one bounded wait, baseline fallback, and recover after the read settles", async () => {
+  let finishFirstRead;
+  let reads = 0;
+  const active = { revision: 1, override_limit: 4000, expires_at: new Date(Date.now() + 60000) };
+  const service = requireWithMocks("../src/services/platformRateLimitPolicy", {
+    "./localRateLimitPolicy": { isLocalDevelopmentProfile: () => false },
+    "../config/db": {},
+    "../repositories/platformRateLimitPolicy": { read: () => {
+      reads += 1;
+      return reads === 1 ? new Promise((resolve) => { finishFirstRead = resolve; }) : Promise.resolve(active);
+    } },
+    "./securityAuditService": {}
+  });
+  const waiting = Promise.all(Array.from({ length: 20 }, () => service.effectiveLimit()));
+  const values = await Promise.race([
+    waiting,
+    new Promise((_, reject) => setTimeout(() => reject(new Error("aggregate lookup exceeded deadline")), 1500))
+  ]);
+  assert.deepEqual(values, Array(20).fill(1000));
+  assert.equal(reads, 1, "concurrent requests must share one stalled lookup");
+  assert.equal(await service.effectiveLimit(), 1000);
+  assert.equal(reads, 1, "timed-out lookup must not flood the pool");
+  finishFirstRead(active);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(await service.effectiveLimit(), 1000, "late completion must not populate the cache");
+  await new Promise((resolve) => setTimeout(resolve, 2100));
+  assert.equal(await service.effectiveLimit(), 4000, "next refresh recovers after the store responds");
+  assert.equal(reads, 2);
+});
+
+test("late pre-mutation policy read cannot overwrite a committed override", async () => {
+  let finishOldRead;
+  let row = { revision: 0, override_limit: null, expires_at: null };
+  const service = requireWithMocks("../src/services/platformRateLimitPolicy", {
+    "./localRateLimitPolicy": { isLocalDevelopmentProfile: () => false },
+    "../config/db": { withTransaction: async (callback) => callback({}) },
+    "../repositories/platformRateLimitPolicy": {
+      read: ({ lock } = {}) => lock ? Promise.resolve(row) : new Promise((resolve) => { finishOldRead = resolve; }),
+      write: async ({ limit, durationMinutes }) => {
+        row = { revision: 1, override_limit: limit, expires_at: new Date(Date.now() + durationMinutes * 60000) };
+        return row;
+      }
+    },
+    "./securityAuditService": { record: async () => {} }
+  });
+  const pending = service.effectiveLimit();
+  await Promise.resolve();
+  assert.equal((await service.change({ limit: 3000, durationMinutes: 10, expectedRevision: 0,
+    reason: "Temporary test override", actorId: 7, sessionId: 8 })).effectiveLimit, 3000);
+  finishOldRead({ revision: 0, override_limit: null, expires_at: null });
+  assert.equal(await pending, 3000);
+  assert.equal(await service.effectiveLimit(), 3000);
+});
+
 test("concurrent policy edits with one expected revision accept exactly one audited change", async () => {
   let row = { revision: 0, override_limit: null, expires_at: null };
   let release = Promise.resolve();
@@ -237,24 +295,11 @@ test("Platform recovery routes enforce role, verified MFA, idempotency, and no-s
     getStatus: async () => { calls.push("read"); return { effectiveLimit: 1000 }; },
     change: async (input) => { calls.push(input); return { effectiveLimit: input.reset ? 1000 : input.limit }; }
   };
-  const router = requireWithMocks("../src/routes/platformRoutes", {
-    "../middleware/auth": {
-      authenticate: (req, _res, next) => {
-        req.user = { _id: 7, roles: [req.get("x-test-role") || "customer"], mfaEnabled: req.get("x-test-mfa") === "yes" };
-        req.auth = { sessionId: "8", session: { mfaVerifiedAt: req.get("x-test-mfa") === "yes" ? new Date() : null } };
-        next();
-      },
-      requirePlatformPermission: (permission) => (req, _res, next) => {
-        try { permissions.assertPermission(req.user, permission); next(); } catch (error) { next(error); }
-      }
-    },
-    "../middleware/idempotency": { requireIdempotency: () => (req, res, next) => {
-      if (!req.get("idempotency-key")) return res.status(400).json({ code: "IDEMPOTENCY_REQUIRED" });
-      next();
-    } },
-    "../services/platformRateLimitPolicy": policy
-  });
+  const router = platformRouterForTest(policy);
   const app = express();
+  app.use("/api", middleware.createRecoveryLimiter());
+  app.use("/api", middleware.createRecoveryMutationLimiter());
+  app.use("/api", middleware.createAggregateLimiter({ limit: 100 }));
   app.use(express.json());
   app.use(createCsrfProtection({ allowedOrigins: ["https://platform.getprio.online"], csrfSecret: "recovery-test", authCookieSecure: false }));
   app.use("/api/platform", router);

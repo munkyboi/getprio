@@ -9,7 +9,10 @@ const MAX_LIMIT = LOCAL_PREVIEW ? 20000 : 5000;
 const WINDOW_MINUTES = 15;
 const MAX_DURATION_MINUTES = 60;
 const CACHE_MS = 2000;
+const LOOKUP_TIMEOUT_MS = 300;
 let cached = null;
+let inFlight = null;
+let cacheGeneration = 0;
 
 function fail(message, statusCode, code) {
   const error = new Error(message);
@@ -36,18 +39,42 @@ function asStatus(row, now = Date.now()) {
   };
 }
 
+function beginRefresh() {
+  const refresh = { timedOut: false, generation: cacheGeneration, result: null };
+  refresh.result = new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      refresh.timedOut = true;
+      if (refresh.generation === cacheGeneration) cached = { row: null, refreshBy: Date.now() + CACHE_MS };
+      resolve(null);
+    }, LOOKUP_TIMEOUT_MS);
+    Promise.resolve().then(() => repository.read()).then((row) => {
+      clearTimeout(timer);
+      if (!refresh.timedOut && refresh.generation === cacheGeneration) {
+        cached = { row, refreshBy: Date.now() + CACHE_MS };
+      }
+      resolve(row);
+    }, () => {
+      clearTimeout(timer);
+      if (refresh.generation === cacheGeneration) cached = { row: null, refreshBy: Date.now() + CACHE_MS };
+      resolve(null);
+    }).finally(() => {
+      if (inFlight === refresh) inFlight = null;
+    });
+  });
+  inFlight = refresh;
+}
+
 async function effectiveLimit() {
   const now = Date.now();
   if (cached && cached.refreshBy > now) return asStatus(cached.row, now).effectiveLimit;
-  try {
-    const row = await repository.read();
-    cached = { row, refreshBy: now + CACHE_MS };
-    return asStatus(row, now).effectiveLimit;
-  } catch {
-    // A broken or unavailable policy store must never remove the baseline guard.
-    cached = null;
-    return BASELINE_LIMIT;
-  }
+  // One bounded wait per process. A stalled database query remains the only
+  // in-flight read until it settles, so repeated requests cannot fill the pool.
+  if (!inFlight) beginRefresh();
+  if (inFlight.timedOut) return BASELINE_LIMIT;
+  const refresh = inFlight;
+  const row = await refresh.result;
+  if (refresh.generation !== cacheGeneration) return asStatus(cached?.row).effectiveLimit;
+  return asStatus(row).effectiveLimit;
 }
 
 async function getStatus() {
@@ -97,10 +124,12 @@ async function change({ limit, durationMinutes, expectedRevision, reason, actorI
       beforeState: { revision: beforeState.revision, limit: beforeState.effectiveLimit, expiresAt: beforeState.expiresAt },
       afterState: { revision: afterState.revision, limit: afterState.effectiveLimit, expiresAt: afterState.expiresAt }
     }, { client });
-    return afterState;
+    return { row: next, status: afterState };
   });
-  cached = null;
-  return result;
+  cacheGeneration += 1;
+  cached = { row: result.row, refreshBy: Date.now() + CACHE_MS };
+  return result.status;
 }
 
-module.exports = { BASELINE_LIMIT, MAX_LIMIT, WINDOW_MINUTES, MAX_DURATION_MINUTES, asStatus, effectiveLimit, getStatus, change };
+module.exports = { BASELINE_LIMIT, MAX_LIMIT, WINDOW_MINUTES, MAX_DURATION_MINUTES, LOOKUP_TIMEOUT_MS,
+  asStatus, effectiveLimit, getStatus, change };
