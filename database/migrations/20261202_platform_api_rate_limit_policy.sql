@@ -5,7 +5,9 @@ SET LOCAL statement_timeout = '120s';
 CREATE TABLE IF NOT EXISTS platform_api_rate_limit_policy (
   singleton BOOLEAN PRIMARY KEY DEFAULT TRUE CHECK (singleton),
   revision BIGINT NOT NULL DEFAULT 0 CHECK (revision >= 0),
-  override_limit INTEGER CHECK (override_limit BETWEEN 1000 AND 5000),
+  -- Local-only previews can use 10,000-20,000. Production validation still
+  -- caps writes at 5,000 and treats out-of-profile rows as baseline.
+  override_limit INTEGER CHECK (override_limit BETWEEN 1000 AND 20000),
   expires_at TIMESTAMPTZ,
   change_reason TEXT,
   updated_by BIGINT REFERENCES users(id) ON DELETE SET NULL,

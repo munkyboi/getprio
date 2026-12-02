@@ -1,9 +1,11 @@
 const db = require("../config/db");
 const repository = require("../repositories/platformRateLimitPolicy");
 const securityAuditService = require("./securityAuditService");
+const { isLocalDevelopmentProfile } = require("./localRateLimitPolicy");
 
-const BASELINE_LIMIT = 1000;
-const MAX_LIMIT = 5000;
+const LOCAL_PREVIEW = isLocalDevelopmentProfile(process.env);
+const BASELINE_LIMIT = LOCAL_PREVIEW ? 10000 : 1000;
+const MAX_LIMIT = LOCAL_PREVIEW ? 20000 : 5000;
 const WINDOW_MINUTES = 15;
 const MAX_DURATION_MINUTES = 60;
 const CACHE_MS = 2000;

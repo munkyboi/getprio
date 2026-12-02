@@ -4,6 +4,7 @@ const express = require("express");
 const { requireWithMocks } = require("./testSupport.cjs");
 const middleware = require("../src/services/platformRateLimitMiddleware");
 const permissions = require("../src/services/permissions");
+const { isLocalDevelopmentProfile } = require("../src/services/localRateLimitPolicy");
 const { createCsrfProtection } = require("../src/middleware/csrfProtection");
 const { LOCAL_ACCESS_COOKIE, CSRF_COOKIE, signCsrfToken } = require("../src/services/browserSessionService");
 
@@ -74,6 +75,7 @@ test("policy validates bounds and revisions, expires, resets, and fails safe whe
     }
   };
   const service = requireWithMocks("../src/services/platformRateLimitPolicy", {
+    "./localRateLimitPolicy": { isLocalDevelopmentProfile: () => false },
     "../config/db": { withTransaction: async (callback) => callback({}) },
     "../repositories/platformRateLimitPolicy": repository,
     "./securityAuditService": { record: async (entry) => audits.push(entry) }
@@ -104,6 +106,7 @@ test("concurrent policy edits with one expected revision accept exactly one audi
   let release = Promise.resolve();
   const audits = [];
   const service = requireWithMocks("../src/services/platformRateLimitPolicy", {
+    "./localRateLimitPolicy": { isLocalDevelopmentProfile: () => false },
     "../config/db": { withTransaction: async (callback) => {
       const previous = release;
       let unlock;
@@ -128,6 +131,42 @@ test("concurrent policy edits with one expected revision accept exactly one audi
   assert.equal(results[1].reason.code, "POLICY_REVISION_CONFLICT");
   assert.equal(row.revision, 1);
   assert.equal(audits.length, 1);
+});
+
+test("validated local previews retain 10,000 baseline and may temporarily raise to 20,000; production cannot", async () => {
+  assert.equal(isLocalDevelopmentProfile({ NODE_ENV: "test", LOCAL_API_PROFILE: "core", LOCAL_API_ORIGIN: "http://127.0.0.1:5000/" }), true);
+  assert.equal(isLocalDevelopmentProfile({ NODE_ENV: "production", LOCAL_API_PROFILE: "core", LOCAL_API_ORIGIN: "http://127.0.0.1:5000/" }), false);
+  assert.equal(isLocalDevelopmentProfile({ NODE_ENV: "test", LOCAL_API_PROFILE: "core", LOCAL_API_ORIGIN: "https://api.getprio.online/" }), false);
+  let row = { revision: 0, override_limit: null, expires_at: null };
+  const repository = {
+    read: async () => row,
+    write: async ({ limit, durationMinutes }) => {
+      row = { revision: row.revision + 1, override_limit: limit,
+        expires_at: new Date(Date.now() + durationMinutes * 60000) };
+      return row;
+    }
+  };
+  const db = { withTransaction: async (callback) => callback({}) };
+  const audit = { record: async () => {} };
+  const mocks = { "../config/db": db, "../repositories/platformRateLimitPolicy": repository,
+    "./securityAuditService": audit };
+  const local = requireWithMocks("../src/services/platformRateLimitPolicy", {
+    ...mocks, "./localRateLimitPolicy": { isLocalDevelopmentProfile: () => true }
+  });
+  assert.equal(local.BASELINE_LIMIT, 10000);
+  assert.equal(local.MAX_LIMIT, 20000);
+  assert.equal(await local.effectiveLimit(), 10000);
+  const request = { limit: 20000, durationMinutes: 60, expectedRevision: 0,
+    reason: "Local test allowance", actorId: 7, sessionId: 8 };
+  assert.equal((await local.change(request)).effectiveLimit, 20000);
+  await assert.rejects(local.change({ ...request, limit: 20001, expectedRevision: 1 }), { code: "INVALID_RATE_LIMIT_POLICY" });
+  const production = requireWithMocks("../src/services/platformRateLimitPolicy", {
+    ...mocks, "./localRateLimitPolicy": { isLocalDevelopmentProfile: () => false }
+  });
+  assert.equal(production.BASELINE_LIMIT, 1000);
+  assert.equal(production.MAX_LIMIT, 5000);
+  assert.equal(production.asStatus(row).effectiveLimit, 1000);
+  await assert.rejects(production.change({ ...request, expectedRevision: 1 }), { code: "INVALID_RATE_LIMIT_POLICY" });
 });
 
 test("Platform recovery routes enforce role, verified MFA, idempotency, and no-store", async () => {
