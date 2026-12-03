@@ -1,5 +1,6 @@
 // Run against an isolated Customer Vite port with the API origin intercepted.
 export default async function verify(page, origin = 'http://127.0.0.1:5219', longWindow = true) {
+  const requireCondition = (condition, message) => { if (!condition) throw new Error(message) }
   let getCount = 0
   let response = { revision: '1', enabled: false, forceScreen: false, message: 'Scheduled maintenance' }
   let limited = false
@@ -42,10 +43,10 @@ export default async function verify(page, origin = 'http://127.0.0.1:5219', lon
     throw new Error(`No maintenance stream after GET count ${getCount}: ${JSON.stringify({ state, apiRequests: requests.filter(url => url.includes('/api/')), errors })}`)
   }
   const first = await page.evaluate(() => window.__maintenanceStreams.findLast(stream => !stream.closed).url)
-  if (!first.endsWith('/public/maintenance/stream')) throw new Error('Maintenance stream is not scoped to the public endpoint')
+  requireCondition(first.endsWith('/public/maintenance/stream'), 'Maintenance stream is not scoped to the public endpoint')
   const initialGets = getCount
   await page.waitForTimeout(2500)
-  if (getCount !== initialGets) throw new Error('A healthy maintenance stream must not poll the GET endpoint')
+  requireCondition(getCount === initialGets, 'A healthy maintenance stream must not poll the GET endpoint')
   // The backend sends a heartbeat every 25s. Cover a full former 60s poll window.
   if (longWindow) {
     const heartbeatAfter = async () => {
@@ -55,7 +56,7 @@ export default async function verify(page, origin = 'http://127.0.0.1:5219', lon
     await heartbeatAfter()
     await heartbeatAfter()
     await heartbeatAfter()
-    if (getCount !== initialGets) throw new Error('A healthy maintenance stream polled during the former 60s interval')
+    requireCondition(getCount === initialGets, 'A healthy maintenance stream polled during the former 60s interval')
   }
   await page.evaluate(() => { window.__testVisibility = 'hidden'; Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => window.__testVisibility }); document.dispatchEvent(new Event('visibilitychange')) })
   if (!await page.evaluate(() => window.__maintenanceStreams.findLast(stream => stream.url.endsWith('/public/maintenance/stream')).closed)) throw new Error('Hidden page kept maintenance stream open')
