@@ -128,22 +128,29 @@ function VendorDetailsSkeleton() {
 export function shouldShowVendorDetailsSkeleton(state: {
   hasSlug: boolean;
   profilePending: boolean;
+  profileFetched: boolean;
   hasVendor: boolean;
   hasLocation: boolean;
   queueEnabled: boolean;
   bookingEnabled: boolean;
   queuePending: boolean;
+  queueFetched: boolean;
   servicesPending: boolean;
+  servicesFetched: boolean;
   ratingsPending: boolean;
+  ratingsFetched: boolean;
   signedIn: boolean;
   favoritesPending: boolean;
+  favoritesFetched: boolean;
 }) {
-  if (state.hasSlug && state.profilePending) return true;
+  // A failed query can be pending again during retry; its first settled result
+  // already gave this page an inline error, so keep that page mounted.
+  if (state.hasSlug && state.profilePending && !state.profileFetched) return true;
   if (!state.hasVendor) return false;
-  return (state.hasLocation && state.queueEnabled && state.queuePending) ||
-    (state.hasLocation && state.bookingEnabled && state.servicesPending) ||
-    state.ratingsPending ||
-    (state.signedIn && state.favoritesPending);
+  return (state.hasLocation && state.queueEnabled && state.queuePending && !state.queueFetched) ||
+    (state.hasLocation && state.bookingEnabled && state.servicesPending && !state.servicesFetched) ||
+    (state.ratingsPending && !state.ratingsFetched) ||
+    (state.signedIn && state.favoritesPending && !state.favoritesFetched);
 }
 export default function CustomerVendorDetailsPage() {
   const { theme: mode } = useCustomerTheme();
@@ -181,15 +188,20 @@ export default function CustomerVendorDetailsPage() {
   const initialContextPending = shouldShowVendorDetailsSkeleton({
     hasSlug: !!tenantSlug,
     profilePending: data.profile.isPending,
+    profileFetched: data.profile.isFetched,
     hasVendor: !!vendor,
     hasLocation: !!selected,
     queueEnabled: !!vendor?.capabilities.queue,
     bookingEnabled: !!vendor?.capabilities.booking,
     queuePending: data.queue.isPending,
+    queueFetched: data.queue.isFetched,
     servicesPending: data.services.isPending,
+    servicesFetched: data.services.isFetched,
     ratingsPending: data.ratings.isPending,
+    ratingsFetched: data.ratings.isFetched,
     signedIn: !!token,
     favoritesPending: data.favorites.isPending,
+    favoritesFetched: data.favorites.isFetched,
   });
   if (initialContextPending) return <VendorDetailsSkeleton />;
   if (data.profile.error || !vendor)
