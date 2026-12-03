@@ -342,8 +342,21 @@ async function assertCurrentProtection(client,booking){
  await assertFrozenResources(client,booking,record.snapshot);
  if(!['confirmed','rescheduled'].includes(booking.status))return;
  const rows=(await client.query('SELECT selection_id,state FROM booking_v4_reservations WHERE booking_id=$1 AND selection_revision=$2 ORDER BY selection_id FOR UPDATE',[booking._id,record.revision])).rows;
- if(rows.length!==record.snapshot.captured.items.length||rows.some(row=>!['protected','converted'].includes(row.state)||!record.snapshot.captured.items.some(item=>item.selectionId===row.selection_id)))
+ if(rows.length!==record.snapshot.captured.items.length||rows.some(row=>!['protected','converted','released'].includes(row.state)||!record.snapshot.captured.items.some(item=>item.selectionId===row.selection_id)))
    fail('BOOKING_RESERVATION_INCONSISTENT','The booking reservation needs staff review.');
+ const released=rows.filter(row=>row.state==='released');
+ if(released.length){
+   // A completed or interrupted child can release its original booking hold.
+   // Keep rejecting a released hold that has no matching service outcome.
+   if(!booking.queueTicketId)fail('BOOKING_RESERVATION_INCONSISTENT','The booking reservation needs staff review.');
+   const resolved=(await client.query(`SELECT DISTINCT c.selection_id FROM queue_child_attempts c
+     JOIN resource_allocations a ON a.child_attempt_id=c.id AND a.tenant_id=c.tenant_id AND a.location_id=c.location_id
+     WHERE c.ticket_id=$1 AND c.tenant_id=$2 AND c.location_id=$3
+       AND c.selection_id=ANY($4::text[]) AND c.state IN('completed','interrupted')
+       AND c.ended_at IS NOT NULL AND a.released_at IS NOT NULL`,
+     [booking.queueTicketId,booking.tenantId,booking.locationId,released.map(row=>row.selection_id)])).rows;
+   if(resolved.length!==released.length)fail('BOOKING_RESERVATION_INCONSISTENT','The booking reservation needs staff review.');
+ }
  return record;
 }
 function assertPaymentVerified(booking){

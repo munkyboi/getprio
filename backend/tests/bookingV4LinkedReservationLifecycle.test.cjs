@@ -102,6 +102,10 @@ test('linked V4 booking reuses a named member in a later service and releases ea
         await assert.rejects(bookingSelections.assertLinkedAdmission(early,{tenantId:'1',locationId:'10'},'301',{required:true}),{code:'BOOKING_RESERVATION_INCONSISTENT'});
         await early.query('UPDATE bookings SET scheduled_start_at=$1 WHERE id=401',[started]);
         await bookingSelections.assertLinkedAdmission(early,{tenantId:'1',locationId:'10'},'301',{required:true});
+        await early.query('SAVEPOINT invalid_early_release');
+        await early.query("UPDATE booking_v4_reservations SET state='released',released_reason='invalid_early_release',resolved_at=clock_timestamp() WHERE booking_id=401 AND selection_id='first-a'");
+        await assert.rejects(bookingSelections.assertLinkedAdmission(early,{tenantId:'1',locationId:'10'},'301',{required:true}),{code:'BOOKING_RESERVATION_INCONSISTENT'});
+        await early.query('ROLLBACK TO SAVEPOINT invalid_early_release');
         const held=await ledger.reserve(early,scope,'301');
         await bookingSelections.assertLinkedAdmission(early,{tenantId:'1',locationId:'10'},'301',{required:true});
         await ledger.allocate(early,scope,'301',held.reservationGroupId);
@@ -127,13 +131,26 @@ test('linked V4 booking reuses a named member in a later service and releases ea
       assert.deepEqual((await pool.query('SELECT state FROM booking_v4_reservations WHERE booking_id=401 ORDER BY selection_id')).rows.map(row=>row.state),['converted','converted','protected']);
       const children = async () => (await pool.query("SELECT id,selection_id,state,revision::text FROM queue_child_attempts WHERE ticket_id=301 AND is_current AND selection_kind='resource'")).rows;
       const child = async id => (await children()).find(row=>row.selection_id===id);
+      await transaction(async client => {
+        await client.query('SAVEPOINT retry_scenario');
+        const interrupted=(await client.query("SELECT id,revision::text FROM queue_child_attempts WHERE ticket_id=301 AND selection_id='first-a' AND is_current")).rows[0];
+        await ledger.releaseChild(client,scope,'301',{childAttemptId:interrupted.id,expectedChildRevision:interrupted.revision,allocationGroupId:startedGroup.allocationGroupId,outcome:'terminated',reason:'Test interruption'});
+        await bookingSelections.assertLinkedAdmission(client,{tenantId:'1',locationId:'10'},'301',{required:true});
+        const retry=(await client.query("SELECT id,revision::text FROM queue_child_attempts WHERE ticket_id=301 AND selection_id='first-a' AND is_current")).rows[0];
+        await client.query('SAVEPOINT retry_capacity_wait');
+        await assert.rejects(ledger.retryResource(client,scope,'301',{childAttemptId:retry.id,expectedChildRevision:retry.revision,interruptedExtras:[]}),{code:'RESOURCE_CAPACITY_UNAVAILABLE'});
+        await client.query('ROLLBACK TO SAVEPOINT retry_capacity_wait');
+        await client.query('ROLLBACK TO SAVEPOINT retry_scenario');
+      });
       const firstChild = await child('first-a');
       await transaction(client => ledger.releaseChild(client,scope,'301',{childAttemptId:firstChild.id,expectedChildRevision:firstChild.revision,allocationGroupId:startedGroup.allocationGroupId,outcome:'completed'}));
       assert.deepEqual((await pool.query('SELECT state FROM booking_v4_reservations WHERE booking_id=401 ORDER BY selection_id')).rows.map(row=>row.state),['released','converted','protected']);
+      await transaction(client => bookingSelections.assertLinkedAdmission(client,{tenantId:'1',locationId:'10'},'301',{required:true}));
       const secondChild = await child('first-b');
       const advanced = await transaction(client => ledger.releaseChild(client,scope,'301',{childAttemptId:secondChild.id,expectedChildRevision:secondChild.revision,allocationGroupId:startedGroup.allocationGroupId,outcome:'completed'}));
       assert.ok(advanced.nextResource,JSON.stringify(advanced));
       assert.deepEqual((await pool.query('SELECT state FROM booking_v4_reservations WHERE booking_id=401 ORDER BY selection_id')).rows.map(row=>row.state),['released','released','converted']);
+      await transaction(client => bookingSelections.assertLinkedAdmission(client,{tenantId:'1',locationId:'10'},'301',{required:true}));
       const later = await child('later-a');
       const allocation = (await pool.query('SELECT group_id FROM resource_allocations WHERE child_attempt_id=$1 AND released_at IS NULL',[later.id])).rows[0];
       await transaction(client => ledger.completeAll(client,scope,'301',{allocationGroupId:allocation.group_id}));
