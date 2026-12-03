@@ -4,7 +4,7 @@ const test=require('node:test');
 const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const path=require('node:path');
-const {nextBookingRefreshDelay,nextBookingVisibilityDelay,availableBookingSlots,sameBookingCatalog}=require('../src/pages/BookingRequestPage.tsx');
+const {nextBookingRefreshDelay,nextBookingVisibilityDelay,availableBookingSlots,sameBookingCatalog,shouldUseResourceBooking}=require('../src/pages/BookingRequestPage.tsx');
 
 test('transient failures back off and a shared Retry-After deadline dominates both refresh loops',()=>{
   const now=1_000_000;
@@ -43,6 +43,17 @@ test('catalog identity changes only for a changed version or changed content',()
   assert.equal(sameBookingCatalog(null,current),false);
 });
 
+test('resource booking mode resolves with the catalog before slots request and preserves an explicit ordinary choice',()=>{
+  const catalog={enabled:true,resourceServiceIds:['resource-1'],resourceServiceSlugs:['massage']};
+  assert.equal(shouldUseResourceBooking(null,'massage','vendor:main',null,false),false);
+  assert.equal(shouldUseResourceBooking(catalog,'massage','vendor:main',null,false),true);
+  assert.equal(shouldUseResourceBooking(catalog,'massage','vendor:main',{scopeKey:'vendor:main',resources:false},false),false);
+  assert.equal(shouldUseResourceBooking(catalog,'massage','vendor:other',{scopeKey:'vendor:main',resources:false},false),true);
+  assert.equal(shouldUseResourceBooking(catalog,'ordinary','vendor:main',{scopeKey:'vendor:main',resources:true},false),true);
+  assert.equal(shouldUseResourceBooking(catalog,'ordinary','vendor:main',{scopeKey:'vendor:main',resources:false},true),true);
+  assert.equal(shouldUseResourceBooking({...catalog,enabled:false},'massage','vendor:main',null,false),false);
+});
+
 test('form refreshes reconcile at bounded intervals without reacting to queue messages',()=>{
   const source=fs.readFileSync(path.join(__dirname,'../src/pages/BookingRequestPage.tsx'),'utf8');
   const catalogEffect=source.slice(source.indexOf('const scope=`${token}:${vendor.slug}:${selectedLocationSlug}`'),source.indexOf('const changeResourceSelections='));
@@ -50,6 +61,7 @@ test('form refreshes reconcile at bounded intervals without reacting to queue me
   assert.doesNotMatch(catalogEffect,/EventSource|\.onmessage|setInterval/);
   assert.match(source,/schedule\(SLOT_RECONCILE_MS\)/);
   assert.doesNotMatch(source,/resourceRefresh/);
+  assert.doesNotMatch(source,/setResourceBooking\(/);
   assert.match(source,/document\.visibilityState/g);
   assert.match(source,/formRetryAtRef\.current>Date\.now\(\)/g);
   assert.match(source,/toTimestamp\(selectedSlot\.startAt\)<=Date\.now\(\)/);

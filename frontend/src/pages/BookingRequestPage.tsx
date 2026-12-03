@@ -86,6 +86,18 @@ export function sameBookingCatalog(current: BookingCatalogV4 | null, next: Booki
   return current?.catalogVersion===next.catalogVersion&&JSON.stringify(current)===JSON.stringify(next);
 }
 
+export function shouldUseResourceBooking(
+  catalog: BookingCatalogV4 | null,
+  serviceSlug: string,
+  scopeKey: string,
+  explicitChoice: {scopeKey:string;resources:boolean}|null,
+  resourceOnly: boolean,
+) {
+  if(!catalog?.enabled||!catalog.resourceServiceIds?.length)return false;
+  if(resourceOnly)return true;
+  return explicitChoice?.scopeKey===scopeKey?explicitChoice.resources:getDefaultResourceBookingForLink(catalog,serviceSlug);
+}
+
 type ResourceBookingQuoteState =
   | { status: "idle"; key: "" }
   | { status: "loading"; key: string }
@@ -494,8 +506,7 @@ export default function BookingRequestPage({ renderPresentation, renderResourceS
   const [loading, setLoading] = useState(true);
   const [resourceCatalog,setResourceCatalog]=useState<BookingCatalogV4|null>(null);
   const [resourceSelections,setResourceSelections]=useState<BookingServiceSelectionV4[]>([]);
-  const [resourceBooking,setResourceBooking]=useState(false);
-  const resourceBookingChoiceRef=useRef<{scopeKey:string;resources:boolean}|null>(null);
+  const [resourceBookingChoice,setResourceBookingChoice]=useState<{scopeKey:string;resources:boolean}|null>(null);
   const [catalogRetry,setCatalogRetry]=useState(0);
   const [catalogError,setCatalogError]=useState("");
   const [slotsError,setSlotsError]=useState("");
@@ -509,7 +520,8 @@ export default function BookingRequestPage({ renderPresentation, renderResourceS
   const bookingFlowAvailability=getCustomerBookingFlowAvailability(resourceCatalog,locationServices);
   const hasResourceBookingServices=Boolean(resourceCatalog?.enabled&&resourceCatalog.resourceServiceIds?.length);
   const showBookingTypeTabs=bookingFlowAvailability.showTabs;
-  const effectiveResourceBooking=Boolean(hasResourceBookingServices&&(resourceBooking||bookingFlowAvailability.resourceOnly));
+  const resourceBookingScopeKey=`${vendor?.slug||tenantSlug}:${selectedLocationSlug}`;
+  const effectiveResourceBooking=shouldUseResourceBooking(resourceCatalog,serviceSlug,resourceBookingScopeKey,resourceBookingChoice,bookingFlowAvailability.resourceOnly);
   const resourceMode=Boolean(hasResourceBookingServices&&effectiveResourceBooking);
   const resourceSelectionComplete=isCompleteCustomerBookingSelection(resourceCatalog,resourceSelections);
   const resourceNamedMemberConflict = resourceMode
@@ -565,18 +577,6 @@ export default function BookingRequestPage({ renderPresentation, renderResourceS
     return () => controller.abort();
   },[resourceQuoteRequestKey,resourceMode,token,vendor,resourceCatalogVersion,bookingId,resourcePayload,selectedLocationSlug,resourceExecutionMode,resourceSelections,resourceQuoteRetry]);
 
-  const resourceBookingScopeKey=`${vendor?.slug||tenantSlug}:${selectedLocationSlug}`;
-  useEffect(() => {
-    if (!resourceCatalog) return;
-    const available=resourceCatalog.enabled&&Boolean(resourceCatalog.resourceServiceIds?.length);
-    const explicitChoice=resourceBookingChoiceRef.current;
-    if(explicitChoice?.scopeKey===resourceBookingScopeKey){
-      setResourceBooking(explicitChoice.resources&&available);
-      return;
-    }
-    resourceBookingChoiceRef.current=null;
-    setResourceBooking(getDefaultResourceBookingForLink(resourceCatalog, serviceSlug));
-  }, [resourceCatalog, resourceBookingScopeKey, serviceSlug]);
   const [slotsLoading, setSlotsLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [proofSubmitting, setProofSubmitting] = useState(false);
@@ -1345,8 +1345,8 @@ export default function BookingRequestPage({ renderPresentation, renderResourceS
       resourceEditor: resourceMode ? <BookingSelectionEditorV4 renderPresentation={renderResourceSelection} catalog={resourceCatalog!} value={resourceSelections} onChange={changeResourceSelections} executionMode={resourceExecutionMode} disabled={Boolean(otp) || submitting} /> : null,
       changeBookingType: (resources) => {
         if (otp || submitting) return;
-        resourceBookingChoiceRef.current={scopeKey:resourceBookingScopeKey,resources};
-        setResourceSelectionError(""); setResourceBooking(resources); setSelectedSlotStartAt('');
+        setResourceBookingChoice({scopeKey:resourceBookingScopeKey,resources});
+        setResourceSelectionError(""); setSelectedSlotStartAt('');
         setSelectedBundleServiceSlugs([]); setSelectedServiceSlug('');
       },
       getBundleItemQuantity, getBundleItemBounds, updateServiceQuantity,
@@ -1436,7 +1436,7 @@ export default function BookingRequestPage({ renderPresentation, renderResourceS
                             required
                             value={selectedLocationSlug}
                           />
-                          {showBookingTypeTabs?<SegmentedControl aria-label="Booking type" disabled={Boolean(otp)} value={effectiveResourceBooking?'resources':'ordinary'} data={[{label:'Services',value:'resources'},{label:'Other services',value:'ordinary'}]} onChange={value=>{setResourceSelectionError("");setResourceBooking(value==='resources');setSelectedSlotStartAt('');setSelectedBundleServiceSlugs([]);setSelectedServiceSlug('');}}/>:null}
+                          {showBookingTypeTabs?<SegmentedControl aria-label="Booking type" disabled={Boolean(otp)} value={effectiveResourceBooking?'resources':'ordinary'} data={[{label:'Services',value:'resources'},{label:'Other services',value:'ordinary'}]} onChange={value=>{setResourceSelectionError("");setResourceBookingChoice({scopeKey:resourceBookingScopeKey,resources:value==='resources'});setSelectedSlotStartAt('');setSelectedBundleServiceSlugs([]);setSelectedServiceSlug('');}}/>:null}
                           {resourceMode?<BookingSelectionEditorV4 catalog={resourceCatalog!} value={resourceSelections} onChange={changeResourceSelections} executionMode={resourceExecutionMode} disabled={Boolean(otp)}/>:<>
                           <div>
                             <Text fw={600} size="sm">Services</Text>

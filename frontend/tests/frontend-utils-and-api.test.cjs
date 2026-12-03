@@ -1189,7 +1189,8 @@ test("booking summary lists every selected service with its own quantity and pri
 
 test("ordinary fixed-price booking links do not default into resource pricing", () => {
   const source = fs.readFileSync(path.resolve(__dirname, "../src/pages/BookingRequestPage.tsx"), "utf8");
-  assert.match(source, /const \[resourceBooking,setResourceBooking\]=useState\(false\)/);
+  assert.match(source, /const effectiveResourceBooking=shouldUseResourceBooking\(resourceCatalog,serviceSlug,resourceBookingScopeKey,resourceBookingChoice,bookingFlowAvailability\.resourceOnly\)/);
+  assert.match(source, /setResourceBookingChoice\(\{scopeKey:resourceBookingScopeKey,resources\}\)/);
   assert.match(source, /resourceCatalog\?\.resourceServiceSlugs\?\.includes\(serviceSlug\)/);
   assert.match(source, /resourceMode\?"Amount confirmed by vendor":formatPaymentAmount/);
 });
