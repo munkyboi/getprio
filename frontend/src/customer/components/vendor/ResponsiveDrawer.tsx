@@ -5,7 +5,7 @@ export function CustomerDrawerActions({ children }: { children: ReactNode }) {
   const target = useContext(FooterTarget);
   return target ? createPortal(children, target) : children;
 }
-import { CustomerDrawer, CustomerDrawerTrigger, CustomerDrawerClose, CustomerDrawerContent, CustomerDrawerTitle, CustomerDrawerDescription } from "../shadcn/drawer";
+import { CustomerDrawer, CustomerDrawerTrigger, CustomerDrawerClose, CustomerDrawerContent, CustomerDrawerTitle, CustomerDrawerDescription, CustomerDrawerBody } from "../shadcn/drawer";
 import { X as IconX } from "lucide-react";
 import { Button } from "../ui";
 
@@ -63,11 +63,11 @@ export function ResponsiveDrawer({
               <IconX />
             </CustomerDrawerClose>
           </header>
-          <div className="customer-drawer-body">
+          <CustomerDrawerBody>
             <FooterTarget.Provider value={footerTarget}>
               {children}
             </FooterTarget.Provider>
-          </div>
+          </CustomerDrawerBody>
           <footer className="customer-drawer-footer">
             <div
               className="customer-drawer-action-target"

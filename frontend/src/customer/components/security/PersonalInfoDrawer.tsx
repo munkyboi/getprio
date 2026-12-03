@@ -15,6 +15,7 @@ import {
   CustomerDrawerDescription,
   CustomerDrawerTitle,
   CustomerDrawerTrigger,
+  CustomerDrawerBody,
 } from "../shadcn/drawer";
 import { CustomerDialog } from "../details/CustomerDialog";
 import { Button } from "../ui";
@@ -198,11 +199,11 @@ export function PersonalInfoChildDrawer({
               <IconX />
             </CustomerDrawerClose>
           </header>
-          <div className="customer-drawer-body">
+          <CustomerDrawerBody>
             <ChildFooterTarget.Provider value={footerTarget}>
               {children}
             </ChildFooterTarget.Provider>
-          </div>
+          </CustomerDrawerBody>
           <footer className="customer-drawer-footer">
             <CustomerDrawerClose disabled={busy} render={<Button type="button" variant="outline" />}>
               Back to Personal info

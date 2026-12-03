@@ -1,6 +1,7 @@
 import * as React from "react";
 import { Drawer as DrawerPrimitive } from "@base-ui/react/drawer";
 import { cn } from "cn";
+import { ScrollArea } from "./scroll-area";
 
 // Derived from the official shadcn/ui Base UI Drawer registry, revision
 // c1ead5c92572ce6e95dc7bb3221feaf2b3aa59a7:
@@ -51,6 +52,9 @@ function DrawerOverlay(props: DrawerPrimitive.Backdrop.Props) {
 function DrawerSwipeHandle() {
   return <div data-slot="customer-drawer-swipe-handle" className="customer-drawer-grabber" aria-hidden="true"><span /></div>;
 }
+function DrawerBody({ children }: { children: React.ReactNode }) {
+  return <ScrollArea className="customer-drawer-body"><div className="customer-drawer-body-content">{children}</div></ScrollArea>;
+}
 function DrawerTitle(props: DrawerPrimitive.Title.Props) {
   return <DrawerPrimitive.Title data-slot="customer-drawer-title" {...props} />;
 }
@@ -93,4 +97,5 @@ export {
   DrawerContent as CustomerDrawerContent,
   DrawerTitle as CustomerDrawerTitle,
   DrawerDescription as CustomerDrawerDescription,
+  DrawerBody as CustomerDrawerBody,
 };

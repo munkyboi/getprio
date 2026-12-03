@@ -1,5 +1,5 @@
 import { useRef, type KeyboardEvent, type ReactNode } from "react";
-import { CustomerDrawer, CustomerDrawerClose, CustomerDrawerContent, CustomerDrawerTitle, CustomerDrawerDescription } from "../shadcn/drawer";
+import { CustomerDrawer, CustomerDrawerClose, CustomerDrawerContent, CustomerDrawerTitle, CustomerDrawerDescription, CustomerDrawerBody } from "../shadcn/drawer";
 import { X as IconX } from "lucide-react";
 import { Button } from "../ui";
 export function ControlledDrawer({
@@ -55,7 +55,7 @@ export function ControlledDrawer({
               <IconX />
             </CustomerDrawerClose>
           </header>
-          <div className="customer-drawer-body">{children}</div>
+          <CustomerDrawerBody>{children}</CustomerDrawerBody>
           <footer className="customer-drawer-footer">
             {footer || (
               <CustomerDrawerClose disabled={busy} render={<Button type="button" variant="outline" />}>
