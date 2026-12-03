@@ -48,7 +48,7 @@ export default function MaintenanceBoundary({ children, renderPresentation }: { 
       const previous = queryClient.getQueryData<Status>(STATUS_KEY);
       return previous && BigInt(previous.revision) > BigInt(next.revision) ? previous : next;
     },
-    staleTime: 60_000, refetchOnWindowFocus: false,
+    staleTime: 60_000, refetchOnWindowFocus: false, refetchOnReconnect: false,
     retry: false,
   });
   const refetch = useRef(status.refetch);

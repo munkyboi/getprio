@@ -3,16 +3,21 @@ async function verifyInitialFailureRecovery(page, origin) {
   const requestTimes = []
   const requests = []
   const errors = []
+  let responseMode = 'unavailable'
   page.on('request', request => requests.push(request.url()))
   page.on('pageerror', error => errors.push(error.message))
   await page.unroute('**/api/**')
   await page.route('**/api/**', async route => {
     const path = new URL(route.request().url()).pathname
     if (!path.startsWith('/api/')) { await route.continue(); return }
-    const headers = { 'Access-Control-Allow-Origin': origin, 'Access-Control-Allow-Credentials': 'true', 'Access-Control-Allow-Headers': 'Content-Type' }
+    const headers = { 'Access-Control-Allow-Origin': origin, 'Access-Control-Allow-Credentials': 'true', 'Access-Control-Allow-Headers': 'Content-Type', 'Access-Control-Expose-Headers': 'Retry-After' }
     if (path.endsWith('/public/maintenance')) {
       requestTimes.push(Date.now())
-      await route.fulfill({ status: 503, contentType: 'application/json', headers, body: JSON.stringify({ message: 'Unavailable' }) })
+      const status = { unavailable: 503, limited: 429, available: 200 }[responseMode]
+      const body = responseMode === 'available'
+        ? { revision: '1', enabled: false, forceScreen: false, message: 'Scheduled maintenance' }
+        : { message: responseMode === 'limited' ? 'Too many requests' : 'Unavailable' }
+      await route.fulfill({ status, contentType: 'application/json', headers: { ...headers, ...(status === 429 ? { 'Retry-After': '3' } : {}) }, body: JSON.stringify(body) })
     } else if (route.request().method() === 'OPTIONS') {
       await route.fulfill({ status: 200, headers })
     } else {
@@ -29,9 +34,23 @@ async function verifyInitialFailureRecovery(page, origin) {
   })
   await page.waitForTimeout(8_500)
   if (requestTimes.length < 3) throw new Error(`Recovery did not retry after initial failure: ${requestTimes.length} reads; ${JSON.stringify({ requests: requests.filter(url => url.includes('/api/')), errors, body: await page.locator('body').innerText() })}`)
-  const gaps = requestTimes.slice(1).map((time, index) => time - requestTimes[index]).filter(gap => gap > 100)
+  const gaps = requestTimes.slice(1).map((time, index) => time - requestTimes[index]).filter(gap => gap >= 800)
   if (gaps.length < 2 || gaps[0] < 1_700 || gaps[1] < 3_500) throw new Error(`Recovery lost progressive backoff: ${JSON.stringify(gaps)}`)
   if (await page.evaluate(() => window.__maintenanceLoaderFlashes) !== 0) throw new Error('Recovery refetch remounted the initial availability loader')
+  responseMode = 'limited'
+  await page.reload()
+  await page.getByText('Checking service availability…').waitFor({ state: 'hidden', timeout: 6_000 })
+  const beforeReconnect = requestTimes.length
+  await page.evaluate(() => { window.dispatchEvent(new Event('offline')); window.dispatchEvent(new Event('online')) })
+  await page.waitForTimeout(500)
+  if (requestTimes.length !== beforeReconnect) throw new Error('Reconnect refetched maintenance status inside Retry-After')
+  responseMode = 'available'
+  try {
+    await page.waitForFunction(() => window.__maintenanceStreams.some(stream => !stream.closed), undefined, { timeout: 6_000 })
+  } catch {
+    throw new Error(`Recovery did not resume after reconnect cooldown: ${JSON.stringify({ count: requestTimes.length, beforeReconnect, gaps: requestTimes.slice(1).map((time, index) => time - requestTimes[index]), streams: await page.evaluate(() => window.__maintenanceStreams.map(stream => ({ closed: stream.closed, url: stream.url }))), body: await page.locator('body').innerText() })}`)
+  }
+  if (requestTimes.length <= beforeReconnect) throw new Error('Recovery did not resume after reconnect cooldown')
 }
 
 export default async function verify(page, origin = 'http://127.0.0.1:5219', longWindow = true) {
