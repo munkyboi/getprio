@@ -24,8 +24,13 @@ export default async function verify(page) {
     const path = new URL(route.request().url()).pathname
     if (path.endsWith('/public/maintenance') && hangStatus) { await new Promise(() => {}); return }
     if (path.endsWith('/public/maintenance') && malformedStatus) { await route.fulfill({status:200,contentType:'application/json',headers:{'Access-Control-Allow-Origin':'http://127.0.0.1:5195','Access-Control-Allow-Credentials':'true','Access-Control-Allow-Headers':'Content-Type'},body:'{'}); return }
-    const body = path.endsWith('/public/maintenance') ? { ...mode, revision: String(revision) } : path.endsWith('/auth/me') && identity ? {user:identity} : path.endsWith('/auth/oauth/providers') ? { providers: {} } : { message: 'Not signed in' }
-    const status = route.request().method() === 'OPTIONS' || path.endsWith('/public/maintenance') || path.endsWith('/auth/oauth/providers') || (path.endsWith('/auth/me') && identity) ? 200 : path.endsWith('/auth/me') ? 401 : 503
+    let body = { message: 'Not signed in' }
+    if (path.endsWith('/public/maintenance')) body = { ...mode, revision: String(revision) }
+    else if (path.endsWith('/auth/me') && identity) body = { user: identity }
+    else if (path.endsWith('/auth/oauth/providers')) body = { providers: {} }
+    let status = 503
+    if (route.request().method() === 'OPTIONS' || path.endsWith('/public/maintenance') || path.endsWith('/auth/oauth/providers') || (path.endsWith('/auth/me') && identity)) status = 200
+    else if (path.endsWith('/auth/me')) status = 401
     await route.fulfill({ status, contentType: 'application/json', headers: { 'Access-Control-Allow-Origin': 'http://127.0.0.1:5195', 'Access-Control-Allow-Credentials': 'true', 'Access-Control-Allow-Headers': 'Content-Type' }, body: JSON.stringify(body) })
   })
   await page.setViewportSize({ width: 390, height: 844 })

@@ -68,8 +68,16 @@ export default function MaintenanceBoundary({ children, renderPresentation }: { 
       failures = 1;
       retryAt.current = Math.max(retryAt.current, initialError.retryAt || Date.now() + MAX_BACKOFF_MS);
     }
-    const closeStream = () => { stream?.close(); stream = null; if (watchdog) clearTimeout(watchdog); watchdog = null; };
-    const clearTimer = () => { if (timer) clearTimeout(timer); timer = null; };
+    const closeStream = () => {
+      stream?.close();
+      stream = null;
+      if (watchdog) { clearTimeout(watchdog); }
+      watchdog = null;
+    };
+    const clearTimer = () => {
+      if (timer) { clearTimeout(timer); }
+      timer = null;
+    };
     const delay = () => Math.min(MAX_BACKOFF_MS, 2_000 * 2 ** Math.min(failures, 5));
     const schedule = (callback: () => void) => {
       if (closed || isHidden()) return;
@@ -121,7 +129,12 @@ export default function MaintenanceBoundary({ children, renderPresentation }: { 
             if (!current || BigInt(snapshot.revision) > BigInt(current.revision)) queryClient.setQueryData(STATUS_KEY, snapshot);
           } catch { closeStream(); failures += 1; schedule(recover); }
         });
-        next.onerror = () => { if (stream !== next) return; closeStream(); failures += 1; schedule(recover); };
+        next.onerror = () => {
+          if (stream !== next) return;
+          closeStream();
+          failures += 1;
+          schedule(recover);
+        };
       } catch { failures += 1; schedule(recover); }
     };
     const visibility = () => {
@@ -132,7 +145,10 @@ export default function MaintenanceBoundary({ children, renderPresentation }: { 
       if (Date.now() < retryAt.current) return;
       // A manual status read must not interrupt a healthy stream. The stream can
       // still deliver an authoritative change while that read is slow or fails.
-      if (stream) void refetch.current();
+      if (stream) void refetch.current().then((result) => {
+        if (closed || !(result.error instanceof ApiError) || result.error.status !== 429) return;
+        retryAt.current = Math.max(retryAt.current, result.error.retryAt || Date.now() + MAX_BACKOFF_MS);
+      });
       else { clearTimer(); void recover(); }
     };
     document.addEventListener('visibilitychange', visibility);
