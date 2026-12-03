@@ -9,6 +9,7 @@ const priceAdmission=require('./resourceBookingPriceAdmission');
 const {isValidTimeZone}=require('../utils/timezones');
 const {normalizePhilippineMobileNumber}=require('../utils/phone');
 const {instant}=require('./bookingSelectionContractV4');
+const {bookingArrivalReady}=require('./queueDispatchRules');
 function fail(code,message,statusCode=409){throw Object.assign(new Error(message),{code,statusCode});}
 function enabled(){return process.env.BOOKING_SELECTION_V4_ENABLED==='1';}
 function productionScopes(source){
@@ -379,11 +380,11 @@ async function assertLinkedAdmission(client,scope,ticketId,{required=false}={}){
  const booking=await linkedBooking(client,scope,ticketId);
  if(!booking){if(required)fail('BOOKING_CAPTURE_MISSING','The linked booking needs staff review.');return null;}
  if(!['confirmed','rescheduled'].includes(booking.status))fail('BOOKING_NOT_ACTIVE','This booking is no longer available for service.');
- const record=await current(client,booking,{lock:true});
+ const record=await assertCurrentProtection(client,booking);
  const observed=(await client.query('SELECT clock_timestamp() AS now')).rows[0].now;
- if(new Date(observed)<instant(record.snapshot.scheduledStartAt))fail('BOOKING_NOT_STARTED','This booking can be called when its scheduled time begins.');
+ if(instant(record.snapshot.scheduledStartAt).getTime()!==new Date(booking.scheduledStartAt).getTime())fail('BOOKING_RESERVATION_INCONSISTENT','The booking schedule needs staff review.');
+ if(!bookingArrivalReady(booking,observed))fail('BOOKING_NOT_STARTED','This booking can be called after the customer checks in within the arrival window.');
  assertPaymentVerified(booking);
- await assertFrozenResources(client,booking,record.snapshot);
  await assertSchedule(client,scope,record.snapshot.captured.items,record.snapshot.scheduledStartAt,{allowPast:true,executionMode:record.snapshot.executionMode||'parallel'});
  return{booking,record};
 }

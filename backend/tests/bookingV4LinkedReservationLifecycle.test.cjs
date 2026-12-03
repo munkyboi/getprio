@@ -40,7 +40,7 @@ test('linked V4 booking reuses a named member in a later service and releases ea
       }
       const memberA = randomUUID(), memberB = randomUUID();
       const stageId = randomUUID(), stageAttemptId = randomUUID(), draftId = randomUUID();
-      const started = new Date(Date.now() - 5*60000), firstEnd = new Date(started.getTime() + 60*60000);
+      const started = new Date(Date.now() + 10*60000), firstEnd = new Date(started.getTime() + 60*60000);
       const finalEnd = new Date(firstEnd.getTime() + 30*60000);
       const first = (id, member, serviceSelectionId, serviceId, durationMinutes) => ({
         selectionId:id, serviceSelectionId, selectionKind:'resource', serviceId:String(serviceId),
@@ -73,7 +73,7 @@ test('linked V4 booking reuses a named member in a later service and releases ea
         await client.query("INSERT INTO queue_workflow_versions(tenant_id,location_id,revision,mode,stations,stages,actor_role) VALUES(1,10,1,'linear','[]','[]','admin')");
         await client.query("INSERT INTO queue_workflow_configurations(tenant_id,location_id,revision) VALUES(1,10,1)");
         await client.query("INSERT INTO tickets(id,tenant_id,location_id,ticket_number,sequence,date_key,lookup_code,customer_name,queue_date_key,status,join_channel) VALUES(301,1,10,'Q-301',1,'20261202','TEST3011','Test customer','20261202','called','vendor')");
-        await client.query("INSERT INTO bookings(id,reference,tenant_id,location_id,service_id,customer_name,scheduled_start_at,scheduled_end_at,status,execution_mode,queue_ticket_id,selection_contract_version,selection_revision,selection_payment_required) VALUES(401,'BKG-401',1,10,101,'Test customer',$1,$2,'confirmed','sequential',301,4,1,FALSE)",[started,finalEnd]);
+        await client.query("INSERT INTO bookings(id,reference,tenant_id,location_id,service_id,customer_name,scheduled_start_at,scheduled_end_at,status,execution_mode,queue_ticket_id,selection_contract_version,selection_revision,selection_payment_required,checked_in_at) VALUES(401,'BKG-401',1,10,101,'Test customer',$1,$2,'confirmed','sequential',301,4,1,FALSE,clock_timestamp())",[started,finalEnd]);
         const snapshot = {executionMode:'sequential',scheduledStartAt:started.toISOString(),captured:{items}};
         await client.query('INSERT INTO booking_v4_selection_versions(booking_id,revision,tenant_id,location_id,scheduled_start_at,scheduled_end_at,snapshot,actor_user_id) VALUES(401,1,1,10,$1,$2,$3,1)',[started,finalEnd,snapshot]);
         for (const [index,item] of items.entries()) {
@@ -90,7 +90,24 @@ test('linked V4 booking reuses a named member in a later service and releases ea
         const capture = require('../src/repositories/queueSelectionRepository');
         await capture.captureChildren(client,{tenantId:'1',locationId:'10'}, {ticketId:'301',planRevision:'1',captured:{items,serviceSelections},stageAttempts:new Map([[stageId,stageAttemptId]]),firstStageId:stageId});
       });
-      const outsideStart = new Date(finalEnd.getTime()+60000);
+      const early = await pool.connect();
+      try {
+        await early.query('BEGIN');
+        const linked=await bookingSelections.linkedBooking(early,{tenantId:'1',locationId:'10'},'301');
+        const saved=await bookingSelections.current(early,linked);
+        assert.equal(new Date(linked.scheduledStartAt).getTime(),new Date(saved.snapshot.scheduledStartAt).getTime());
+        await early.query('UPDATE bookings SET checked_in_at=NULL WHERE id=401');
+        await assert.rejects(bookingSelections.assertLinkedAdmission(early,{tenantId:'1',locationId:'10'},'301',{required:true}),{code:'BOOKING_NOT_STARTED'});
+        await early.query("UPDATE bookings SET checked_in_at=clock_timestamp(),scheduled_start_at=clock_timestamp()+interval '20 minutes' WHERE id=401");
+        await assert.rejects(bookingSelections.assertLinkedAdmission(early,{tenantId:'1',locationId:'10'},'301',{required:true}),{code:'BOOKING_RESERVATION_INCONSISTENT'});
+        await early.query('UPDATE bookings SET scheduled_start_at=$1 WHERE id=401',[started]);
+        await bookingSelections.assertLinkedAdmission(early,{tenantId:'1',locationId:'10'},'301',{required:true});
+        const held=await ledger.reserve(early,scope,'301');
+        await bookingSelections.assertLinkedAdmission(early,{tenantId:'1',locationId:'10'},'301',{required:true});
+        await ledger.allocate(early,scope,'301',held.reservationGroupId);
+        assert.deepEqual((await early.query('SELECT state FROM booking_v4_reservations WHERE booking_id=401 ORDER BY selection_id')).rows.map(row=>row.state),['converted','converted','protected']);
+      } finally {await early.query('ROLLBACK');early.release();}
+      const outsideStart = new Date(finalEnd.getTime()-15*60000);
       const outsideEnd = new Date(outsideStart.getTime()+5*60000);
       await transaction(async client => {
         await client.query("INSERT INTO bookings(id,reference,tenant_id,location_id,service_id,customer_name,scheduled_start_at,scheduled_end_at,status,execution_mode,selection_contract_version,selection_revision,selection_payment_required) VALUES(499,'BKG-499',1,10,102,'Other customer',$1,$2,'confirmed','parallel',4,1,FALSE)",[outsideStart,outsideEnd]);

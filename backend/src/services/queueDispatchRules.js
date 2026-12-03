@@ -1,3 +1,17 @@
+const BOOKING_CHECK_IN_WINDOW_MINUTES = 15;
+
+// A linked ticket represents an arrival only after the booking writer records
+// checked_in_at. Keep the same early boundary for SQL reads/claims and V4 guards.
+function bookingArrivalReady(booking, observedAt, scheduledStartAt = booking?.scheduledStartAt) {
+  const observed = new Date(observedAt).getTime();
+  const scheduled = scheduledStartAt == null ? NaN : new Date(scheduledStartAt).getTime();
+  const checkedIn = booking?.checkedInAt == null ? NaN : new Date(booking.checkedInAt).getTime();
+  return Number.isFinite(observed) && Number.isFinite(scheduled)
+    && Number.isFinite(checkedIn) && checkedIn <= observed
+    && checkedIn >= scheduled - BOOKING_CHECK_IN_WINDOW_MINUTES * 60000
+    && observed >= scheduled - BOOKING_CHECK_IN_WINDOW_MINUTES * 60000;
+}
+
 // One policy for the mutation, waiting display, and observed source assessment.
 // Runtime uses the database clock at claim; assessment pins an observation only.
 function bookingCallNotReady(ticketAlias = 'tickets', observed = false) {
@@ -8,7 +22,11 @@ function bookingCallNotReady(ticketAlias = 'tickets', observed = false) {
     WHERE bookings.queue_ticket_id = ${ticketAlias}.id
       AND bookings.tenant_id = ${ticketAlias}.tenant_id
       AND bookings.location_id = ${ticketAlias}.location_id
-      AND bookings.scheduled_start_at > ${clock}
+      AND (bookings.scheduled_start_at IS NULL
+        OR bookings.checked_in_at IS NULL
+        OR bookings.checked_in_at > ${clock}
+        OR bookings.checked_in_at < bookings.scheduled_start_at - interval '${BOOKING_CHECK_IN_WINDOW_MINUTES} minutes'
+        OR bookings.scheduled_start_at > ${clock} + interval '${BOOKING_CHECK_IN_WINDOW_MINUTES} minutes')
   )`;
 }
 function waitingPriorityOrder(prefix = '') {
@@ -28,4 +46,4 @@ function startedResourceServicePredicate(ticketAlias = 'tickets') {
       WHERE allocation.ticket_id=${ticketAlias}.id AND allocation.tenant_id=${ticketAlias}.tenant_id
         AND allocation.location_id=${ticketAlias}.location_id AND allocation.released_at IS NULL))`;
 }
-module.exports = { bookingCallNotReady, waitingPriorityOrder, priorityBandRank, startedResourceServicePredicate };
+module.exports = { BOOKING_CHECK_IN_WINDOW_MINUTES, bookingArrivalReady, bookingCallNotReady, waitingPriorityOrder, priorityBandRank, startedResourceServicePredicate };

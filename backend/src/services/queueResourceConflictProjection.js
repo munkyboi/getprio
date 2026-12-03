@@ -3,6 +3,7 @@ const availability = require("./queueNamedAvailabilityService");
 const bookings = require('../repositories/bookings');
 const v4 = require('./bookingSelectionServiceV4');
 const future = require('./bookingScheduledCapacityV4');
+const {bookingArrivalReady}=require('./queueDispatchRules');
 
 function durationInput(value, service) {
   if (value.durationCount != null) return { durationCount: value.durationCount, durationPolicyRevision: value.durationPolicyRevision };
@@ -61,7 +62,8 @@ async function bookedConflict(client,scope,draft){
  try{
    const now=new Date((await client.query('SELECT clock_timestamp() AS at')).rows[0].at);
    const executionMode=record.snapshot.executionMode||'parallel';
-   if(now<new Date(record.snapshot.scheduledStartAt))throw Object.assign(new Error('This booking can be called when its scheduled time begins.'),{code:'BOOKING_NOT_STARTED'});
+   if(new Date(record.snapshot.scheduledStartAt).getTime()!==new Date(booking.scheduledStartAt).getTime())throw Object.assign(new Error('The booking schedule needs staff review.'),{code:'BOOKING_RESERVATION_INCONSISTENT'});
+   if(!bookingArrivalReady(booking,now))throw Object.assign(new Error('This booking can be called after the customer checks in within the arrival window.'),{code:'BOOKING_NOT_STARTED'});
    await v4.assertFrozenResources(client,booking,record.snapshot);
    await v4.assertSchedule(client,scope,record.snapshot.captured.items,record.snapshot.scheduledStartAt,{allowPast:true,executionMode});
    await v4.assertSchedule(client,scope,record.snapshot.captured.items,now.toISOString(),{allowPast:true,executionMode});

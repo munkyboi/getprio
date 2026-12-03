@@ -60,7 +60,7 @@ test('PostgreSQL counter dispatch uses vendor authorization and branch resource 
       CREATE TABLE resource_ledger_scopes(tenant_id BIGINT,location_id BIGINT,revision BIGINT DEFAULT 1,PRIMARY KEY(tenant_id,location_id));
       CREATE TABLE resource_allocations(id BIGINT PRIMARY KEY,ticket_id BIGINT,tenant_id BIGINT,location_id BIGINT,released_at TIMESTAMPTZ);
       CREATE TABLE queue_days(tenant_id BIGINT,location_id BIGINT,business_date DATE,state TEXT,current_closes_at TIMESTAMPTZ);
-      CREATE TABLE bookings(id BIGINT PRIMARY KEY,queue_ticket_id BIGINT,tenant_id BIGINT,location_id BIGINT,reference TEXT,scheduled_start_at TIMESTAMPTZ,scheduled_end_at TIMESTAMPTZ,execution_mode TEXT);
+      CREATE TABLE bookings(id BIGINT PRIMARY KEY,queue_ticket_id BIGINT,tenant_id BIGINT,location_id BIGINT,reference TEXT,scheduled_start_at TIMESTAMPTZ,scheduled_end_at TIMESTAMPTZ,execution_mode TEXT,checked_in_at TIMESTAMPTZ);
       CREATE TABLE booking_bundle_items(id BIGINT,booking_id BIGINT,tenant_id BIGINT,location_id BIGINT,scheduled_start_at TIMESTAMPTZ,scheduled_end_at TIMESTAMPTZ,sort_order INT);
       CREATE TABLE ticket_service_plans(ticket_id BIGINT PRIMARY KEY,tenant_id BIGINT,location_id BIGINT,contract_version INTEGER DEFAULT 1,stage_attempt_id UUID,workflow_mode TEXT);
       CREATE TABLE queue_stage_attempts(id UUID PRIMARY KEY,state TEXT,started_at TIMESTAMPTZ,station_queue_date_key TEXT,station_queue_sequence BIGINT,station_waiting_at TIMESTAMPTZ);
@@ -105,13 +105,22 @@ test('PostgreSQL counter dispatch uses vendor authorization and branch resource 
     });
     await t.test('scheduled bookings share eligibility rules with claim, without blocking ready walk-ins', async () => {
       await reset(2);
-      await pool.query("INSERT INTO bookings VALUES(1,1,1,10,'BKG-FUTURE',clock_timestamp()+interval '1 day',clock_timestamp()+interval '2 days','parallel')");
+      await pool.query("INSERT INTO bookings(id,queue_ticket_id,tenant_id,location_id,reference,scheduled_start_at,scheduled_end_at,execution_mode) VALUES(1,1,1,10,'BKG-FUTURE',clock_timestamp()+interval '1 day',clock_timestamp()+interval '2 days','parallel')");
       assert.equal(await tickets.countReadyWaitingTickets('1', { ...scope, client: pool }), 1);
       assert.equal((await claim(1))._id, '2');
       await assert.rejects(claim(2), { code: 'NO_READY_WAITING_TICKET' });
-      await pool.query("UPDATE bookings SET scheduled_start_at=clock_timestamp()-interval '1 minute'");
+      await pool.query("UPDATE bookings SET scheduled_start_at=clock_timestamp()-interval '1 minute',checked_in_at=clock_timestamp()");
       assert.equal(await tickets.countReadyWaitingTickets('1', { ...scope, client: pool }), 1);
       assert.equal((await claim(2))._id, '1');
+    });
+    await t.test('checked-in booking becomes callable during its early window, but not before arrival', async () => {
+      await reset(1);
+      await pool.query("INSERT INTO bookings(id,queue_ticket_id,tenant_id,location_id,reference,scheduled_start_at,scheduled_end_at,execution_mode) VALUES(1,1,1,10,'BKG-ARRIVED',clock_timestamp()+interval '10 minutes',clock_timestamp()+interval '1 hour','parallel')");
+      assert.equal(await tickets.countReadyWaitingTickets('1', { ...scope, client: pool }), 0);
+      await assert.rejects(claim(1), {code:'NO_READY_WAITING_TICKET'});
+      await pool.query('UPDATE bookings SET checked_in_at=clock_timestamp() WHERE id=1');
+      assert.equal(await tickets.countReadyWaitingTickets('1', { ...scope, client: pool }), 1);
+      assert.equal((await claim(1))._id,'1');
     });
     await t.test('wrong, stale, inactive and unassigned current targets never select another customer', async () => {
       await reset(2); await claim(1); await claim(2);
