@@ -52,7 +52,7 @@ function DrawerOverlay(props: DrawerPrimitive.Backdrop.Props) {
 function DrawerSwipeHandle() {
   return <div data-slot="customer-drawer-swipe-handle" className="customer-drawer-grabber" aria-hidden="true"><span /></div>;
 }
-function DrawerBody({ children }: { children: React.ReactNode }) {
+function DrawerBody({ children }: Readonly<{ children: React.ReactNode }>) {
   return <ScrollArea className="customer-drawer-body"><div className="customer-drawer-body-content">{children}</div></ScrollArea>;
 }
 function DrawerTitle(props: DrawerPrimitive.Title.Props) {

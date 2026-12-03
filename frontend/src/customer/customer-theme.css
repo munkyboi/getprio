@@ -1023,10 +1023,6 @@ html[data-customer-theme="dark"] {
   background: rgb(0 0 0 / 0.45);
   z-index: 1000;
 }
-html[data-customer-theme] [data-slot="customer-drawer-backdrop"] {
-  backdrop-filter: blur(6px);
-  -webkit-backdrop-filter: blur(6px);
-}
 .customer-vendor-drawer {
   position: fixed;
   top: 0;
@@ -4007,6 +4003,8 @@ html[data-customer-theme] [data-slot="customer-drawer-popup"][data-ending-style]
   line-height: 1.4;
 }
 html[data-customer-theme] [data-slot="customer-drawer-backdrop"] {
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
   opacity: calc(1 - var(--drawer-swipe-progress, 0));
   transition: opacity 300ms ease;
 }
