@@ -22,8 +22,11 @@ const snapshot = {
 test("ticket stream accepts only this vendor, location, and ticket", () => {
   assert.equal(isOwnTicketSnapshot(snapshot, "first-vendor", "main", "abc123"), true);
   assert.equal(isOwnTicketSnapshot(snapshot, "FIRST-VENDOR", "main", "ABC123"), true);
+  assert.equal(isOwnTicketSnapshot(snapshot, "FIRST-VENDOR", "MAIN", "ABC123"), true);
+  assert.equal(isOwnTicketSnapshot(snapshot, "first-vendor", " Main ", "ABC123"), true);
   assert.equal(isOwnTicketSnapshot(snapshot, "second-vendor", "main", "ABC123"), false);
   assert.equal(isOwnTicketSnapshot(snapshot, "first-vendor", "other", "ABC123"), false);
+  assert.equal(isOwnTicketSnapshot(snapshot, "first-vendor", "OTHER", "ABC123"), false);
   assert.equal(isOwnTicketSnapshot(snapshot, "first-vendor", "main", "OTHER"), false);
   assert.equal(isOwnTicketSnapshot({ ...snapshot, focusTicket: null }, "first-vendor", "main", "ABC123"), false);
   assert.equal(isOwnTicketSnapshot({ ...snapshot, stats: null }, "first-vendor", "main", "ABC123"), false);
@@ -32,6 +35,7 @@ test("ticket stream accepts only this vendor, location, and ticket", () => {
 test("malformed or cross-ticket events cannot replace the current ticket", () => {
   assert.deepEqual(parseTicketStreamSnapshot(JSON.stringify(snapshot), "first-vendor", "main", "ABC123"), snapshot);
   assert.deepEqual(parseTicketStreamSnapshot(JSON.stringify(snapshot), "FIRST-VENDOR", "main", "ABC123"), snapshot);
+  assert.deepEqual(parseTicketStreamSnapshot(JSON.stringify(snapshot), "FIRST-VENDOR", "MAIN", "ABC123"), snapshot);
   assert.equal(parseTicketStreamSnapshot("{broken", "first-vendor", "main", "ABC123"), null);
   assert.equal(parseTicketStreamSnapshot(JSON.stringify({ ...snapshot, tenant: { slug: "other" } }), "first-vendor", "main", "ABC123"), null);
   assert.equal(parseTicketStreamSnapshot(JSON.stringify({ ...snapshot, focusTicket: { lookupCode: "OTHER" } }), "first-vendor", "main", "ABC123"), null);

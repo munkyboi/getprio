@@ -59,6 +59,10 @@ function hexToRgba(hex: string, alpha: number): string {
 
 const weekdayLabels = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const;
 
+function canonicalLocationSlug(slug: string): string {
+  return slug.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 80);
+}
+
 export function isOwnTicketSnapshot(
   value: unknown,
   tenantSlug: string,
@@ -68,7 +72,7 @@ export function isOwnTicketSnapshot(
   if (!value || typeof value !== "object") return false;
   const candidate = value as Partial<QueueSnapshot>;
   return candidate.tenant?.slug === tenantSlug.toLowerCase()
-    && (!locationSlug || candidate.location?.slug === locationSlug)
+    && (!locationSlug || candidate.location?.slug === canonicalLocationSlug(locationSlug))
     && candidate.focusTicket?.lookupCode?.toUpperCase() === lookupCode.toUpperCase()
     && Boolean(candidate.stats && candidate.queueDay && candidate.queueIntake);
 }
