@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { API_BASE_URL, ApiError } from "../api/client";
-import { queueReadRequest } from "./queueReadRequest";
+import { queueReadRequest, queueReadCoolingDown } from "./queueReadRequest";
 import type { VendorResourceOperations } from "./resourceDashboardModel";
 import { dashboardHintMatchesLocation, dashboardScopeKey, resourceDashboardModel, type DashboardScope } from "./resourceDashboardModel";
 
@@ -31,7 +31,7 @@ export function useResourceDashboard(token: string | null, scope: DashboardScope
     refetchOnWindowFocus: "always",
     refetchOnReconnect: "always",
     refetchIntervalInBackground: false,
-    refetchInterval: query => query.state.error instanceof ApiError && [401,403,404,429].includes(query.state.error.status) ? false : 15000,
+    refetchInterval: query => query.state.error instanceof ApiError && [401,403,404].includes(query.state.error.status) ? false : 15000,
   });
   const refetchResourceDashboard = query.refetch;
   // No placeholderData: a business/location change must never carry another scope's last-good observation.
@@ -42,7 +42,7 @@ export function useResourceDashboard(token: string | null, scope: DashboardScope
       url: `${API_BASE_URL}/vendor/tenant/${encodeURIComponent(scope.tenantSlug)}/queue/stream?location=${encodeURIComponent(scope.locationSlug)}`,
       locationId: scope.locationId,
       onState: state => setStream({scope: scopeKey, session: token, state}),
-      onRefresh: () => { void refetchResourceDashboard(); },
+      onRefresh: () => { if (!queueReadCoolingDown()) void refetchResourceDashboard(); },
     });
   }, [enabled, accessDenied, token, scopeKey, scope.tenantSlug, scope.locationSlug, scope.locationId, refetchResourceDashboard]);
   const disconnected = enabled && stream.scope === scopeKey && stream.session === token && stream.state === "disconnected";
@@ -90,10 +90,10 @@ export function subscribeResourceDashboard(options: StreamOptions) {
     };
     const reconnect = () => {
       if (disposed || !active) return;
-      hasConnectionResult = true; options.onState("disconnected"); refresh(); close();
+      hasConnectionResult = true; options.onState("disconnected"); close();
       retry = schedule(connect, backoff); backoff = Math.min(30000, backoff * 2);
     };
-    const open = () => { if (!disposed && active) { if (!hasConnectionResult) options.onState("connecting"); refresh(); } };
+    const open = () => { if (!disposed && active && !hasConnectionResult) options.onState("connecting"); };
     const ready = (event: Event) => {
       if (disposed || !active || !("data" in event)) return;
       try { if (JSON.parse(String(event.data))?.locationId !== options.locationId) return; } catch { return; }
