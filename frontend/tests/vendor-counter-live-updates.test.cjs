@@ -2,7 +2,7 @@ require('tsx/cjs');
 const test=require('node:test'),assert=require('node:assert/strict');
 const {QueryClient,QueryObserver}=require('@tanstack/react-query');
 const {refreshCounterRequests,subscribeCounterUpdates}=require('../src/vendor/queueCounterLiveUpdates.ts');
-test('authenticated SSE refreshes counter, conflicts and same-ID details without polling; reconnect reconciles missed updates',async()=>{
+test('authenticated SSE refreshes counter, conflicts and same-ID details on hints; open does not duplicate the initial read',async()=>{
  const original=global.EventSource;let source;
  class Source extends EventTarget {constructor(url,options){super();this.url=url;this.options=options;source=this;}close(){this.closed=true;}}
  global.EventSource=Source;const client=new QueryClient({defaultOptions:{queries:{retry:false,staleTime:Infinity}}});
@@ -10,7 +10,21 @@ test('authenticated SSE refreshes counter, conflicts and same-ID details without
  let revision=1;const observers=keys.map(key=>new QueryObserver(client,{queryKey:[key,'session','tenant','location','same-plan'],queryFn:async()=>revision}));
  const stop=observers.map(o=>o.subscribe(()=>{}));await Promise.all(observers.map(o=>o.refetch()));
  let refreshed;const cleanup=subscribeCounterUpdates('/stream',()=>{refreshed=refreshCounterRequests(client,'session','tenant','location');});
- try{assert.equal(source.options.withCredentials,true);revision=2;source.dispatchEvent(new Event('queue-plans-updated'));await refreshed;assert.ok(observers.every(o=>o.getCurrentResult().data===2));revision=3;source.dispatchEvent(new Event('open'));await refreshed;assert.ok(observers.every(o=>o.getCurrentResult().data===3));cleanup();assert.equal(source.closed,true);revision=4;source.dispatchEvent(new Event('queue-plans-updated'));assert.ok(observers.every(o=>o.getCurrentResult().data===3));}finally{cleanup();stop.forEach(fn=>fn());client.clear();global.EventSource=original;}
+ try{assert.equal(source.options.withCredentials,true);revision=2;source.dispatchEvent(new Event('queue-plans-updated'));await refreshed;assert.ok(observers.every(o=>o.getCurrentResult().data===2));revision=3;source.dispatchEvent(new Event('open'));assert.ok(observers.every(o=>o.getCurrentResult().data===2));cleanup();assert.equal(source.closed,true);revision=4;source.dispatchEvent(new Event('queue-plans-updated'));assert.ok(observers.every(o=>o.getCurrentResult().data===2));}finally{cleanup();stop.forEach(fn=>fn());client.clear();global.EventSource=original;}
+});
+test('a broken stream switches to fallback without an immediate refresh burst',()=>{
+ const original=global.EventSource;let source,reads=0;
+ class Source extends EventTarget {constructor(){super();source=this;}close(){this.closed=true;}}
+ global.EventSource=Source;
+ const timers=new Map();let next=0;
+ const cleanup=subscribeCounterUpdates('/stream',()=>reads++,{scope:'error-scope',locationId:'location-id',schedule:(fn,delay)=>{const id=++next;timers.set(id,{fn,delay});return id;},cancel:id=>timers.delete(id)});
+ try{
+  source.dispatchEvent(new MessageEvent('ready',{data:JSON.stringify({locationId:'location-id'})}));
+  assert.equal(reads,1);
+  source.dispatchEvent(new Event('error'));
+  assert.equal(reads,1);
+  assert.equal(source.closed,true);
+ }finally{cleanup();global.EventSource=original;}
 });
 test('stream health requires exact authorized ready and is isolated by token/location with gap recovery',()=>{
  const {queueStreamScope,queueStreamHealthy}=require('../src/vendor/queueCounterLiveUpdates.ts');
@@ -21,7 +35,7 @@ test('stream health requires exact authorized ready and is isolated by token/loc
  const cleanup=subscribeCounterUpdates('/stream',()=>reads++,{scope,locationId:'location-id',clock:()=>now,schedule:(fn,delay)=>{const id=++timerId;timers.set(id,{fn,delay});return id;},cancel:id=>timers.delete(id)});
  try{
   const first=sources[0];assert.equal(queueStreamHealthy(scope),false);
-  first.dispatchEvent(new Event('open'));assert.equal(reads,1);assert.equal(queueStreamHealthy(scope),false);
+  first.dispatchEvent(new Event('open'));assert.equal(reads,0);assert.equal(queueStreamHealthy(scope),false);
   first.dispatchEvent(new Event('heartbeat'));assert.equal(queueStreamHealthy(scope),false);
   first.dispatchEvent(new MessageEvent('ready',{data:JSON.stringify({locationId:'other'})}));assert.equal(queueStreamHealthy(scope),false);
   first.dispatchEvent(new MessageEvent('ready',{data:JSON.stringify({locationId:'location-id'})}));assert.equal(queueStreamHealthy(scope),true);assert.equal(queueStreamHealthy(other),false);
@@ -44,7 +58,7 @@ test('an hours invalidation during an active read queues one fresh read instead 
  queue.update();queue.dispose();finish();await turn();assert.equal(reads,2);
 });
 
-test('authorized heartbeat reads a fresh snapshot; failed reads retain the actual last receipt and disposed callbacks cannot refresh',async()=>{
+test('authorized heartbeat only tracks liveness; the counter interval owns time-driven freshness',async()=>{
  const original=global.EventSource;let source,reads=0,failed=false,nextReceipt=100,refreshed;
  class Source extends EventTarget {constructor(){super();source=this;this.handlers=new Map();}addEventListener(name,handler){super.addEventListener(name,handler);this.handlers.set(name,handler);}removeEventListener(name,handler){super.removeEventListener(name,handler);}close(){this.closed=true;}}
  global.EventSource=Source;
@@ -57,10 +71,10 @@ test('authorized heartbeat reads a fresh snapshot; failed reads retain the actua
   source.dispatchEvent(new MessageEvent('ready',{data:JSON.stringify({locationId:'other'})}));
   source.dispatchEvent(new Event('heartbeat'));assert.equal(reads,1);
   source.dispatchEvent(new MessageEvent('ready',{data:JSON.stringify({locationId:'location-id'})}));await refreshed;assert.equal(reads,2);
-  nextReceipt=200;source.dispatchEvent(new Event('heartbeat'));await refreshed;
-  assert.equal(reads,3);assert.deepEqual(observer.getCurrentResult().data,{observedAt:'server-200',clientReceivedAt:200});
-  failed=true;nextReceipt=300;source.dispatchEvent(new Event('heartbeat'));await refreshed;
-  assert.equal(reads,4);assert.equal(observer.getCurrentResult().isError,true);assert.deepEqual(observer.getCurrentResult().data,{observedAt:'server-200',clientReceivedAt:200});
-  const staleHeartbeat=source.handlers.get('heartbeat');cleanup();staleHeartbeat(new Event('heartbeat'));await Promise.resolve();assert.equal(reads,4);
+  nextReceipt=200;source.dispatchEvent(new Event('heartbeat'));await Promise.resolve();
+  assert.equal(reads,2);assert.deepEqual(observer.getCurrentResult().data,{observedAt:'server-100',clientReceivedAt:100});
+  failed=true;nextReceipt=300;source.dispatchEvent(new Event('heartbeat'));await Promise.resolve();
+  assert.equal(reads,2);assert.equal(observer.getCurrentResult().isError,false);
+  const staleHeartbeat=source.handlers.get('heartbeat');cleanup();staleHeartbeat(new Event('heartbeat'));await Promise.resolve();assert.equal(reads,2);
  }finally{cleanup();unsubscribe();client.clear();global.EventSource=original;}
 });

@@ -97,8 +97,8 @@ test('closed panel refreshes scoped setup options on SSE and visible fallback wi
  const target=name=>({addEventListener(type,fn){const key=name+':'+type;if(!targets.has(key))targets.set(key,new Set());targets.get(key).add(fn);},removeEventListener(type,fn){targets.get(name+':'+type)?.delete(fn);}});
  const window={...target('window'),setInterval(fn,ms){assert.equal(ms,15000);timers.set(++sequence,fn);return sequence;},clearInterval(id){timers.delete(id);}};
  const document={...target('document'),visibilityState:'visible'};
- const options={isSuccess:true,isPlaceholderData:false,data:{resourceSetup:{services:[{requestable:false}]}}};let serverReady=false;
- const context={window,document,editor:null,client:{invalidateQueries({queryKey}){reads.push(queryKey);if(queryKey[0]==='queue-options-v4')options.data.resourceSetup.services[0].requestable=serverReady;return Promise.resolve();}},token:'private-test-token',tenant:'free',location:'main',staffMode:false,useEffect(fn){cleanup=fn();},setEditor(){assert.fail('Do not reset the editor');},setDraft(){assert.fail('Do not reset selected resources/count');}};
+ const options={isSuccess:true,isPlaceholderData:false,data:{resourceSetup:{services:[{requestable:false}]}}};let serverReady=false,coolingDown=false;
+ const context={window,document,editor:null,queueReadCoolingDown:()=>coolingDown,client:{invalidateQueries({queryKey}){reads.push(queryKey);if(queryKey[0]==='queue-options-v4')options.data.resourceSetup.services[0].requestable=serverReady;return Promise.resolve();}},token:'private-test-token',tenant:'free',location:'main',staffMode:false,useEffect(fn){cleanup=fn();},setEditor(){assert.fail('Do not reset the editor');},setDraft(){assert.fail('Do not reset selected resources/count');}};
  const ready=[];const sample=()=>vm.runInNewContext(readiness,{v4Options:options,inventoryScope:'free:main',setupCallback:{current:(value,scope)=>ready.push({value,scope})},useEffect:fn=>fn()});
  const fire=(name,type)=>{for(const fn of [...(targets.get(name+':'+type)||[])])fn();};
  sample();assert.equal(ready.at(-1).value,false);vm.runInNewContext(effect,context);
@@ -106,6 +106,7 @@ test('closed panel refreshes scoped setup options on SSE and visible fallback wi
  assert.ok(reads.some(key=>key[0]==='queue-options-v4'));assert.ok(reads.every(key=>JSON.stringify(key.slice(1))===JSON.stringify(['private-test-token','free','main'])));
  for(const event of ['vendor-queue-snapshot-updated','focus','online']){reads.length=0;fire('window',event);assert.ok(reads.some(key=>key[0]==='queue-options-v4'),event);}
  reads.length=0;for(const fn of timers.values())fn();assert.ok(reads.length>0);
+ coolingDown=true;reads.length=0;for(const fn of timers.values())fn();fire('window','queue-plans-updated');assert.equal(reads.length,0,'429 cooldown pauses automatic queue reads');coolingDown=false;
  document.visibilityState='hidden';reads.length=0;for(const fn of timers.values())fn();fire('window','focus');fire('document','visibilitychange');assert.equal(reads.length,0,'hidden tabs do not poll');
  cleanup();document.visibilityState='visible';fire('window','queue-plans-updated');fire('window','focus');assert.equal(reads.length,0);assert.equal(timers.size,0);assert.ok([...targets.values()].every(set=>set.size===0));assert.deepEqual(draft,{selectedResource:'member-A',durationCount:2});
 });

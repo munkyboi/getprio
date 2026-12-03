@@ -19,6 +19,7 @@ import { useVendorNotifications } from './VendorToasts';
 import type { ReactNode } from 'react';
 import { listQueueSelections } from '../api/queueSelectionsV3';
 import { refreshCounterRequests, subscribeCounterUpdates, queueStreamScope, useQueueStreamHealthy } from './queueCounterLiveUpdates';
+import { queueReadCoolingDown, queueReadCooldownDelay } from './queueReadRequest';
 import { CounterRequestCards } from './CounterRequestCards';
 import { RequestPreviewResources } from './RequestPreviewResources';
 import { requestCallNotification } from './callRequestNotifications';
@@ -33,11 +34,11 @@ export function CounterQueueControls({token,tenant,location,counterSlug,busy,onS
  const resourceAvailabilityWarning=error.includes('The selected resource is unavailable or its occupancy cannot be determined');
  const pending=useRef<QueueWrite|null>(null);const scope=JSON.stringify([token,tenant,location,counterSlug]);
  const streamScope=queueStreamScope(token,tenant,location), streamHealthy=useQueueStreamHealthy(streamScope);
- const query=useQuery({queryKey:['queue-counter-controls',token,tenant,location,counterSlug],enabled:Boolean(token&&tenant&&location&&counterSlug),retry:false,refetchInterval:streamHealthy?false:15000,refetchIntervalInBackground:false,queryFn:async({signal})=>{
+ const query=useQuery({queryKey:['queue-counter-controls',token,tenant,location,counterSlug],enabled:Boolean(token&&tenant&&location&&counterSlug),retry:false,refetchInterval:15000,refetchIntervalInBackground:false,queryFn:async({signal})=>{
   const requestKey=crypto.randomUUID();const response=await queueReadRequest<QueueCounterControlsV1>(`/vendor/tenant/${encodeURIComponent(tenant)}/queue/counter-controls?location=${encodeURIComponent(location)}&counterSlug=${encodeURIComponent(counterSlug)}&requestKey=${requestKey}`,{token,signal});
   return validateCounterContext(response,requestKey,counterSlug);
  }});
- useEffect(()=>{const refresh=()=>{void refreshCounterRequests(client,token,tenant,location);};window.addEventListener('queue-plans-updated',refresh);window.addEventListener('vendor-queue-snapshot-updated',refresh);return()=>{window.removeEventListener('queue-plans-updated',refresh);window.removeEventListener('vendor-queue-snapshot-updated',refresh);};},[client,token,tenant,location]);
+ useEffect(()=>{let pending:ReturnType<typeof setTimeout>|undefined;const refresh=(event:Event)=>{if(event.type==='vendor-queue-snapshot-updated'&&streamHealthy)return;if(pending!==undefined)return;const delay=queueReadCoolingDown()?queueReadCooldownDelay()+25:100;pending=setTimeout(()=>{pending=undefined;if(queueReadCoolingDown()){refresh(event);return;}void refreshCounterRequests(client,token,tenant,location);},delay);};window.addEventListener('queue-plans-updated',refresh);window.addEventListener('vendor-queue-snapshot-updated',refresh);return()=>{if(pending!==undefined)clearTimeout(pending);window.removeEventListener('queue-plans-updated',refresh);window.removeEventListener('vendor-queue-snapshot-updated',refresh);};},[client,token,tenant,location,streamHealthy]);
  useEffect(()=>{
   if(!token||!tenant||!location||!query.data?.scope.locationId)return;
   const refresh=()=>{window.dispatchEvent(new Event('queue-plans-updated'));};

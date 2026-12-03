@@ -7,6 +7,8 @@ import { ResourceReadStatus } from '../vendor/ResourceReadStatus';
 import { clearQueueReview, initialQueueLocation } from '../vendor/queueReviewRoute';
 import { SkippedQueueRequests } from "../vendor/SkippedQueueRequests";
 import { CounterQueueControls } from "../vendor/CounterQueueControls";
+import { queueReadCoolingDown, withQueueReadCooldown } from "../vendor/queueReadRequest";
+import { publicQueueSnapshotFingerprint, queueStreamScope, useQueueStreamHealthy } from "../vendor/queueCounterLiveUpdates";
 import { QueueServicePolicyEditor, policyReviewLocation, policyReviewTargetFromNavigation, scopedPolicyReviewTarget, withoutPolicyReviewTarget, type PolicyReviewTarget } from '../vendor/QueueServicePolicyEditor';
 import { NamedQueuePanel } from "../vendor/NamedQueuePanel";
 import { ButtonGroup, ButtonGroupSeparator } from "../vendor/components/ui/button-group";
@@ -1792,20 +1794,23 @@ function useVendorQueueConfiguration({
   effectiveEntitlementsQuery: ReturnType<typeof useVendorAccessQueries>["effectiveEntitlementsQuery"];
   tenantPlan: ReturnType<typeof useVendorAccessQueries>["tenantPlan"];
 }) {
+  const streamHealthy = useQueueStreamHealthy(queueStreamScope(token || "", selectedTenantSlug, selectedLocationSlug));
   const queueTypeQuery = useQuery({
     queryKey:["vendor-queue-type",selectedTenantSlug,selectedLocationSlug,token],
-    queryFn:({signal})=>getQueueType(token!,selectedTenantSlug,selectedLocationSlug,signal),
+    queryFn:({signal})=>withQueueReadCooldown(()=>getQueueType(token!,selectedTenantSlug,selectedLocationSlug,signal)),
     enabled:Boolean(token&&selectedTenantSlug&&selectedLocationSlug&&!requiresMfaEnrollment),
+    retry:false,
   });
   const queueTypeConfiguration = !queueTypeQuery.isPlaceholderData && queueTypeQuery.data && queueTypeQuery.data.scope.tenantSlug === selectedTenantSlug && queueTypeQuery.data.scope.locationSlug === selectedLocationSlug ? queueTypeQuery.data : null;
   const refetchQueueType = queueTypeQuery.refetch;
   useEffect(()=>{
     if(!token||!selectedTenantSlug||!selectedLocationSlug)return;
-    const refresh=()=>{if(document.visibilityState==='visible')void refetchQueueType();};
-    const interval=window.setInterval(refresh,15000);
+    const refresh=()=>{if(document.visibilityState==='visible'&&!queueReadCoolingDown())void refetchQueueType();};
+    // Reconcile missed cross-process hints less often while the authorized stream is healthy.
+    const interval=window.setInterval(refresh,streamHealthy?60000:15000);
     window.addEventListener('queue-plans-updated',refresh);window.addEventListener('focus',refresh);window.addEventListener('online',refresh);
     return()=>{window.clearInterval(interval);window.removeEventListener('queue-plans-updated',refresh);window.removeEventListener('focus',refresh);window.removeEventListener('online',refresh);};
-  },[token,selectedTenantSlug,selectedLocationSlug,refetchQueueType]);
+  },[token,selectedTenantSlug,selectedLocationSlug,refetchQueueType,streamHealthy]);
   const [queueTypeBusy,setQueueTypeBusy]=useState(false);
   const [queueSetupRead,setQueueSetupRead] = useState<{scope:string;ready:boolean}>({scope:"",ready:false});
   const resourceClientEnabled = resourceQueueClientEnabled({
@@ -2034,10 +2039,10 @@ function useVendorActivityQueries({
         throw new Error("Missing dashboard context.");
       }
 
-      return vendorDashboardBookings.getBookings(token, selectedTenantSlug, selectedLocationSlug, bookingPage, bookingSearch, bookingStatusFilter, [
+      return withQueueReadCooldown(()=>vendorDashboardBookings.getBookings(token, selectedTenantSlug, selectedLocationSlug, bookingPage, bookingSearch, bookingStatusFilter, [
         bookingDateRange[0] ? formatDateInputValue(bookingDateRange[0]) : null,
         bookingDateRange[1] ? formatDateInputValue(bookingDateRange[1]) : null
-      ]);
+      ]));
     },
     enabled: Boolean(
       canLoadProtectedDashboard &&
@@ -2048,7 +2053,9 @@ function useVendorActivityQueries({
       hasActiveSubscription &&
       canOperateBookingQueue &&
       canAccessVendorSection("bookings", effectiveEntitlements)
-    )
+    ),
+    retry: false,
+    refetchInterval: 15000
   });
 
   const bookingAlertsQuery = useQuery({
@@ -2058,7 +2065,7 @@ function useVendorActivityQueries({
         throw new Error("Missing dashboard context.");
       }
 
-      return vendorDashboardBookings.getBookingAlerts(token, selectedTenantSlug, selectedLocationSlug);
+      return withQueueReadCooldown(()=>vendorDashboardBookings.getBookingAlerts(token, selectedTenantSlug, selectedLocationSlug));
     },
     enabled: Boolean(
       canLoadProtectedDashboard &&
@@ -2069,6 +2076,7 @@ function useVendorActivityQueries({
       canOperateBookingQueue &&
       canAccessVendorSection("bookings", effectiveEntitlements)
     ),
+    retry: false,
     refetchInterval: 15000
   });
   return { historyQuery, clientsQuery, bookingListQuery, bookingAlertsQuery };
@@ -2513,9 +2521,10 @@ function VendorDashboardContent() {
       if (!token || !selectedTenantSlug) {
         throw new Error("Missing dashboard context.");
       }
-      return vendorDashboardQueue.getQueueSnapshot(token, selectedTenantSlug, locationQuery);
+      return withQueueReadCooldown(()=>vendorDashboardQueue.getQueueSnapshot(token, selectedTenantSlug, locationQuery));
     },
     enabled: shouldEnableVendorDashboardBootstrap(token, selectedTenantSlug, requiresMfaEnrollment),
+    retry: false,
     refetchInterval: 30_000
   });
   const { staffQuery, servicesQuery, ticketServiceOptionsQuery, locationServicesQuery, bookingConfigurationQuery, availabilityQuery, countersQuery } = useVendorCatalogQueries({
@@ -2534,8 +2543,8 @@ function VendorDashboardContent() {
     setBookingDetailError("");
     setBookingDetailBooking(null);
 
-    vendorDashboardBookings
-      .getBookingDetail(token, selectedTenantSlug, bookingDetailModalId, selectedLocationSlug || undefined)
+    withQueueReadCooldown(()=>vendorDashboardBookings
+      .getBookingDetail(token, selectedTenantSlug, bookingDetailModalId, selectedLocationSlug || undefined))
       .then((response) => {
         if (active) {
           setBookingDetailBooking(response.booking);
@@ -2560,7 +2569,7 @@ function VendorDashboardContent() {
   useEffect(()=>{
     if(!bookingDetailOpen||!bookingDetailModalId||!token||!selectedTenantSlug)return;
     let active=true;
-    const refresh=()=>{void vendorDashboardBookings.getBookingDetail(token,selectedTenantSlug,bookingDetailModalId,selectedLocationSlug||undefined).then(response=>{if(active)setBookingDetailBooking(response.booking);}).catch(error=>{if(active)setBookingDetailError(getErrorMessage(error));});};
+    const refresh=()=>{if(queueReadCoolingDown())return;void withQueueReadCooldown(()=>vendorDashboardBookings.getBookingDetail(token,selectedTenantSlug,bookingDetailModalId,selectedLocationSlug||undefined)).then(response=>{if(active)setBookingDetailBooking(response.booking);}).catch(error=>{if(active)setBookingDetailError(getErrorMessage(error));});};
     window.addEventListener('vendor-queue-snapshot-updated',refresh);
     const timer=window.setInterval(refresh,15000);
     return()=>{active=false;window.removeEventListener('vendor-queue-snapshot-updated',refresh);window.clearInterval(timer);};
@@ -2955,13 +2964,18 @@ function VendorDashboardContent() {
       return undefined;
     }
 
+    let previousSnapshot = "";
     const eventSource = new EventSource(
       `${API_BASE_URL}/public/tenant/${selectedTenantSlug}/location/${selectedLocationSlug}/stream`
     );
     eventSource.onmessage = (event) => {
       const payload = JSON.parse(event.data) as QueueSnapshot;
-      window.dispatchEvent(new Event("vendor-queue-snapshot-updated"));
+      const fingerprint = publicQueueSnapshotFingerprint(payload);
+      if (fingerprint === previousSnapshot) return;
       syncQueueAlerts(payload.nextUp || [], { detectNew: true });
+      if (queueReadCoolingDown()) return;
+      previousSnapshot = fingerprint;
+      window.dispatchEvent(new Event("vendor-queue-snapshot-updated"));
       void queryClient.invalidateQueries({
         queryKey: [
           "vendor-dashboard-queue-lifecycle",

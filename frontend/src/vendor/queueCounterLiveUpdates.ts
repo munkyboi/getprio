@@ -1,7 +1,15 @@
 import type { QueryClient } from '@tanstack/react-query';
 import { useSyncExternalStore } from 'react';
+import { queueReadCoolingDown } from './queueReadRequest';
+import type { QueueSnapshot } from '@shared';
+
+/** Ignore only the server clock; queue and status changes still refresh Vendor views. */
+export function publicQueueSnapshotFingerprint(snapshot: QueueSnapshot) {
+  return JSON.stringify({ ...snapshot, queueDay: { ...snapshot.queueDay, serverNow: undefined } });
+}
 
 export function refreshCounterRequests(client: QueryClient, token: string, tenant: string, location: string) {
+  if (queueReadCoolingDown()) return Promise.resolve([]);
   return Promise.all([
     'queue-counter-controls', 'queue-counter-resource-conflicts', 'queue-counter-next-plan',
     'queue-counter-next-eligible-plan', 'queue-counter-request-details',
@@ -49,14 +57,14 @@ export function subscribeCounterUpdates(url: string, onUpdate: () => void, optio
       try { const parsed = JSON.parse(String(event.data)); return parsed && typeof parsed === 'object' ? parsed : undefined; } catch { return undefined; }
     };
     const matchingHint = (event: Event) => { const value = payload(event); return !value || !('locationId' in value) || !options.locationId || value.locationId === options.locationId; };
-    const open = () => { if (!disposed && active) { health(false); refresh(); } };
+    const open = () => { if (!disposed && active) health(false); };
     const ready = (event: Event) => {
       const value = payload(event);
       if (disposed || !active || typeof value?.locationId !== 'string' || (options.locationId && value.locationId !== options.locationId)) return;
       authorized = true; lastMessage = clock(); backoff = 5000; health(true); refresh();
     };
     const hint = (event: Event) => { if (!disposed && active && matchingHint(event)) { lastMessage = clock(); refresh(); } };
-    const heartbeat = () => { if (!disposed && active && authorized) { lastMessage = clock(); health(true); refresh(); } };
+    const heartbeat = () => { if (!disposed && active && authorized) { lastMessage = clock(); health(true); } };
     const close = () => {
       active = false;
       events.forEach(([name, handler]) => source.removeEventListener(name, handler));
@@ -64,7 +72,7 @@ export function subscribeCounterUpdates(url: string, onUpdate: () => void, optio
     };
     const error = () => {
       if (disposed || !active) return;
-      health(false); refresh(); close(); retry = schedule(connect, backoff); backoff = Math.min(30000, backoff * 2);
+      health(false); close(); retry = schedule(connect, backoff); backoff = Math.min(30000, backoff * 2);
     };
     const events: [string, EventListener][] = [['open',open],['ready',ready],['queue-plans-updated',hint],['heartbeat',heartbeat],['error',error]];
     events.forEach(([name, handler]) => source.addEventListener(name, handler));
