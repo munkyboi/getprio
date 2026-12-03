@@ -477,7 +477,7 @@ function ruleOverlapsBooking(rule, startMinutes, endMinutes) {
   return rangesOverlap(startMinutes, endMinutes, minutesFromTime(rule.startsAt), minutesFromTime(rule.endsAt));
 }
 
-function storeHoursAllowBooking({ hours, scheduledStartAt, scheduledEndAt, startMinutes, endMinutes, timezone = "Asia/Manila" }) {
+function storeHoursAllowBooking({ hours, scheduledStartAt, scheduledEndAt, startMinutes, timezone = "Asia/Manila" }) {
   const validHours = hours.filter((entry) => !entry.isClosed && entry.opensAt && entry.closesAt);
   if (!validHours.length) return hours.length === 0;
 
@@ -536,7 +536,7 @@ async function getBookingAvailabilityDecision({ availability, location, service,
     ? await storeLocationRepository.listHoursByLocationId(location._id, { client })
     : [];
   const fitsStoreHours = storeHoursAllowBooking({
-    hours, scheduledStartAt, scheduledEndAt, startMinutes, endMinutes, timezone
+    hours, scheduledStartAt, scheduledEndAt, startMinutes, timezone
   });
   const matchingExceptions = availability.exceptions.filter((exception) =>
     getAvailabilityExceptionDateKey(exception.exceptionDate, timezone) === dateKey &&
