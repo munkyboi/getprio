@@ -251,6 +251,12 @@ test('explicit service sessions under scoped PostgreSQL transaction', {skip:!dat
           await client.query("UPDATE queue_day_state SET state='closed'; UPDATE tickets SET status='unserved'; UPDATE bookings SET status='unfulfilled'");
           await client.query("INSERT INTO events(ticket_id,event_type,metadata) VALUES(1,'queue_day_closed','{}'); INSERT INTO lifecycle_notifications VALUES(1,'pending')");
           if(failReconciliation) throw new Error('closure failed');
+        },
+        reconcileDueQueueDayWithClient:async client => {
+          // This fixture models one operating window, so overdue reconciliation
+          // has only the existing terminal-close outcome.
+          await queueMocks['./queueDayLifecycleService'].closeLockedQueueDay(client);
+          return { continuous:false };
         }
       },
       './queueSnapshotHelpers':{resolveLocation:async (_tenant,options) => options.location || location,buildQueueSnapshot:async () => ({current:null,queueIntake:{state:"accepting",stateLabel:"Accepting"}})},
