@@ -24,14 +24,33 @@ for required in "$site_file" "$developer_site_file"; do
 done
 
 # Validate every active literal browser server, including duplicate virtual hosts.
-# The top-level modules-enabled directory contains main-context module loaders,
-# not browser server blocks, and may link to the system module directory.
+# Inspect module loaders separately: system module symlinks may resolve outside
+# /etc/nginx, and directory names alone do not prove an include's context.
 python3 "$(dirname "$0")/nginx-document-security.py" verify "$site_file"
 python3 "$(dirname "$0")/nginx-document-security.py" verify "$developer_site_file"
 if [[ -n "$config_dir" && -d "$config_dir" ]]; then
+  if [[ -L "${config_dir%/}/modules-enabled" ]]; then
+    echo "The Nginx module configuration directory must not be a symlink." >&2
+    exit 1
+  fi
+  if [[ -d "${config_dir%/}/modules-enabled" ]]; then
+    if ! module_files="$(find "${config_dir%/}/modules-enabled" \( -type f -o -type l \) -print)"; then
+      echo "Cannot inspect Nginx module configuration." >&2
+      exit 1
+    fi
+    while IFS= read -r config_file; do
+      [[ -n "$config_file" ]] || continue
+      python3 "$(dirname "$0")/nginx-document-security.py" verify-module "$config_file"
+    done <<< "$module_files"
+  fi
+  if ! config_files="$(find "$config_dir" -path "${config_dir%/}/modules-enabled" -prune -o \( -type f -o -type l \) -print)"; then
+    echo "Cannot inspect Nginx configuration." >&2
+    exit 1
+  fi
   while IFS= read -r config_file; do
+    [[ -n "$config_file" ]] || continue
     python3 "$(dirname "$0")/nginx-document-security.py" verify "$config_file"
-  done < <(find "$config_dir" -path "${config_dir%/}/modules-enabled" -prune -o \( -type f -o -type l \) -print)
+  done <<< "$config_files"
 fi
 
 site_contents="$(cat "$site_file")"

@@ -18,6 +18,7 @@ TOKENS = re.compile('|'.join((r'\s+', r'\#[^\n]*', DOUBLE_QUOTED, SINGLE_QUOTED,
 MALFORMED_INCLUDE = 'malformed include'
 CONFIG_ROOT = pathlib.Path('/etc/nginx')
 INCLUDE_ROOTS = (CONFIG_ROOT, pathlib.Path('/etc/letsencrypt'))
+MODULE_ROOT = pathlib.Path('/usr/share/nginx/modules-available')
 
 def bounded_file(name, roots):
     path = pathlib.Path(name)
@@ -152,11 +153,21 @@ def guard_global(original):
     if any(d[0] in ('add_header', 'add_header_inherit') for d in top): raise ValueError('unscoped included headers cannot be safely preserved')
     check_global_nodes(nodes)
 
+def verify_module(original):
+    nodes, directives = parse(original)
+    if nodes or any(len(d) != 2 or d[0] != 'load_module' for d in directives):
+        raise ValueError('module loader contains unsupported configuration')
+
 def main():
-    parser = argparse.ArgumentParser(); parser.add_argument('mode', choices=('apply', 'verify', 'guard-global')); parser.add_argument('path')
+    parser = argparse.ArgumentParser(); parser.add_argument('mode', choices=('apply', 'verify', 'guard-global', 'verify-module')); parser.add_argument('path')
     args = parser.parse_args()
-    path = bounded_file(args.path, (CONFIG_ROOT, pathlib.Path(tempfile.gettempdir())))
+    roots = (CONFIG_ROOT, pathlib.Path(tempfile.gettempdir()))
+    if args.mode == 'verify-module': roots += (MODULE_ROOT,)
+    path = bounded_file(args.path, roots)
     original = path.read_text(errors='replace')
+    if args.mode == 'verify-module':
+        verify_module(original)
+        return
     if args.mode == 'guard-global':
         guard_global(original)
         return
