@@ -252,7 +252,9 @@ async function resumeExistingQueueDay(client, previousOpen, interval, options) {
 
 async function reconcilePreviousOpenQueueDay(client, tenant, location, previousOpen, interval, now) {
   let reconciledContinuous = false;
+  let reconciledDue = false;
   if (previousOpen && new Date(previousOpen.currentClosesAt) <= now) {
+    reconciledDue = true;
     const due = await reconcileDueLockedQueueDay(client, previousOpen, now, "request_reconciliation");
     reconciledContinuous = due.continuous === true;
     previousOpen = due.break || due.continuous ? due.queueDay : null;
@@ -266,7 +268,7 @@ async function reconcilePreviousOpenQueueDay(client, tenant, location, previousO
       reason: "effective_hours_ended"
     });
   }
-  return { previousOpen, reconciledContinuous };
+  return { previousOpen, reconciledContinuous, reconciledDue };
 }
 
 async function openQueueDay(tenant, location, options = {}) {
@@ -284,12 +286,18 @@ async function openQueueDay(tenant, location, options = {}) {
     if (!interval) {
       throw stateError("The queue can only be opened during this location's effective store hours.", "QUEUE_OUTSIDE_EFFECTIVE_HOURS");
     }
-    const { previousOpen, reconciledContinuous } = await reconcilePreviousOpenQueueDay(
+    if (latestOpen && new Date(latestOpen.currentClosesAt) <= now
+      && options.expectedVersion != null && latestOpen.version !== Number(options.expectedVersion)) {
+      throw stateError("Queue Day state changed. Refresh and try again.", "QUEUE_STATE_CHANGED");
+    }
+    const { previousOpen, reconciledContinuous, reconciledDue } = await reconcilePreviousOpenQueueDay(
       client, tenant, location, latestOpen, interval, now
     );
     if (previousOpen?.businessDate === interval.businessDate) {
       if (previousOpen.intakeMode === "paused") {
-        return resumeExistingQueueDay(client, previousOpen, interval, options);
+        return resumeExistingQueueDay(client, previousOpen, interval, {
+          ...options, expectedVersion: reconciledDue ? previousOpen.version : options.expectedVersion
+        });
       }
       return {
         queueDay: previousOpen,
@@ -924,6 +932,9 @@ async function setQueueIntake(tenant, location, intakeMode, options = {}) {
     const now = (await client.query("SELECT clock_timestamp() AS now")).rows[0].now;
     let continued = false;
     if (new Date(current.currentClosesAt) <= now) {
+      if (options.expectedVersion != null && current.version !== Number(options.expectedVersion)) {
+        throw stateError("Queue Day state changed. Refresh and try again.", "QUEUE_STATE_CHANGED");
+      }
       const result = await reconcileDueLockedQueueDay(client, current, new Date(now), "request_reconciliation");
       if (!result.continuous) return { overdue: true, ...result };
       current = result.queueDay;
@@ -938,7 +949,7 @@ async function setQueueIntake(tenant, location, intakeMode, options = {}) {
     const updated = await queueDays.setIntakeMode(
       current._id,
       intakeMode,
-      options.expectedVersion,
+      continued ? current.version : options.expectedVersion,
       { client }
     );
     if (!updated) {

@@ -394,13 +394,17 @@ async function handleDirectJoin({ tenant, payload }) {
 
 async function blockBoundPaidTicket(payment, tenant, location, providerPaymentId, paymentAttributes, options) {
   const day = await queueDayRepository.findById(payment.queueDayId, { client: options.client, forUpdate: true });
-  if (day?.state === "open" && String(day.tenantId) === String(tenant._id)
-    && String(day.locationId) === String(location._id) && new Date(day.currentClosesAt) <= new Date()) {
-    await queueDayLifecycleService.closeLockedQueueDay(options.client, tenant, location, day, {
-      source: "paid_queue_reconciliation", reason: "effective_hours_ended"
-    });
-  }
+  await reconcileBoundPaidDay(day, tenant, location, options.client);
   return recordBlockedPaidTicket(payment, tenant, providerPaymentId, paymentAttributes, options, "bound_queue_day_unavailable");
+}
+
+async function reconcileBoundPaidDay(day, tenant, location, client) {
+  if (day?.state !== "open" || String(day.tenantId) !== String(tenant._id)
+    || String(day.locationId) !== String(location?._id)) return { day, transition: null };
+  const now = (await client.query("SELECT clock_timestamp() AS now")).rows[0].now;
+  if (new Date(day.currentClosesAt) > now) return { day, now, transition: null };
+  const transition = await queueDayLifecycleService.reconcileDueQueueDayWithClient(client, tenant, location, day, now);
+  return { day: transition.queueDay, now, transition };
 }
 
 async function recordBlockedPaidTicket(payment, tenant, providerPaymentId, paymentAttributes, options, reason) {
@@ -412,9 +416,9 @@ async function recordBlockedPaidTicket(payment, tenant, providerPaymentId, payme
   return { payment: blocked, tenant, ticket: null, alreadyIssued: false, ticketBlocked: true };
 }
 
-function boundPaidDayAvailable(day, tenant, location) {
+function boundPaidDayAvailable(day, tenant, location, now = new Date()) {
   return !!(day?.state === "open" && day.intakeMode === "accepting"
-    && new Date(day.currentClosesAt) > new Date() && String(day.tenantId) === String(tenant._id)
+    && new Date(day.currentClosesAt) > now && String(day.tenantId) === String(tenant._id)
     && String(day.locationId) === String(location?._id) && tenant.isActive && location?.isActive
     && location.queueLifecycleMode === "enforced");
 }
@@ -439,10 +443,15 @@ async function issueBoundPaidTicket(payment, tenant, location, providerPaymentId
     if (error.code !== "SUBSCRIPTION_REQUIRED") throw error;
     return blockBoundPaidTicket(payment, tenant, location, providerPaymentId, paymentAttributes, options);
   }
-  const day = await queueDayRepository.findById(payment.queueDayId, { client: options.client, forUpdate: true });
-  if (!boundPaidDayAvailable(day, tenant, location) || !await boundPaidCustomerAvailable(payment, options.client)) {
+  const lockedDay = await queueDayRepository.findById(payment.queueDayId, { client: options.client, forUpdate: true });
+  const { day, now } = await reconcileBoundPaidDay(lockedDay, tenant, location, options.client);
+  if (!boundPaidDayAvailable(day, tenant, location, now) || !await boundPaidCustomerAvailable(payment, options.client)) {
     return blockBoundPaidTicket(payment, tenant, location, providerPaymentId, paymentAttributes, options);
   }
+  return persistBoundPaidTicketWithRecovery(payment, tenant, location, providerPaymentId, paymentAttributes, options, day, true);
+}
+
+async function persistBoundPaidTicketWithRecovery(payment, tenant, location, providerPaymentId, paymentAttributes, options, day, allowRetry) {
   await options.client.query("SAVEPOINT bound_paid_issuance");
   try {
     await assertWaitingIntakeCapacityAvailable(tenant, location, { client: options.client, queueDateKey: String(day.businessDate).replaceAll("-", ""), issuance: true });
@@ -453,6 +462,14 @@ async function issueBoundPaidTicket(payment, tenant, location, providerPaymentId
     if (!["QUEUE_DAY_OVERDUE", "QUEUE_DAY_UNOPENED", "QUEUE_INTAKE_PAUSED", "QUEUE_STATE_CHANGED", "QUEUE_INTAKE_THRESHOLD_REACHED"].includes(error.code)) throw error;
     await options.client.query("ROLLBACK TO SAVEPOINT bound_paid_issuance");
     await options.client.query("RELEASE SAVEPOINT bound_paid_issuance");
+    if (allowRetry && error.code === "QUEUE_DAY_OVERDUE") {
+      const lockedDay = await queueDayRepository.findById(payment.queueDayId, { client: options.client, forUpdate: true });
+      const { day: reconciledDay, now, transition } = await reconcileBoundPaidDay(lockedDay, tenant, location, options.client);
+      if (transition?.continuous && boundPaidDayAvailable(reconciledDay, tenant, location, now)) {
+        return persistBoundPaidTicketWithRecovery(payment, tenant, location, providerPaymentId, paymentAttributes,
+          options, reconciledDay, false);
+      }
+    }
     return blockBoundPaidTicket(payment, tenant, location, providerPaymentId, paymentAttributes, options);
   }
 }
