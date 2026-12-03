@@ -52,6 +52,8 @@ export function PersonalInfoDrawer({
   busy,
   dirty,
   onDiscard,
+  open: controlledOpen,
+  onOpenChange,
   title = "Personal info",
   description = "Keep your contact details up to date.",
 }: {
@@ -61,6 +63,8 @@ export function PersonalInfoDrawer({
   busy: boolean;
   dirty: boolean;
   onDiscard: () => void;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
   title?: string;
   description?: string;
 }) {
@@ -76,7 +80,9 @@ export function PersonalInfoDrawer({
     [],
   );
   const [discard, setDiscard] = useState(false),
-    [open, setOpen] = useState(false);
+    [internalOpen, setInternalOpen] = useState(false);
+  const open = controlledOpen ?? internalOpen;
+  const setOpen = onOpenChange ?? setInternalOpen;
   const blocked = busy || Object.values(commands).some((value) => value.busy);
   const hasDraft =
     dirty || Object.values(commands).some((value) => value.dirty);

@@ -104,6 +104,7 @@ function AccountView({
   model: CustomerAccountPresentationModel;
 }) {
   const [logoutOpen, setLogoutOpen] = useState(false);
+  const [photoOpen, setPhotoOpen] = useState(false);
   const [params, setParams] = useSearchParams();
   const view = params.get("view") === "history" ? "history" : "upcoming";
   const { logout, token, refreshUser } = useAuth();
@@ -324,6 +325,8 @@ function AccountView({
           <Card className="customer-profile-summary profile-head">
             <PersonalInfoDrawer
               title="Profile photo"
+              open={photoOpen}
+              onOpenChange={setPhotoOpen}
               description="Choose a photo that helps people recognise you."
               busy={m.uploadingAvatar}
               dirty={Boolean(m.avatarFile)}
@@ -341,7 +344,11 @@ function AccountView({
               footer={
                 <Button
                   disabled={!m.avatarFile || m.uploadingAvatar}
-                  onClick={() => void m.handleAvatarUpload()}
+                  onClick={() => {
+                    void m.handleAvatarUpload().then((saved) => {
+                      if (saved) setPhotoOpen(false);
+                    });
+                  }}
                 >
                   {m.uploadingAvatar ? "Saving…" : "Save photo"}
                 </Button>
@@ -370,6 +377,7 @@ function AccountView({
                 <p>
                   JPEG, PNG or WebP.
                   {m.maxImageUploadKb ? ` Up to ${m.maxImageUploadKb} KB.` : ""}
+                  {" "}Larger images are resized when possible.
                 </p>
               </div>
             </PersonalInfoDrawer>
