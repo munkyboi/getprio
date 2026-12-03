@@ -24,7 +24,7 @@ import { IconArrowLeft, IconBuildingStore, IconCalendar, IconCheck, IconClock, I
 import "jsbarcode/dist/barcodes/JsBarcode.code128.min.js";
 import { Link, Navigate, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import type { CancelQueueTicketRequest, PublicVendorProfileResponse, QueueJoinPaymentSyncResponse, QueueSnapshot, StoreHourSummary } from "@shared";
-import { API_BASE_URL, ApiError, apiRequest } from "../api/client";
+import { ApiError, apiRequest, runtimeApiBaseUrl } from "../api/client";
 import { ArrivalBarcodeController, type ArrivalBarcode, type ArrivalBarcodeState } from "../utils/arrivalBarcode";
 import ArrivalQRCode from "../components/ArrivalQRCode";
 import ResourceErrorState from "../components/ResourceErrorState";
@@ -58,6 +58,43 @@ function hexToRgba(hex: string, alpha: number): string {
 }
 
 const weekdayLabels = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const;
+
+function canonicalLocationSlug(slug: string): string {
+  return slug.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 80);
+}
+
+export function isOwnTicketSnapshot(
+  value: unknown,
+  tenantSlug: string,
+  locationSlug: string | undefined,
+  lookupCode: string
+): value is QueueSnapshot {
+  if (!value || typeof value !== "object") return false;
+  const candidate = value as Partial<QueueSnapshot>;
+  return candidate.tenant?.slug === tenantSlug.toLowerCase()
+    && (!locationSlug || candidate.location?.slug === canonicalLocationSlug(locationSlug))
+    && candidate.focusTicket?.lookupCode?.toUpperCase() === lookupCode.toUpperCase()
+    && Boolean(candidate.stats && candidate.queueDay && candidate.queueIntake);
+}
+
+export function parseTicketStreamSnapshot(
+  data: string,
+  tenantSlug: string,
+  locationSlug: string | undefined,
+  lookupCode: string
+): QueueSnapshot | null {
+  try {
+    const value: unknown = JSON.parse(data);
+    return isOwnTicketSnapshot(value, tenantSlug, locationSlug, lookupCode) ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+export function ticketRetryDelay(retryCount: number, retryAfterAt: number, now = Date.now()): number {
+  const backoff = Math.min(60000, 2000 * 2 ** Math.min(retryCount, 5));
+  return Math.max(backoff, retryAfterAt - now, 0);
+}
 
 function getTodayIndex(timezone?: string): number {
   const weekday = new Intl.DateTimeFormat("en-US", {
@@ -427,64 +464,150 @@ export default function JoinedQueuePage({renderPresentation,renderUnavailable,re
     }
 
     const basePath = locationSlug
-      ? `/public/tenant/${tenantSlugValue}/location/${locationSlug}`
-      : `/public/tenant/${tenantSlugValue}`;
+      ? `/public/tenant/${encodeURIComponent(tenantSlugValue)}/location/${encodeURIComponent(locationSlug)}`
+      : `/public/tenant/${encodeURIComponent(tenantSlugValue)}`;
     const query = `?lookupCode=${encodeURIComponent(lookupCode)}`;
     let active = true;
     let requestId = 0;
+    let retryCount = 0;
+    let retryAfterAt = 0;
+    let readTimer: number | null = null;
+    let watchdog: number | null = null;
+    let readController: AbortController | null = null;
+    let eventSource: EventSource | null = null;
+
+    const clearReadTimer = () => {
+      if (readTimer !== null) window.clearTimeout(readTimer);
+      readTimer = null;
+    };
+
+    const closeStream = () => {
+      if (watchdog !== null) window.clearTimeout(watchdog);
+      watchdog = null;
+      eventSource?.close();
+      eventSource = null;
+    };
+
+    const scheduleRead = (delay: number) => {
+      clearReadTimer();
+      if (!active || document.hidden) return;
+      readTimer = window.setTimeout(() => {
+        readTimer = null;
+        void loadSnapshot();
+      }, Math.max(delay, retryAfterAt - Date.now(), 0));
+    };
+
+    const recoverStream = () => {
+      if (!active || !eventSource) return;
+      closeStream(); // EventSource's implicit retry does not expose 429 or Retry-After.
+      setError("Live updates interrupted. Reconnecting…");
+      scheduleRead(ticketRetryDelay(retryCount, retryAfterAt));
+      retryCount += 1;
+    };
+
+    const resetWatchdog = () => {
+      if (watchdog !== null) window.clearTimeout(watchdog);
+      watchdog = window.setTimeout(recoverStream, 50000);
+    };
+
+    const startStream = () => {
+      if (!active || document.hidden || eventSource) return;
+      const stream = new EventSource(`${runtimeApiBaseUrl()}${basePath}/stream${query}`, {
+        withCredentials: true
+      });
+      eventSource = stream;
+      stream.onopen = () => {
+        if (active && eventSource === stream) resetWatchdog();
+      };
+      stream.onmessage = (event) => {
+        if (!active || eventSource !== stream) return;
+        try {
+          const data = parseTicketStreamSnapshot(event.data, tenantSlugValue, locationSlug, lookupCode);
+          if (!data) throw new Error("Ticket stream scope mismatch.");
+          setSnapshot(data);
+          setError("");
+          setResponseStatus(null);
+          retryCount = 0;
+          retryAfterAt = 0;
+          resetWatchdog();
+        } catch {
+          recoverStream();
+        }
+      };
+      stream.addEventListener("heartbeat", () => {
+        if (active && eventSource === stream) resetWatchdog();
+      });
+      stream.onerror = recoverStream;
+    };
 
     setSnapshot(null);
 
-    const loadSnapshot = () => {
+    const handleLoadError = (loadError: unknown) => {
+      const status = loadError instanceof ApiError ? loadError.status : null;
+      if (status === 401 || status === 403 || status === 404) {
+        closeStream();
+        setSnapshot(null);
+        setError(getErrorMessage(loadError));
+        setResponseStatus(status);
+        return;
+      }
+
+      setError(getErrorMessage(loadError));
+      setResponseStatus(status);
+      if (status === 429 && loadError instanceof ApiError) {
+        retryAfterAt = Math.max(retryAfterAt, loadError.retryAt || 0);
+      }
+      scheduleRead(ticketRetryDelay(retryCount, retryAfterAt));
+      retryCount += 1;
+    };
+
+    const loadSnapshot = async () => {
+      if (!active || document.hidden) return;
       const currentRequest = ++requestId;
-      return apiRequest<QueueSnapshot>(`${basePath}/queue${query}`, { token })
-        .then((data) => {
-          if (active && currentRequest === requestId) {
-            setSnapshot(data);
-            setError("");
-            setResponseStatus(null);
-          }
-        })
-        .catch((loadError) => {
-          if (active && currentRequest === requestId) {
-            setSnapshot(null);
-            setError(getErrorMessage(loadError));
-            setResponseStatus(loadError instanceof ApiError ? loadError.status : null);
-          }
+      const controller = new AbortController();
+      readController = controller;
+      try {
+        const data = await apiRequest<QueueSnapshot>(`${basePath}/queue${query}`, {
+          token,
+          signal: controller.signal
         });
-    };
-
-    void loadSnapshot();
-
-    const eventSource = new EventSource(`${API_BASE_URL}${basePath}/stream`);
-    eventSource.onopen = () => {
-      void loadSnapshot();
-    };
-    eventSource.onmessage = () => {
-      void loadSnapshot();
-    };
-    eventSource.onerror = () => {
-      if (active) {
-        setError("Live updates interrupted. Reconnecting…");
+        if (active && currentRequest === requestId && !controller.signal.aborted) {
+          if (!isOwnTicketSnapshot(data, tenantSlugValue, locationSlug, lookupCode)) {
+            throw new Error("Ticket response could not be verified.");
+          }
+          setSnapshot(data);
+          setError("");
+          setResponseStatus(null);
+          startStream();
+        }
+      } catch (loadError) {
+        if (active && currentRequest === requestId && !controller.signal.aborted) {
+          handleLoadError(loadError);
+        }
+      } finally {
+        if (readController === controller) readController = null;
       }
     };
 
-    // Queue changes may come from another local API process. Recheck while visible,
-    // even if this process's event stream is still connected.
-    const pollId = window.setInterval(() => {
-      if (!document.hidden) void loadSnapshot();
-    }, 10000);
     const refreshOnVisibility = () => {
-      if (!document.hidden) void loadSnapshot();
+      if (document.hidden) {
+        clearReadTimer();
+        closeStream();
+        readController?.abort();
+      } else {
+        scheduleRead(0);
+      }
     };
     document.addEventListener("visibilitychange", refreshOnVisibility);
+    scheduleRead(0);
 
     return () => {
       active = false;
       requestId += 1;
-      window.clearInterval(pollId);
+      clearReadTimer();
       document.removeEventListener("visibilitychange", refreshOnVisibility);
-      eventSource.close();
+      closeStream();
+      readController?.abort();
     };
   }, [
     locationSlug,
