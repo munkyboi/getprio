@@ -18,7 +18,8 @@ import { ConfigurationTextarea } from './ConfigurationUi';
 import { useVendorNotifications } from './VendorToasts';
 import type { ReactNode } from 'react';
 import { listQueueSelections } from '../api/queueSelectionsV3';
-import { refreshCounterRequests, subscribeCounterUpdates, queueStreamScope, useQueueStreamHealthy } from './queueCounterLiveUpdates';
+import { refreshCounterRequests, refreshCounterDependents, subscribeCounterUpdates, queueStreamScope, useQueueStreamHealthy } from './queueCounterLiveUpdates';
+import { queueReadCoolingDown, queueReadCooldownDelay, scheduleQueueAutoPage, withQueueReadCooldown } from './queueReadRequest';
 import { CounterRequestCards } from './CounterRequestCards';
 import { RequestPreviewResources } from './RequestPreviewResources';
 import { requestCallNotification } from './callRequestNotifications';
@@ -33,11 +34,11 @@ export function CounterQueueControls({token,tenant,location,counterSlug,busy,onS
  const resourceAvailabilityWarning=error.includes('The selected resource is unavailable or its occupancy cannot be determined');
  const pending=useRef<QueueWrite|null>(null);const scope=JSON.stringify([token,tenant,location,counterSlug]);
  const streamScope=queueStreamScope(token,tenant,location), streamHealthy=useQueueStreamHealthy(streamScope);
- const query=useQuery({queryKey:['queue-counter-controls',token,tenant,location,counterSlug],enabled:Boolean(token&&tenant&&location&&counterSlug),retry:false,refetchInterval:streamHealthy?false:15000,refetchIntervalInBackground:false,queryFn:async({signal})=>{
+ const query=useQuery({queryKey:['queue-counter-controls',token,tenant,location,counterSlug],enabled:Boolean(token&&tenant&&location&&counterSlug),retry:false,refetchInterval:15000,refetchIntervalInBackground:false,queryFn:async({signal})=>{
   const requestKey=crypto.randomUUID();const response=await queueReadRequest<QueueCounterControlsV1>(`/vendor/tenant/${encodeURIComponent(tenant)}/queue/counter-controls?location=${encodeURIComponent(location)}&counterSlug=${encodeURIComponent(counterSlug)}&requestKey=${requestKey}`,{token,signal});
   return validateCounterContext(response,requestKey,counterSlug);
  }});
- useEffect(()=>{const refresh=()=>{void refreshCounterRequests(client,token,tenant,location);};window.addEventListener('queue-plans-updated',refresh);window.addEventListener('vendor-queue-snapshot-updated',refresh);return()=>{window.removeEventListener('queue-plans-updated',refresh);window.removeEventListener('vendor-queue-snapshot-updated',refresh);};},[client,token,tenant,location]);
+ useEffect(()=>{let pending:ReturnType<typeof setTimeout>|undefined,reconcilePending:ReturnType<typeof setTimeout>|undefined;const refresh=(event:Event)=>{if(event.type==='vendor-queue-snapshot-updated'&&streamHealthy)return;if(pending!==undefined)return;const delay=queueReadCoolingDown()?queueReadCooldownDelay()+25:100;pending=setTimeout(()=>{pending=undefined;if(queueReadCoolingDown()){refresh(event);return;}void refreshCounterRequests(client,token,tenant,location);},delay);};const reconcile=()=>{if(document.visibilityState!=='visible'||pending!==undefined)return;if(queueReadCoolingDown()){if(reconcilePending===undefined)reconcilePending=setTimeout(()=>{reconcilePending=undefined;reconcile();},queueReadCooldownDelay()+25);return;}void refreshCounterDependents(client,token,tenant,location);};const interval=window.setInterval(reconcile,60000);window.addEventListener('queue-plans-updated',refresh);window.addEventListener('vendor-queue-snapshot-updated',refresh);return()=>{window.clearInterval(interval);if(pending!==undefined)clearTimeout(pending);if(reconcilePending!==undefined)clearTimeout(reconcilePending);window.removeEventListener('queue-plans-updated',refresh);window.removeEventListener('vendor-queue-snapshot-updated',refresh);};},[client,token,tenant,location,streamHealthy]);
  useEffect(()=>{
   if(!token||!tenant||!location||!query.data?.scope.locationId)return;
   const refresh=()=>{window.dispatchEvent(new Event('queue-plans-updated'));};
@@ -59,8 +60,9 @@ export function CounterQueueControls({token,tenant,location,counterSlug,busy,onS
  const currentPlanId=data?.current?.planId,backendNextPlanId=data?.next?.planId;
  const nextPlanQuery=useQuery({queryKey:['queue-counter-next-plan',token,tenant,location,currentPlanId,backendNextPlanId],enabled:Boolean(currentPlanId||backendNextPlanId),retry:false,queryFn:async({signal})=>({plans:await Promise.all([...new Set([currentPlanId,backendNextPlanId].filter((id):id is string=>Boolean(id)))].map(async id=>{const response=await queueReadRequest<{plan:CounterCardPlan}>(`/vendor/tenant/${encodeURIComponent(tenant)}/queue/plans/${encodeURIComponent(id)}?location=${encodeURIComponent(location)}`,{token,signal});if(response.plan.id!==id)throw new Error('Refresh this counter to load the correct request.');return response.plan;}))})});
 
- const activePlans=useInfiniteQuery({queryKey:['queue-counter-resource-conflicts',token,tenant,location],initialPageParam:undefined as string|undefined,queryFn:({signal,pageParam})=>listQueueSelections(token,tenant,location,'active',signal,pageParam),getNextPageParam:page=>page.nextCursor||undefined,retry:false,enabled:Boolean(token&&tenant&&location)});
- useEffect(()=>{if(activePlans.isPending||activePlans.isFetchingNextPage||!activePlans.hasNextPage)return;void activePlans.fetchNextPage();},[activePlans,activePlans.fetchNextPage,activePlans.hasNextPage,activePlans.isFetchingNextPage,activePlans.isPending]);
+ const activePlans=useInfiniteQuery({queryKey:['queue-counter-resource-conflicts',token,tenant,location],initialPageParam:undefined as string|undefined,queryFn:({signal,pageParam})=>withQueueReadCooldown(()=>listQueueSelections(token,tenant,location,'active',signal,pageParam)),getNextPageParam:page=>page.nextCursor||undefined,retry:false,enabled:Boolean(token&&tenant&&location)});
+ const fetchActivePage=activePlans.fetchNextPage;
+ useEffect(()=>scheduleQueueAutoPage({hasNextPage:activePlans.hasNextPage,isPending:activePlans.isPending,isFetchingNextPage:activePlans.isFetchingNextPage,isFetchNextPageError:activePlans.isFetchNextPageError,error:activePlans.error},()=>{void fetchActivePage();}),[activePlans.hasNextPage,activePlans.isPending,activePlans.isFetchingNextPage,activePlans.isFetchNextPageError,activePlans.error,fetchActivePage]);
  const requestDetailsQuery=useQuery({queryKey:['queue-counter-request-details',token,tenant,location,requestDetailsPlanId],enabled:Boolean(requestDetailsPlanId),retry:false,queryFn:async({signal})=>queueReadRequest<{plan:QueuePublishedPlanV2|QueuePublishedSelectionPlanV3|QueuePublishedSelectionPlanV4}>(`/vendor/tenant/${encodeURIComponent(tenant)}/queue/plans/${encodeURIComponent(requestDetailsPlanId!)}?location=${encodeURIComponent(location)}`,{token,signal})});
  const hydratedPlans=nextPlanQuery.data?.plans||[];
  const activePublishedPlans=activePlans.data?.pages.flatMap(page=>page.plans).filter((plan):plan is QueuePublishedSelectionPlanV3|QueuePublishedSelectionPlanV4=>plan.state!=='draft')||[];

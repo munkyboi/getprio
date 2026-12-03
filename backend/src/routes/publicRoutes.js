@@ -968,6 +968,25 @@ router.get(
       ? String(req.query.lookupCode).trim().toUpperCase()
       : "";
     const authenticatedAtOpen = Boolean(req.user);
+    const readCurrentTicketScope = async () => {
+      const currentTenant = await getTenantOrThrow(tenant.slug);
+      if (String(currentTenant._id) !== String(tenant._id)) {
+        const error = new Error("Tenant not found.");
+        error.statusCode = 404;
+        throw error;
+      }
+      const currentLocation = await storeLocationRepository.findLocationByTenantAndSlug(
+        currentTenant._id,
+        location.slug
+      );
+      if (!currentLocation || !currentLocation.isActive
+        || String(currentLocation._id) !== String(location._id)) {
+        const error = new Error("Location not found.");
+        error.statusCode = 404;
+        throw error;
+      }
+      return { currentTenant, currentLocation };
+    };
     const readAuthorizedTicket = async () => {
       const ticket = await ticketRepository.findTicketByTenantAndLookupCode(tenant._id, lookupCode);
       if (!ticket || String(ticket.locationId) !== String(location._id)) {
@@ -1008,12 +1027,19 @@ router.get(
       if (sending) { pending = true; return; }
       sending = true;
       try {
-        const payload = lookupCode
-          ? await queueJourneyProjection.attach(
-            withoutStaffServiceTiming(await getQueueSnapshot(tenant, { lookupCode, location })),
+        let payload;
+        if (lookupCode) {
+          const { currentTenant, currentLocation } = await readCurrentTicketScope();
+          payload = await queueJourneyProjection.attach(
+            withoutStaffServiceTiming(await getQueueSnapshot(currentTenant, {
+              lookupCode,
+              location: currentLocation
+            })),
             await readAuthorizedTicket()
-          )
-          : formatPublicQueueSnapshot(await getQueueSnapshot(tenant, { location }));
+          );
+        } else {
+          payload = formatPublicQueueSnapshot(await getQueueSnapshot(tenant, { location }));
+        }
         if (lookupCode) await readAuthorizedTicket();
         if (!closed) res.write(`data: ${JSON.stringify(payload)}\n\n`);
       } catch (error) {

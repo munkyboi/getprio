@@ -3,6 +3,7 @@ import { queuePlanBase } from "../api/queuePlansV2";
 import { LocalResourceActivation } from "./LocalResourceActivation";
 import { queueResourceCatalog } from "./queueResourceCatalog";
 import { queueStreamScope, useQueueStreamHealthy, createCounterReadQueue } from "./queueCounterLiveUpdates";
+import { queueReadCoolingDown, queueReadCooldownDelay, queueReadRetry, scheduleQueueAutoPage, withQueueReadCooldown } from "./queueReadRequest";
 import { SavedRequestDrafts } from './SavedRequestDrafts';
 import { useQueueCommandLocked } from './queueCommandOwner';
 import { namedQueueForm } from "./namedQueueForm";
@@ -48,13 +49,13 @@ export function NamedQueuePanel({token,tenant,location,counterSlug,staffMode=fal
  const streamHealthy=useQueueStreamHealthy(queueStreamScope(token,tenant,location));
  const commandLocked=useQueueCommandLocked();
  const client=useQueryClient();
- const options=useQuery({queryKey:['named-queue-options',token,tenant,location],queryFn:({signal})=>getQueueSelectionOptions(token,tenant,location,signal),retry:false});
- const v4Options=useQuery({queryKey:['queue-options-v4',token,tenant,location],queryFn:({signal})=>getQueueSelectionOptionsV4(token,tenant,location,signal),retry:false});
- const resourceConfiguration=useQuery({queryKey:['vendor-resource-configuration',token,tenant,location],queryFn:({signal})=>apiRequest<ResourceConfiguration>(`/vendor/tenant/${encodeURIComponent(tenant)}/locations/${encodeURIComponent(location)}/resources`,{token,signal}),enabled:!staffMode&&Boolean(onReviewQueueSetup),retry:false});
- const resourceMembers=useQuery({queryKey:['vendor-resource-members-catalog',token,tenant,location],queryFn:async({signal})=>Promise.all((resourceConfiguration.data?.pools||[]).filter((pool)=>!pool.archived_at).map((pool)=>listResourceMembers(token,tenant,location,pool.id,signal))),enabled:false,retry:false});
- const drafts=useInfiniteQuery({queryKey:['named-queue-drafts',token,tenant,location],initialPageParam:undefined as string|undefined,queryFn:({signal,pageParam})=>listQueueSelections(token,tenant,location,'draft',signal,pageParam),getNextPageParam:page=>page.nextCursor||undefined,retry:2});
- const active=useInfiniteQuery({queryKey:['named-queue-active',token,tenant,location],initialPageParam:undefined as string|undefined,queryFn:({signal,pageParam})=>listQueueSelections(token,tenant,location,'active',signal,pageParam),getNextPageParam:page=>page.nextCursor||undefined,retry:2});
- const skipped=useInfiniteQuery({queryKey:['skipped-queue-plans',token,tenant,location],initialPageParam:undefined as string|undefined,queryFn:({signal,pageParam})=>apiRequest<{plans:Array<{contractVersion:number;ticketId:string}>;nextCursor:string|null}>(`${queuePlanBase(tenant,location)}&state=skipped${pageParam?`&cursor=${encodeURIComponent(pageParam)}`:''}`,{token,signal}),getNextPageParam:page=>page.nextCursor||undefined,retry:false});
+ const options=useQuery({queryKey:['named-queue-options',token,tenant,location],queryFn:({signal})=>withQueueReadCooldown(()=>getQueueSelectionOptions(token,tenant,location,signal)),retry:false});
+ const v4Options=useQuery({queryKey:['queue-options-v4',token,tenant,location],queryFn:({signal})=>withQueueReadCooldown(()=>getQueueSelectionOptionsV4(token,tenant,location,signal)),retry:false});
+ const resourceConfiguration=useQuery({queryKey:['vendor-resource-configuration',token,tenant,location],queryFn:({signal})=>withQueueReadCooldown(()=>apiRequest<ResourceConfiguration>(`/vendor/tenant/${encodeURIComponent(tenant)}/locations/${encodeURIComponent(location)}/resources`,{token,signal})),enabled:!staffMode&&Boolean(onReviewQueueSetup),retry:false});
+ const resourceMembers=useQuery({queryKey:['vendor-resource-members-catalog',token,tenant,location],queryFn:({signal})=>withQueueReadCooldown(()=>Promise.all((resourceConfiguration.data?.pools||[]).filter((pool)=>!pool.archived_at).map((pool)=>listResourceMembers(token,tenant,location,pool.id,signal)))),enabled:false,retry:false});
+ const drafts=useInfiniteQuery({queryKey:['named-queue-drafts',token,tenant,location],initialPageParam:undefined as string|undefined,queryFn:({signal,pageParam})=>withQueueReadCooldown(()=>listQueueSelections(token,tenant,location,'draft',signal,pageParam)),getNextPageParam:page=>page.nextCursor||undefined,retry:queueReadRetry});
+ const active=useInfiniteQuery({queryKey:['named-queue-active',token,tenant,location],initialPageParam:undefined as string|undefined,queryFn:({signal,pageParam})=>withQueueReadCooldown(()=>listQueueSelections(token,tenant,location,'active',signal,pageParam)),getNextPageParam:page=>page.nextCursor||undefined,retry:queueReadRetry});
+ const skipped=useInfiniteQuery({queryKey:['skipped-queue-plans',token,tenant,location],initialPageParam:undefined as string|undefined,queryFn:({signal,pageParam})=>withQueueReadCooldown(()=>apiRequest<{plans:Array<{contractVersion:number;ticketId:string}>;nextCursor:string|null}>(`${queuePlanBase(tenant,location)}&state=skipped${pageParam?`&cursor=${encodeURIComponent(pageParam)}`:''}`,{token,signal})),getNextPageParam:page=>page.nextCursor||undefined,retry:false});
  const managementReady=useRef(onManagementReady);managementReady.current=onManagementReady;
  const inventoryScope=`${tenant}:${location}`;
  const setupCallback=useRef(onSetupReady);setupCallback.current=onSetupReady;
@@ -67,10 +68,12 @@ export function NamedQueuePanel({token,tenant,location,counterSlug,staffMode=fal
  const streamHealthyRef=useRef(streamHealthy);
  streamHealthyRef.current=streamHealthy;
  const activeRefreshing=useRef<ReturnType<typeof createCounterReadQueue>|null>(null);
+  const refetchActive=active.refetch,refetchSkipped=skipped.refetch;
  useEffect(()=>{
-  const queue=createCounterReadQueue(()=>Promise.all([active.refetch(),skipped.refetch()]),()=>document.visibilityState==='visible');
+  const queue=createCounterReadQueue(async()=>{await Promise.all([refetchActive(),refetchSkipped()]);if(queueReadCoolingDown())onRefresh();},()=>document.visibilityState==='visible');
   activeRefreshing.current=queue;
-  const onRefresh=()=>queue.update();
+  let afterCooldown:ReturnType<typeof setTimeout>|undefined;
+  const onRefresh=()=>{if(queueReadCoolingDown()){if(afterCooldown===undefined)afterCooldown=setTimeout(()=>{afterCooldown=undefined;onRefresh();},queueReadCooldownDelay()+25);return;}queue.update();};
   const timer=window.setInterval(()=>{if(!streamHealthyRef.current)onRefresh();},15000);
   window.addEventListener('focus',onRefresh);
   window.addEventListener('online',onRefresh);
@@ -78,6 +81,7 @@ export function NamedQueuePanel({token,tenant,location,counterSlug,staffMode=fal
   window.addEventListener('queue-plans-updated',onRefresh);
   return()=>{
    queue.dispose();
+   if(afterCooldown!==undefined)clearTimeout(afterCooldown);
    if(activeRefreshing.current===queue)activeRefreshing.current=null;
    window.clearInterval(timer);
    window.removeEventListener('focus',onRefresh);
@@ -85,10 +89,10 @@ export function NamedQueuePanel({token,tenant,location,counterSlug,staffMode=fal
    document.removeEventListener('visibilitychange',onRefresh);
    window.removeEventListener('queue-plans-updated',onRefresh);
   };
- },[active,active.refetch,skipped,skipped.refetch,token,tenant,location]);
+ },[refetchActive,refetchSkipped,token,tenant,location]);
  // Keep setup readiness and any open form current; invalidation never resets draft state.
  useEffect(()=>{
-   const refreshCatalog=()=>{
+   const refreshCatalog=()=>{if(queueReadCoolingDown())return;
      for(const key of ['named-queue-options','queue-options-v4',...(!staffMode?['vendor-resource-configuration','vendor-resource-members-catalog']:[])])
        void client.invalidateQueries({queryKey:[key,token,tenant,location]});
    };
@@ -143,10 +147,8 @@ export function NamedQueuePanel({token,tenant,location,counterSlug,staffMode=fal
  // Conflict highlighting must consider every waiting request, including requests
  // beyond the first server page. Continue loading the active queue in the
  // background so the scan is complete before operators act on it.
- useEffect(()=>{
-  if(active.isPending||active.isFetchingNextPage||!active.hasNextPage)return;
-  void active.fetchNextPage();
- },[active,active.fetchNextPage,active.hasNextPage,active.isFetchingNextPage,active.isPending]);
+ const fetchActivePage=active.fetchNextPage;
+ useEffect(()=>scheduleQueueAutoPage({hasNextPage:active.hasNextPage,isPending:active.isPending,isFetchingNextPage:active.isFetchingNextPage,isFetchNextPageError:active.isFetchNextPageError,error:active.error},()=>{void fetchActivePage();}),[active.hasNextPage,active.isPending,active.isFetchingNextPage,active.isFetchNextPageError,active.error,fetchActivePage]);
  useEffect(()=>{
   const handleAmend=(event:Event)=>{
    const detail=(event as CustomEvent<{planId?:string;tenant?:string;location?:string}>).detail;
@@ -156,7 +158,8 @@ export function NamedQueuePanel({token,tenant,location,counterSlug,staffMode=fal
   window.addEventListener('queue-request-amend',handleAmend);
   return()=>window.removeEventListener('queue-request-amend',handleAmend);
  },[location,open,tenant]);
- useEffect(()=>{if(managementOnly&&!skipped.isPending&&!skipped.isFetchingNextPage&&skipped.hasNextPage)void skipped.fetchNextPage();},[managementOnly,skipped,skipped.isPending,skipped.isFetchingNextPage,skipped.hasNextPage,skipped.fetchNextPage]);
+ const fetchSkippedPage=skipped.fetchNextPage;
+ useEffect(()=>managementOnly?scheduleQueueAutoPage({hasNextPage:skipped.hasNextPage,isPending:skipped.isPending,isFetchingNextPage:skipped.isFetchingNextPage,isFetchNextPageError:skipped.isFetchNextPageError,error:skipped.error},()=>{void fetchSkippedPage();}):undefined,[managementOnly,skipped.hasNextPage,skipped.isPending,skipped.isFetchingNextPage,skipped.isFetchNextPageError,skipped.error,fetchSkippedPage]);
  const ids=[...new Set([...plans.map(plan=>plan.ticketId),...(skipped.data?.pages.flatMap(page=>page.plans)||[]).filter(plan=>plan.contractVersion===3||plan.contractVersion===4).map(plan=>plan.ticketId)])].sort().join(',');
  useEffect(()=>{
   idsRef.current(ids?ids.split(','):[],inventoryScope);
