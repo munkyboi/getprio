@@ -320,7 +320,7 @@ function OwnedBookingDetail({renderPresentation,renderUnavailable,renderLoading}
     let retryAt = 0;
     let timer: number | null = null;
     let controller: AbortController | null = null;
-    const clearTimer = () => { if (timer !== null) window.clearTimeout(timer); timer = null; };
+    const clearTimer = () => { if (timer !== null) { window.clearTimeout(timer); } timer = null; };
     const schedule = (delay: number) => {
       clearTimer();
       if (!active || finished || document.hidden) return;
@@ -334,7 +334,7 @@ function OwnedBookingDetail({renderPresentation,renderUnavailable,renderLoading}
       controller = current;
       const result = await loadBooking({ showLoading: attempts === 0, signal: current.signal });
       if (!active || current.signal.aborted) return;
-      if (!result) { if (!bookingRef.current) schedule(bookingStreamRetryDelay(attempts++, retryAt)); return; }
+      if (!result) { if (!bookingRef.current) { schedule(bookingStreamRetryDelay(attempts++, retryAt)); } return; }
       if (controller === current) controller = null;
       if (result.ok) { finished = true; return; }
       const failure = result.error;
@@ -366,7 +366,7 @@ function OwnedBookingDetail({renderPresentation,renderUnavailable,renderLoading}
     let source: EventSource | null = null;
     const scope = gate.capture();
     const closeStream = () => { source?.close(); source = null; };
-    const clearTimer = () => { if (timer !== null) window.clearTimeout(timer); timer = null; };
+    const clearTimer = () => { if (timer !== null) { window.clearTimeout(timer); } timer = null; };
     const scheduleRead = (delay: number) => {
       clearTimer();
       if (!active || terminal || document.hidden) return;
@@ -450,7 +450,7 @@ function OwnedBookingDetail({renderPresentation,renderUnavailable,renderLoading}
     let source: EventSource | null = null;
     let requestId = 0;
     const closeStream = () => { source?.close(); source = null; };
-    const clearTimer = () => { if (timer !== null) window.clearTimeout(timer); timer = null; };
+    const clearTimer = () => { if (timer !== null) { window.clearTimeout(timer); } timer = null; };
     const scheduleRead = (delay: number) => {
       clearTimer();
       if (!active || terminal || document.hidden) return;
@@ -459,6 +459,8 @@ function OwnedBookingDetail({renderPresentation,renderUnavailable,renderLoading}
     const recover = () => {
       if (!active || !source) return;
       closeStream();
+      requestId += 1;
+      controller?.abort();
       scheduleRead(bookingStreamRetryDelay(attempts++, retryAt));
     };
     const startStream = () => {
@@ -493,12 +495,12 @@ function OwnedBookingDetail({renderPresentation,renderUnavailable,renderLoading}
         setLinkedQueue({ scope: linkedScope, ticket });
         retryAt = 0;
         startStream();
-      } catch (failure) {
+      } catch (error_) {
         if (!active || currentRequest !== requestId || read.signal.aborted) return;
-        if (failure instanceof ApiError && [401, 403, 404].includes(failure.status)) {
+        if (error_ instanceof ApiError && [401, 403, 404].includes(error_.status)) {
           terminal = true; closeStream(); clearTimer(); setLinkedQueue(null); return;
         }
-        if (failure instanceof ApiError && failure.status === 429) retryAt = Math.max(retryAt, failure.retryAt || 0);
+        if (error_ instanceof ApiError && error_.status === 429) retryAt = Math.max(retryAt, error_.retryAt || 0);
         scheduleRead(bookingStreamRetryDelay(attempts++, retryAt));
       } finally { if (controller === read) controller = null; }
     };
