@@ -428,6 +428,7 @@ export interface BookingRequestPresentationModel {
   catalogError: string;
   retryResourceCatalog: () => void;
   slotsError: string;
+  slotsNeedCatalogRefresh: boolean;
   retrySlots: () => void;
   resourceEditor: ReactNode;
   changeBookingType: (resources: boolean) => void;
@@ -526,11 +527,13 @@ export default function BookingRequestPage({ renderPresentation, renderResourceS
   const [catalogRetry,setCatalogRetry]=useState(0);
   const [catalogError,setCatalogError]=useState("");
   const [slotsError,setSlotsError]=useState("");
+  const [slotsNeedCatalogRefresh,setSlotsNeedCatalogRefresh]=useState(false);
   const [slotsRetry,setSlotsRetry]=useState(0);
   const [availabilityNow,setAvailabilityNow]=useState(Date.now);
   const formRetryAtRef=useRef(0);
   const catalogScopeRef=useRef("");
   const slotsScopeRef=useRef("");
+  const staleCatalogRefreshKeyRef=useRef("");
   const [resourceSelectionError,setResourceSelectionError]=useState("");
   const [resourceRequestKey]=useState(()=>crypto.randomUUID());
   const bookingFlowAvailability=getCustomerBookingFlowAvailability(resourceCatalog,locationServices);
@@ -880,6 +883,7 @@ export default function BookingRequestPage({ renderPresentation, renderResourceS
       setSlots([]);
       setSlotsLoading(false);
       setSlotsError("");
+      setSlotsNeedCatalogRefresh(false);
       return;
     }
     const scopedVendor=vendor;
@@ -889,13 +893,14 @@ export default function BookingRequestPage({ renderPresentation, renderResourceS
       setSlotsLoading(false);
       setSelectedSlotStartAt("");
       setSlotsError("");
+      setSlotsNeedCatalogRefresh(false);
       return;
     }
 
     const scope=availabilityScope;
     const scopeChanged=slotsScopeRef.current!==scope;
     slotsScopeRef.current=scope;
-    if(scopeChanged){setSlots([]);setSlotsError("");setSelectedSlotStartAt("");setSlotsLoading(true);}
+    if(scopeChanged){setSlots([]);setSlotsError("");setSlotsNeedCatalogRefresh(false);setSelectedSlotStartAt("");setSlotsLoading(true);}
     let active=true;
     let controller:AbortController|undefined;
     let failures=0;
@@ -934,7 +939,7 @@ export default function BookingRequestPage({ renderPresentation, renderResourceS
     request
       .then((data) => {
         if(!active||requestController.signal.aborted)return;
-        failures=0;setSlotsError("");
+        failures=0;setSlotsError("");setSlotsNeedCatalogRefresh(false);
         setSlots(data.slots || []);
         refreshTimer.schedule(SLOT_RECONCILE_MS);
       })
@@ -944,6 +949,17 @@ export default function BookingRequestPage({ renderPresentation, renderResourceS
         }
         failures++;
         if(slotError instanceof ApiError&&slotError.status===429)formRetryAtRef.current=Math.max(formRetryAtRef.current,slotError.retryAt||0);
+        if(slotError instanceof ApiError&&slotError.code==="BOOKING_CATALOG_CHANGED"){
+          setSlotsError("Service settings changed. Update services and available times.");
+          setSlotsNeedCatalogRefresh(true);
+          const staleKey=`${scopedVendor.slug}:${selectedLocationSlug}:${resourceCatalogVersion}`;
+          if(staleCatalogRefreshKeyRef.current!==staleKey){
+            staleCatalogRefreshKeyRef.current=staleKey;
+            setCatalogRetry(value=>value+1);
+          }
+          return;
+        }
+        setSlotsNeedCatalogRefresh(false);
         if (isNamedMemberDuplicateResponse(slotError)) {
           setResourceSelectionError(resourceExecutionMode === "parallel"
             ? "A staff member, room, or piece of equipment is selected more than once for services that start together. Choose different options or schedule the services back-to-back."
@@ -973,7 +989,7 @@ export default function BookingRequestPage({ renderPresentation, renderResourceS
     document.addEventListener("visibilitychange",onVisibility);
     refreshTimer.schedule(0);
     return()=>{active=false;refreshTimer.stop();controller?.abort();document.removeEventListener("visibilitychange",onVisibility);};
-  }, [booking, bookingId, bookingDate, executionMode, resourceExecutionMode, getBundleItemQuantity, quantityForRequest, selectedBundleServices, selectedLocationSlug, selectedServiceSlug, vendor, resourceMode, resourceCatalog, resourcePayload, resourceSelections, token, slotsRetry, availabilityScope]);
+  }, [booking, bookingId, bookingDate, executionMode, resourceExecutionMode, getBundleItemQuantity, quantityForRequest, selectedBundleServices, selectedLocationSlug, selectedServiceSlug, vendor, resourceMode, resourceCatalog, resourceCatalogVersion, resourcePayload, resourceSelections, token, slotsRetry, availabilityScope]);
 
   const loadSubmittedBooking = useCallback(async () => {
     if (!token || !booking) {
@@ -1337,7 +1353,7 @@ export default function BookingRequestPage({ renderPresentation, renderResourceS
         setSelectedServiceSlug(values[0]);
         setSelectedSlotStartAt("");
       },
-      resourceMode, resourceBooking: effectiveResourceBooking, showBookingTypeTabs, resourceCatalog, catalogError, slotsError,
+      resourceMode, resourceBooking: effectiveResourceBooking, showBookingTypeTabs, resourceCatalog, catalogError, slotsError, slotsNeedCatalogRefresh,
       resourceQuoteStatus, resourceQuoteRows:selectedResourceQuoteRows,
       resourceQuoteTotalCents:currentResourceQuote?.totalCents??null,
       resourceQuoteCurrency:currentResourceQuote?.currency||"PHP",resourceQuoteError,
@@ -1347,7 +1363,10 @@ export default function BookingRequestPage({ renderPresentation, renderResourceS
       },
       resourceSelectionIncomplete, resourceSelectionError,
       retryResourceCatalog: () => { setResourceSelectionError(""); setError(""); setCatalogRetry(value => value + 1); },
-      retrySlots: () => setSlotsRetry(value=>value+1),
+      retrySlots: () => {
+        if(slotsNeedCatalogRefresh)setCatalogRetry(value=>value+1);
+        else setSlotsRetry(value=>value+1);
+      },
       resourceEditor: resourceMode ? <BookingSelectionEditorV4 renderPresentation={renderResourceSelection} catalog={resourceCatalog!} value={resourceSelections} onChange={changeResourceSelections} executionMode={resourceExecutionMode} disabled={Boolean(otp) || submitting} /> : null,
       changeBookingType: (resources) => {
         if (otp || submitting) return;
@@ -1531,7 +1550,10 @@ export default function BookingRequestPage({ renderPresentation, renderResourceS
 
                       {selectedSlotStartAt&&!selectedSlot&&!slotsLoading?<Alert color="yellow">Your selected time is no longer available. Your service choices are kept. Please choose another start time.</Alert>:null}
                       {catalogError&&resourceCatalog?<Alert color="yellow">The service list could not be updated. Showing the last available details. <Button variant="subtle" onClick={()=>setCatalogRetry(value=>value+1)}>Try again</Button></Alert>:null}
-                      {slotsError?<Alert color="yellow">Available times could not be updated. Recheck before booking. <Button variant="subtle" onClick={()=>setSlotsRetry(value=>value+1)}>Try again</Button></Alert>:null}
+                      {slotsError?<Alert color="yellow">{slotsNeedCatalogRefresh ? "Service details changed. Update services and available times." : "Available times could not be updated. Recheck before booking."} <Button variant="subtle" onClick={()=>{
+                        if(slotsNeedCatalogRefresh)setCatalogRetry(value=>value+1);
+                        else setSlotsRetry(value=>value+1);
+                      }}>Try again</Button></Alert>:null}
                       <DatePickerInput
                         className="booking-schedule-field booking-schedule-field--date"
                         clearable={false}

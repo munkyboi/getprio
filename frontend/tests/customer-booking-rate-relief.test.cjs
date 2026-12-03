@@ -78,3 +78,14 @@ test('switching branch fences prior responses without clearing an active 429 dea
   assert.match(source,/createVisibleBookingRefreshTimer\(refresh,\(\)=>formRetryAtRef\.current,\(\)=>active\)/g);
   assert.doesNotMatch(source,/else schedule\(0\)/);
 });
+
+test('stale catalog slot errors reconcile the catalog and stop stale slot retries',()=>{
+  const source=fs.readFileSync(path.join(__dirname,'../src/pages/BookingRequestPage.tsx'),'utf8');
+  const catchStart=source.indexOf('if(slotError instanceof ApiError&&slotError.code==="BOOKING_CATALOG_CHANGED")');
+  assert.notEqual(catchStart,-1);
+  const staleBranch=source.slice(catchStart,source.indexOf('setSlotsNeedCatalogRefresh(false);',catchStart));
+  assert.match(staleBranch,/setCatalogRetry\(value=>value\+1\)/);
+  assert.match(staleBranch,/return;/);
+  assert.doesNotMatch(staleBranch,/refreshTimer\.schedule/);
+  assert.match(source,/if\(slotsNeedCatalogRefresh\)setCatalogRetry\(value=>value\+1\)/);
+});

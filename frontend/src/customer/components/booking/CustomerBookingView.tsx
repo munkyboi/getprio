@@ -319,7 +319,7 @@ export function CustomerBookingView({
         <section>
           <CustomerBookingAvailabilityHeader refreshing={refreshingSlots}/>
           <p role={m.slotsLoading&&!refreshingSlots?"status":undefined}>{m.slotsLoading && !refreshingSlots ? "Loading available times…" : m.slotIntervalLabel}</p>
-          {m.slotsError ? <Alert className="customer-booking-warning" role="status"><span>Available times could not be updated. Recheck before booking.</span> <Button type="button" variant="link" onClick={m.retrySlots}>Try again</Button></Alert> : null}
+          {m.slotsError ? <Alert className="customer-booking-warning" role="status"><span>{m.slotsNeedCatalogRefresh ? "Service details changed. Update services and available times." : "Available times could not be updated. Recheck before booking."}</span> <Button type="button" variant="link" onClick={m.retrySlots}>Try again</Button></Alert> : null}
           {
           m.selectedSlotStartAt &&
           !selectedSlot &&
