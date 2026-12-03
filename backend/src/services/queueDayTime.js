@@ -156,6 +156,28 @@ function resolveEffectiveStoreInterval({ now = new Date(), timezone, hours }) {
   return null;
 }
 
+function resolveNextEffectiveStoreInterval({ now = new Date(), timezone, hours }) {
+  const timeZone = normalizeTimeZone(timezone);
+  if (!isValidTimeZone(timeZone)) {
+    const error = new Error("The location timezone is invalid.");
+    error.code = "QUEUE_OUTSIDE_EFFECTIVE_HOURS";
+    error.statusCode = 409;
+    throw error;
+  }
+  const current = getZonedParts(now, timeZone);
+  const localDate = {
+    year: current.year,
+    month: current.month,
+    day: current.day,
+    weekday: current.weekday
+  };
+  return (hours || [])
+    .filter((entry) => Number(entry.weekday) === localDate.weekday)
+    .map((entry) => buildInterval(localDate, entry, timeZone))
+    .filter((interval) => interval && interval.opensAt > now)
+    .sort((left, right) => left.opensAt - right.opensAt)[0] || null;
+}
+
 function getWarningPhase(queueDay, now = new Date()) {
   if (!queueDay || queueDay.state !== "open" || !queueDay.currentClosesAt) {
     return null;
@@ -178,5 +200,6 @@ module.exports = {
   getWarningPhase,
   getZonedParts,
   localDateTimeToInstant,
-  resolveEffectiveStoreInterval
+  resolveEffectiveStoreInterval,
+  resolveNextEffectiveStoreInterval
 };

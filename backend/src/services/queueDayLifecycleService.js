@@ -12,7 +12,8 @@ const { withQueueDayReconciliationTransaction } = require("../repositories/resou
 const { formatTicketNumber } = require("./queueHelpers");
 const {
   getWarningPhase,
-  resolveEffectiveStoreInterval
+  resolveEffectiveStoreInterval,
+  resolveNextEffectiveStoreInterval
 } = require("./queueDayTime");
 
 const CARRY_OVER_DAYS = 7;
@@ -252,6 +253,29 @@ async function openQueueDay(tenant, location, options = {}) {
       });
     }
     if (previousOpen?.businessDate === interval.businessDate) {
+      if (previousOpen.intakeMode === "paused") {
+        const resumed = await queueDays.resumeAtInterval(previousOpen._id, {
+          timezone: interval.timezone,
+          effectiveOpensAt: interval.opensAt,
+          effectiveClosesAt: interval.closesAt,
+          expectedVersion: options.expectedVersion
+        }, { client });
+        if (!resumed) {
+          throw stateError("Queue Day state changed. Refresh and try again.", "QUEUE_STATE_CHANGED");
+        }
+        const event = await recordLifecycleEvent(client, resumed, "queue_day_break_ended", {
+          actorUserId: options.actorUserId,
+          actorRole: options.actorRole,
+          source: options.source || "vendor",
+          reasonCode: "next_store_window_open",
+          eventKey: `queue-day:${resumed._id}:version:${resumed.version}:break-ended`,
+          previousState: eventState(previousOpen),
+          nextState: eventState(resumed),
+          note: options.note
+        });
+        await enqueueStaffIntent(client, event, resumed, "queue_opened");
+        return { queueDay: resumed, activatedCarryOverCount: 0, idempotent: false };
+      }
       return {
         queueDay: previousOpen,
         activatedCarryOverCount: 0,
@@ -806,6 +830,9 @@ async function setQueueIntake(tenant, location, intakeMode, options = {}) {
       });
       return { overdue: true };
     }
+    if (intakeMode === "accepting" && current.effectiveOpensAt && new Date(current.effectiveOpensAt) > new Date(now)) {
+      throw stateError("Queue intake cannot resume before the next effective store window.", "QUEUE_OUTSIDE_EFFECTIVE_HOURS");
+    }
     if (current.intakeMode === intakeMode) {
       return { queueDay: current, idempotent: true };
     }
@@ -949,8 +976,34 @@ async function reconcileSelectedQueueDay(queueDayId, source, skipStale = false, 
       if (skipStale) return null;
       throw stateError("Queue Day is not due for enforced reconciliation.", "QUEUE_STATE_CHANGED");
     }
-    const result = await closeLockedQueueDay(client, { _id: current.tenantId }, { _id: current.locationId }, current,
-      { source, reason: "effective_hours_ended" });
+    const location = (await client.query("SELECT timezone FROM store_locations WHERE id=$1", [current.locationId])).rows[0];
+    const hours = await storeLocations.listHoursByLocationId(current.locationId, { client });
+    const nextInterval = resolveNextEffectiveStoreInterval({
+      now: new Date(branch.now), timezone: location?.timezone, hours
+    });
+    let result;
+    if (nextInterval && nextInterval.businessDate === current.businessDate) {
+      const transitioned = await queueDays.transitionToBreak(current._id, {
+        timezone: nextInterval.timezone,
+        effectiveOpensAt: nextInterval.opensAt,
+        effectiveClosesAt: nextInterval.closesAt,
+        expectedVersion: current.version
+      }, { client });
+      if (!transitioned) throw stateError("Queue Day state changed. Refresh and try again.", "QUEUE_STATE_CHANGED");
+      const event = await recordLifecycleEvent(client, transitioned, "queue_day_break_started", {
+        source,
+        reasonCode: "store_hours_break",
+        eventKey: `queue-day:${transitioned._id}:version:${transitioned.version}:break-started`,
+        previousState: eventState(current),
+        nextState: eventState(transitioned),
+        metadata: { nextWindowOpensAt: nextInterval.opensAt.toISOString() }
+      });
+      await enqueueStaffIntent(client, event, transitioned, "queue_paused");
+      result = { queueDay: transitioned, outcomes: null, idempotent: false, break: true };
+    } else {
+      result = await closeLockedQueueDay(client, { _id: current.tenantId }, { _id: current.locationId }, current,
+        { source, reason: "effective_hours_ended" });
+    }
     if (!result.idempotent) {
       await client.query("UPDATE resource_ledger_scopes SET revision=revision+1 WHERE tenant_id=$1 AND location_id=$2", [current.tenantId, current.locationId]);
     }
@@ -967,7 +1020,8 @@ async function reconcileDueQueueDays(limit = 50, options = {}) {
     try {
       const result = await reconcileSelectedQueueDay(candidateId, "scheduled_reconciliation", true, scope => { selectedScope = scope; });
       if (result && !result.idempotent) transition = {
-        tenantId: result.queueDay.tenantId, locationId: result.queueDay.locationId, transition: "closed"
+        tenantId: result.queueDay.tenantId, locationId: result.queueDay.locationId,
+        transition: result.break ? "break" : "closed"
       };
     } catch (error) {
       // Unsafe or moved identities must not be coerced into diagnostic writes.

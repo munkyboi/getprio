@@ -2,7 +2,8 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const {
   getWarningPhase,
-  resolveEffectiveStoreInterval
+  resolveEffectiveStoreInterval,
+  resolveNextEffectiveStoreInterval
 } = require("../src/services/queueDayTime");
 
 function weeklyHours(overrides) {
@@ -60,6 +61,20 @@ test("closed and missing-hour days do not produce an eligible interval", () => {
     timezone: "Asia/Manila",
     hours: weeklyHours({})
   }), null);
+});
+
+test("resolves the next same-business-date window for split hours", () => {
+  const interval = resolveNextEffectiveStoreInterval({
+    now: new Date("2026-07-31T04:00:00.000Z"),
+    timezone: "Asia/Manila",
+    hours: [
+      { weekday: 5, opensAt: "09:00", closesAt: "11:00", isClosed: false },
+      { weekday: 5, opensAt: "15:00", closesAt: "20:00", isClosed: false }
+    ]
+  });
+  assert.equal(interval.businessDate, "2026-07-31");
+  assert.equal(interval.opensAt.toISOString(), "2026-07-31T07:00:00.000Z");
+  assert.equal(interval.closesAt.toISOString(), "2026-07-31T12:00:00.000Z");
 });
 
 test("an extended queue day re-enters warning before its new deadline", () => {
