@@ -228,7 +228,8 @@ async function activatePendingCarryOvers(client, tenant, location, queueDay) {
 async function openQueueDay(tenant, location, options = {}) {
   return withEnforcedQueueDayTransaction(tenant, location, options, async (client, currentOptions) => {
     options = currentOptions;
-    const previousOpen = await queueDays.findLatestByLocation(
+    let reconciledContinuous = false;
+    let previousOpen = await queueDays.findLatestByLocation(
       tenant._id,
       location._id,
       { client, state: "open", forUpdate: true }
@@ -239,6 +240,11 @@ async function openQueueDay(tenant, location, options = {}) {
     const interval = resolveEffectiveStoreInterval({ now, timezone: current.timezone, hours });
     if (!interval) {
       throw stateError("The queue can only be opened during this location's effective store hours.", "QUEUE_OUTSIDE_EFFECTIVE_HOURS");
+    }
+    if (previousOpen && new Date(previousOpen.currentClosesAt) <= now) {
+      const due = await reconcileDueLockedQueueDay(client, previousOpen, now, "request_reconciliation");
+      reconciledContinuous = due.continuous === true;
+      previousOpen = due.break || due.continuous ? due.queueDay : null;
     }
     if (previousOpen && previousOpen.businessDate !== interval.businessDate) {
       if (new Date(previousOpen.currentClosesAt) > now) {
@@ -263,6 +269,7 @@ async function openQueueDay(tenant, location, options = {}) {
         if (!resumed) {
           throw stateError("Queue Day state changed. Refresh and try again.", "QUEUE_STATE_CHANGED");
         }
+        await outbox.obsoleteStaleWarnings(resumed._id, resumed.deadlineVersion, { client });
         const event = await recordLifecycleEvent(client, resumed, "queue_day_break_ended", {
           actorUserId: options.actorUserId,
           actorRole: options.actorRole,
@@ -279,7 +286,7 @@ async function openQueueDay(tenant, location, options = {}) {
       return {
         queueDay: previousOpen,
         activatedCarryOverCount: 0,
-        idempotent: true
+        idempotent: !reconciledContinuous
       };
     }
     const existing = await queueDays.lockOrCreate({
@@ -424,11 +431,8 @@ async function assertIntakeOpenWithClient(client, tenant, location, options = {}
     const now = (await client.query("SELECT clock_timestamp() AS now")).rows[0].now;
     if (new Date(queueDay.currentClosesAt) <= now) {
       if (options.reconcileOverdue) {
-        await closeLockedQueueDay(client, tenant, location, queueDay, {
-          source: "request_reconciliation",
-          reason: "effective_hours_ended"
-        });
-        return { overdue: true };
+        const result = await reconcileDueLockedQueueDay(client, queueDay, new Date(now), "request_reconciliation");
+        return { overdue: true, ...result };
       }
       throw stateError("The Queue Day has closed.", "QUEUE_DAY_OVERDUE");
     }
@@ -453,7 +457,10 @@ async function assertIntakeOpen(tenant, location, options = {}) {
     throw reconciliationUnavailable(error);
   }
   if (result?.overdue) {
-    throw stateError("The Queue Day has closed.", "QUEUE_DAY_OVERDUE");
+    if (result.continuous) return result.queueDay;
+    throw result.break
+      ? stateError("Queue intake is paused.", "QUEUE_INTAKE_PAUSED")
+      : stateError("The Queue Day has closed.", "QUEUE_DAY_OVERDUE");
   }
   return result;
 }
@@ -660,6 +667,55 @@ async function closeLockedQueueDay(client, tenant, location, queueDay, options =
   return { queueDay: closed, outcomes, idempotent: false };
 }
 
+async function reconcileDueLockedQueueDay(client, current, now, source) {
+  const location = (await client.query("SELECT timezone FROM store_locations WHERE id=$1", [current.locationId])).rows[0];
+  const hours = await storeLocations.listHoursByLocationId(current.locationId, { client });
+  const nextInterval = resolveNextEffectiveStoreInterval({
+    now, after: new Date(current.effectiveClosesAt || current.currentClosesAt),
+    businessDate: current.businessDate, timezone: location?.timezone, hours
+  });
+  if (!nextInterval) {
+    return closeLockedQueueDay(client, { _id: current.tenantId }, { _id: current.locationId }, current,
+      { source, reason: "effective_hours_ended" });
+  }
+  if (nextInterval.opensAt <= new Date(current.currentClosesAt) && current.intakeMode === "accepting") {
+    const advanced = await queueDays.advanceContinuousInterval(current._id, {
+      timezone: nextInterval.timezone,
+      effectiveOpensAt: nextInterval.opensAt,
+      effectiveClosesAt: nextInterval.closesAt,
+      expectedVersion: current.version
+    }, { client });
+    if (!advanced) throw stateError("Queue Day state changed. Refresh and try again.", "QUEUE_STATE_CHANGED");
+    await outbox.obsoleteStaleWarnings(advanced._id, advanced.deadlineVersion, { client });
+    await recordLifecycleEvent(client, advanced, "queue_day_interval_advanced", {
+      source,
+      reasonCode: "continuous_store_hours",
+      eventKey: `queue-day:${advanced._id}:version:${advanced.version}:interval-advanced`,
+      previousState: eventState(current),
+      nextState: eventState(advanced)
+    });
+    return { queueDay: advanced, outcomes: null, idempotent: false, continuous: true };
+  }
+  const transitioned = await queueDays.transitionToBreak(current._id, {
+    timezone: nextInterval.timezone,
+    effectiveOpensAt: nextInterval.opensAt,
+    effectiveClosesAt: nextInterval.closesAt,
+    expectedVersion: current.version
+  }, { client });
+  if (!transitioned) throw stateError("Queue Day state changed. Refresh and try again.", "QUEUE_STATE_CHANGED");
+  await outbox.obsoleteStaleWarnings(transitioned._id, transitioned.deadlineVersion, { client });
+  const event = await recordLifecycleEvent(client, transitioned, "queue_day_break_started", {
+    source,
+    reasonCode: "store_hours_break",
+    eventKey: `queue-day:${transitioned._id}:version:${transitioned.version}:break-started`,
+    previousState: eventState(current),
+    nextState: eventState(transitioned),
+    metadata: { nextWindowOpensAt: nextInterval.opensAt.toISOString() }
+  });
+  await enqueueStaffIntent(client, event, transitioned, "queue_paused");
+  return { queueDay: transitioned, outcomes: null, idempotent: false, break: true };
+}
+
 async function closeLatestQueueDay(client, tenant, location, options) {
   const queueDay = await queueDays.findLatestByLocation(tenant._id, location._id, {
     client,
@@ -716,9 +772,7 @@ async function closeQueueDay(tenant, location) {
     if (queueDay.state !== "open" || new Date(queueDay.currentClosesAt) > now) {
       return { queueDay, outcomes: null, idempotent: true };
     }
-    return closeLockedQueueDay(client, tenant, location, queueDay, {
-      source: "request_reconciliation", reason: "effective_hours_ended"
-    });
+    return reconcileDueLockedQueueDay(client, queueDay, new Date(now), "request_reconciliation");
   });
 }
 
@@ -814,7 +868,7 @@ async function setQueueIntake(tenant, location, intakeMode, options = {}) {
   if (!["paused", "accepting"].includes(intakeMode)) throw stateError("Invalid queue intake mode.", "QUEUE_INTAKE_MODE_INVALID", 400);
   const result = await withEnforcedQueueDayTransaction(tenant, location, options, async (client, currentOptions) => {
     options = currentOptions;
-    const current = await queueDays.findLatestByLocation(tenant._id, location._id, {
+    let current = await queueDays.findLatestByLocation(tenant._id, location._id, {
       client,
       state: "open",
       forUpdate: true
@@ -823,18 +877,26 @@ async function setQueueIntake(tenant, location, intakeMode, options = {}) {
       throw stateError("The queue has not been opened.", "QUEUE_DAY_UNOPENED");
     }
     const now = (await client.query("SELECT clock_timestamp() AS now")).rows[0].now;
+    let continued = false;
     if (new Date(current.currentClosesAt) <= now) {
-      await closeLockedQueueDay(client, tenant, location, current, {
-        source: "request_reconciliation",
-        reason: "effective_hours_ended"
-      });
-      return { overdue: true };
+      const result = await reconcileDueLockedQueueDay(client, current, new Date(now), "request_reconciliation");
+      if (!result.continuous) return { overdue: true, ...result };
+      current = result.queueDay;
+      continued = true;
     }
-    if (intakeMode === "accepting" && current.effectiveOpensAt && new Date(current.effectiveOpensAt) > new Date(now)) {
-      throw stateError("Queue intake cannot resume before the next effective store window.", "QUEUE_OUTSIDE_EFFECTIVE_HOURS");
+    if (intakeMode === "accepting") {
+      const branch = (await client.query("SELECT timezone FROM store_locations WHERE id=$1", [location._id])).rows[0];
+      const hours = await storeLocations.listHoursByLocationId(location._id, { client });
+      const active = resolveEffectiveStoreInterval({ now: new Date(now), timezone: branch?.timezone, hours });
+      if (!active || active.businessDate !== current.businessDate
+        || (current.effectiveOpensAt && current.effectiveClosesAt
+          && (new Date(current.effectiveOpensAt).getTime() !== active.opensAt.getTime()
+            || new Date(current.effectiveClosesAt).getTime() !== active.closesAt.getTime()))) {
+        throw stateError("Queue intake cannot resume outside the current effective store window.", "QUEUE_OUTSIDE_EFFECTIVE_HOURS");
+      }
     }
     if (current.intakeMode === intakeMode) {
-      return { queueDay: current, idempotent: true };
+      return { queueDay: current, idempotent: !continued };
     }
     const updated = await queueDays.setIntakeMode(
       current._id,
@@ -858,7 +920,10 @@ async function setQueueIntake(tenant, location, intakeMode, options = {}) {
     return { queueDay: updated, idempotent: false };
   });
   if (result?.overdue) {
-    throw stateError("The Queue Day has closed.", "QUEUE_DAY_OVERDUE");
+    if (result.continuous) return result;
+    throw result.break
+      ? stateError("Queue intake is paused.", "QUEUE_INTAKE_PAUSED")
+      : stateError("The Queue Day has closed.", "QUEUE_DAY_OVERDUE");
   }
   return result;
 }
@@ -976,34 +1041,7 @@ async function reconcileSelectedQueueDay(queueDayId, source, skipStale = false, 
       if (skipStale) return null;
       throw stateError("Queue Day is not due for enforced reconciliation.", "QUEUE_STATE_CHANGED");
     }
-    const location = (await client.query("SELECT timezone FROM store_locations WHERE id=$1", [current.locationId])).rows[0];
-    const hours = await storeLocations.listHoursByLocationId(current.locationId, { client });
-    const nextInterval = resolveNextEffectiveStoreInterval({
-      now: new Date(branch.now), timezone: location?.timezone, hours
-    });
-    let result;
-    if (nextInterval && nextInterval.businessDate === current.businessDate) {
-      const transitioned = await queueDays.transitionToBreak(current._id, {
-        timezone: nextInterval.timezone,
-        effectiveOpensAt: nextInterval.opensAt,
-        effectiveClosesAt: nextInterval.closesAt,
-        expectedVersion: current.version
-      }, { client });
-      if (!transitioned) throw stateError("Queue Day state changed. Refresh and try again.", "QUEUE_STATE_CHANGED");
-      const event = await recordLifecycleEvent(client, transitioned, "queue_day_break_started", {
-        source,
-        reasonCode: "store_hours_break",
-        eventKey: `queue-day:${transitioned._id}:version:${transitioned.version}:break-started`,
-        previousState: eventState(current),
-        nextState: eventState(transitioned),
-        metadata: { nextWindowOpensAt: nextInterval.opensAt.toISOString() }
-      });
-      await enqueueStaffIntent(client, event, transitioned, "queue_paused");
-      result = { queueDay: transitioned, outcomes: null, idempotent: false, break: true };
-    } else {
-      result = await closeLockedQueueDay(client, { _id: current.tenantId }, { _id: current.locationId }, current,
-        { source, reason: "effective_hours_ended" });
-    }
+    const result = await reconcileDueLockedQueueDay(client, current, new Date(branch.now), source);
     if (!result.idempotent) {
       await client.query("UPDATE resource_ledger_scopes SET revision=revision+1 WHERE tenant_id=$1 AND location_id=$2", [current.tenantId, current.locationId]);
     }
@@ -1021,7 +1059,7 @@ async function reconcileDueQueueDays(limit = 50, options = {}) {
       const result = await reconcileSelectedQueueDay(candidateId, "scheduled_reconciliation", true, scope => { selectedScope = scope; });
       if (result && !result.idempotent) transition = {
         tenantId: result.queueDay.tenantId, locationId: result.queueDay.locationId,
-        transition: result.break ? "break" : "closed"
+        transition: result.break ? "break" : result.continuous ? "continued" : "closed"
       };
     } catch (error) {
       // Unsafe or moved identities must not be coerced into diagnostic writes.

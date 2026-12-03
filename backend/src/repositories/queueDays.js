@@ -199,6 +199,30 @@ async function transitionToBreak(queueDayId, data, options = {}) {
   return mapQueueDay(result.rows[0]);
 }
 
+async function advanceContinuousInterval(queueDayId, data, options = {}) {
+  const result = await queryClient(options.client).query(
+    `UPDATE queue_days
+     SET timezone_snapshot = $2,
+         effective_opens_at = $3,
+         effective_closes_at = $4,
+         current_closes_at = $4,
+         version = version + 1,
+         deadline_version = deadline_version + 1,
+         updated_at = NOW()
+     WHERE id = $1
+       AND state = 'open'
+       AND intake_mode = 'accepting'
+       AND current_closes_at <= clock_timestamp()
+       AND $3::TIMESTAMPTZ <= current_closes_at
+       AND $4::TIMESTAMPTZ > clock_timestamp()
+       AND ($5::INTEGER IS NULL OR version = $5)
+     RETURNING ${QUEUE_DAY_COLUMNS}`,
+    [Number(queueDayId), data.timezone, data.effectiveOpensAt, data.effectiveClosesAt,
+      data.expectedVersion == null ? null : Number(data.expectedVersion)]
+  );
+  return mapQueueDay(result.rows[0]);
+}
+
 async function resumeAtInterval(queueDayId, data, options = {}) {
   const result = await queryClient(options.client).query(
     `UPDATE queue_days
@@ -436,6 +460,7 @@ module.exports = {
   reopen,
   recordReconciliationError,
   setIntakeMode,
+  advanceContinuousInterval,
   transitionToBreak,
   resumeAtInterval,
   transitionOpen

@@ -701,6 +701,216 @@ test('enforced vendor Queue Day writers use location-first PostgreSQL transactio
       assert.equal((await day()).state, 'closed'); assert.equal(await count('queue_events'), 1);
       assert.equal(await revision(), '2');
     });
+    async function splitHourDay({ secondActive = false } = {}) {
+      await pool.query('TRUNCATE queue_stage_attempts,ticket_service_plans');
+      await reset();
+      const current = new Date();
+      const offset = 12 - current.getUTCHours();
+      const timezone = offset >= 0 ? `Etc/GMT-${offset}` : `Etc/GMT+${-offset}`;
+      const { getZonedParts, localDateTimeToInstant } = require('../src/services/queueDayTime');
+      const zoned = getZonedParts(current, timezone);
+      assert.equal(zoned.hour, 12);
+      const minutes = zoned.hour * 60 + zoned.minute;
+      const hhmm = value => `${String(Math.floor(value / 60)).padStart(2, '0')}:${String(value % 60).padStart(2, '0')}`;
+      const firstClose = minutes - 2;
+      const secondOpen = minutes + (secondActive ? -1 : 2);
+      const instant = value => localDateTimeToInstant({
+        year: zoned.year, month: zoned.month, day: zoned.day,
+        hour: Math.floor(value / 60), minute: value % 60
+      }, timezone);
+      const businessDate = `${zoned.year}-${String(zoned.month).padStart(2, '0')}-${String(zoned.day).padStart(2, '0')}`;
+      await pool.query('DELETE FROM store_hours WHERE location_id=10');
+      await pool.query('UPDATE store_locations SET timezone=$1 WHERE id=10', [timezone]);
+      await pool.query(`UPDATE queue_days SET business_date=$2,timezone_snapshot=$1,initial_closes_at=$3,
+          effective_opens_at=$4,effective_closes_at=$3,current_closes_at=$3,next_sequence=3 WHERE id=1`,
+      [timezone, businessDate, instant(firstClose), instant(minutes - 60)]);
+      await pool.query(`INSERT INTO store_hours(location_id,weekday,opens_at,closes_at,is_closed)
+        VALUES(10,$1,$2,$3,FALSE),(10,$1,$4,$5,FALSE)`,
+      [zoned.weekday, hhmm(minutes - 60), hhmm(firstClose), hhmm(secondOpen), hhmm(minutes + 60)]);
+      await history();
+      await pool.query("UPDATE tickets SET ticket_number='A001',sequence=1 WHERE id=1");
+      await pool.query(`INSERT INTO tickets(id,tenant_id,location_id,status,current_queue_day_id,ticket_number,sequence)
+          VALUES(2,1,10,'waiting',1,'A002',2);
+        INSERT INTO queue_ticket_segments(ticket_id,queue_day_id,priority_band,sequence)
+          VALUES(2,1,'normal',2)`);
+      await pool.query(`INSERT INTO queue_stage_attempts(id,ticket_id,tenant_id,location_id,revision,station_queue_sequence,
+          station_waiting_at,station_queue_date_key,arrival_contract_version,state)
+          VALUES('00000000-0000-0000-0000-000000000001',2,1,10,1,2,clock_timestamp(),$1,1,'waiting')`,
+      [businessDate.replaceAll('-', '')]);
+      await pool.query(`INSERT INTO ticket_service_plans(ticket_id,stage_attempt_id,workflow_mode,ticket_revision)
+          VALUES(2,'00000000-0000-0000-0000-000000000001','workflow',1)`);
+      return { timezone, businessDate, secondOpen, minutes, instant };
+    }
+    async function breakPreservedState() {
+      const [tickets, segments, stages, plans, bookings, allocations] = await Promise.all([
+        pool.query('SELECT id,status,current_queue_day_id,ticket_number,sequence,service_started_at FROM tickets ORDER BY id'),
+        pool.query('SELECT ticket_id,queue_day_id,ended_at,segment_outcome,sequence FROM queue_ticket_segments ORDER BY ticket_id'),
+        pool.query('SELECT id,state,station_queue_sequence,station_waiting_at FROM queue_stage_attempts'),
+        pool.query('SELECT ticket_id,stage_attempt_id,ticket_revision FROM ticket_service_plans'),
+        pool.query('SELECT id,status FROM bookings'),
+        pool.query('SELECT ticket_id,released_at,expected_end_at FROM resource_allocations')
+      ]);
+      return [tickets, segments, stages, plans, bookings, allocations].map(result => result.rows);
+    }
+    await t.test('concurrent scheduled and Platform reconciliation start one break without changing active work', async () => {
+      await splitHourDay(); const before = await breakPreservedState();
+      const [scheduled, retry] = await Promise.allSettled([service.reconcileDueQueueDays(), service.reconcileQueueDayById('1')]);
+      if (retry.status === 'rejected') assert.equal(retry.reason.code, 'QUEUE_STATE_CHANGED');
+      else assert.equal(retry.value.break, true);
+      assert.equal((scheduled.status === 'fulfilled' ? scheduled.value : 0)
+        + Number(retry.status === 'fulfilled' && !retry.value.idempotent), 1);
+      assert.equal((await day()).state, 'open'); assert.equal((await day()).intake_mode, 'paused');
+      assert.equal((await day()).next_sequence, 3); assert.equal(await revision(), '2');
+      assert.deepEqual(await breakPreservedState(), before);
+      assert.equal((await pool.query("SELECT COUNT(*)::int n FROM queue_events WHERE event_type='queue_day_break_started'")).rows[0].n, 1);
+      assert.equal((await pool.query("SELECT COUNT(*)::int n FROM queue_events WHERE event_type='queue_day_closed'")).rows[0].n, 0);
+      assert.equal((await pool.query("SELECT status FROM queue_notification_outbox WHERE idempotency_key='old-warning'")).rows[0].status, 'obsolete');
+      await assert.rejects(service.assertIntakeOpen(tenant, location), { code: 'QUEUE_INTAKE_PAUSED' });
+      await assert.rejects(run('resume'), { code: 'QUEUE_OUTSIDE_EFFECTIVE_HOURS' });
+      assert.deepEqual(await breakPreservedState(), before);
+    });
+    await t.test('operator resumes the same Queue Day in the next window, then final close occurs once', async () => {
+      const setup = await splitHourDay({ secondActive: true }); const before = await breakPreservedState();
+      const breakResult = await service.reconcileQueueDayById('1'); assert.equal(breakResult.break, true);
+      const resumed = await run('open'); assert.equal(resumed.idempotent, false);
+      assert.equal(resumed.queueDay.businessDate, setup.businessDate);
+      assert.equal((await day()).id, '1'); assert.equal((await day()).intake_mode, 'accepting');
+      assert.equal(await revision(), '3'); assert.deepEqual(await breakPreservedState(), before);
+      assert.equal((await pool.query("SELECT COUNT(*)::int n FROM queue_events WHERE event_type='queue_day_break_ended'")).rows[0].n, 1);
+      await pool.query("UPDATE queue_days SET current_closes_at=clock_timestamp()-interval '1 second' WHERE id=1");
+      const first = await service.reconcileDueQueueDays(); const second = await service.reconcileDueQueueDays();
+      assert.equal(first, 1); assert.equal(second, 0);
+      assert.equal((await day()).state, 'closed'); assert.equal(await revision(), '4');
+      assert.equal((await pool.query("SELECT COUNT(*)::int n FROM queue_events WHERE event_type='queue_day_closed'")).rows[0].n, 1);
+      assert.equal((await pool.query('SELECT released_at FROM resource_allocations')).rows[0].released_at, null);
+    });
+    await t.test('resume intake is allowed only after the stored next opening and preserves the day', async () => {
+      await splitHourDay({ secondActive: true }); const before = await breakPreservedState();
+      await service.reconcileQueueDayById('1');
+      const resumed = await run('resume'); assert.equal(resumed.queueDay.intakeMode, 'accepting');
+      assert.equal((await day()).state, 'open'); assert.equal((await day()).version, 3);
+      assert.equal(await revision(), '3'); assert.deepEqual(await breakPreservedState(), before);
+    });
+    await t.test('operator resume rechecks edited live hours during a break', async () => {
+      await splitHourDay({ secondActive: true }); await service.reconcileQueueDayById('1');
+      const paused = await day(); const work = await breakPreservedState();
+      await pool.query('UPDATE store_hours SET is_closed=TRUE WHERE location_id=10 AND opens_at=(SELECT MAX(opens_at) FROM store_hours WHERE location_id=10)');
+      await assert.rejects(run('resume'), { code: 'QUEUE_OUTSIDE_EFFECTIVE_HOURS' });
+      assert.deepEqual(await day(), paused); assert.deepEqual(await breakPreservedState(), work);
+      assert.equal(await revision(), '2');
+    });
+    await t.test('removed second window causes final close, never a phantom break', async () => {
+      await splitHourDay();
+      await pool.query('UPDATE store_hours SET is_closed=TRUE WHERE location_id=10 AND opens_at=(SELECT MAX(opens_at) FROM store_hours WHERE location_id=10)');
+      const result = await service.reconcileQueueDayById('1');
+      assert.equal(result.break, undefined); assert.equal((await day()).state, 'closed');
+      assert.equal((await pool.query("SELECT COUNT(*)::int n FROM queue_events WHERE event_type='queue_day_break_started'")).rows[0].n, 0);
+    });
+    await t.test('an overnight second window keeps the opening business date after local midnight', async () => {
+      await splitHourDay();
+      const observed = new Date();
+      const utcHour = observed.getUTCHours();
+      const offset = utcHour <= 12 ? -utcHour : 24 - utcHour;
+      const timezone = offset >= 0 ? `Etc/GMT-${offset}` : `Etc/GMT+${-offset}`;
+      const { getZonedParts, localDateTimeToInstant } = require('../src/services/queueDayTime');
+      const today = getZonedParts(observed, timezone); assert.equal(today.hour, 0);
+      const yesterdayUtc = new Date(Date.UTC(today.year, today.month - 1, today.day) - 86400000);
+      const previous = { year: yesterdayUtc.getUTCFullYear(), month: yesterdayUtc.getUTCMonth() + 1,
+        day: yesterdayUtc.getUTCDate(), weekday: yesterdayUtc.getUTCDay() };
+      const businessDate = `${previous.year}-${String(previous.month).padStart(2, '0')}-${String(previous.day).padStart(2, '0')}`;
+      const firstClose = localDateTimeToInstant({ ...previous, hour: 23 }, timezone);
+      const firstOpen = localDateTimeToInstant({ ...previous, hour: 22 }, timezone);
+      await pool.query('DELETE FROM store_hours WHERE location_id=10');
+      await pool.query('UPDATE store_locations SET timezone=$1 WHERE id=10', [timezone]);
+      await pool.query(`UPDATE queue_days SET business_date=$1,timezone_snapshot=$2,
+        effective_opens_at=$3,effective_closes_at=$4,current_closes_at=$4,initial_closes_at=$4 WHERE id=1`,
+      [businessDate, timezone, firstOpen, firstClose]);
+      await pool.query(`INSERT INTO store_hours(location_id,weekday,opens_at,closes_at,is_closed)
+        VALUES(10,$1,'22:00','23:00',FALSE),(10,$1,'23:30','01:30',FALSE)`, [previous.weekday]);
+      await pool.query('UPDATE queue_stage_attempts SET station_queue_date_key=$1', [businessDate.replaceAll('-', '')]);
+      const before = await breakPreservedState();
+      const result = await service.reconcileQueueDayById('1'); assert.equal(result.break, true);
+      assert.equal(result.queueDay.businessDate, businessDate);
+      assert.equal(result.queueDay.effectiveClosesAt.toISOString(),
+        localDateTimeToInstant({ year: today.year, month: today.month, day: today.day, hour: 1, minute: 30 }, timezone).toISOString());
+      assert.equal((await run('open')).queueDay.businessDate, businessDate);
+      assert.equal((await day()).intake_mode, 'accepting'); assert.deepEqual(await breakPreservedState(), before);
+    });
+    await t.test('adjacent intervals advance once without pausing admission', async () => {
+      await splitHourDay({ secondActive: true }); const before = await breakPreservedState();
+      await pool.query(`UPDATE store_hours SET opens_at=(SELECT MIN(closes_at) FROM store_hours WHERE location_id=10)
+        WHERE id=(SELECT MAX(id) FROM store_hours WHERE location_id=10)`);
+      const result = await service.reconcileQueueDayById('1');
+      assert.equal(result.continuous, true); assert.equal((await day()).intake_mode, 'accepting');
+      assert.equal(await revision(), '2'); assert.deepEqual(await breakPreservedState(), before);
+      assert.equal((await pool.query("SELECT COUNT(*)::int n FROM queue_events WHERE event_type='queue_day_interval_advanced'")).rows[0].n, 1);
+      assert.equal((await pool.query("SELECT COUNT(*)::int n FROM queue_events WHERE event_type='queue_day_break_started'")).rows[0].n, 0);
+      assert.equal((await pool.query("SELECT status FROM queue_notification_outbox WHERE idempotency_key='old-warning'")).rows[0].status, 'obsolete');
+      assert.equal((await service.assertIntakeOpen(tenant, location))._id, '1');
+    });
+    await t.test('extension overlapping the next interval advances without a false break', async () => {
+      await splitHourDay({ secondActive: true });
+      await pool.query("UPDATE queue_days SET current_closes_at=clock_timestamp()-interval '20 seconds' WHERE id=1");
+      const result = await service.reconcileQueueDayById('1');
+      assert.equal(result.continuous, true); assert.equal((await day()).intake_mode, 'accepting');
+      assert.equal((await pool.query("SELECT COUNT(*)::int n FROM queue_events WHERE event_type='queue_day_break_started'")).rows[0].n, 0);
+    });
+    await t.test('operator pause at an adjacent boundary advances and pauses in one scope revision', async () => {
+      await splitHourDay({ secondActive: true });
+      await pool.query(`UPDATE store_hours SET opens_at=(SELECT MIN(closes_at) FROM store_hours WHERE location_id=10)
+        WHERE id=(SELECT MAX(id) FROM store_hours WHERE location_id=10)`);
+      const paused = await run('pause');
+      assert.equal(paused.queueDay.intakeMode, 'paused'); assert.equal((await day()).state, 'open');
+      assert.equal(await revision(), '2');
+      assert.deepEqual((await pool.query('SELECT event_type FROM queue_events ORDER BY id')).rows,
+        [{ event_type: 'queue_day_interval_advanced' }, { event_type: 'queue_day_paused' }]);
+    });
+    await t.test('caller-owned admission fails closed before adjacent reconciliation, then succeeds after snapshot', async () => {
+      await splitHourDay({ secondActive: true }); const before = await breakPreservedState();
+      await pool.query(`UPDATE store_hours SET opens_at=(SELECT MIN(closes_at) FROM store_hours WHERE location_id=10)
+        WHERE id=(SELECT MAX(id) FROM store_hours WHERE location_id=10)`);
+      const client = await pool.connect();
+      try {
+        await client.query('BEGIN');
+        await assert.rejects(service.assertIntakeOpen(tenant, location, { client }), { code: 'QUEUE_DAY_OVERDUE' });
+        await client.query('ROLLBACK');
+      } finally { client.release(); }
+      assert.equal((await day()).version, 1); assert.deepEqual(await breakPreservedState(), before);
+      assert.equal((await service.closeQueueDay(tenant, location)).continuous, true);
+      const admitted = await pool.connect();
+      try {
+        await admitted.query('BEGIN');
+        assert.equal((await service.assertIntakeOpen(tenant, location, { client: admitted }))._id, '1');
+        await admitted.query('ROLLBACK');
+      } finally { admitted.release(); }
+      assert.equal((await day()).state, 'open'); assert.equal(await revision(), '2');
+    });
+    for (const caller of ['snapshot', 'admission', 'vendor-intake', 'stale-open']) {
+      await t.test(`${caller} reconciles the first window into a break instead of final closure`, async () => {
+        await splitHourDay({ secondActive: caller === 'stale-open' });
+        const before = await breakPreservedState();
+        if (caller === 'snapshot') assert.equal((await service.closeQueueDay(tenant, location)).break, true);
+        if (caller === 'admission') await assert.rejects(service.assertIntakeOpen(tenant, location), { code: 'QUEUE_INTAKE_PAUSED' });
+        if (caller === 'vendor-intake') await assert.rejects(run('resume'), { code: 'QUEUE_INTAKE_PAUSED' });
+        if (caller === 'stale-open') assert.equal((await run('open')).queueDay.intakeMode, 'accepting');
+        assert.equal((await day()).state, 'open'); assert.equal(await revision(), '2');
+        assert.deepEqual(await breakPreservedState(), before);
+        assert.equal((await pool.query("SELECT COUNT(*)::int n FROM queue_events WHERE event_type='queue_day_break_started'")).rows[0].n, 1);
+        assert.equal((await pool.query("SELECT COUNT(*)::int n FROM queue_events WHERE event_type='queue_day_closed'")).rows[0].n, 0);
+      });
+    }
+    await t.test('explicit operator close remains final and break-event failure rolls back everything', async () => {
+      await splitHourDay();
+      await run('close'); assert.equal((await day()).state, 'closed');
+      assert.equal((await pool.query("SELECT COUNT(*)::int n FROM queue_events WHERE event_type='queue_day_break_started'")).rows[0].n, 0);
+      await splitHourDay(); const before = await day(); const work = await breakPreservedState();
+      failure = 'INSERT INTO queue_events';
+      await assert.rejects(service.reconcileQueueDayById('1'), /injected write failure/);
+      failure = null;
+      assert.deepEqual(await day(), before); assert.deepEqual(await breakPreservedState(), work);
+      assert.equal(await revision(), undefined);
+      assert.equal((await pool.query('SELECT COUNT(*)::int n FROM queue_events')).rows[0].n, 0);
+    });
   } finally {
     eventBarrier = null; beforeEvent = null;
     await pool.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`); await pool.end();

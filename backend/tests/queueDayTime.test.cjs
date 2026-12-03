@@ -77,6 +77,39 @@ test("resolves the next same-business-date window for split hours", () => {
   assert.equal(interval.closesAt.toISOString(), "2026-07-31T12:00:00.000Z");
 });
 
+test("next window stays on the prior business date across local midnight", () => {
+  const hours = [
+    { weekday: 5, opensAt: "22:00", closesAt: "23:00", isClosed: false },
+    { weekday: 5, opensAt: "23:30", closesAt: "01:30", isClosed: false },
+    { weekday: 6, opensAt: "02:00", closesAt: "04:00", isClosed: false }
+  ];
+  const interval = resolveNextEffectiveStoreInterval({
+    now: new Date("2026-07-31T15:20:00.000Z"),
+    after: new Date("2026-07-31T15:00:00.000Z"),
+    businessDate: "2026-07-31", timezone: "Asia/Manila", hours
+  });
+  assert.equal(interval.businessDate, "2026-07-31");
+  assert.equal(interval.closesAt.toISOString(), "2026-07-31T17:30:00.000Z");
+  assert.equal(resolveNextEffectiveStoreInterval({
+    now: new Date("2026-07-31T17:31:00.000Z"),
+    after: new Date("2026-07-31T17:30:00.000Z"),
+    businessDate: "2026-07-31", timezone: "Asia/Manila", hours
+  }), null);
+});
+
+test("next window may already be active when reconciliation runs late", () => {
+  const interval = resolveNextEffectiveStoreInterval({
+    now: new Date("2026-07-31T08:00:00.000Z"),
+    after: new Date("2026-07-31T03:00:00.000Z"),
+    businessDate: "2026-07-31", timezone: "Asia/Manila",
+    hours: [
+      { weekday: 5, opensAt: "09:00", closesAt: "11:00", isClosed: false },
+      { weekday: 5, opensAt: "15:00", closesAt: "20:00", isClosed: false }
+    ]
+  });
+  assert.equal(interval.opensAt.toISOString(), "2026-07-31T07:00:00.000Z");
+});
+
 test("an extended queue day re-enters warning before its new deadline", () => {
   const now = new Date("2026-07-31T08:50:00.000Z");
   assert.equal(getWarningPhase({

@@ -156,7 +156,7 @@ function resolveEffectiveStoreInterval({ now = new Date(), timezone, hours }) {
   return null;
 }
 
-function resolveNextEffectiveStoreInterval({ now = new Date(), timezone, hours }) {
+function resolveNextEffectiveStoreInterval({ now = new Date(), after = now, businessDate, timezone, hours }) {
   const timeZone = normalizeTimeZone(timezone);
   if (!isValidTimeZone(timeZone)) {
     const error = new Error("The location timezone is invalid.");
@@ -165,16 +165,16 @@ function resolveNextEffectiveStoreInterval({ now = new Date(), timezone, hours }
     throw error;
   }
   const current = getZonedParts(now, timeZone);
-  const localDate = {
-    year: current.year,
-    month: current.month,
-    day: current.day,
-    weekday: current.weekday
-  };
+  const day = businessDate ? new Date(`${businessDate}T12:00:00.000Z`) : null;
+  if (day && (Number.isNaN(day.getTime()) || day.toISOString().slice(0, 10) !== businessDate)) return null;
+  const localDate = day ? {
+    year: day.getUTCFullYear(), month: day.getUTCMonth() + 1,
+    day: day.getUTCDate(), weekday: day.getUTCDay()
+  } : { year: current.year, month: current.month, day: current.day, weekday: current.weekday };
   return (hours || [])
     .filter((entry) => Number(entry.weekday) === localDate.weekday)
     .map((entry) => buildInterval(localDate, entry, timeZone))
-    .filter((interval) => interval && interval.opensAt > now)
+    .filter((interval) => interval && interval.opensAt >= after && interval.closesAt > now)
     .sort((left, right) => left.opensAt - right.opensAt)[0] || null;
 }
 
