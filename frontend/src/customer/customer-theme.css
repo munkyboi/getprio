@@ -4012,11 +4012,13 @@ html[data-customer-theme] [data-slot="customer-drawer-backdrop"][data-starting-s
 html[data-customer-theme] [data-slot="customer-drawer-backdrop"][data-ending-style] { opacity: 0; }
 @media (max-width: 959px) {
   html[data-customer-theme] [data-slot="customer-drawer-popup"].customer-vendor-drawer {
+    height: min(85dvh, calc(100dvh - 24px));
     max-height: min(85dvh, calc(100dvh - 24px));
     transform: translateY(var(--drawer-swipe-movement-y, 0px));
     transform-origin: center bottom;
   }
   html[data-customer-theme] [data-slot="customer-drawer-popup"][data-nested] {
+    height: min(78dvh, calc(100dvh - 48px));
     max-height: min(78dvh, calc(100dvh - 48px));
   }
   html[data-customer-theme] [data-slot="customer-drawer-popup"][data-nested-drawer-open] {
