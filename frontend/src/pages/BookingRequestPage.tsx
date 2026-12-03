@@ -882,6 +882,8 @@ export default function BookingRequestPage({ renderPresentation, renderResourceS
     if (bookingId || !vendor || !selectedLocationSlug || !selectedServiceSlug || !bookingDate || !resourceCatalog || booking) {
       setSlots([]);
       setSlotsLoading(false);
+      setSelectedSlotStartAt("");
+      setOtp(null);setOtpCode("");setBookingVerificationToken("");
       setSlotsError("");
       setSlotsNeedCatalogRefresh(false);
       return;
@@ -892,6 +894,9 @@ export default function BookingRequestPage({ renderPresentation, renderResourceS
       setSlots([]);
       setSlotsLoading(false);
       setSelectedSlotStartAt("");
+      setOtp(null);
+      setOtpCode("");
+      setBookingVerificationToken("");
       setSlotsError("");
       setSlotsNeedCatalogRefresh(false);
       return;
@@ -900,7 +905,11 @@ export default function BookingRequestPage({ renderPresentation, renderResourceS
     const scope=availabilityScope;
     const scopeChanged=slotsScopeRef.current!==scope;
     slotsScopeRef.current=scope;
-    if(scopeChanged){setSlots([]);setSlotsError("");setSlotsNeedCatalogRefresh(false);setSelectedSlotStartAt("");setSlotsLoading(true);}
+    if(scopeChanged){
+      setSlots([]);setSlotsError("");setSlotsNeedCatalogRefresh(false);
+      setSelectedSlotStartAt("");setSlotsLoading(true);
+      setOtp(null);setOtpCode("");setBookingVerificationToken("");
+    }
     let active=true;
     let controller:AbortController|undefined;
     let failures=0;
@@ -954,6 +963,7 @@ export default function BookingRequestPage({ renderPresentation, renderResourceS
           waitingForCatalogChange=true;
           setSlotsError("Service settings changed. Update services and available times.");
           setSlotsNeedCatalogRefresh(true);
+          setOtp(null);setOtpCode("");setBookingVerificationToken("");
           const staleKey=`${scopedVendor.slug}:${selectedLocationSlug}:${resourceCatalogVersion}`;
           if(staleCatalogRefreshKeyRef.current!==staleKey){
             staleCatalogRefreshKeyRef.current=staleKey;

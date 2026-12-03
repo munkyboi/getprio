@@ -86,9 +86,11 @@ test('stale catalog slot errors reconcile the catalog and stop stale slot retrie
   const staleBranch=source.slice(catchStart,source.indexOf('setSlotsNeedCatalogRefresh(false);',catchStart));
   assert.match(staleBranch,/setCatalogRetry\(value=>value\+1\)/);
   assert.match(staleBranch,/waitingForCatalogChange=true/);
+  assert.match(staleBranch,/setOtp\(null\);setOtpCode\(""\);setBookingVerificationToken\(""\)/);
   assert.match(staleBranch,/return;/);
   assert.doesNotMatch(staleBranch,/refreshTimer\.schedule/);
   assert.match(source,/if\(!active\|\|waitingForCatalogChange\|\|document\.visibilityState!=="visible"\|\|controller\)return/);
   assert.match(source,/if\(slotsNeedCatalogRefresh\)setCatalogRetry\(value=>value\+1\)/);
   assert.match(source,/disabled=\{\s*submitting \|\|\s*Boolean\(slotsError\)/);
+  assert.match(source,/if\(scopeChanged\)\{[\s\S]*?setSelectedSlotStartAt\(""\);setSlotsLoading\(true\);\s*setOtp\(null\);setOtpCode\(""\);setBookingVerificationToken\(""\)/);
 });
