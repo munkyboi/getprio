@@ -24,7 +24,7 @@ const { normalizePhilippineMobileNumber } = require("../utils/phone");
 const entitlementAdmissionService = require("./entitlementAdmissionService");
 const allowanceService = require("./allowanceService");
 
-const CHECK_IN_WINDOW_MINUTES = 15;
+const { BOOKING_CHECK_IN_WINDOW_MINUTES: CHECK_IN_WINDOW_MINUTES } = require("./queueDispatchRules");
 const PENDING_BOOKING_EXPIRATION_MINUTES = 15;
 const PENDING_BOOKING_EXPIRATION_REASON = "Expired after pending booking window.";
 let queueServiceForTest = null;
@@ -1950,7 +1950,10 @@ async function checkInBooking({ tenant, location, bookingId, user, overrideWindo
       throw error;
     }
 
-    const windowState = getCheckInWindowState(booking);
+    // Check-in and dispatch must use the same database clock. An application
+    // clock that runs ahead must not create a ticket that appears uncallable.
+    const checkedInAt = new Date((await client.query('SELECT clock_timestamp() AS now')).rows[0].now);
+    const windowState = getCheckInWindowState(booking, checkedInAt);
     if (windowState.isTooEarly) {
       const error = new Error("This booking is not inside the check-in window yet.");
       error.statusCode = 409;
@@ -1997,7 +2000,7 @@ async function checkInBooking({ tenant, location, bookingId, user, overrideWindo
       booking._id,
       {
         queueTicketId: ticket._id,
-        checkedInAt: new Date().toISOString(),
+        checkedInAt: checkedInAt.toISOString(),
         checkedInByUserId: user?._id || null
       },
       { client, requireUnarrived: true }

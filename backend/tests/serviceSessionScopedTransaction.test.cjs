@@ -105,7 +105,7 @@ test('explicit service sessions under scoped PostgreSQL transaction', {skip:!dat
       ALTER TABLE ticket_service_plans ADD COLUMN execution_mode TEXT, ADD COLUMN created_by_user_id BIGINT, ADD COLUMN contract_version INTEGER DEFAULT 1, ADD COLUMN stage_attempt_id UUID;
       ALTER TABLE users ADD COLUMN display_name TEXT;
       ALTER TABLE store_locations ADD COLUMN queue_lifecycle_mode TEXT DEFAULT 'legacy', ADD COLUMN timezone TEXT DEFAULT 'Asia/Manila';
-      ALTER TABLE bookings ADD COLUMN reference TEXT DEFAULT 'BK-1', ADD COLUMN scheduled_start_at TIMESTAMPTZ,
+      ALTER TABLE bookings ADD COLUMN reference TEXT DEFAULT 'BK-1', ADD COLUMN checked_in_at TIMESTAMPTZ, ADD COLUMN scheduled_start_at TIMESTAMPTZ,
         ADD COLUMN scheduled_end_at TIMESTAMPTZ, ADD COLUMN execution_mode TEXT DEFAULT 'single';
       ALTER TABLE booking_bundle_items ADD COLUMN sort_order INTEGER DEFAULT 0;
       ALTER TABLE tickets ADD COLUMN service_counter_id BIGINT, ADD COLUMN ticket_number TEXT,
@@ -198,7 +198,7 @@ test('explicit service sessions under scoped PostgreSQL transaction', {skip:!dat
       const item={serviceId:'1000',durationMinutes:60,resource:{known:true,poolId:'100',poolRevision:1,requirementRevision:1,unitsRequired:1}};
       if (booking) {
         const epoch=Date.now()-60000; const start=new Date(epoch).toISOString(); const end=new Date(epoch+3600000).toISOString();
-        await pool.query("INSERT INTO bookings(id,tenant_id,location_id,status,pending_expires_at,payment_proof_object_key,queue_ticket_id,customer_email,customer_phone,scheduled_start_at,scheduled_end_at) VALUES(1,1,10,'confirmed',NULL,NULL,$1,'owner@example.com','09171234567',$2,$3)",[id,start,end]);
+        await pool.query("INSERT INTO bookings(id,tenant_id,location_id,status,pending_expires_at,payment_proof_object_key,queue_ticket_id,customer_email,customer_phone,scheduled_start_at,scheduled_end_at,checked_in_at) VALUES(1,1,10,'confirmed',NULL,NULL,$1,'owner@example.com','09171234567',$2,$3,clock_timestamp())",[id,start,end]);
         await pool.query('INSERT INTO booking_bundle_items(id,booking_id,tenant_id,location_id,service_id,scheduled_start_at,scheduled_end_at) VALUES(1,1,1,10,1000,$1,$2)',[start,end]);
         Object.assign(item,{bookingItemId:'1',scheduledStartAt:start,scheduledEndAt:end});
         await ledger.executeCommand({pool,tenantId:'1',locationId:'10',actorUserId:'1',operationKey:'booking:1:reserve',command:'reserve',payload:{bookingItemId:'1'}});
@@ -1132,7 +1132,7 @@ test('explicit service sessions under scoped PostgreSQL transaction', {skip:!dat
     await t.test('rotating barcode enrollment preserves exact adjacent owner and ticket identifiers',async () => {
       await reset();const selected='9007199254740993';const neighbor='9007199254740992';await pool.query("INSERT INTO users(id,roles) VALUES($1,'{}'),($2,'{}')",[selected,neighbor]);await ticket(selected);await ticket(neighbor);await pool.query('UPDATE tickets SET user_id=id');await assert.rejects(issueBarcode(selected,neighbor),{statusCode:404});const token=await issueBarcode(selected,selected);assert.match(token.barcodeToken,/^QB/);assert.deepEqual((await pool.query('SELECT ticket_id::text FROM queue_ticket_barcodes')).rows,[{ticket_id:selected}]);
     });
-    await t.test('call eligibility keeps early arrived bookings waiting and selects an eligible ordinary ticket',async () => {
+    await t.test('call eligibility keeps unarrived and too-early bookings waiting for an eligible ordinary ticket',async () => {
       await reset(); await ticket('1',{booking:true}); await pool.query("UPDATE tickets SET status='waiting',service_priority_band='checked_in_booking'; UPDATE bookings SET scheduled_start_at=clock_timestamp()+interval '1 hour'");
       await assert.rejects(call(),{code:'NO_READY_WAITING_TICKET'});
       assert.equal((await readTicket('1')).status,'waiting'); assert.equal(await count('events'),0);
@@ -1143,15 +1143,24 @@ test('explicit service sessions under scoped PostgreSQL transaction', {skip:!dat
       assert.equal((await pool.query('SELECT state FROM resource_ledger_reservations')).rows[0].state,'protected');
       assert.equal(await count('resource_allocations'),0);
     });
+    await t.test('arrived booking can be called during the early window without converting its protected resource',async () => {
+      await reset(); await ticket('1',{booking:true});
+      await pool.query("UPDATE tickets SET status='waiting',service_priority_band='checked_in_booking'; UPDATE bookings SET scheduled_start_at=clock_timestamp()+interval '10 minutes'");
+      const result=await call();
+      assert.equal(result.ticket._id,'1');
+      assert.equal((await readTicket('1')).status,'called');
+      assert.equal((await pool.query('SELECT state FROM resource_ledger_reservations')).rows[0].state,'protected');
+      assert.equal(await count('resource_allocations'),0);
+    });
     await t.test('a booking becoming ready during lock contention uses the current DB clock for eligibility and call time',async () => {
       await reset(); await ticket('1',{booking:true}); await pool.query("UPDATE tickets SET status='waiting'; UPDATE bookings SET scheduled_start_at=clock_timestamp()+interval '1 hour'");
       const blocker=await pool.connect(); let pending;
       try {
         await blocker.query('BEGIN'); await blocker.query('SELECT id FROM store_locations WHERE id=10 FOR UPDATE');
         pending=call(); pending.catch(()=>{}); await waitForLocationLock();
-        await blocker.query('UPDATE bookings SET scheduled_start_at=clock_timestamp()'); await blocker.query('COMMIT');
+        await blocker.query("UPDATE bookings SET scheduled_start_at=clock_timestamp()+interval '14 minutes'"); await blocker.query('COMMIT');
         const result=await pending; assert.equal(result.ticket._id,'1');
-        assert.equal((await pool.query('SELECT t.called_at>=b.scheduled_start_at AS after_ready FROM tickets t JOIN bookings b ON b.queue_ticket_id=t.id')).rows[0].after_ready,true);
+        assert.equal((await pool.query("SELECT t.called_at>=b.scheduled_start_at-interval '15 minutes' AS after_ready FROM tickets t JOIN bookings b ON b.queue_ticket_id=t.id")).rows[0].after_ready,true);
         assert.equal(await count('resource_allocations'),0);
       } finally {await blocker.query('ROLLBACK'); blocker.release(); if(pending) await pending.catch(()=>{});}
     });

@@ -67,6 +67,16 @@ test('shared dispatch SQL rejects unrecognized interpolation aliases',()=>{
   assert.throws(()=>rules.waitingPriorityOrder('unknown.'),/alias/);
   assert.throws(()=>rules.priorityBandRank('unknown.'),/alias/);
 });
+test('shared arrival guard requires a recorded check-in within the early window',()=>{
+  const {bookingArrivalReady}=require('../src/services/queueDispatchRules');
+  const observed='2026-11-02T11:45:00Z',scheduledStartAt='2026-11-02T12:00:00Z';
+  assert.equal(bookingArrivalReady({checkedInAt:observed,scheduledStartAt},observed),true);
+  assert.equal(bookingArrivalReady({checkedInAt:null,scheduledStartAt},observed),false);
+  assert.equal(bookingArrivalReady({checkedInAt:observed,scheduledStartAt:null},observed),false);
+  assert.equal(bookingArrivalReady({checkedInAt:'2026-11-02T11:45:01Z',scheduledStartAt},observed),false);
+  assert.equal(bookingArrivalReady({checkedInAt:'2026-11-02T11:44:59Z',scheduledStartAt},observed),false);
+  assert.equal(bookingArrivalReady({checkedInAt:observed,scheduledStartAt:'2026-11-02T12:00:01Z'},observed),false);
+});
 test('request selectors cannot assert assessment mode, provenance or completeness',async()=>{
   const read=createResourceSourceAssessment({pool:{connect:()=>assert.fail('connect')},sourceBinding:'server',authorize:async()=>true,includeSourceAssessment:false});
   const input={tenantId:'1',locationId:'10',windowFrom:'2026-10-12T00:00:00Z',windowTo:'2026-10-12T02:00:00Z'};
@@ -91,7 +101,7 @@ test('PostgreSQL source assessment agrees with dispatch and stays coherent bound
       CREATE TABLE vendor_services(id BIGINT PRIMARY KEY,tenant_id BIGINT,UNIQUE(id,tenant_id));
       CREATE TABLE location_services(location_id BIGINT,service_id BIGINT,UNIQUE(location_id,service_id));
       CREATE TABLE bookings(id BIGINT PRIMARY KEY,tenant_id BIGINT,location_id BIGINT,status TEXT,pending_expires_at TIMESTAMPTZ,payment_proof_object_key TEXT,
-        scheduled_start_at TIMESTAMPTZ,scheduled_end_at TIMESTAMPTZ,queue_ticket_id BIGINT,reference TEXT,execution_mode TEXT);
+        scheduled_start_at TIMESTAMPTZ,scheduled_end_at TIMESTAMPTZ,queue_ticket_id BIGINT,reference TEXT,execution_mode TEXT,checked_in_at TIMESTAMPTZ);
       CREATE TABLE booking_bundle_items(id BIGINT PRIMARY KEY,booking_id BIGINT,tenant_id BIGINT,location_id BIGINT,service_id BIGINT,
         booking_quantity INTEGER DEFAULT 1,scheduled_start_at TIMESTAMPTZ,scheduled_end_at TIMESTAMPTZ,sort_order INT);
       ${ticketTable}
@@ -124,7 +134,7 @@ test('PostgreSQL source assessment agrees with dispatch and stays coherent bound
     };
     await t.test('observed scheduling and priority agree with actual claim, not the waiting display',async()=>{
       await reset();await ticket('1','checked_in_booking');await ticket('2','normal');await ticket('3','carry_over',1);await ticket('4','carry_over',2);
-      await pool.query("INSERT INTO bookings VALUES(1,1,10,'confirmed',NULL,NULL,clock_timestamp()+interval '1 hour',clock_timestamp()+interval '2 hours',1,'PRIVATE','parallel')");
+      await pool.query("INSERT INTO bookings(id,tenant_id,location_id,status,pending_expires_at,payment_proof_object_key,scheduled_start_at,scheduled_end_at,queue_ticket_id,reference,execution_mode) VALUES(1,1,10,'confirmed',NULL,NULL,clock_timestamp()+interval '1 hour',clock_timestamp()+interval '2 hours',1,'PRIVATE','parallel')");
       const result=await read()(input());const work=result.sourceAssessment.work;
       assert.equal(work.find(w=>w.workRef==='ticket:1:10:1').sqlCandidateAtObservation,false);
       assert.equal(result.sourceAssessment.dispatch.candidateCount,3);
@@ -135,14 +145,26 @@ test('PostgreSQL source assessment agrees with dispatch and stays coherent bound
       const plain=await createResourceInventoryReconciliationReport({pool,sourceBinding:'test',authorize})(input());
       assert.equal(Object.hasOwn(plain,'sourceAssessment'),false);assert.equal(Object.hasOwn(plain,'assessmentVersion'),false);
     });
-    await t.test('shared predicate accepts the exact observation boundary and rejects one future microsecond',async()=>{
-      await reset();await ticket('1');await pool.query("INSERT INTO bookings VALUES(1,1,10,'confirmed',NULL,NULL,clock_timestamp()+interval '1 hour',clock_timestamp()+interval '2 hours',1,'PRIVATE','parallel')");
+    await t.test('shared predicate requires arrival and accepts the exact early boundary',async()=>{
+      await reset();await ticket('1');await pool.query("INSERT INTO bookings(id,tenant_id,location_id,status,pending_expires_at,payment_proof_object_key,scheduled_start_at,scheduled_end_at,queue_ticket_id,reference,execution_mode) VALUES(1,1,10,'confirmed',NULL,NULL,clock_timestamp()+interval '1 hour',clock_timestamp()+interval '2 hours',1,'PRIVATE','parallel')");
       const {bookingCallNotReady}=require('../src/services/queueDispatchRules');
       const client=await pool.connect();try{
-        await client.query('BEGIN');await client.query('UPDATE bookings SET scheduled_start_at=transaction_timestamp()');
-        assert.equal((await client.query(`SELECT NOT ${bookingCallNotReady('tickets',true)} AS ready FROM tickets`)).rows[0].ready,true);
-        await client.query("UPDATE bookings SET scheduled_start_at=transaction_timestamp()+interval '1 microsecond'");
+        await client.query('BEGIN');await client.query("UPDATE bookings SET scheduled_start_at=transaction_timestamp()+interval '15 minutes'");
         assert.equal((await client.query(`SELECT NOT ${bookingCallNotReady('tickets',true)} AS ready FROM tickets`)).rows[0].ready,false);
+        await client.query("UPDATE bookings SET checked_in_at=transaction_timestamp()");
+        assert.equal((await client.query(`SELECT NOT ${bookingCallNotReady('tickets',true)} AS ready FROM tickets`)).rows[0].ready,true);
+        await client.query("UPDATE bookings SET checked_in_at=transaction_timestamp()-interval '1 microsecond'");
+        assert.equal((await client.query(`SELECT NOT ${bookingCallNotReady('tickets',true)} AS ready FROM tickets`)).rows[0].ready,false);
+        await client.query("UPDATE bookings SET checked_in_at=transaction_timestamp()");
+        await client.query("UPDATE bookings SET scheduled_start_at=transaction_timestamp()+interval '15 minutes 1 microsecond'");
+        assert.equal((await client.query(`SELECT NOT ${bookingCallNotReady('tickets',true)} AS ready FROM tickets`)).rows[0].ready,false);
+        await client.query("UPDATE bookings SET scheduled_start_at=transaction_timestamp(),checked_in_at=transaction_timestamp()+interval '1 microsecond'");
+        assert.equal((await client.query(`SELECT NOT ${bookingCallNotReady('tickets',true)} AS ready FROM tickets`)).rows[0].ready,false);
+        await client.query("UPDATE bookings SET checked_in_at=transaction_timestamp()");
+        assert.equal((await client.query(`SELECT NOT ${bookingCallNotReady('tickets',true)} AS ready FROM tickets`)).rows[0].ready,true);
+        await client.query('UPDATE bookings SET scheduled_start_at=NULL');
+        assert.equal((await client.query(`SELECT NOT ${bookingCallNotReady('tickets',true)} AS ready FROM tickets`)).rows[0].ready,false);
+        await client.query('UPDATE bookings SET scheduled_start_at=transaction_timestamp()');
         await client.query('COMMIT');
       }finally{await client.query('ROLLBACK');client.release();}
       assert.equal((await actualClaim(1))._id,'1');
@@ -187,9 +209,9 @@ test('PostgreSQL source assessment agrees with dispatch and stays coherent bound
       assert.equal(evidence.dispatch.lockTimeSelection,'not_attested');
     });
     await t.test('repeatable read pins facts and observation despite later booking and revision changes',async()=>{
-      await reset();await ticket('1');await pool.query("INSERT INTO bookings VALUES(1,1,10,'confirmed',NULL,NULL,clock_timestamp()+interval '1 hour',clock_timestamp()+interval '2 hours',1,'PRIVATE','parallel')");
+      await reset();await ticket('1');await pool.query("INSERT INTO bookings(id,tenant_id,location_id,status,pending_expires_at,payment_proof_object_key,scheduled_start_at,scheduled_end_at,queue_ticket_id,reference,execution_mode) VALUES(1,1,10,'confirmed',NULL,NULL,clock_timestamp()+interval '1 hour',clock_timestamp()+interval '2 hours',1,'PRIVATE','parallel')");
       let calls=0,observation;
-      const coherent=read({authorize:async(client,scope)=>{calls++;if(calls===1){observation=(await client.query('SELECT transaction_timestamp() AS now')).rows[0].now.toISOString();await pool.query("UPDATE bookings SET scheduled_start_at=clock_timestamp()-interval '1 second';UPDATE resource_ledger_scopes SET revision=revision+1");}return authorize(client,scope);}});
+      const coherent=read({authorize:async(client,scope)=>{calls++;if(calls===1){observation=(await client.query('SELECT transaction_timestamp() AS now')).rows[0].now.toISOString();await pool.query("UPDATE bookings SET scheduled_start_at=clock_timestamp()-interval '1 second',checked_in_at=clock_timestamp();UPDATE resource_ledger_scopes SET revision=revision+1");}return authorize(client,scope);}});
       const result=await coherent(input());assert.equal(result.observedAt,observation);assert.match(result.observedAtMicroseconds,/^[0-9]+$/);assert.equal(result.sourceAssessment.work[0].sqlCandidateAtObservation,false);
       const refreshed=await read()(input());assert.equal(refreshed.sourceAssessment.work[0].sqlCandidateAtObservation,true);
       assert.notEqual(refreshed.reportEvidence.revisionEvidence.ledgerRevision,result.reportEvidence.revisionEvidence.ledgerRevision);

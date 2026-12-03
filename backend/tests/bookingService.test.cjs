@@ -101,6 +101,7 @@ const service = {
 function buildBookingService({
   sendEmail = async () => {},
   scopedTransaction,
+  checkInClock = () => new Date(),
   serviceOverride = {},
   servicesBySlug = {},
   locationOverride = {},
@@ -164,7 +165,7 @@ function buildBookingService({
     "../repositories/resourceLedger": {
       withSystemExpiryTransaction: async (_options, callback) => callback({query:async () => ({rows:[]})},{}),
       withScopeTransaction: scopedTransaction || (async (options, callback) => {
-        const client = { query: async (sql) => ({ rows: sql.includes('FROM platform_maintenance') ? [require('./helpers/maintenanceFixture.cjs').row] : sql.includes("FROM users") ? [{ id: options.actorUserId, role: "owner", roles: [] }] : [] }) };
+        const client = { query: async (sql) => ({ rows: sql.includes('clock_timestamp() AS now') ? [{ now: checkInClock() }] : sql.includes('FROM platform_maintenance') ? [require('./helpers/maintenanceFixture.cjs').row] : sql.includes("FROM users") ? [{ id: options.actorUserId, role: "owner", roles: [] }] : [] }) };
         if (await options.authorize(client, options) !== true) {
           const error = new Error("Resource operation is not authorized.");
           error.statusCode = 403;
@@ -1579,6 +1580,22 @@ test("vendor check-in creates a checked-in booking queue ticket and links it onc
   } finally {
     Date.now = previousDateNow;
   }
+});
+
+test('check-in uses the database clock at the exact early boundary despite application clock skew',async()=>{
+  const prior=Date.now;Date.now=()=>Date.parse('2026-07-06T01:30:00.000Z');
+  try{
+    let databaseTime='2026-07-06T00:44:59.999Z',updated=null;
+    const booking=buildVendorBooking({scheduledStartAt:'2026-07-06T01:00:00.000Z',scheduledEndAt:'2026-07-06T02:00:00.000Z'});
+    const service=buildBookingService({availability:{blocks:[],exceptions:[]},checkInClock:()=>new Date(databaseTime),findBookingById:async()=>booking,
+      updateBooking:async(_id,data)=>{updated=data;return{...booking,...data};}});
+    const options={tenant,location,bookingId:'booking-1',user:{_id:'vendor-user-1'}};
+    await assert.rejects(service.checkInVendorBooking(options),{statusCode:409});
+    assert.equal(updated,null);
+    databaseTime='2026-07-06T00:45:00.000Z';
+    await service.checkInVendorBooking(options);
+    assert.equal(updated.checkedInAt,databaseTime);
+  }finally{Date.now=prior;}
 });
 
 test("vendor check-in rejects duplicate linked bookings", async () => {

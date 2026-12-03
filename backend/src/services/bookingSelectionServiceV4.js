@@ -9,6 +9,7 @@ const priceAdmission=require('./resourceBookingPriceAdmission');
 const {isValidTimeZone}=require('../utils/timezones');
 const {normalizePhilippineMobileNumber}=require('../utils/phone');
 const {instant}=require('./bookingSelectionContractV4');
+const {bookingArrivalReady}=require('./queueDispatchRules');
 function fail(code,message,statusCode=409){throw Object.assign(new Error(message),{code,statusCode});}
 function enabled(){return process.env.BOOKING_SELECTION_V4_ENABLED==='1';}
 function productionScopes(source){
@@ -341,8 +342,21 @@ async function assertCurrentProtection(client,booking){
  await assertFrozenResources(client,booking,record.snapshot);
  if(!['confirmed','rescheduled'].includes(booking.status))return;
  const rows=(await client.query('SELECT selection_id,state FROM booking_v4_reservations WHERE booking_id=$1 AND selection_revision=$2 ORDER BY selection_id FOR UPDATE',[booking._id,record.revision])).rows;
- if(rows.length!==record.snapshot.captured.items.length||rows.some(row=>!['protected','converted'].includes(row.state)||!record.snapshot.captured.items.some(item=>item.selectionId===row.selection_id)))
+ if(rows.length!==record.snapshot.captured.items.length||rows.some(row=>!['protected','converted','released'].includes(row.state)||!record.snapshot.captured.items.some(item=>item.selectionId===row.selection_id)))
    fail('BOOKING_RESERVATION_INCONSISTENT','The booking reservation needs staff review.');
+ const released=rows.filter(row=>row.state==='released');
+ if(released.length){
+   // A completed or interrupted child can release its original booking hold.
+   // Keep rejecting a released hold that has no matching service outcome.
+   if(!booking.queueTicketId)fail('BOOKING_RESERVATION_INCONSISTENT','The booking reservation needs staff review.');
+   const resolved=(await client.query(`SELECT DISTINCT c.selection_id FROM queue_child_attempts c
+     JOIN resource_allocations a ON a.child_attempt_id=c.id AND a.tenant_id=c.tenant_id AND a.location_id=c.location_id
+     WHERE c.ticket_id=$1 AND c.tenant_id=$2 AND c.location_id=$3
+       AND c.selection_id=ANY($4::text[]) AND c.state IN('completed','interrupted')
+       AND c.ended_at IS NOT NULL AND a.released_at IS NOT NULL`,
+     [booking.queueTicketId,booking.tenantId,booking.locationId,released.map(row=>row.selection_id)])).rows;
+   if(resolved.length!==released.length)fail('BOOKING_RESERVATION_INCONSISTENT','The booking reservation needs staff review.');
+ }
  return record;
 }
 function assertPaymentVerified(booking){
@@ -379,11 +393,11 @@ async function assertLinkedAdmission(client,scope,ticketId,{required=false}={}){
  const booking=await linkedBooking(client,scope,ticketId);
  if(!booking){if(required)fail('BOOKING_CAPTURE_MISSING','The linked booking needs staff review.');return null;}
  if(!['confirmed','rescheduled'].includes(booking.status))fail('BOOKING_NOT_ACTIVE','This booking is no longer available for service.');
- const record=await current(client,booking,{lock:true});
+ const record=await assertCurrentProtection(client,booking);
  const observed=(await client.query('SELECT clock_timestamp() AS now')).rows[0].now;
- if(new Date(observed)<instant(record.snapshot.scheduledStartAt))fail('BOOKING_NOT_STARTED','This booking can be called when its scheduled time begins.');
+ if(instant(record.snapshot.scheduledStartAt).getTime()!==new Date(booking.scheduledStartAt).getTime())fail('BOOKING_RESERVATION_INCONSISTENT','The booking schedule needs staff review.');
+ if(!bookingArrivalReady(booking,observed))fail('BOOKING_NOT_STARTED','This booking can be called after the customer checks in within the arrival window.');
  assertPaymentVerified(booking);
- await assertFrozenResources(client,booking,record.snapshot);
  await assertSchedule(client,scope,record.snapshot.captured.items,record.snapshot.scheduledStartAt,{allowPast:true,executionMode:record.snapshot.executionMode||'parallel'});
  return{booking,record};
 }

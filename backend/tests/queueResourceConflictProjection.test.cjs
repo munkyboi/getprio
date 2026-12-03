@@ -44,7 +44,7 @@ test('linked booking conflict projection honors saved execution mode for hours a
    './queueSelectionCaptureV4.js':{readCatalog:async()=>({catalogRevision:'catalog',services:[]})},
    './queueNamedAvailabilityService.js':{evaluate:async()=>({checkedAt:new Date(),selections:[]})},
    './bookingSelectionServiceV4.js':{current:async()=>({revision:'3',snapshot:{executionMode,scheduledStartAt:'2026-11-02T09:00:00Z',captured:{items}}}),assertFrozenResources:async()=>{},assertSchedule:async(_client,_scope,_items,_start,options)=>scheduleCalls.push(options.executionMode)},
-   '../repositories/bookings.js':{findBookingById:async()=>({_id:'booking',queueTicketId:'ticket'})},
+   '../repositories/bookings.js':{findBookingById:async()=>({_id:'booking',queueTicketId:'ticket',scheduledStartAt:'2026-11-02T09:00:00Z',checkedInAt:'2026-11-02T08:55:00Z'})},
    './bookingScheduledCapacityV4.js':{...future,readFuturePromises:async()=>[],assertIntervalCapacity:(demands,existing,capacity)=>{demandCalls.push(demands);return future.assertIntervalCapacity(demands,existing,capacity);}},
   });
   const client={query:async(sql)=>{
@@ -66,4 +66,31 @@ test('linked booking conflict projection honors saved execution mode for hours a
  const parallel=await evaluate('parallel');
  assert.equal(parallel.result.code,'BOOKING_RESOURCE_CONFLICT');
  assert.deepEqual(parallel.demandCalls[0].map(item=>item.starts_at.toISOString()),['2026-11-02T10:00:00.000Z','2026-11-02T10:00:00.000Z']);
+});
+
+test('early linked booking projection requires arrival and preserves shifted resource conflicts',async()=>{
+ let scheduled='2026-11-02T12:00:00Z';const observed='2026-11-02T11:50:00Z';
+ const item={selectionId:'selection',selectionKind:'resource',serviceSelectionId:'service',serviceId:'service',durationMinutes:30,resourceMemberId:'member-one',resource:{poolId:'9',totalUnits:1}};
+ const booking={_id:'booking',queueTicketId:'ticket',scheduledStartAt:scheduled,checkedInAt:'2026-11-02T11:49:00Z'};
+ let promises=[];
+ const projection=loadModuleWithMocks(require.resolve('../src/services/queueResourceConflictProjection'),{
+  './bookingSelectionServiceV4.js':{current:async()=>({revision:'3',snapshot:{executionMode:'parallel',scheduledStartAt:scheduled,captured:{items:[item]}}}),assertFrozenResources:async()=>{},assertSchedule:async()=>{}},
+  '../repositories/bookings.js':{findBookingById:async()=>booking},
+  './bookingScheduledCapacityV4.js':{...require('../src/services/bookingScheduledCapacityV4'),readFuturePromises:async()=>promises},
+ });
+ const client={query:async sql=>{
+  if(sql.includes('JOIN ticket_service_plans'))return{rows:[{id:'booking'}]};
+  if(sql.includes('clock_timestamp() AS at'))return{rows:[{at:observed}]};
+  if(sql.includes('SELECT capacity FROM location_resource_pools'))return{rows:[{capacity:1}]};
+  return{rows:[]};
+ }};
+ const read=()=>projection.readWaitingConflict(client,{tenantId:'1',locationId:'2'},{id:'draft',revision:'3',published_ticket_id:'ticket'},[{serviceSelectionId:'service',serviceId:'service',resources:[]}],{contractVersion:4});
+ assert.equal(await read(),null);
+ booking.checkedInAt=null;assert.equal((await read()).code,'BOOKING_NOT_STARTED');
+ booking.checkedInAt='2026-11-02T11:49:00Z';scheduled='2026-11-02T12:20:00Z';booking.scheduledStartAt=scheduled;
+ assert.equal((await read()).code,'BOOKING_NOT_STARTED');
+ scheduled='2026-11-02T12:00:00Z';assert.equal((await read()).code,'BOOKING_RESERVATION_INCONSISTENT');
+ booking.scheduledStartAt=scheduled;
+ promises=[{units:1,resource_member_id:'member-one',starts_at:new Date('2026-11-02T11:45:00Z'),ends_at:new Date('2026-11-02T12:05:00Z')}];
+ assert.equal((await read()).code,'BOOKING_RESOURCE_CONFLICT');
 });
