@@ -865,25 +865,146 @@ test('enforced vendor Queue Day writers use location-first PostgreSQL transactio
       assert.deepEqual((await pool.query('SELECT event_type FROM queue_events ORDER BY id')).rows,
         [{ event_type: 'queue_day_interval_advanced' }, { event_type: 'queue_day_paused' }]);
     });
-    await t.test('caller-owned admission fails closed before adjacent reconciliation, then succeeds after snapshot', async () => {
+    await t.test('caller-owned admission advances an adjacent interval inside its transaction', async () => {
       await splitHourDay({ secondActive: true }); const before = await breakPreservedState();
       await pool.query(`UPDATE store_hours SET opens_at=(SELECT MIN(closes_at) FROM store_hours WHERE location_id=10)
         WHERE id=(SELECT MAX(id) FROM store_hours WHERE location_id=10)`);
       const client = await pool.connect();
       try {
         await client.query('BEGIN');
-        await assert.rejects(service.assertIntakeOpen(tenant, location, { client }), { code: 'QUEUE_DAY_OVERDUE' });
-        await client.query('ROLLBACK');
+        assert.equal((await service.assertIntakeOpen(tenant, location, { client }))._id, '1');
+        await client.query('COMMIT');
       } finally { client.release(); }
-      assert.equal((await day()).version, 1); assert.deepEqual(await breakPreservedState(), before);
-      assert.equal((await service.closeQueueDay(tenant, location)).continuous, true);
+      assert.equal((await day()).version, 2); assert.deepEqual(await breakPreservedState(), before);
       const admitted = await pool.connect();
       try {
         await admitted.query('BEGIN');
         assert.equal((await service.assertIntakeOpen(tenant, location, { client: admitted }))._id, '1');
         await admitted.query('ROLLBACK');
       } finally { admitted.release(); }
-      assert.equal((await day()).state, 'open'); assert.equal(await revision(), '2');
+      assert.equal((await day()).state, 'open'); assert.equal(await revision(), undefined);
+      assert.equal((await pool.query("SELECT COUNT(*)::int n FROM queue_events WHERE event_type='queue_day_interval_advanced'")).rows[0].n, 1);
+    });
+    await t.test('queue-service transaction path pauses a true break without final close', async () => {
+      await splitHourDay(); const before = await breakPreservedState();
+      const queue = loadModuleWithMocks(require.resolve('../src/services/queueService'), {
+        '../config/db': database, './queueDayLifecycleService': service,
+        './queueSnapshotHelpers': { resolveLocation: async () => location }
+      });
+      const client = await pool.connect();
+      try {
+        await client.query('BEGIN');
+        await assert.rejects(queue.assertQueueDayOpen(tenant, location, { client }), { code: 'QUEUE_DAY_OVERDUE' });
+        await client.query('COMMIT');
+      } finally { client.release(); }
+      assert.equal((await day()).state, 'open'); assert.equal((await day()).intake_mode, 'paused');
+      assert.deepEqual(await breakPreservedState(), before);
+      assert.equal((await pool.query("SELECT COUNT(*)::int n FROM queue_events WHERE event_type='queue_day_break_started'")).rows[0].n, 1);
+      assert.equal((await pool.query("SELECT COUNT(*)::int n FROM queue_events WHERE event_type='queue_day_closed'")).rows[0].n, 0);
+    });
+    await t.test('queue-service transaction path advances an adjacent window and rolls back atomically', async () => {
+      await splitHourDay({ secondActive: true }); const before = await breakPreservedState();
+      await pool.query(`UPDATE store_hours SET opens_at=(SELECT MIN(closes_at) FROM store_hours WHERE location_id=10)
+        WHERE id=(SELECT MAX(id) FROM store_hours WHERE location_id=10)`);
+      const queue = loadModuleWithMocks(require.resolve('../src/services/queueService'), {
+        '../config/db': database, './queueDayLifecycleService': service,
+        './queueSnapshotHelpers': { resolveLocation: async () => location }
+      });
+      const client = await pool.connect();
+      try {
+        await client.query('BEGIN');
+        assert.equal((await queue.assertQueueDayOpen(tenant, location, { client }))._id, '1');
+        await client.query('ROLLBACK');
+      } finally { client.release(); }
+      assert.equal((await day()).version, 1); assert.equal(await revision(), undefined);
+      assert.deepEqual(await breakPreservedState(), before); assert.equal(await count('queue_events'), 0);
+      assert.equal((await queue.assertQueueDayOpen(tenant, location))._id, '1');
+      assert.equal((await day()).version, 2); assert.equal(await revision(), '2');
+    });
+    for (const channel of ['online', 'qr', 'vendor']) {
+      await t.test(`${channel} join wrapper commits first-window break without closing active work`, async () => {
+        await splitHourDay(); const before = await breakPreservedState();
+        await pool.query('INSERT INTO resource_ledger_scopes(tenant_id,location_id) VALUES(1,10)');
+        const transact = async callback => database.withTransaction(client => callback(client, {}));
+        const queue = loadModuleWithMocks(require.resolve('../src/services/queueService'), {
+          '../config/db': database, './queueDayLifecycleService': service,
+          './queueSnapshotHelpers': { resolveLocation: async () => ({ ...location, timezone: 'Asia/Manila' }) },
+          './platformMaintenanceService': { assertNewIntake: async () => {} },
+          './vendorQueueTransactionService': { withVendorQueueTransaction: async (_options, callback) => transact(callback) },
+          './customerQueueIssuanceService': { withCustomerQueueIssuance: async (_options, callback) =>
+            transact(client => callback(client, { tenant, location: { ...location, timezone: 'Asia/Manila' } })) }
+        });
+        await assert.rejects(queue.createTicket({ tenant, location, joinChannel: channel,
+          actorUserId: channel === 'vendor' ? '1' : undefined }), { code: 'QUEUE_DAY_OVERDUE' });
+        assert.equal((await day()).state, 'open'); assert.equal((await day()).intake_mode, 'paused');
+        assert.deepEqual(await breakPreservedState(), before); assert.equal(await revision(), '2');
+        assert.equal((await pool.query("SELECT COUNT(*)::int n FROM queue_events WHERE event_type='queue_day_break_started'")).rows[0].n, 1);
+        assert.equal((await pool.query("SELECT COUNT(*)::int n FROM queue_events WHERE event_type='queue_day_closed'")).rows[0].n, 0);
+      });
+    }
+    for (const channel of ['customer', 'vendor']) {
+      await t.test(`${channel} callback-overdue savepoint retries once after adjacent advance`, async () => {
+        await splitHourDay({ secondActive: true }); const before = await breakPreservedState();
+        await pool.query(`UPDATE store_hours SET opens_at=(SELECT MIN(closes_at) FROM store_hours WHERE location_id=10)
+          WHERE id=(SELECT MAX(id) FROM store_hours WHERE location_id=10)`);
+        await pool.query('INSERT INTO resource_ledger_scopes(tenant_id,location_id) VALUES(1,10)');
+        const transact = callback => database.withTransaction(client => callback(client, {}));
+        let firstRead = true;
+        const lifecycleAtCallbackBoundary = { ...service, getAuthoritativeQueueDay: async (...args) => {
+          const current = await service.getAuthoritativeQueueDay(...args);
+          if (!firstRead) return current;
+          firstRead = false;
+          return { ...current, currentClosesAt: new Date(Date.now() + 60_000) };
+        } };
+        const queue = loadModuleWithMocks(require.resolve('../src/services/queueService'), {
+          '../config/db': database, './queueDayLifecycleService': lifecycleAtCallbackBoundary,
+          './vendorQueueTransactionService': { withVendorQueueTransaction: async (_options, callback) => transact(callback) },
+          './customerQueueIssuanceService': { withCustomerQueueIssuance: async (_options, callback) =>
+            transact(client => callback(client, { tenant, location: { ...location, timezone: 'Asia/Manila' } })) }
+        });
+        let calls = 0;
+        const callback = async (_client, scope) => {
+          calls += 1;
+          if (calls === 1) {
+            throw Object.assign(new Error('deadline passed during action'), { code: 'QUEUE_DAY_OVERDUE' });
+          }
+          assert.equal(scope.queueDay.version, 2);
+          return { changed: false, admitted: true };
+        };
+        const result = channel === 'vendor'
+          ? await queue.internalQueueDayTransactions.withOpenVendorQueueTransaction(tenant, location,
+            { actorUserId: '1' }, 'tenant.queue.operate', callback)
+          : await queue.internalQueueDayTransactions.withOpenCustomerQueueIssuance(tenant, location, '2', callback);
+        assert.equal(result.admitted, true); assert.equal(calls, 2);
+        assert.equal((await day()).state, 'open'); assert.equal((await day()).version, 2);
+        assert.equal(await revision(), '2'); assert.deepEqual(await breakPreservedState(), before);
+        assert.equal((await pool.query("SELECT COUNT(*)::int n FROM queue_events WHERE event_type='queue_day_interval_advanced'")).rows[0].n, 1);
+      });
+    }
+    await t.test('customer callback-overdue savepoint commits a true break and rejects without retry', async () => {
+      await splitHourDay(); const before = await breakPreservedState();
+      await pool.query('INSERT INTO resource_ledger_scopes(tenant_id,location_id) VALUES(1,10)');
+      let firstRead = true;
+      const lifecycleAtCallbackBoundary = { ...service, getAuthoritativeQueueDay: async (...args) => {
+        const current = await service.getAuthoritativeQueueDay(...args);
+        if (!firstRead) return current;
+        firstRead = false;
+        return { ...current, currentClosesAt: new Date(Date.now() + 60_000) };
+      } };
+      const queue = loadModuleWithMocks(require.resolve('../src/services/queueService'), {
+        '../config/db': database, './queueDayLifecycleService': lifecycleAtCallbackBoundary,
+        './customerQueueIssuanceService': { withCustomerQueueIssuance: async (_options, callback) =>
+          database.withTransaction(client => callback(client, { tenant, location: { ...location, timezone: 'Asia/Manila' } })) }
+      });
+      let calls = 0;
+      await assert.rejects(queue.internalQueueDayTransactions.withOpenCustomerQueueIssuance(tenant, location, '2', async () => {
+        calls += 1;
+        throw Object.assign(new Error('deadline passed during action'), { code: 'QUEUE_DAY_OVERDUE' });
+      }), { code: 'QUEUE_DAY_OVERDUE' });
+      assert.equal(calls, 1); assert.equal((await day()).state, 'open');
+      assert.equal((await day()).intake_mode, 'paused'); assert.equal(await revision(), '2');
+      assert.deepEqual(await breakPreservedState(), before);
+      assert.equal((await pool.query("SELECT COUNT(*)::int n FROM queue_events WHERE event_type='queue_day_break_started'")).rows[0].n, 1);
     });
     for (const caller of ['snapshot', 'admission', 'vendor-intake', 'stale-open']) {
       await t.test(`${caller} reconciles the first window into a break instead of final closure`, async () => {
