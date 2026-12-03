@@ -754,6 +754,7 @@ test('enforced vendor Queue Day writers use location-first PostgreSQL transactio
     }
     await t.test('concurrent scheduled and Platform reconciliation start one break without changing active work', async () => {
       await splitHourDay(); const before = await breakPreservedState();
+      await pool.query("UPDATE queue_days SET last_reconciliation_error='previous failure' WHERE id=1");
       const [scheduled, retry] = await Promise.allSettled([service.reconcileDueQueueDays(), service.reconcileQueueDayById('1')]);
       if (retry.status === 'rejected') assert.equal(retry.reason.code, 'QUEUE_STATE_CHANGED');
       else assert.equal(retry.value.break, true);
@@ -761,6 +762,8 @@ test('enforced vendor Queue Day writers use location-first PostgreSQL transactio
         + Number(retry.status === 'fulfilled' && !retry.value.idempotent), 1);
       assert.equal((await day()).state, 'open'); assert.equal((await day()).intake_mode, 'paused');
       assert.equal((await day()).next_sequence, 3); assert.equal(await revision(), '2');
+      assert.equal((await day()).last_reconciliation_error, null);
+      assert.ok((await day()).last_reconciled_at);
       assert.deepEqual(await breakPreservedState(), before);
       assert.equal((await pool.query("SELECT COUNT(*)::int n FROM queue_events WHERE event_type='queue_day_break_started'")).rows[0].n, 1);
       assert.equal((await pool.query("SELECT COUNT(*)::int n FROM queue_events WHERE event_type='queue_day_closed'")).rows[0].n, 0);
@@ -838,10 +841,13 @@ test('enforced vendor Queue Day writers use location-first PostgreSQL transactio
     });
     await t.test('adjacent intervals advance once without pausing admission', async () => {
       await splitHourDay({ secondActive: true }); const before = await breakPreservedState();
+      await pool.query("UPDATE queue_days SET last_reconciliation_error='previous failure' WHERE id=1");
       await pool.query(`UPDATE store_hours SET opens_at=(SELECT MIN(closes_at) FROM store_hours WHERE location_id=10)
         WHERE id=(SELECT MAX(id) FROM store_hours WHERE location_id=10)`);
       const result = await service.reconcileQueueDayById('1');
       assert.equal(result.continuous, true); assert.equal((await day()).intake_mode, 'accepting');
+      assert.equal((await day()).last_reconciliation_error, null);
+      assert.ok((await day()).last_reconciled_at);
       assert.equal(await revision(), '2'); assert.deepEqual(await breakPreservedState(), before);
       assert.equal((await pool.query("SELECT COUNT(*)::int n FROM queue_events WHERE event_type='queue_day_interval_advanced'")).rows[0].n, 1);
       assert.equal((await pool.query("SELECT COUNT(*)::int n FROM queue_events WHERE event_type='queue_day_break_started'")).rows[0].n, 0);
@@ -853,6 +859,27 @@ test('enforced vendor Queue Day writers use location-first PostgreSQL transactio
       await pool.query("UPDATE queue_days SET current_closes_at=clock_timestamp()-interval '20 seconds' WHERE id=1");
       const result = await service.reconcileQueueDayById('1');
       assert.equal(result.continuous, true); assert.equal((await day()).intake_mode, 'accepting');
+      assert.equal((await pool.query("SELECT COUNT(*)::int n FROM queue_events WHERE event_type='queue_day_break_started'")).rows[0].n, 0);
+    });
+    await t.test('late reconciliation follows an extension bridging multiple windows', async () => {
+      const setup = await splitHourDay({ secondActive: true }); const before = await breakPreservedState();
+      const windows = (await pool.query('SELECT id,weekday FROM store_hours WHERE location_id=10 ORDER BY opens_at')).rows;
+      await pool.query('UPDATE store_hours SET closes_at=$1 WHERE id=$2', [
+        `${String(Math.floor((setup.minutes - 6) / 60)).padStart(2, '0')}:${String((setup.minutes - 6) % 60).padStart(2, '0')}`,
+        windows[0].id
+      ]);
+      const hhmm = value => `${String(Math.floor(value / 60)).padStart(2, '0')}:${String(value % 60).padStart(2, '0')}`;
+      await pool.query('UPDATE store_hours SET opens_at=$1,closes_at=$2 WHERE id=$3',
+        [hhmm(setup.minutes - 4), hhmm(setup.minutes - 2), windows[1].id]);
+      await pool.query('INSERT INTO store_hours(location_id,weekday,opens_at,closes_at,is_closed) VALUES(10,$1,$2,$3,FALSE)',
+        [windows[1].weekday, hhmm(setup.minutes - 2), hhmm(setup.minutes + 60)]);
+      await pool.query('UPDATE queue_days SET initial_closes_at=$1,effective_closes_at=$1,current_closes_at=$2,deadline_version=2 WHERE id=1',
+        [setup.instant(setup.minutes - 6), setup.instant(setup.minutes - 3)]);
+      const result = await service.reconcileQueueDayById('1');
+      assert.equal(result.continuous, true);
+      assert.equal((await day()).intake_mode, 'accepting');
+      assert.equal(await revision(), '2');
+      assert.deepEqual(await breakPreservedState(), before);
       assert.equal((await pool.query("SELECT COUNT(*)::int n FROM queue_events WHERE event_type='queue_day_break_started'")).rows[0].n, 0);
     });
     await t.test('late reconciliation advances across multiple adjacent windows without a break', async () => {

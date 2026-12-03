@@ -143,6 +143,8 @@ test("split-hours break transition pauses intake without terminal closure", asyn
   }, { client });
   assert.match(query.sql, /intake_mode = 'paused'/);
   assert.match(query.sql, /current_closes_at = \$4/);
+  assert.match(query.sql, /last_reconciliation_error = NULL/);
+  assert.match(query.sql, /last_reconciled_at = NOW\(\)/);
   assert.match(query.sql, /state = 'open'/);
   assert.doesNotMatch(query.sql, /state = 'closed'/);
   assert.equal(query.values[4], 3);

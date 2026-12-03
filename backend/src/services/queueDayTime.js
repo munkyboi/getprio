@@ -156,7 +156,7 @@ function resolveEffectiveStoreInterval({ now = new Date(), timezone, hours }) {
   return null;
 }
 
-function resolveNextEffectiveStoreInterval({ now = new Date(), after = now, businessDate, timezone, hours }) {
+function resolveNextEffectiveStoreInterval({ now = new Date(), after = now, coveredThrough = after, businessDate, timezone, hours }) {
   const timeZone = normalizeTimeZone(timezone);
   if (!isValidTimeZone(timeZone)) {
     const error = new Error("The location timezone is invalid.");
@@ -180,7 +180,7 @@ function resolveNextEffectiveStoreInterval({ now = new Date(), after = now, busi
   if (!next) return null;
   // A delayed reconciliation may skip several already-ended windows. Retain
   // their coverage so an unbroken chain is not mistaken for a store break.
-  let coveredUntil = new Date(after).getTime();
+  let coveredUntil = Math.max(new Date(after).getTime(), new Date(coveredThrough).getTime());
   for (const interval of intervals) {
     if (interval.opensAt > next.opensAt || interval.opensAt.getTime() > coveredUntil) break;
     coveredUntil = Math.max(coveredUntil, interval.closesAt.getTime());
@@ -200,7 +200,8 @@ function getWarningPhase(queueDay, now = new Date()) {
   if (remainingMs <= 15 * MINUTE_MS) {
     return "warning";
   }
-  return Number(queueDay.deadlineVersion || 1) > 1 ? "extended" : "normal";
+  const effectiveClose = new Date(queueDay.effectiveClosesAt).getTime();
+  return Number.isFinite(effectiveClose) && closesAt.getTime() > effectiveClose ? "extended" : "normal";
 }
 
 module.exports = {

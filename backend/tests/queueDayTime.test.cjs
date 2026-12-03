@@ -130,28 +130,44 @@ test("late reconciliation retains continuity across already-ended adjacent windo
     hours: [hours[0], { ...hours[1], opensAt: "11:30" }, hours[2]]
   });
   assert.equal(withGap.continuousFromAfter, false);
+  const bridgedByExtension = resolveNextEffectiveStoreInterval({
+    now: new Date("2026-07-31T06:00:00.000Z"),
+    after: new Date("2026-07-31T03:00:00.000Z"),
+    coveredThrough: new Date("2026-07-31T03:30:00.000Z"),
+    businessDate: "2026-07-31", timezone: "Asia/Manila",
+    hours: [hours[0], { weekday: 5, opensAt: "11:15", closesAt: "13:00", isClosed: false }, hours[2]]
+  });
+  assert.equal(bridgedByExtension.continuousFromAfter, true);
 });
 
 test("an extended queue day re-enters warning before its new deadline", () => {
   const now = new Date("2026-07-31T08:50:00.000Z");
   assert.equal(getWarningPhase({
     state: "open",
+    effectiveClosesAt: "2026-07-31T09:00:00.000Z",
     currentClosesAt: "2026-07-31T09:00:00.000Z",
     deadlineVersion: 1
   }, now), "warning");
   assert.equal(getWarningPhase({
     state: "open",
+    effectiveClosesAt: "2026-07-31T09:00:00.000Z",
     currentClosesAt: "2026-07-31T09:00:00.000Z",
     deadlineVersion: 2
   }, now), "warning");
   assert.equal(getWarningPhase({
     state: "open",
+    effectiveClosesAt: "2026-07-31T09:00:00.000Z",
     currentClosesAt: "2026-07-31T09:20:00.000Z",
     deadlineVersion: 2
   }, now), "extended");
   assert.equal(getWarningPhase({
     state: "open",
+    effectiveClosesAt: "2026-07-31T09:00:00.000Z",
     currentClosesAt: "2026-07-31T08:49:59.000Z",
     deadlineVersion: 2
   }, now), "overdue");
+  assert.equal(getWarningPhase({
+    state: "open", effectiveClosesAt: "2026-07-31T09:20:00.000Z",
+    currentClosesAt: "2026-07-31T09:20:00.000Z", deadlineVersion: 3
+  }, now), "normal");
 });

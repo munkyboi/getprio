@@ -688,6 +688,7 @@ async function reconcileDueLockedQueueDay(client, current, now, source, options 
   const hours = await storeLocations.listHoursByLocationId(current.locationId, { client });
   const nextInterval = resolveNextEffectiveStoreInterval({
     now, after: new Date(current.effectiveClosesAt || current.currentClosesAt),
+    coveredThrough: new Date(current.currentClosesAt),
     businessDate: current.businessDate, timezone: location?.timezone, hours
   });
   if (!nextInterval) {

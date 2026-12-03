@@ -47,8 +47,17 @@ export type QueueDaySyncState = {
   id: string | null;
   state: NonNullable<QueueDayStatus["state"]> | null;
   deadlineVersion: number | null;
+  operatorExtended: boolean;
   reconciliationError: string | null;
 };
+
+export function isQueueDayOperatorExtended(
+  queueDay: Pick<QueueDayStatus, "currentClosesAt" | "effectiveClosesAt">
+): boolean {
+  const currentClose = new Date(queueDay.currentClosesAt || "").getTime();
+  const effectiveClose = new Date(queueDay.effectiveClosesAt || "").getTime();
+  return Number.isFinite(currentClose) && Number.isFinite(effectiveClose) && currentClose > effectiveClose;
+}
 
 export type LocalQueueDayUpdate = Pick<QueueDaySyncState, "id" | "state" | "deadlineVersion"> & {
   kind: "deadline" | "state";
@@ -70,6 +79,7 @@ export function getQueueDaySyncNotice(
     current.deadlineVersion != null
     && previous.deadlineVersion != null
     && current.deadlineVersion > previous.deadlineVersion
+    && current.operatorExtended
   ) {
     if (matchesLocalUpdate && localQueueDayUpdate.kind === "deadline") {
       return "local_update";
