@@ -3,6 +3,7 @@ export default async function verify(page, origin = 'http://127.0.0.1:5219') {
   let getCount = 0
   let response = { revision: '1', enabled: false, forceScreen: false, message: 'Scheduled maintenance' }
   let limited = false
+  let slowGet = false
   const requests = []
   const errors = []
   page.on('request', request => requests.push(request.url()))
@@ -23,7 +24,9 @@ export default async function verify(page, origin = 'http://127.0.0.1:5219') {
     const headers = { 'Access-Control-Allow-Origin': origin, 'Access-Control-Allow-Credentials': 'true', 'Access-Control-Allow-Headers': 'Content-Type', 'Cache-Control': 'no-store' }
     if (path.endsWith('/public/maintenance')) {
       getCount += 1
-      await route.fulfill({ status: limited ? 429 : 200, contentType: 'application/json', headers: { ...headers, ...(limited ? { 'Retry-After': '3' } : {}) }, body: JSON.stringify(limited ? { message: 'Too many requests' } : response) })
+      const snapshot = response
+      if (slowGet) await new Promise(resolve => setTimeout(resolve, 6_000))
+      await route.fulfill({ status: limited ? 429 : 200, contentType: 'application/json', headers: { ...headers, ...(limited ? { 'Retry-After': '3' } : {}) }, body: JSON.stringify(limited ? { message: 'Too many requests' } : snapshot) })
     } else if (route.request().method() === 'OPTIONS') {
       await route.fulfill({ status: 200, headers })
     } else {
@@ -43,6 +46,12 @@ export default async function verify(page, origin = 'http://127.0.0.1:5219') {
   const initialGets = getCount
   await page.waitForTimeout(2500)
   if (getCount !== initialGets) throw new Error('A healthy maintenance stream must not poll the GET endpoint')
+  // The backend sends a heartbeat every 25s. Cover a full former 60s poll window.
+  for (let index = 0; index < 3; index += 1) {
+    await page.waitForTimeout(20_500)
+    await page.evaluate(() => window.__maintenanceStreams.findLast(stream => !stream.closed).emit('heartbeat', Date.now()))
+  }
+  if (getCount !== initialGets) throw new Error('A healthy maintenance stream polled during the former 60s interval')
   await page.evaluate(() => { window.__testVisibility = 'hidden'; Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => window.__testVisibility }); document.dispatchEvent(new Event('visibilitychange')) })
   if (!await page.evaluate(() => window.__maintenanceStreams.findLast(stream => stream.url.endsWith('/public/maintenance/stream')).closed)) throw new Error('Hidden page kept maintenance stream open')
   await page.evaluate(() => { window.__testVisibility = 'visible'; document.dispatchEvent(new Event('visibilitychange')) })
@@ -52,7 +61,20 @@ export default async function verify(page, origin = 'http://127.0.0.1:5219') {
   await page.getByRole('heading', { name: 'GetPrio is undergoing maintenance' }).waitFor()
   await page.evaluate(() => window.__maintenanceStreams.findLast(stream => !stream.closed).emit('maintenance', { revision: '1', enabled: false, forceScreen: false, message: 'Old status' }))
   if (!await page.getByRole('heading', { name: 'GetPrio is undergoing maintenance' }).isVisible()) throw new Error('A stale revision cleared a forced screen')
-  await page.evaluate(() => window.__maintenanceStreams.findLast(stream => !stream.closed).emit('maintenance', { revision: '3', enabled: false, forceScreen: true, message: 'Invalid status' }))
+  slowGet = true
+  const beforeManual = getCount
+  await page.getByRole('button', { name: 'Check again' }).click()
+  const manualDeadline = Date.now() + 1_500
+  while (getCount === beforeManual && Date.now() < manualDeadline) await page.waitForTimeout(50)
+  if (getCount === beforeManual) throw new Error('Manual maintenance read did not start')
+  await page.evaluate(() => window.__maintenanceStreams.findLast(stream => !stream.closed).emit('maintenance', { revision: '3', enabled: false, forceScreen: false, message: 'Maintenance ended' }))
+  await page.getByRole('heading', { name: 'GetPrio is undergoing maintenance' }).waitFor({ state: 'hidden', timeout: 2_000 })
+  await page.waitForTimeout(6_200)
+  if (await page.getByRole('heading', { name: 'GetPrio is undergoing maintenance' }).count()) throw new Error('Late stale GET overrode a newer stream snapshot')
+  slowGet = false
+  await page.evaluate(() => window.__maintenanceStreams.findLast(stream => !stream.closed).emit('maintenance', { revision: '4', enabled: true, forceScreen: true, message: 'Maintenance again' }))
+  await page.getByRole('heading', { name: 'GetPrio is undergoing maintenance' }).waitFor()
+  await page.evaluate(() => window.__maintenanceStreams.findLast(stream => !stream.closed).emit('maintenance', { revision: '5', enabled: false, forceScreen: true, message: 'Invalid status' }))
   await page.waitForFunction(() => window.__maintenanceStreams.filter(stream => stream.url.endsWith('/public/maintenance/stream')).every(stream => stream.closed), undefined, { timeout: 5_000 })
   limited = true
   await page.waitForTimeout(2200)
@@ -61,6 +83,6 @@ export default async function verify(page, origin = 'http://127.0.0.1:5219') {
   if (getCount !== at429) throw new Error('Maintenance recovery retried inside Retry-After')
   if (!await page.getByRole('heading', { name: 'GetPrio is undergoing maintenance' }).isVisible()) throw new Error('429 cleared last known forced status')
   limited = false
-  response = { revision: '4', enabled: false, forceScreen: false, message: 'Maintenance ended' }
+  response = { revision: '6', enabled: false, forceScreen: false, message: 'Maintenance ended' }
   await page.getByRole('heading', { name: 'GetPrio is undergoing maintenance' }).waitFor({ state: 'hidden', timeout: 12_000 })
 }

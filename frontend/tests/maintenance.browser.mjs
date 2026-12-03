@@ -5,6 +5,21 @@ export default async function verify(page) {
   let identity = null
   let hangStatus = false
   let malformedStatus = false
+  await page.addInitScript(() => {
+    window.EventSource = class {
+      constructor(url) { this.url = url; this.handlers = {}; this.closed = false; if (url.endsWith('/public/maintenance/stream')) window.__maintenanceStream = this }
+      addEventListener(name, handler) { this.handlers[name] = handler }
+      close() { this.closed = true }
+      emit(name, value) { this.handlers[name]?.({ data: JSON.stringify(value) }) }
+    }
+  })
+  const pushMaintenance = async () => {
+    const snapshot = { ...mode, revision: String(revision) }
+    await page.evaluate(value => {
+      if (!window.__maintenanceStream || window.__maintenanceStream.closed) throw new Error('Expected an active maintenance stream')
+      window.__maintenanceStream.emit('maintenance', value)
+    }, snapshot)
+  }
   await page.route('http://127.0.0.1:5001/api/**', async route => {
     const path = new URL(route.request().url()).pathname
     if (path.endsWith('/public/maintenance') && hangStatus) { await new Promise(() => {}); return }
@@ -36,6 +51,7 @@ export default async function verify(page) {
   hangStatus = false
   mode = { ...mode, enabled: false, forceScreen: false }
   revision += 1
+  await pushMaintenance()
   await page.getByRole('heading', { name: 'GetPrio is undergoing maintenance' }).waitFor({ state: 'hidden', timeout:22_000 })
   await page.setViewportSize({ width: 1280, height: 900 })
   mode = { ...mode, enabled: true, forceScreen: false }
@@ -49,6 +65,7 @@ export default async function verify(page) {
   await page.getByRole('heading', { name: 'GetPrio is undergoing maintenance' }).waitFor()
   mode = { ...mode, enabled: false, forceScreen: false }
   revision += 1
+  await pushMaintenance()
   await page.getByRole('heading', { name: 'GetPrio is undergoing maintenance' }).waitFor({ state: 'hidden', timeout: 22_000 })
   mode = { ...mode, enabled: true, forceScreen: true }
   revision += 1

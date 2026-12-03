@@ -129,7 +129,11 @@ export default function MaintenanceBoundary({ children, renderPresentation }: { 
       else { closeStream(); clearTimer(); void recover(); }
     };
     retryAction.current = () => {
-      if (Date.now() >= retryAt.current) { closeStream(); clearTimer(); void recover(); }
+      if (Date.now() < retryAt.current) return;
+      // A manual status read must not interrupt a healthy stream. The stream can
+      // still deliver an authoritative change while that read is slow or fails.
+      if (stream) void refetch.current();
+      else { clearTimer(); void recover(); }
     };
     document.addEventListener('visibilitychange', visibility);
     if (!isHidden()) {
