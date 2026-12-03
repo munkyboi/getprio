@@ -27,10 +27,12 @@ if [ ! -f "$nginx_site_file" ]; then
   exit 1
 fi
 
-if [ "$(id -u)" -eq 0 ]; then
-  sudo_cmd=()
+if [[ "${NGINX_SKIP_RELOAD:-0}" == "1" ]]; then
+  run_privileged() { "$@"; }
+elif [ "$(id -u)" -eq 0 ]; then
+  run_privileged() { "$@"; }
 elif sudo -n true 2>/dev/null; then
-  sudo_cmd=(sudo -n)
+  run_privileged() { sudo -n "$@"; }
 else
   echo "Root or passwordless sudo is required to update Nginx." >&2
   exit 1
@@ -61,20 +63,45 @@ elif grep -Eq 'listen[[:space:]]+(\[::\]:)?443([[:space:]]|;)' "$nginx_site_file
   exit 1
 fi
 
-"${sudo_cmd[@]}" sed -i -E \
-  -e '/server_name[[:space:]][^;]*developers\.getprio\.online([^;]*);/ { s/[[:space:]]+developers\.getprio\.online//g; }' \
-  -e '/server_name[[:space:]]+api\.getprio\.online([^;]*);/ { /sandbox-api\.getprio\.online/! s/;/ sandbox-api.getprio.online;/; }' \
-  "$nginx_site_file"
-
-if ! grep -Eq 'proxy_set_header[[:space:]]+X-GetPrio-Ingress-Host[[:space:]]+\$host;' "$nginx_site_file"; then
-  "${sudo_cmd[@]}" sed -i '/proxy_set_header[[:space:]]\+Host[[:space:]]\+\$host;/a\    proxy_set_header X-GetPrio-Ingress-Host $host;' "$nginx_site_file"
-fi
-
+# Stage both files first and retain snapshots until validation/reload succeeds.
+site_tmp="$(mktemp)"
 developer_site_tmp="$(mktemp)"
-cleanup() {
-  rm -f "$developer_site_tmp"
-}
+old_site="$(mktemp)"
+old_developer="$(mktemp)"
+expanded_config="$(mktemp)"
+cp -p "$nginx_site_file" "$site_tmp"
+cp -p "$nginx_site_file" "$old_site"
+had_developer=0
+if [[ -f "$developer_site_file" ]]; then cp -p "$developer_site_file" "$old_developer"; had_developer=1; fi
+had_enabled=0
+old_enabled=""
+if [[ -L "$developer_enabled_file" ]]; then had_enabled=1; old_enabled="$(readlink "$developer_enabled_file")";
+elif [[ -e "$developer_enabled_file" ]]; then echo "Developer enabled path must be a symlink." >&2; exit 1; fi
+cleanup() { rm -f "$site_tmp" "$developer_site_tmp" "$old_site" "$old_developer" "$expanded_config"; }
 trap cleanup EXIT
+if [[ "${NGINX_SKIP_RELOAD:-0}" != 1 ]]; then
+  if ! run_privileged nginx -T > "$expanded_config" 2>/dev/null ||
+     ! python3 "$(dirname "$0")/nginx-document-security.py" guard-global "$expanded_config"; then
+    echo "Cannot safely preserve global Nginx headers; routing was not changed." >&2
+    exit 1
+  fi
+fi
+python3 - "$site_tmp" <<'PYCODE'
+import pathlib, re, sys
+path = pathlib.Path(sys.argv[1])
+text = path.read_text()
+lines = []
+for line in text.splitlines(keepends=True):
+    if re.search(r'server_name\s+[^;]*developers\.getprio\.online', line):
+        line = re.sub(r'\s+developers\.getprio\.online', '', line)
+    if re.search(r'server_name\s+api\.getprio\.online', line) and 'sandbox-api.getprio.online' not in line:
+        line = line.replace(';', ' sandbox-api.getprio.online;', 1)
+    lines.append(line)
+text = ''.join(lines)
+if not re.search(r'proxy_set_header\s+X-GetPrio-Ingress-Host\s+\$host;', text):
+    text = re.sub(r'(proxy_set_header\s+Host\s+\$host;)', r'\1\n    proxy_set_header X-GetPrio-Ingress-Host $host;', text)
+path.write_text(text)
+PYCODE
 
 cat > "$developer_site_tmp" <<NGINX
 server {
@@ -116,11 +143,35 @@ NGINX
 NGINX
 fi
 
-"${sudo_cmd[@]}" mkdir -p "$(dirname "$developer_site_file")" "$(dirname "$developer_enabled_file")"
-"${sudo_cmd[@]}" install -m 644 "$developer_site_tmp" "$developer_site_file"
-"${sudo_cmd[@]}" ln -sfn "$developer_site_file" "$developer_enabled_file"
+python3 "$(dirname "$0")/nginx-document-security.py" apply "$developer_site_tmp"
 
-"${sudo_cmd[@]}" nginx -t
-"${sudo_cmd[@]}" systemctl reload nginx
+restore() {
+  run_privileged install -m 644 "$old_site" "$nginx_site_file"
+  if [[ "$had_developer" == 1 ]]; then
+    run_privileged install -m 644 "$old_developer" "$developer_site_file"
+  else
+    run_privileged rm -f "$developer_site_file"
+  fi
+  if [[ "$had_enabled" == 1 ]]; then
+    run_privileged ln -sfn "$old_enabled" "$developer_enabled_file"
+  else
+    run_privileged rm -f "$developer_enabled_file"
+  fi
+}
+run_privileged mkdir -p "$(dirname "$developer_site_file")" "$(dirname "$developer_enabled_file")"
+if ! run_privileged install -m 644 "$site_tmp" "$nginx_site_file" ||
+   ! run_privileged install -m 644 "$developer_site_tmp" "$developer_site_file" ||
+   ! run_privileged ln -sfn "$developer_site_file" "$developer_enabled_file"; then
+  restore; exit 1
+fi
+if [[ "${NGINX_SKIP_RELOAD:-0}" != 1 ]]; then
+  if ! run_privileged nginx -t; then
+    restore; echo "Nginx validation failed; previous developer routing restored." >&2; exit 1
+  fi
+  if ! run_privileged systemctl reload nginx; then
+    restore; run_privileged nginx -t && run_privileged systemctl reload nginx || true
+    echo "Nginx reload failed; previous developer routing restored." >&2; exit 1
+  fi
+fi
 
 echo "Nginx developer hosts are configured: developers.getprio.online (standalone portal) and sandbox-api.getprio.online (API alias)"

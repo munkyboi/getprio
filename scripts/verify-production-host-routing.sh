@@ -23,6 +23,15 @@ for required in "$site_file" "$developer_site_file"; do
   fi
 done
 
+# Validate every active literal browser server, including duplicate virtual hosts.
+python3 "$(dirname "$0")/nginx-document-security.py" verify "$site_file"
+python3 "$(dirname "$0")/nginx-document-security.py" verify "$developer_site_file"
+if [[ -n "$config_dir" && -d "$config_dir" ]]; then
+  while IFS= read -r config_file; do
+    python3 "$(dirname "$0")/nginx-document-security.py" verify "$config_file"
+  done < <(find "$config_dir" \( -type f -o -type l \) -print)
+fi
+
 site_contents="$(cat "$site_file")"
 developer_contents="$(cat "$developer_site_file")"
 all_contents="$site_contents\n$developer_contents"

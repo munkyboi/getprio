@@ -15,9 +15,15 @@ fs.writeFileSync(v6, Array.from({ length: 5 }, (_, index) => `2606:${index.toStr
 execFileSync("python3", [path.resolve(__dirname, "install-cloudflare-realip.py"), "--output", realip, "--source-v4", `file://${v4}`, "--source-v6", `file://${v6}`]);
 fs.writeFileSync(site, `server { server_name getprio.online; root /var/www/getprio/frontend/dist; }\nserver { server_name app.getprio.online; root /var/www/getprio/frontend/dist-customer; }\nserver { server_name vendor.getprio.online; root /var/www/getprio/frontend/dist-vendor; }\nserver { server_name platform.getprio.online; root /var/www/getprio/platform-dashboard/dist; }\nserver { server_name api.getprio.online sandbox-api.getprio.online; include ${realip}; proxy_pass http://127.0.0.1:5000; proxy_set_header X-GetPrio-Ingress-Host $host; proxy_set_header X-Real-IP $remote_addr; proxy_set_header X-Forwarded-For $remote_addr; proxy_set_header CF-Connecting-IP $remote_addr; proxy_set_header X-Forwarded-Host $host; proxy_set_header X-Forwarded-Proto $scheme; proxy_set_header X-Forwarded-Port $server_port; proxy_set_header Forwarded ""; }\n`);
 fs.writeFileSync(developer, "server { server_name developers.getprio.online; root /var/www/getprio/developer-portal/dist; }\n");
+const protect = (file) => execFileSync("python3", [path.resolve(__dirname, "nginx-document-security.py"), "apply", file]);
+protect(site); protect(developer);
 const script = path.resolve(__dirname, "verify-production-host-routing.sh");
 const env = { ...process.env, NGINX_SITE_FILE: site, NGINX_DEVELOPER_SITE_FILE: developer, NGINX_REALIP_INCLUDE_FILE: realip, NGINX_APP_ROOT: "/var/www/getprio///" };
 execFileSync(script, { env, stdio: "pipe" });
+const validDeveloper = fs.readFileSync(developer, "utf8");
+fs.writeFileSync(developer, validDeveloper.replace('add_header Referrer-Policy "no-referrer" always;', 'add_header Referrer-Policy "origin" always;'));
+assert.throws(() => execFileSync(script, { env, stdio: "pipe" }));
+fs.writeFileSync(developer, validDeveloper);
 fs.writeFileSync(site, fs.readFileSync(site, "utf8").replace('proxy_set_header X-Forwarded-For $remote_addr;', 'proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;'));
 assert.throws(() => execFileSync(script, { env, stdio: "pipe" }));
 fs.writeFileSync(site, fs.readFileSync(site, "utf8").replace('proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;', 'proxy_set_header X-Forwarded-For $remote_addr;'));
@@ -31,11 +37,14 @@ fs.writeFileSync(site, fs.readFileSync(site, "utf8").replace('proxy_set_header X
 const includes = path.join(root, "conf.d", "tls.conf");
 fs.mkdirSync(path.dirname(includes), { recursive: true });
 fs.writeFileSync(includes, "server { listen 443 ssl; server_name getprio.online; root /var/www/getprio/frontend/dist; }\n");
+protect(includes);
 execFileSync(script, { env: { ...env, NGINX_CONFIG_DIR: root }, stdio: "pipe" });
 assert.throws(() => execFileSync(script, { env: { ...env, NGINX_CONFIG_DIR: root, NGINX_REQUIRE_HTTPS: "1" }, stdio: "pipe" }));
 fs.writeFileSync(includes, "server { listen 443 ssl; server_name getprio.online; root /wrong/frontend/dist; }\n");
+protect(includes);
 assert.throws(() => execFileSync(script, { env: { ...env, NGINX_CONFIG_DIR: root }, stdio: "pipe" }));
 fs.writeFileSync(includes, "server { listen 443 ssl; server_name getprio.online; root /var/www/getprio/frontend/dist; }\n");
+protect(includes);
 
 const customRoot = path.join(root, "custom-root");
 fs.writeFileSync(site, fs.readFileSync(site, "utf8").replaceAll("/var/www/getprio", customRoot));
