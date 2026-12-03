@@ -129,14 +129,13 @@ export function CustomerBookingView({
   const [verificationOpen, setVerificationOpen] = useState(Boolean(m.otp));
   const serviceDetails = useLocationServiceDetails(m.resourceMode ? m.vendor?.slug : undefined, m.selectedLocationSlug);
   const submitRef = useRef<HTMLButtonElement>(null);
-  const [lastResolvedSlots, setLastResolvedSlots] = useState(m.slots);
-  useEffect(() => { if (!m.slotsLoading) setLastResolvedSlots(m.slots); }, [m.slots,m.slotsLoading]);
-  const visibleSlots = getVisibleBookingSlots(m.slots, lastResolvedSlots, m.slotsLoading);
-  const refreshingSlots = m.slotsLoading && lastResolvedSlots.length > 0;
-  const selectedSlot = m.slotsLoading ? null : m.selectedSlot;
+  const visibleSlots = m.slotsCurrentScope?m.slots:[];
+  const refreshingSlots = m.slotsLoading && visibleSlots.length > 0;
+  const selectedSlot = m.slotsLoading||!m.slotsCurrentScope ? null : m.selectedSlot;
   const hasResourceSchedulePreview=Boolean(m.resourceMode&&m.resourceSelectionCount>1&&selectedSlot&&m.resourceScheduleSegments.length);
   useEffect(() => {
     if (m.otp) setVerificationOpen(true);
+    else setVerificationOpen(false);
   }, [m.otp, m.otp?.otpId]);
   const submitWhenSlotsReady=(event?:FormEvent<HTMLFormElement>)=>{
     if(blockBookingSubmissionDuringRefresh(m.slotsLoading,event))return;
@@ -147,7 +146,7 @@ export function CustomerBookingView({
   const resourceQuoteTotal=resourceQuoteReady?amount(m.resourceQuoteTotalCents!,m.resourceQuoteCurrency):"";
   const total = getBookingSummaryTotalLabel(m.resourceMode,m.resourceMode?resourceQuoteTotal:amount(m.payableAmountCents),m.resourceQuoteStatus);
   const selectionSummary = getBookingSummarySelectionLabel(m.resourceMode,m.resourceSelectionCount,m.selectedBundleServices.length);
-  const canContinue = canContinueBooking({slotsLoading:m.slotsLoading,submitting:m.submitting,hasCatalog:Boolean(m.resourceCatalog),hasVendorServices:Boolean(m.vendor?.services.length),hasSelectedSlot:Boolean(selectedSlot),hasSelectedService:Boolean(m.resourceMode?m.resourceQuoteRows.length:m.selectedBundleServices.length),resourceQuoteReady:!m.resourceMode||resourceQuoteReady});
+  const canContinue = !m.slotsError&&canContinueBooking({slotsLoading:m.slotsLoading,submitting:m.submitting,hasCatalog:Boolean(m.resourceCatalog),hasVendorServices:Boolean(m.vendor?.services.length),hasSelectedSlot:Boolean(selectedSlot),hasSelectedService:Boolean(m.resourceMode?m.resourceQuoteRows.length:m.selectedBundleServices.length),resourceQuoteReady:!m.resourceMode||resourceQuoteReady});
   const back = m.backToVendorPath;
   return (
     <section className="customer-booking-page">
@@ -292,6 +291,7 @@ export function CustomerBookingView({
             This vendor has not published bookable services yet.
           </p>
         ) : null}
+        {m.resourceCatalog && m.catalogError ? <Alert className="customer-booking-warning" role="status"><span>The service list could not be updated. Showing the last available details.</span> <Button type="button" variant="link" onClick={m.retryResourceCatalog}>Try again</Button></Alert> : null}
         {m.resourceMode ? <CustomerResourceSchedulingOptions selectedServiceCount={m.resourceSelectedServiceCount} executionMode={m.resourceExecutionMode} visitDurationMinutes={m.resourceVisitDurationMinutes} selectionIncomplete={m.resourceSelectionIncomplete} locked={locked} onChange={m.changeResourceExecutionMode} /> : null}
         {m.resourceSelectionIncomplete ? <Alert className="customer-booking-warning" role="status">Finish selecting staff, rooms, or equipment for each service, including required add-ons, to see available times.</Alert> : null}
         {m.resourceSelectionError ? <Alert className="customer-booking-warning" role="alert">{m.resourceSelectionError}</Alert> : null}
@@ -319,7 +319,8 @@ export function CustomerBookingView({
         <section>
           <CustomerBookingAvailabilityHeader refreshing={refreshingSlots}/>
           <p role={m.slotsLoading&&!refreshingSlots?"status":undefined}>{m.slotsLoading && !refreshingSlots ? "Loading available times…" : m.slotIntervalLabel}</p>
-          {m.resourceMode &&
+          {m.slotsError ? <Alert className="customer-booking-warning" role="status"><span>{m.slotsNeedCatalogRefresh ? "Service details changed. Update services and available times." : "Available times could not be updated. Recheck before booking."}</span> <Button type="button" variant="link" onClick={m.retrySlots}>Try again</Button></Alert> : null}
+          {
           m.selectedSlotStartAt &&
           !selectedSlot &&
           !m.slotsLoading ? (
