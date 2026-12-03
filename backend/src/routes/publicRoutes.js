@@ -15,6 +15,8 @@ const asyncHandler = require("../middleware/asyncHandler");
 const { maybeAuthenticate, revalidateAuthenticatedUser } = require("../middleware/auth");
 const { moderatePublicText } = require("../middleware/moderatePublicText");
 const queueEvents = require("../services/queueEvents");
+const maintenanceEvents = require("../services/platformMaintenanceEvents");
+const platformMaintenanceService = require("../services/platformMaintenanceService");
 const turnstileService = require("../services/turnstileService");
 const queueJoinOtpService = require("../services/queueJoinOtpService");
 const queueJoinPaymentService = require("../services/queueJoinPaymentService");
@@ -41,7 +43,62 @@ const { assertPublicJoinFlowSupported } = require("../services/publicQueueAdmiss
 const router = express.Router();
 router.get('/maintenance', asyncHandler(async (_req, res) => {
   res.set('Cache-Control', 'no-store');
-  return res.json(await require('../services/platformMaintenanceService').publicStatus());
+  return res.json(await platformMaintenanceService.publicStatus());
+}));
+router.get('/maintenance/stream', asyncHandler(async (req, res) => {
+  const release = maintenanceEvents.acquire(ipKeyGenerator(req.ip || req.socket.remoteAddress || 'unknown'));
+  if (!release) return res.status(429).set('Retry-After', '30').set('Cache-Control', 'no-store')
+    .json({ message: 'Too many maintenance streams. Please try again later.' });
+
+  let closed = false;
+  let ready = false;
+  let lastRevision = null;
+  let pending = null;
+  let heartbeat = null;
+  let unsubscribe = () => {};
+  const cleanup = (end = true) => {
+    if (closed) return;
+    closed = true;
+    if (heartbeat) clearInterval(heartbeat);
+    unsubscribe();
+    release();
+    if (end && !res.writableEnded) res.end();
+  };
+  const write = (chunk) => {
+    if (closed || res.writableLength > 16_384 || !res.write(chunk)) cleanup();
+  };
+  const send = (status) => {
+    const revision = String(status.revision);
+    if (lastRevision !== null && BigInt(revision) <= BigInt(lastRevision)) return;
+    lastRevision = revision;
+    const publicStatus = { revision, enabled: status.enabled, forceScreen: status.forceScreen, message: status.message };
+    write(`event: maintenance\ndata: ${JSON.stringify(publicStatus)}\n\n`);
+  };
+  const onStatus = (status) => {
+    if (!ready) {
+      if (!pending || BigInt(status.revision) > BigInt(pending.revision)) pending = status;
+    } else send(status);
+  };
+
+  res.once('close', cleanup);
+  try {
+    unsubscribe = maintenanceEvents.subscribe(onStatus);
+    const initial = await platformMaintenanceService.publicStatus();
+    if (closed) return;
+    res.status(200).set({ 'Content-Type': 'text/event-stream; charset=utf-8',
+      'Cache-Control': 'no-store', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
+    res.flushHeaders();
+    send(initial);
+    if (closed) return;
+    ready = true;
+    if (pending) send(pending);
+    if (closed) return;
+    heartbeat = setInterval(() => { write(`event: heartbeat\ndata: ${Date.now()}\n\n`); }, 25_000);
+    heartbeat.unref?.();
+  } catch (error) {
+    cleanup(false);
+    throw error;
+  }
 }));
 router.get("/upload-policy", asyncHandler(async (_req, res) => {
   res.set("Cache-Control", "no-store");
