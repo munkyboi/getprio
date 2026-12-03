@@ -647,6 +647,24 @@ test('enforced vendor Queue Day writers use location-first PostgreSQL transactio
       assert.equal(await revision(), '2');
       assert.equal((await pool.query("SELECT COUNT(*)::int n FROM queue_events WHERE event_type='queue_day_reconciliation_failed'")).rows[0].n, 0);
     });
+    await t.test('scheduled candidates and transition callbacks remain ordered', async () => {
+      await overdue();
+      await pool.query(`UPDATE store_locations SET timezone='Asia/Manila' WHERE id=20;
+        INSERT INTO queue_days(id,tenant_id,location_id,business_date,state,intake_mode,timezone_snapshot,
+          initial_closes_at,current_closes_at)
+        VALUES(2,2,20,(clock_timestamp() AT TIME ZONE 'Asia/Manila')::date-1,
+          'open','accepting','Asia/Manila',clock_timestamp()-interval '1 hour',clock_timestamp()-interval '3 seconds')`);
+      const callbacks = [];
+      const count = await service.reconcileDueQueueDays(50, { onTransition: async transition => {
+        callbacks.push(`start:${transition.locationId}`);
+        await new Promise(resolve => setTimeout(resolve, 1));
+        callbacks.push(`end:${transition.locationId}`);
+      } });
+      assert.equal(count, 2);
+      assert.deepEqual(callbacks, ['start:20', 'end:20', 'start:10', 'end:10']);
+      assert.equal((await day()).state, 'closed');
+      assert.equal((await pool.query('SELECT state FROM queue_days WHERE id=2')).rows[0].state, 'closed');
+    });
     await t.test('tenant-first grant revocation can insert its branch FK while maintenance waits', async () => {
       await overdue(); const revoker = await pool.connect(); let pending;
       try {

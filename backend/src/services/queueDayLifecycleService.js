@@ -1117,14 +1117,15 @@ async function reconcileScheduledCandidate(candidateId) {
 
 async function reconcileDueQueueDays(limit = 50, options = {}) {
   const candidateIds = await queueDays.listDueCandidateIds(limit);
-  let reconciledCount = 0;
-  for (const candidateId of candidateIds) {
+  // Chain candidates so branch locks, lifecycle events, and transition hooks
+  // keep their existing order without starting competing reconciliations.
+  return candidateIds.reduce(async (previousCount, candidateId) => {
+    const reconciledCount = await previousCount;
     const transition = await reconcileScheduledCandidate(candidateId);
-    if (!transition) continue;
-    reconciledCount += 1;
+    if (!transition) return reconciledCount;
     await options.onTransition?.(transition);
-  }
-  return reconciledCount;
+    return reconciledCount + 1;
+  }, Promise.resolve(0));
 }
 
 async function reconcileQueueDayById(queueDayId) {
