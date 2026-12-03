@@ -831,7 +831,7 @@ router.get(
       const booking = detail.booking;
       const pendingExpiryAt = booking.status === "pending" && booking.pendingExpiresAt && !booking.paymentProof
         && !booking.checkedInAt && !booking.linkedTicket
-        ? new Date(booking.pendingExpiresAt).getTime() : NaN;
+        ? new Date(booking.pendingExpiresAt).getTime() : Number.NaN;
       const nextWakeAt = Math.min(...[pendingExpiryAt, detail.nextReminderAt].filter(Number.isFinite));
       if (!Number.isFinite(nextWakeAt)) return;
       const remaining = nextWakeAt - Date.now();
