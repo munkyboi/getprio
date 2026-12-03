@@ -2569,7 +2569,12 @@ function VendorDashboardContent() {
   useEffect(()=>{
     if(!bookingDetailOpen||!bookingDetailModalId||!token||!selectedTenantSlug)return;
     let active=true;
-    const refresh=()=>{if(queueReadCoolingDown())return;void withQueueReadCooldown(()=>vendorDashboardBookings.getBookingDetail(token,selectedTenantSlug,bookingDetailModalId,selectedLocationSlug||undefined)).then(response=>{if(active)setBookingDetailBooking(response.booking);}).catch(error=>{if(active)setBookingDetailError(getErrorMessage(error));});};
+    const refresh=()=>{
+      if(queueReadCoolingDown()) { return; }
+      void withQueueReadCooldown(()=>vendorDashboardBookings.getBookingDetail(token,selectedTenantSlug,bookingDetailModalId,selectedLocationSlug||undefined))
+        .then(response=>{if(active) { setBookingDetailBooking(response.booking); }})
+        .catch(error=>{if(active) { setBookingDetailError(getErrorMessage(error)); }});
+    };
     window.addEventListener('vendor-queue-snapshot-updated',refresh);
     const timer=window.setInterval(refresh,15000);
     return()=>{active=false;window.removeEventListener('vendor-queue-snapshot-updated',refresh);window.clearInterval(timer);};

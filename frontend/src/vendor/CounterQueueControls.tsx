@@ -18,7 +18,7 @@ import { ConfigurationTextarea } from './ConfigurationUi';
 import { useVendorNotifications } from './VendorToasts';
 import type { ReactNode } from 'react';
 import { listQueueSelections } from '../api/queueSelectionsV3';
-import { refreshCounterRequests, subscribeCounterUpdates, queueStreamScope, useQueueStreamHealthy } from './queueCounterLiveUpdates';
+import { refreshCounterRequests, refreshCounterDependents, subscribeCounterUpdates, queueStreamScope, useQueueStreamHealthy } from './queueCounterLiveUpdates';
 import { queueReadCoolingDown, queueReadCooldownDelay } from './queueReadRequest';
 import { CounterRequestCards } from './CounterRequestCards';
 import { RequestPreviewResources } from './RequestPreviewResources';
@@ -38,7 +38,7 @@ export function CounterQueueControls({token,tenant,location,counterSlug,busy,onS
   const requestKey=crypto.randomUUID();const response=await queueReadRequest<QueueCounterControlsV1>(`/vendor/tenant/${encodeURIComponent(tenant)}/queue/counter-controls?location=${encodeURIComponent(location)}&counterSlug=${encodeURIComponent(counterSlug)}&requestKey=${requestKey}`,{token,signal});
   return validateCounterContext(response,requestKey,counterSlug);
  }});
- useEffect(()=>{let pending:ReturnType<typeof setTimeout>|undefined;const refresh=(event:Event)=>{if(event.type==='vendor-queue-snapshot-updated'&&streamHealthy)return;if(pending!==undefined)return;const delay=queueReadCoolingDown()?queueReadCooldownDelay()+25:100;pending=setTimeout(()=>{pending=undefined;if(queueReadCoolingDown()){refresh(event);return;}void refreshCounterRequests(client,token,tenant,location);},delay);};window.addEventListener('queue-plans-updated',refresh);window.addEventListener('vendor-queue-snapshot-updated',refresh);return()=>{if(pending!==undefined)clearTimeout(pending);window.removeEventListener('queue-plans-updated',refresh);window.removeEventListener('vendor-queue-snapshot-updated',refresh);};},[client,token,tenant,location,streamHealthy]);
+ useEffect(()=>{let pending:ReturnType<typeof setTimeout>|undefined,reconcilePending:ReturnType<typeof setTimeout>|undefined;const refresh=(event:Event)=>{if(event.type==='vendor-queue-snapshot-updated'&&streamHealthy)return;if(pending!==undefined)return;const delay=queueReadCoolingDown()?queueReadCooldownDelay()+25:100;pending=setTimeout(()=>{pending=undefined;if(queueReadCoolingDown()){refresh(event);return;}void refreshCounterRequests(client,token,tenant,location);},delay);};const reconcile=()=>{if(document.visibilityState!=='visible'||pending!==undefined)return;if(queueReadCoolingDown()){if(reconcilePending===undefined)reconcilePending=setTimeout(()=>{reconcilePending=undefined;reconcile();},queueReadCooldownDelay()+25);return;}void refreshCounterDependents(client,token,tenant,location);};const interval=window.setInterval(reconcile,60000);window.addEventListener('queue-plans-updated',refresh);window.addEventListener('vendor-queue-snapshot-updated',refresh);return()=>{window.clearInterval(interval);if(pending!==undefined)clearTimeout(pending);if(reconcilePending!==undefined)clearTimeout(reconcilePending);window.removeEventListener('queue-plans-updated',refresh);window.removeEventListener('vendor-queue-snapshot-updated',refresh);};},[client,token,tenant,location,streamHealthy]);
  useEffect(()=>{
   if(!token||!tenant||!location||!query.data?.scope.locationId)return;
   const refresh=()=>{window.dispatchEvent(new Event('queue-plans-updated'));};

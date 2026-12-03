@@ -2,6 +2,23 @@ require('tsx/cjs');
 const test=require('node:test'),assert=require('node:assert/strict');
 const {QueryClient,QueryObserver}=require('@tanstack/react-query');
 const {refreshCounterRequests,subscribeCounterUpdates}=require('../src/vendor/queueCounterLiveUpdates.ts');
+test('bounded dependent reconciliation refreshes plan details and conflicts without duplicating counter controls',async()=>{
+ const {refreshCounterDependents}=require('../src/vendor/queueCounterLiveUpdates.ts');
+ const client=new QueryClient({defaultOptions:{queries:{retry:false,staleTime:Infinity}}});
+ const keys=['queue-counter-controls','queue-counter-resource-conflicts','queue-counter-next-plan','queue-counter-next-eligible-plan','queue-counter-request-details'];
+ const reads=new Map(keys.map(key=>[key,0]));
+ const observers=keys.map(key=>new QueryObserver(client,{queryKey:[key,'session','tenant','location','same-plan'],queryFn:async()=>{const next=reads.get(key)+1;reads.set(key,next);return next;}}));
+ const stop=observers.map(observer=>observer.subscribe(()=>{}));
+ try{
+  await Promise.all(observers.map(observer=>observer.refetch()));
+  await refreshCounterDependents(client,'session','tenant','location');
+  assert.equal(reads.get('queue-counter-controls'),1);
+  for(const key of keys.slice(1))assert.equal(reads.get(key),2,key);
+  const source=require('node:fs').readFileSync(require('node:path').resolve(__dirname,'../src/vendor/CounterQueueControls.tsx'),'utf8');
+  assert.match(source,/refetchInterval:15000/);
+  assert.match(source,/setInterval\(reconcile,60000\)/);
+ }finally{stop.forEach(fn=>fn());client.clear();}
+});
 test('authenticated SSE refreshes counter, conflicts and same-ID details on hints; open does not duplicate the initial read',async()=>{
  const original=global.EventSource;let source;
  class Source extends EventTarget {constructor(url,options){super();this.url=url;this.options=options;source=this;}close(){this.closed=true;}}

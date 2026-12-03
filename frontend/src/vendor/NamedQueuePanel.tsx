@@ -3,7 +3,7 @@ import { queuePlanBase } from "../api/queuePlansV2";
 import { LocalResourceActivation } from "./LocalResourceActivation";
 import { queueResourceCatalog } from "./queueResourceCatalog";
 import { queueStreamScope, useQueueStreamHealthy, createCounterReadQueue } from "./queueCounterLiveUpdates";
-import { queueReadCoolingDown, queueReadCooldownDelay, queueReadRetry, withQueueReadCooldown } from "./queueReadRequest";
+import { queueReadCoolingDown, queueReadCooldownDelay, queueReadRetry, scheduleQueueAutoPage, withQueueReadCooldown } from "./queueReadRequest";
 import { SavedRequestDrafts } from './SavedRequestDrafts';
 import { useQueueCommandLocked } from './queueCommandOwner';
 import { namedQueueForm } from "./namedQueueForm";
@@ -147,10 +147,8 @@ export function NamedQueuePanel({token,tenant,location,counterSlug,staffMode=fal
  // Conflict highlighting must consider every waiting request, including requests
  // beyond the first server page. Continue loading the active queue in the
  // background so the scan is complete before operators act on it.
- useEffect(()=>{
-  if(active.isPending||active.isFetchingNextPage||!active.hasNextPage)return;
-  void active.fetchNextPage();
- },[active,active.fetchNextPage,active.hasNextPage,active.isFetchingNextPage,active.isPending]);
+ const fetchActivePage=active.fetchNextPage;
+ useEffect(()=>scheduleQueueAutoPage({hasNextPage:active.hasNextPage,isPending:active.isPending,isFetchingNextPage:active.isFetchingNextPage,isFetchNextPageError:active.isFetchNextPageError,error:active.error},()=>{void fetchActivePage();}),[active.hasNextPage,active.isPending,active.isFetchingNextPage,active.isFetchNextPageError,active.error,fetchActivePage]);
  useEffect(()=>{
   const handleAmend=(event:Event)=>{
    const detail=(event as CustomEvent<{planId?:string;tenant?:string;location?:string}>).detail;
@@ -160,7 +158,8 @@ export function NamedQueuePanel({token,tenant,location,counterSlug,staffMode=fal
   window.addEventListener('queue-request-amend',handleAmend);
   return()=>window.removeEventListener('queue-request-amend',handleAmend);
  },[location,open,tenant]);
- useEffect(()=>{if(managementOnly&&!skipped.isPending&&!skipped.isFetchingNextPage&&skipped.hasNextPage)void skipped.fetchNextPage();},[managementOnly,skipped,skipped.isPending,skipped.isFetchingNextPage,skipped.hasNextPage,skipped.fetchNextPage]);
+ const fetchSkippedPage=skipped.fetchNextPage;
+ useEffect(()=>managementOnly?scheduleQueueAutoPage({hasNextPage:skipped.hasNextPage,isPending:skipped.isPending,isFetchingNextPage:skipped.isFetchingNextPage,isFetchNextPageError:skipped.isFetchNextPageError,error:skipped.error},()=>{void fetchSkippedPage();}):undefined,[managementOnly,skipped.hasNextPage,skipped.isPending,skipped.isFetchingNextPage,skipped.isFetchNextPageError,skipped.error,fetchSkippedPage]);
  const ids=[...new Set([...plans.map(plan=>plan.ticketId),...(skipped.data?.pages.flatMap(page=>page.plans)||[]).filter(plan=>plan.contractVersion===3||plan.contractVersion===4).map(plan=>plan.ticketId)])].sort().join(',');
  useEffect(()=>{
   idsRef.current(ids?ids.split(','):[],inventoryScope);

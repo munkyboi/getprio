@@ -16,6 +16,15 @@ export function refreshCounterRequests(client: QueryClient, token: string, tenan
   ].map(key => client.invalidateQueries({ queryKey: [key, token, tenant, location] })));
 }
 
+/** Reconcile mutable plan content and conflicts without duplicating the 15-second control read. */
+export function refreshCounterDependents(client: QueryClient, token: string, tenant: string, location: string) {
+  if (queueReadCoolingDown()) return Promise.resolve([]);
+  return Promise.all([
+    'queue-counter-resource-conflicts', 'queue-counter-next-plan',
+    'queue-counter-next-eligible-plan', 'queue-counter-request-details',
+  ].map(key => client.invalidateQueries({ queryKey: [key, token, tenant, location] })));
+}
+
 const streams = new Map<string, {owner: symbol; healthy: boolean}>();
 const listeners = new Map<string, Set<() => void>>();
 export const queueStreamScope = (token: string, tenant: string, location: string) => JSON.stringify([token, tenant, location]);
