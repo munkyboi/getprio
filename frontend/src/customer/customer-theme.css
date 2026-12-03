@@ -4008,6 +4008,10 @@ html[data-customer-theme] [data-slot="customer-drawer-backdrop"] {
   opacity: calc(1 - var(--drawer-swipe-progress, 0));
   transition: opacity 300ms ease;
 }
+html[data-customer-theme] [data-slot="customer-drawer-backdrop"].customer-drawer-nested-backdrop {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
 html[data-customer-theme] [data-slot="customer-drawer-backdrop"][data-starting-style],
 html[data-customer-theme] [data-slot="customer-drawer-backdrop"][data-ending-style] { opacity: 0; }
 @media (max-width: 959px) {
