@@ -53,7 +53,10 @@ with tempfile.TemporaryDirectory(prefix='getprio-nginx-http-') as temp:
                 if url.startswith('/assets/'): assert response.headers['Cache-Control'] == 'public'
                 else: assert response.headers['X-Parent'] == 'present'
         request = urllib.request.Request(f'https://127.0.0.1:{tls_port}/deep/route', headers={'Host': 'app.getprio.online'})
-        with urllib.request.urlopen(request, context=ssl.create_default_context(cafile=str(root / 'cert.pem')), timeout=3) as response:
+        tls_context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        tls_context.load_verify_locations(cafile=str(root / 'cert.pem'))
+        assert tls_context.verify_mode == ssl.CERT_REQUIRED and tls_context.check_hostname
+        with urllib.request.urlopen(request, context=tls_context, timeout=3) as response:
             assert response.status == 200
             assert response.headers.get_all('Content-Security-Policy') == ["frame-ancestors 'none'; base-uri 'self'; object-src 'none'"]
             assert response.headers.get_all('Referrer-Policy') == ['no-referrer']
