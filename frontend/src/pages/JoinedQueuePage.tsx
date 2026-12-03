@@ -538,6 +538,25 @@ export default function JoinedQueuePage({renderPresentation,renderUnavailable,re
 
     setSnapshot(null);
 
+    const handleLoadError = (loadError: unknown) => {
+      const status = loadError instanceof ApiError ? loadError.status : null;
+      if (status === 401 || status === 403 || status === 404) {
+        closeStream();
+        setSnapshot(null);
+        setError(getErrorMessage(loadError));
+        setResponseStatus(status);
+        return;
+      }
+
+      setError(getErrorMessage(loadError));
+      setResponseStatus(status);
+      if (status === 429 && loadError instanceof ApiError) {
+        retryAfterAt = Math.max(retryAfterAt, loadError.retryAt || 0);
+      }
+      scheduleRead(ticketRetryDelay(retryCount, retryAfterAt));
+      retryCount += 1;
+    };
+
     const loadSnapshot = async () => {
       if (!active || document.hidden) return;
       const currentRequest = ++requestId;
@@ -559,21 +578,7 @@ export default function JoinedQueuePage({renderPresentation,renderUnavailable,re
         }
       } catch (loadError) {
         if (active && currentRequest === requestId && !controller.signal.aborted) {
-          const status = loadError instanceof ApiError ? loadError.status : null;
-          if (status === 401 || status === 403 || status === 404) {
-            closeStream();
-            setSnapshot(null);
-            setError(getErrorMessage(loadError));
-            setResponseStatus(status);
-          } else {
-            setError(getErrorMessage(loadError));
-            setResponseStatus(status);
-            if (status === 429 && loadError instanceof ApiError) {
-              retryAfterAt = Math.max(retryAfterAt, loadError.retryAt || 0);
-            }
-            scheduleRead(ticketRetryDelay(retryCount, retryAfterAt));
-            retryCount += 1;
-          }
+          handleLoadError(loadError);
         }
       } finally {
         if (readController === controller) readController = null;
