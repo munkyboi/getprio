@@ -4,8 +4,8 @@ const BOOKING_CHECK_IN_WINDOW_MINUTES = 15;
 // checked_in_at. Keep the same early boundary for SQL reads/claims and V4 guards.
 function bookingArrivalReady(booking, observedAt, scheduledStartAt = booking?.scheduledStartAt) {
   const observed = new Date(observedAt).getTime();
-  const scheduled = scheduledStartAt == null ? NaN : new Date(scheduledStartAt).getTime();
-  const checkedIn = booking?.checkedInAt == null ? NaN : new Date(booking.checkedInAt).getTime();
+  const scheduled = scheduledStartAt == null ? Number.NaN : new Date(scheduledStartAt).getTime();
+  const checkedIn = booking?.checkedInAt == null ? Number.NaN : new Date(booking.checkedInAt).getTime();
   return Number.isFinite(observed) && Number.isFinite(scheduled)
     && Number.isFinite(checkedIn) && checkedIn <= observed
     && checkedIn >= scheduled - BOOKING_CHECK_IN_WINDOW_MINUTES * 60000
