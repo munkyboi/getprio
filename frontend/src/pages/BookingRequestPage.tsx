@@ -78,6 +78,22 @@ export function nextBookingVisibilityDelay(dueAt: number, retryAt: number, now =
   return Math.max(dueAt - now, retryAt - now, 0);
 }
 
+function createVisibleBookingRefreshTimer(refresh:()=>void,retryAt:()=>number,isActive:()=>boolean) {
+  let timer:number|undefined;
+  let dueAt=Date.now();
+  const arm=()=>{
+    window.clearTimeout(timer);
+    if(isActive()&&document.visibilityState==="visible")timer=window.setTimeout(refresh,nextBookingVisibilityDelay(dueAt,retryAt()));
+  };
+  return {
+    schedule(delay:number){dueAt=Date.now()+delay;arm();},
+    pause(){window.clearTimeout(timer);},
+    resume:arm,
+    dueNow(){dueAt=Date.now();},
+    stop(){window.clearTimeout(timer);},
+  };
+}
+
 export function availableBookingSlots(slots: BookingSlotSummary[], now: number) {
   return slots.filter(slot => toTimestamp(slot.startAt) > now);
 }
@@ -584,6 +600,7 @@ export default function BookingRequestPage({ renderPresentation, renderResourceS
 
   useEffect(()=>{
     if(!token||!vendor||!selectedLocationSlug||bookingId)return;
+    const scopedVendor=vendor;
     const scope=`${token}:${vendor.slug}:${selectedLocationSlug}`;
     const scopeChanged=catalogScopeRef.current!==scope;
     catalogScopeRef.current=scope;
@@ -591,43 +608,37 @@ export default function BookingRequestPage({ renderPresentation, renderResourceS
       setResourceCatalog(null);setCatalogError("");setSlots([]);setSelectedSlotStartAt("");
     }
     let active=true;
-    let timer:number|undefined;
     let controller:AbortController|undefined;
     let failures=0;
-    let dueAt=Date.now();
-    const arm=()=>{
-      window.clearTimeout(timer);
-      if(active&&document.visibilityState==="visible") timer=window.setTimeout(refresh,nextBookingVisibilityDelay(dueAt,formRetryAtRef.current));
-    };
-    const schedule=(delay:number)=>{dueAt=Date.now()+delay;arm();};
-    const refresh=()=>{
+    const refreshTimer=createVisibleBookingRefreshTimer(refresh,()=>formRetryAtRef.current,()=>active);
+    function refresh(){
       if(!active||document.visibilityState!=="visible"||controller)return;
-      if(formRetryAtRef.current>Date.now()){schedule(formRetryAtRef.current-Date.now());return;}
+      if(formRetryAtRef.current>Date.now()){refreshTimer.schedule(formRetryAtRef.current-Date.now());return;}
       controller=new AbortController();
       const requestController=controller;
-      void apiRequest<BookingCatalogV4>(`/account/bookings/resource-catalog?tenantSlug=${encodeURIComponent(vendor.slug)}&locationSlug=${encodeURIComponent(selectedLocationSlug)}`,{token,signal:requestController.signal})
+      void apiRequest<BookingCatalogV4>(`/account/bookings/resource-catalog?tenantSlug=${encodeURIComponent(scopedVendor.slug)}&locationSlug=${encodeURIComponent(selectedLocationSlug)}`,{token,signal:requestController.signal})
         .then(data=>{
           if(!active||requestController.signal.aborted)return;
           failures=0;setCatalogError("");
           setResourceCatalog(current=>sameBookingCatalog(current,data)?current:data);
-          schedule(CATALOG_RECONCILE_MS);
+          refreshTimer.schedule(CATALOG_RECONCILE_MS);
         }).catch(requestError=>{
           if(!active||requestController.signal.aborted)return;
           failures++;
           if(requestError instanceof ApiError&&requestError.status===429)formRetryAtRef.current=Math.max(formRetryAtRef.current,requestError.retryAt||0);
           const message=getErrorMessage(requestError);
           setCatalogError(message);
-          schedule(nextBookingRefreshDelay(failures,formRetryAtRef.current));
+          refreshTimer.schedule(nextBookingRefreshDelay(failures,formRetryAtRef.current));
         }).finally(()=>{if(controller===requestController)controller=undefined;});
-    };
+    }
     const onVisibility=()=>{
-      if(document.visibilityState==="visible"){arm();return;}
-      window.clearTimeout(timer);
-      if(controller){controller.abort();controller=undefined;dueAt=Date.now();}
+      if(document.visibilityState==="visible"){refreshTimer.resume();return;}
+      refreshTimer.pause();
+      if(controller){controller.abort();controller=undefined;refreshTimer.dueNow();}
     };
     document.addEventListener("visibilitychange",onVisibility);
-    schedule(0);
-    return()=>{active=false;window.clearTimeout(timer);controller?.abort();document.removeEventListener("visibilitychange",onVisibility);};
+    refreshTimer.schedule(0);
+    return()=>{active=false;refreshTimer.stop();controller?.abort();document.removeEventListener("visibilitychange",onVisibility);};
   },[token,vendor,selectedLocationSlug,bookingId,catalogRetry]);
   const changeResourceSelections=(next:BookingServiceSelectionV4[])=>{
     setResourceSelectionError("");
@@ -871,6 +882,7 @@ export default function BookingRequestPage({ renderPresentation, renderResourceS
       setSlotsError("");
       return;
     }
+    const scopedVendor=vendor;
 
     if (!canRequestCustomerBookingSlots(resourceMode, resourceCatalog, resourceSelections, resourceExecutionMode)) {
       setSlots([]);
@@ -885,30 +897,24 @@ export default function BookingRequestPage({ renderPresentation, renderResourceS
     slotsScopeRef.current=scope;
     if(scopeChanged){setSlots([]);setSlotsError("");setSelectedSlotStartAt("");setSlotsLoading(true);}
     let active=true;
-    let timer:number|undefined;
     let controller:AbortController|undefined;
     let failures=0;
-    let dueAt=Date.now();
-    const arm=()=>{
-      window.clearTimeout(timer);
-      if(active&&document.visibilityState==="visible")timer=window.setTimeout(refresh,nextBookingVisibilityDelay(dueAt,formRetryAtRef.current));
-    };
-    const schedule=(delay:number)=>{dueAt=Date.now()+delay;arm();};
+    const refreshTimer=createVisibleBookingRefreshTimer(refresh,()=>formRetryAtRef.current,()=>active);
 
     const requestedItems = selectedBundleServices.map((service) => ({
       serviceSlug: service.slug,
       bookingQuantity: getBundleItemQuantity(service)
     }));
-    const refresh=()=>{
+    function refresh(){
       if(!active||document.visibilityState!=="visible"||controller)return;
-      if(formRetryAtRef.current>Date.now()){schedule(formRetryAtRef.current-Date.now());return;}
+      if(formRetryAtRef.current>Date.now()){refreshTimer.schedule(formRetryAtRef.current-Date.now());return;}
       controller=new AbortController();
       const requestController=controller;
       const request = resourceMode
-      ? apiRequest<{slots:BookingSlotSummary[]}> ("/account/bookings/resource-slots",{method:"POST",token,signal:requestController.signal,body:{...resourcePayload,tenantSlug:vendor.slug,locationSlug:selectedLocationSlug,date:formatDateInputValue(bookingDate),executionMode:resourceExecutionMode,bookingQuantity:1}})
+      ? apiRequest<{slots:BookingSlotSummary[]}> ("/account/bookings/resource-slots",{method:"POST",token,signal:requestController.signal,body:{...resourcePayload,tenantSlug:scopedVendor.slug,locationSlug:selectedLocationSlug,date:formatDateInputValue(bookingDate),executionMode:resourceExecutionMode,bookingQuantity:1}})
       : requestedItems.length > 1
       ? apiRequest<{ slots: BookingSlotSummary[] }>(
-          `/public/vendors/${vendor.slug}/locations/${selectedLocationSlug}/composed-slots`,
+          `/public/vendors/${scopedVendor.slug}/locations/${selectedLocationSlug}/composed-slots`,
           {
             method: "POST",
             signal: requestController.signal,
@@ -921,7 +927,7 @@ export default function BookingRequestPage({ renderPresentation, renderResourceS
           }
         )
       : apiRequest<BookingSlotsResponse>(
-          `/public/vendors/${vendor.slug}/locations/${selectedLocationSlug}/services/${selectedServiceSlug}/slots?date=${encodeURIComponent(formatDateInputValue(bookingDate))}&bookingQuantity=${quantityForRequest}${""}`,
+          `/public/vendors/${scopedVendor.slug}/locations/${selectedLocationSlug}/services/${selectedServiceSlug}/slots?date=${encodeURIComponent(formatDateInputValue(bookingDate))}&bookingQuantity=${quantityForRequest}${""}`,
           { signal: requestController.signal }
         );
 
@@ -930,7 +936,7 @@ export default function BookingRequestPage({ renderPresentation, renderResourceS
         if(!active||requestController.signal.aborted)return;
         failures=0;setSlotsError("");
         setSlots(data.slots || []);
-        schedule(SLOT_RECONCILE_MS);
+        refreshTimer.schedule(SLOT_RECONCILE_MS);
       })
       .catch((slotError) => {
         if (!active||requestController.signal.aborted) {
@@ -949,7 +955,7 @@ export default function BookingRequestPage({ renderPresentation, renderResourceS
         } else {
           setSlotsError(getErrorMessage(slotError));
         }
-        schedule(nextBookingRefreshDelay(failures,formRetryAtRef.current));
+        refreshTimer.schedule(nextBookingRefreshDelay(failures,formRetryAtRef.current));
       })
       .finally(() => {
         if(active&&!requestController.signal.aborted){
@@ -957,16 +963,16 @@ export default function BookingRequestPage({ renderPresentation, renderResourceS
         }
         if(controller===requestController)controller=undefined;
       });
-    };
+    }
     const onVisibility=()=>{
       if(document.visibilityState!=="visible"){
-        window.clearTimeout(timer);
-        if(controller){controller.abort();controller=undefined;dueAt=Date.now();}
-      }else arm();
+        refreshTimer.pause();
+        if(controller){controller.abort();controller=undefined;refreshTimer.dueNow();}
+      }else refreshTimer.resume();
     };
     document.addEventListener("visibilitychange",onVisibility);
-    schedule(0);
-    return()=>{active=false;window.clearTimeout(timer);controller?.abort();document.removeEventListener("visibilitychange",onVisibility);};
+    refreshTimer.schedule(0);
+    return()=>{active=false;refreshTimer.stop();controller?.abort();document.removeEventListener("visibilitychange",onVisibility);};
   }, [booking, bookingId, bookingDate, executionMode, resourceExecutionMode, getBundleItemQuantity, quantityForRequest, selectedBundleServices, selectedLocationSlug, selectedServiceSlug, vendor, resourceMode, resourceCatalog, resourcePayload, resourceSelections, token, slotsRetry, availabilityScope]);
 
   const loadSubmittedBooking = useCallback(async () => {

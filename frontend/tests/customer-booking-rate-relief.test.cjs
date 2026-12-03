@@ -74,6 +74,7 @@ test('switching branch fences prior responses without clearing an active 429 dea
   assert.match(catalogEffect,/if\(!active\|\|requestController\.signal\.aborted\)return/);
   assert.match(catalogEffect,/controller\?\.abort\(\)/);
   assert.doesNotMatch(catalogEffect,/formRetryAtRef\.current\s*=\s*0/);
-  assert.match(source,/nextBookingVisibilityDelay\(dueAt,formRetryAtRef\.current\)/g);
+  assert.match(source,/nextBookingVisibilityDelay\(dueAt,retryAt\(\)\)/);
+  assert.match(source,/createVisibleBookingRefreshTimer\(refresh,\(\)=>formRetryAtRef\.current,\(\)=>active\)/g);
   assert.doesNotMatch(source,/else schedule\(0\)/);
 });
