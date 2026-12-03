@@ -352,21 +352,21 @@ function minutesFromTime(value) {
   return hours * 60 + minutes;
 }
 
-function getLocalDateKey(date) {
+function getLocalDateKey(date, timezone = "Asia/Manila") {
   return new Intl.DateTimeFormat("en-CA", {
-    timeZone: "Asia/Manila",
+    timeZone: timezone,
     year: "numeric",
     month: "2-digit",
     day: "2-digit"
   }).format(date);
 }
 
-function getAvailabilityExceptionDateKey(exceptionDate) {
+function getAvailabilityExceptionDateKey(exceptionDate, timezone = "Asia/Manila") {
   if (!exceptionDate) {
     return "";
   }
 
-  return getLocalDateKey(new Date(exceptionDate));
+  return getLocalDateKey(new Date(exceptionDate), timezone);
 }
 
 function parseDateKey(value) {
@@ -378,18 +378,18 @@ function parseDateKey(value) {
   return dateKey;
 }
 
-function getWeekdayInManila(date) {
-  const shortDay = date.toLocaleString("en-US", { timeZone: "Asia/Manila", weekday: "short" });
+function getWeekdayInTimezone(date, timezone = "Asia/Manila") {
+  const shortDay = date.toLocaleString("en-US", { timeZone: timezone, weekday: "short" });
   return ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].indexOf(shortDay);
 }
 
-function getWeekdayForDateKey(dateKey) {
-  return getWeekdayInManila(new Date(`${dateKey}T00:00:00+08:00`));
+function getWeekdayForDateKey(dateKey, timezone = "Asia/Manila") {
+  return getWeekdayInTimezone(new Date(`${dateKey}T12:00:00Z`), timezone);
 }
 
-function getLocalTimeMinutes(date) {
+function getLocalTimeMinutes(date, timezone = "Asia/Manila") {
   const parts = new Intl.DateTimeFormat("en-US", {
-    timeZone: "Asia/Manila",
+    timeZone: timezone,
     hour: "2-digit",
     minute: "2-digit",
     hourCycle: "h23"
@@ -399,9 +399,27 @@ function getLocalTimeMinutes(date) {
   return hour * 60 + minute;
 }
 
-function dateKeyAndMinutesToDate(dateKey, minutes) {
-  const startOfDay = new Date(`${dateKey}T00:00:00+08:00`);
-  return new Date(startOfDay.getTime() + minutes * 60 * 1000);
+function dateKeyAndMinutesToDate(dateKey, minutes, timezone = "Asia/Manila") {
+  const [year, month, day] = String(dateKey).split("-").map(Number);
+  const desiredCalendar = Date.UTC(year, month - 1, day) + minutes * 60 * 1000;
+  let candidate = new Date(desiredCalendar);
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const parts = new Intl.DateTimeFormat("en-US", {
+      timeZone: timezone, year: "numeric", month: "2-digit", day: "2-digit",
+      hour: "2-digit", minute: "2-digit", hourCycle: "h23"
+    }).formatToParts(candidate);
+    const actualCalendar = Date.UTC(
+      Number(parts.find((part) => part.type === "year")?.value),
+      Number(parts.find((part) => part.type === "month")?.value) - 1,
+      Number(parts.find((part) => part.type === "day")?.value),
+      Number(parts.find((part) => part.type === "hour")?.value),
+      Number(parts.find((part) => part.type === "minute")?.value)
+    );
+    const correction = desiredCalendar - actualCalendar;
+    if (!correction) break;
+    candidate = new Date(candidate.getTime() + correction);
+  }
+  return candidate;
 }
 
 function bookingFitsTimeRange({ startsAt, endsAt }, startMinutes, endMinutes) {
@@ -459,20 +477,28 @@ function ruleOverlapsBooking(rule, startMinutes, endMinutes) {
   return rangesOverlap(startMinutes, endMinutes, minutesFromTime(rule.startsAt), minutesFromTime(rule.endsAt));
 }
 
-function storeHoursAllowBooking({ hours, scheduledStartAt, startMinutes, endMinutes }) {
-  const weekday = getWeekdayInManila(scheduledStartAt);
-  return hours
-    .filter((entry) => entry.weekday === weekday)
-    .some((hour) =>
-      !hour.isClosed &&
-      hour.opensAt &&
-      hour.closesAt &&
-      bookingFitsTimeRange(
-        { startsAt: hour.opensAt, endsAt: hour.closesAt },
-        startMinutes,
-        endMinutes
-      )
-    );
+function storeHoursAllowBooking({ hours, scheduledStartAt, scheduledEndAt, startMinutes, endMinutes, timezone = "Asia/Manila" }) {
+  const validHours = hours.filter((entry) => !entry.isClosed && entry.opensAt && entry.closesAt);
+  if (!validHours.length) return hours.length === 0;
+
+  const weekday = getWeekdayInTimezone(scheduledStartAt, timezone);
+  const previousWeekday = (weekday + 6) % 7;
+  const durationMinutes = Math.round((scheduledEndAt.getTime() - scheduledStartAt.getTime()) / 60000);
+  if (!Number.isFinite(durationMinutes) || durationMinutes <= 0 || durationMinutes > 24 * 60) return false;
+
+  return validHours.some((hour) => {
+    const openMinutes = minutesFromTime(hour.opensAt);
+    const closeMinutes = minutesFromTime(hour.closesAt);
+    if (openMinutes === closeMinutes) return true;
+    if (hour.weekday === weekday && openMinutes < closeMinutes) {
+      return startMinutes >= openMinutes && startMinutes + durationMinutes <= closeMinutes;
+    }
+    if (hour.weekday === weekday && openMinutes > closeMinutes) {
+      return startMinutes >= openMinutes && startMinutes + durationMinutes <= closeMinutes + 24 * 60;
+    }
+    return hour.weekday === previousWeekday && openMinutes > closeMinutes &&
+      startMinutes < closeMinutes && startMinutes + durationMinutes <= closeMinutes;
+  });
 }
 
 async function assertAvailabilityAllowsBooking({ availability, location, service, scheduledStartAt, scheduledEndAt }) {
@@ -502,11 +528,18 @@ async function assertServiceScheduleAvailability({ tenant, location, service, sc
 }
 
 async function getBookingAvailabilityDecision({ availability, location, service, scheduledStartAt, scheduledEndAt, client }) {
-  const dateKey = getLocalDateKey(scheduledStartAt);
-  const startMinutes = getLocalTimeMinutes(scheduledStartAt);
-  const endMinutes = getLocalTimeMinutes(scheduledEndAt);
+  const timezone = location?.timezone || "Asia/Manila";
+  const dateKey = getLocalDateKey(scheduledStartAt, timezone);
+  const startMinutes = getLocalTimeMinutes(scheduledStartAt, timezone);
+  const endMinutes = getLocalTimeMinutes(scheduledEndAt, timezone);
+  const hours = typeof storeLocationRepository.listHoursByLocationId === "function"
+    ? await storeLocationRepository.listHoursByLocationId(location._id, { client })
+    : [];
+  const fitsStoreHours = storeHoursAllowBooking({
+    hours, scheduledStartAt, scheduledEndAt, startMinutes, endMinutes, timezone
+  });
   const matchingExceptions = availability.exceptions.filter((exception) =>
-    getAvailabilityExceptionDateKey(exception.exceptionDate) === dateKey &&
+    getAvailabilityExceptionDateKey(exception.exceptionDate, timezone) === dateKey &&
       (!exception.serviceId || String(exception.serviceId) === String(service._id))
   );
 
@@ -525,7 +558,7 @@ async function getBookingAvailabilityDecision({ availability, location, service,
     exception.isAvailable &&
       (!exception.startsAt || bookingFitsRule(exception, startMinutes, endMinutes))
   );
-  if (availableException) {
+  if (availableException && fitsStoreHours) {
     return {
       allowed: true,
       capacity: availableException.capacity || 1,
@@ -534,15 +567,14 @@ async function getBookingAvailabilityDecision({ availability, location, service,
   }
 
   const activeBlocks = availability.blocks.filter((block) => block.isActive);
-  const weekday = getWeekdayInManila(scheduledStartAt);
+  const weekday = getWeekdayInTimezone(scheduledStartAt, timezone);
   const matchingBlock = activeBlocks.find((block) =>
       (!block.serviceId || String(block.serviceId) === String(service._id)) &&
       blockAllowsBookingOnWeekday(block, weekday, startMinutes, endMinutes)
   );
 
   if (!activeBlocks.length) {
-    const hours = await storeLocationRepository.listHoursByLocationId(location._id, { client });
-    if (storeHoursAllowBooking({ hours, scheduledStartAt, startMinutes, endMinutes })) {
+    if (fitsStoreHours) {
       return {
         allowed: true,
         capacity: 1,
@@ -558,6 +590,13 @@ async function getBookingAvailabilityDecision({ availability, location, service,
     };
   }
 
+  if (!fitsStoreHours) {
+    return {
+      allowed: false,
+      message: "The selected time is outside the vendor's business hours."
+    };
+  }
+
   return {
     allowed: true,
     capacity: matchingBlock.capacity || 1,
@@ -566,7 +605,9 @@ async function getBookingAvailabilityDecision({ availability, location, service,
 }
 
 function buildAvailabilityWindows({ availability, hours, service, location, dateKey }) {
-  const weekday = getWeekdayForDateKey(dateKey);
+  const timezone = location?.timezone || "Asia/Manila";
+  const weekday = getWeekdayForDateKey(dateKey, timezone);
+  const previousWeekday = (weekday + 6) % 7;
   const activeBlocks = availability.blocks.filter((block) => block.isActive);
   const windows = [];
 
@@ -594,11 +635,17 @@ function buildAvailabilityWindows({ availability, hours, service, location, date
       }
     }
   } else {
-    for (const hour of hours.filter((entry) => entry.weekday === weekday)) {
+    for (const hour of hours) {
       if (hour.isClosed || !hour.opensAt || !hour.closesAt) continue;
+      const openMinutes = minutesFromTime(hour.opensAt);
+      const closeMinutes = minutesFromTime(hour.closesAt);
+      const isCurrentDay = hour.weekday === weekday;
+      const isPreviousOvernight = hour.weekday === previousWeekday && openMinutes > closeMinutes;
+      if (!isCurrentDay && !isPreviousOvernight) continue;
       windows.push({
-        startsAt: hour.opensAt,
-        endsAt: hour.closesAt,
+        startsAt: isPreviousOvernight ? "00:00" : hour.opensAt,
+        endsAt: isPreviousOvernight ? hour.closesAt : hour.closesAt,
+        endsNextDay: isCurrentDay && openMinutes > closeMinutes,
         capacity: 1,
         capacityScope: "service"
       });
@@ -607,7 +654,7 @@ function buildAvailabilityWindows({ availability, hours, service, location, date
 
   for (const exception of availability.exceptions) {
     if (
-      getAvailabilityExceptionDateKey(exception.exceptionDate) !== dateKey ||
+      getAvailabilityExceptionDateKey(exception.exceptionDate, timezone) !== dateKey ||
       !exception.isAvailable ||
       (exception.serviceId && String(exception.serviceId) !== String(service._id)) ||
       !exception.startsAt ||
@@ -908,7 +955,7 @@ async function evaluateComposedBookingSlots({
   const unavailableReasons = new Set();
   for (const window of windows) {
     for (let startMinutes = window.startMinutes; startMinutes + plan.items[0].durationMinutes <= window.endMinutes; startMinutes += slotIntervalMinutes) {
-      const scheduledStartAt = dateKeyAndMinutesToDate(dateKey, startMinutes);
+      const scheduledStartAt = dateKeyAndMinutesToDate(dateKey, startMinutes, location.timezone || "Asia/Manila");
       if (scheduledStartAt.getTime() <= Date.now()) continue;
       const materializedPlan = materializeComposedPlanAt({ plan, scheduledStartAt });
       const result = await evaluateComposedPlanAvailability({
@@ -1077,11 +1124,11 @@ async function listGroupFundedCandidateSlots({ tenantSlug: tenantSlugValue, loca
   const endMinutes = minutesFromTime(hour.closesAt) + (minutesFromTime(hour.closesAt) <= startMinutes ? 24 * 60 : 0);
   const slots = [];
   for (let minute = startMinutes; minute + durationMinutes <= endMinutes; minute += 30) {
-    const startAt = dateKeyAndMinutesToDate(dateKey, minute);
+    const startAt = dateKeyAndMinutesToDate(dateKey, minute, location.timezone || "Asia/Manila");
     if (startAt.getTime() > Date.now()) {
       slots.push({
         startAt: startAt.toISOString(),
-        endAt: dateKeyAndMinutesToDate(dateKey, minute + durationMinutes).toISOString(),
+        endAt: dateKeyAndMinutesToDate(dateKey, minute + durationMinutes, location.timezone || "Asia/Manila").toISOString(),
         remainingCapacity: 1,
         isAvailable: true
       });
