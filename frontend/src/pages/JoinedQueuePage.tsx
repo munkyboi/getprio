@@ -67,7 +67,7 @@ export function isOwnTicketSnapshot(
 ): value is QueueSnapshot {
   if (!value || typeof value !== "object") return false;
   const candidate = value as Partial<QueueSnapshot>;
-  return candidate.tenant?.slug === tenantSlug
+  return candidate.tenant?.slug === tenantSlug.toLowerCase()
     && (!locationSlug || candidate.location?.slug === locationSlug)
     && candidate.focusTicket?.lookupCode?.toUpperCase() === lookupCode.toUpperCase()
     && Boolean(candidate.stats && candidate.queueDay && candidate.queueIntake);
@@ -555,8 +555,6 @@ export default function JoinedQueuePage({renderPresentation,renderUnavailable,re
           setSnapshot(data);
           setError("");
           setResponseStatus(null);
-          retryCount = 0;
-          retryAfterAt = 0;
           startStream();
         }
       } catch (loadError) {

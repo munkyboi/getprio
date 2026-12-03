@@ -21,6 +21,7 @@ const snapshot = {
 
 test("ticket stream accepts only this vendor, location, and ticket", () => {
   assert.equal(isOwnTicketSnapshot(snapshot, "first-vendor", "main", "abc123"), true);
+  assert.equal(isOwnTicketSnapshot(snapshot, "FIRST-VENDOR", "main", "ABC123"), true);
   assert.equal(isOwnTicketSnapshot(snapshot, "second-vendor", "main", "ABC123"), false);
   assert.equal(isOwnTicketSnapshot(snapshot, "first-vendor", "other", "ABC123"), false);
   assert.equal(isOwnTicketSnapshot(snapshot, "first-vendor", "main", "OTHER"), false);
@@ -30,6 +31,7 @@ test("ticket stream accepts only this vendor, location, and ticket", () => {
 
 test("malformed or cross-ticket events cannot replace the current ticket", () => {
   assert.deepEqual(parseTicketStreamSnapshot(JSON.stringify(snapshot), "first-vendor", "main", "ABC123"), snapshot);
+  assert.deepEqual(parseTicketStreamSnapshot(JSON.stringify(snapshot), "FIRST-VENDOR", "main", "ABC123"), snapshot);
   assert.equal(parseTicketStreamSnapshot("{broken", "first-vendor", "main", "ABC123"), null);
   assert.equal(parseTicketStreamSnapshot(JSON.stringify({ ...snapshot, tenant: { slug: "other" } }), "first-vendor", "main", "ABC123"), null);
   assert.equal(parseTicketStreamSnapshot(JSON.stringify({ ...snapshot, focusTicket: { lookupCode: "OTHER" } }), "first-vendor", "main", "ABC123"), null);
@@ -38,9 +40,21 @@ test("malformed or cross-ticket events cannot replace the current ticket", () =>
 test("recovery uses bounded exponential delay and honors the full Retry-After deadline", () => {
   assert.equal(ticketRetryDelay(0, 0, 1000), 2000);
   assert.equal(ticketRetryDelay(1, 0, 1000), 4000);
+  assert.equal(ticketRetryDelay(2, 0, 1000), 8000);
+  assert.equal(ticketRetryDelay(3, 0, 1000), 16000);
   assert.equal(ticketRetryDelay(10, 0, 1000), 60000);
   assert.equal(ticketRetryDelay(0, 121000, 1000), 120000);
   assert.equal(ticketRetryDelay(3, 1500, 1000), 16000);
+});
+
+test("successful recovery reads retain the outage backoff until a valid stream snapshot", () => {
+  const readSuccess = source.match(/const loadSnapshot = async \(\) => \{([\s\S]*?)\} catch \(loadError\) \{/);
+  assert.ok(readSuccess);
+  assert.doesNotMatch(readSuccess[1], /retryCount = 0|retryAfterAt = 0/);
+  const streamMessage = source.match(/stream\.onmessage = \(event\) => \{([\s\S]*?)\n      \};/);
+  assert.ok(streamMessage);
+  assert.match(streamMessage[1], /parseTicketStreamSnapshot\(event\.data,[\s\S]*?retryCount = 0;[\s\S]*?retryAfterAt = 0;/);
+  assert.match(source, /const recoverStream = \(\) => \{[\s\S]*?scheduleRead\(ticketRetryDelay\(retryCount, retryAfterAt\)\);\s*retryCount \+= 1;/);
 });
 
 test("ticket controller consumes credentialed scoped SSE without a parallel poll", () => {
