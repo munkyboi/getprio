@@ -960,8 +960,8 @@ router.get(
         if (lookupCode) await readAuthorizedTicket();
         if (!closed) res.write(`data: ${JSON.stringify(payload)}\n\n`);
       } catch (error) {
-        if (![401, 403, 404].includes(error.statusCode)) console.error(error);
-        cleanup();
+        if (lookupCode && [401, 403, 404].includes(error.statusCode)) cleanup();
+        else console.error(error);
       } finally {
         sending = false;
         if (pending && !closed) {

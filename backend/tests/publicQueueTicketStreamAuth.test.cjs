@@ -34,7 +34,7 @@ function harness({ authenticated = true, ownerId = authenticated ? "user-1" : nu
     ticket: { _id: "ticket-1", tenantId: ticketTenantId, locationId: ticketLocationId,
       lookupCode: "OWN123", userId: ownerId },
     writes: [], reads: 0, revalidations: 0, unsubscribes: 0, ended: false,
-    headersFlushed: false, onEvent: null,
+    headersFlushed: false, onEvent: null, snapshotError: null,
     beforeTicketRead: null, beforeAttach: null, revalidatedUserId: "user-1"
   };
   const router = requireWithMocks("../src/routes/publicRoutes.js", {
@@ -61,7 +61,10 @@ function harness({ authenticated = true, ownerId = authenticated ? "user-1" : nu
       }
     },
     "../services/queueService": {
-      getQueueSnapshot: async () => ({ focusTicket: { id: "ticket-1", customerName: "PRIVATE CUSTOMER" } })
+      getQueueSnapshot: async () => {
+        if (state.snapshotError) throw state.snapshotError;
+        return { focusTicket: { id: "ticket-1", customerName: "PRIVATE CUSTOMER" } };
+      }
     },
     "../services/queueJourneyPublicProjection": { attach: async (snapshot) => {
       if (state.beforeAttach) await state.beforeAttach();
@@ -220,3 +223,37 @@ test("unscoped public queue stream keeps its aggregate snapshot path", async () 
   assert.equal(h.state.revalidations, 0);
   h.res.emit("close");
 });
+
+for (const lookupCode of ["", "OWN123"]) {
+  test(`${lookupCode ? "scoped" : "unscoped"} transient snapshot failure retains stream for recovery`, async () => {
+    const h = harness({ authenticated: Boolean(lookupCode) });
+    h.req.query = lookupCode ? { lookupCode } : {};
+    const originalError = console.error;
+    const originalSetInterval = global.setInterval;
+    const intervals = [];
+    const errors = [];
+    console.error = error => { errors.push(error); };
+    global.setInterval = (callback, delay) => {
+      intervals.push({ callback, delay });
+      return intervals.length;
+    };
+    try {
+      await h.handler(h.req, h.res);
+      h.state.snapshotError = Object.assign(new Error("Temporary database read failure"), { statusCode: 503 });
+      await h.fireEvent();
+      assert.equal(h.state.writes.length, 1);
+      assert.equal(h.state.ended, false);
+      assert.equal(h.state.unsubscribes, 0);
+      assert.equal(errors.length, 1);
+      h.state.snapshotError = null;
+      intervals.find(interval => interval.delay === 15000).callback();
+      await new Promise(resolve => setImmediate(resolve));
+      assert.equal(h.state.writes.length, 2);
+      assert.equal(h.state.ended, false);
+    } finally {
+      console.error = originalError;
+      global.setInterval = originalSetInterval;
+      h.res.emit("close");
+    }
+  });
+}
