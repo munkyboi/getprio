@@ -104,3 +104,13 @@ test('pending verification responses cannot restore an invalidated booking time'
   assert.match(submit,/if\(availabilityEpoch!==bookingAvailabilityEpochRef\.current\)return;\s*setBookingVerificationToken\(verified\.bookingVerificationToken\)/);
   assert.match(submit,/if\(availabilityEpoch!==bookingAvailabilityEpochRef\.current\)return;\s*setOtp\(nextOtp\)/);
 });
+
+test('an expired, removed, or unavailable start time releases email verification and pending responses',()=>{
+  const source=fs.readFileSync(path.join(__dirname,'../src/pages/BookingRequestPage.tsx'),'utf8');
+  const expiry=source.slice(source.indexOf('if (!otp || !selectedSlotStartAt || (selectedSlot?.isAvailable'),source.indexOf('}, [otp, selectedSlotStartAt, selectedSlot, availabilityNow]);'));
+  assert.match(expiry,/selectedSlot\?\.isAvailable && toTimestamp\(selectedSlotStartAt\) > availabilityNow/);
+  assert.match(source,/return matchingSlot\?\.isAvailable \? matchingSlot : null/);
+  assert.match(expiry,/bookingAvailabilityEpochRef\.current\+\+/);
+  assert.match(expiry,/setOtp\(null\);setOtpCode\(""\);setBookingVerificationToken\(""\)/);
+  assert.match(expiry,/setSelectedSlotStartAt\(""\)/);
+});

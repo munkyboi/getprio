@@ -1040,10 +1040,17 @@ export default function BookingRequestPage({ renderPresentation, renderResourceS
       return null;
     }
 
-    return slots.find((slot) => slot.startAt === selectedSlotStartAt)
-      || slots.find((slot) => toTimestamp(slot.startAt) === selectedTimestamp)
-      || null;
+    const matchingSlot = slots.find((slot) => slot.startAt === selectedSlotStartAt)
+      || slots.find((slot) => toTimestamp(slot.startAt) === selectedTimestamp);
+    return matchingSlot?.isAvailable ? matchingSlot : null;
   }, [selectedSlotStartAt, slots, availabilityNow]);
+
+  useEffect(() => {
+    if (!otp || !selectedSlotStartAt || (selectedSlot?.isAvailable && toTimestamp(selectedSlotStartAt) > availabilityNow)) return;
+    bookingAvailabilityEpochRef.current++;
+    setOtp(null);setOtpCode("");setBookingVerificationToken("");
+    setSelectedSlotStartAt("");
+  }, [otp, selectedSlotStartAt, selectedSlot, availabilityNow]);
 
   const locationOptions = useMemo(
     () => vendor?.locations.map((location) => ({
