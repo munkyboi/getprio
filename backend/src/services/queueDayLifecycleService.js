@@ -687,11 +687,13 @@ async function reconcileDueLockedQueueDay(client, current, now, source, options 
     return closeLockedQueueDay(client, { _id: current.tenantId }, { _id: current.locationId }, current,
       { source, reason: "effective_hours_ended" });
   }
-  if (nextInterval.opensAt <= new Date(current.currentClosesAt) && current.intakeMode === "accepting") {
+  if ((nextInterval.opensAt <= new Date(current.currentClosesAt) || nextInterval.continuousFromAfter)
+    && current.intakeMode === "accepting") {
     const advanced = await queueDays.advanceContinuousInterval(current._id, {
       timezone: nextInterval.timezone,
       effectiveOpensAt: nextInterval.opensAt,
       effectiveClosesAt: nextInterval.closesAt,
+      continuousFromAfter: nextInterval.continuousFromAfter,
       expectedVersion: current.version
     }, { client });
     if (!advanced) throw stateError("Queue Day state changed. Refresh and try again.", "QUEUE_STATE_CHANGED");
@@ -881,6 +883,23 @@ async function extendQueueDay(tenant, location, options = {}) {
   });
 }
 
+async function assertCurrentIntakeWindow(client, current, location, now) {
+  const effectiveClose = current.effectiveClosesAt && new Date(current.effectiveClosesAt);
+  const deadline = new Date(current.currentClosesAt);
+  // An operator extension remains authorized after the listed store window
+  // closes. A split-hours break has no extended deadline, and cannot use this.
+  if (effectiveClose && deadline > effectiveClose && now >= effectiveClose && now < deadline) return;
+  const branch = (await client.query("SELECT timezone FROM store_locations WHERE id=$1", [location._id])).rows[0];
+  const hours = await storeLocations.listHoursByLocationId(location._id, { client });
+  const active = resolveEffectiveStoreInterval({ now: new Date(now), timezone: branch?.timezone, hours });
+  if (!active || active.businessDate !== current.businessDate
+    || (current.effectiveOpensAt && current.effectiveClosesAt
+      && (new Date(current.effectiveOpensAt).getTime() !== active.opensAt.getTime()
+        || new Date(current.effectiveClosesAt).getTime() !== active.closesAt.getTime()))) {
+    throw stateError("Queue intake cannot resume outside the current effective store window.", "QUEUE_OUTSIDE_EFFECTIVE_HOURS");
+  }
+}
+
 async function setQueueIntake(tenant, location, intakeMode, options = {}) {
   if (!["paused", "accepting"].includes(intakeMode)) throw stateError("Invalid queue intake mode.", "QUEUE_INTAKE_MODE_INVALID", 400);
   const result = await withEnforcedQueueDayTransaction(tenant, location, options, async (client, currentOptions) => {
@@ -902,15 +921,7 @@ async function setQueueIntake(tenant, location, intakeMode, options = {}) {
       continued = true;
     }
     if (intakeMode === "accepting") {
-      const branch = (await client.query("SELECT timezone FROM store_locations WHERE id=$1", [location._id])).rows[0];
-      const hours = await storeLocations.listHoursByLocationId(location._id, { client });
-      const active = resolveEffectiveStoreInterval({ now: new Date(now), timezone: branch?.timezone, hours });
-      if (!active || active.businessDate !== current.businessDate
-        || (current.effectiveOpensAt && current.effectiveClosesAt
-          && (new Date(current.effectiveOpensAt).getTime() !== active.opensAt.getTime()
-            || new Date(current.effectiveClosesAt).getTime() !== active.closesAt.getTime()))) {
-        throw stateError("Queue intake cannot resume outside the current effective store window.", "QUEUE_OUTSIDE_EFFECTIVE_HOURS");
-      }
+      await assertCurrentIntakeWindow(client, current, location, now);
     }
     if (current.intakeMode === intakeMode) {
       return { queueDay: current, idempotent: !continued };
@@ -955,6 +966,8 @@ async function reopenQueueDay(tenant, location, options = {}) {
     if (!current || current.state !== "closed") {
       throw stateError("There is no closed Queue Day to reopen.", "QUEUE_DAY_UNOPENED");
     }
+    const now = (await client.query("SELECT clock_timestamp() AS now")).rows[0].now;
+    await assertCurrentIntakeWindow(client, current, location, now);
     const reopened = await queueDays.reopen(current._id, {
       actorUserId: options.actorUserId,
       reason: options.reason || "manual_reopen",

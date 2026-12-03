@@ -213,12 +213,12 @@ async function advanceContinuousInterval(queueDayId, data, options = {}) {
        AND state = 'open'
        AND intake_mode = 'accepting'
        AND current_closes_at <= clock_timestamp()
-       AND $3::TIMESTAMPTZ <= current_closes_at
+       AND ($3::TIMESTAMPTZ <= current_closes_at OR $6::BOOLEAN = TRUE)
        AND $4::TIMESTAMPTZ > clock_timestamp()
        AND ($5::INTEGER IS NULL OR version = $5)
      RETURNING ${QUEUE_DAY_COLUMNS}`,
     [Number(queueDayId), data.timezone, data.effectiveOpensAt, data.effectiveClosesAt,
-      data.expectedVersion == null ? null : Number(data.expectedVersion)]
+      data.expectedVersion == null ? null : Number(data.expectedVersion), data.continuousFromAfter === true]
   );
   return mapQueueDay(result.rows[0]);
 }
@@ -314,6 +314,7 @@ async function reopen(queueDayId, data, options = {}) {
      WHERE id = $1
        AND state = 'closed'
        AND close_source = 'manual'
+       AND (effective_opens_at IS NULL OR effective_opens_at <= clock_timestamp())
        AND current_closes_at > clock_timestamp()
        AND ($4::INTEGER IS NULL OR version = $4)
      RETURNING ${QUEUE_DAY_COLUMNS}`,

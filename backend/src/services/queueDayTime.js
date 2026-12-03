@@ -171,11 +171,21 @@ function resolveNextEffectiveStoreInterval({ now = new Date(), after = now, busi
     year: day.getUTCFullYear(), month: day.getUTCMonth() + 1,
     day: day.getUTCDate(), weekday: day.getUTCDay()
   } : { year: current.year, month: current.month, day: current.day, weekday: current.weekday };
-  return (hours || [])
+  const intervals = (hours || [])
     .filter((entry) => Number(entry.weekday) === localDate.weekday)
     .map((entry) => buildInterval(localDate, entry, timeZone))
-    .filter((interval) => interval && interval.opensAt >= after && interval.closesAt > now)
-    .sort((left, right) => left.opensAt - right.opensAt)[0] || null;
+    .filter((interval) => interval && interval.opensAt >= after)
+    .sort((left, right) => left.opensAt - right.opensAt);
+  const next = intervals.find((interval) => interval.closesAt > now);
+  if (!next) return null;
+  // A delayed reconciliation may skip several already-ended windows. Retain
+  // their coverage so an unbroken chain is not mistaken for a store break.
+  let coveredUntil = new Date(after).getTime();
+  for (const interval of intervals) {
+    if (interval.opensAt > next.opensAt || interval.opensAt.getTime() > coveredUntil) break;
+    coveredUntil = Math.max(coveredUntil, interval.closesAt.getTime());
+  }
+  return { ...next, continuousFromAfter: coveredUntil >= next.opensAt.getTime() };
 }
 
 function getWarningPhase(queueDay, now = new Date()) {

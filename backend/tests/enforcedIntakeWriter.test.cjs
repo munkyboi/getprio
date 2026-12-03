@@ -855,6 +855,41 @@ test('enforced vendor Queue Day writers use location-first PostgreSQL transactio
       assert.equal(result.continuous, true); assert.equal((await day()).intake_mode, 'accepting');
       assert.equal((await pool.query("SELECT COUNT(*)::int n FROM queue_events WHERE event_type='queue_day_break_started'")).rows[0].n, 0);
     });
+    await t.test('late reconciliation advances across multiple adjacent windows without a break', async () => {
+      await splitHourDay({ secondActive: true }); const before = await breakPreservedState();
+      const windows = (await pool.query('SELECT id,weekday,opens_at,closes_at FROM store_hours WHERE location_id=10 ORDER BY opens_at')).rows;
+      const secondOpens = windows[1].opens_at;
+      const secondCloses = windows[1].closes_at;
+      await pool.query('UPDATE store_hours SET opens_at=$1,closes_at=$2 WHERE id=$3',
+        [windows[0].closes_at, secondOpens, windows[1].id]);
+      await pool.query('INSERT INTO store_hours(location_id,weekday,opens_at,closes_at,is_closed) VALUES(10,$1,$2,$3,FALSE)',
+        [windows[1].weekday, secondOpens, secondCloses]);
+      const result = await service.reconcileQueueDayById('1');
+      assert.equal(result.continuous, true); assert.equal((await day()).state, 'open');
+      assert.equal((await day()).intake_mode, 'accepting'); assert.equal((await day()).version, 2);
+      assert.equal(await revision(), '2'); assert.deepEqual(await breakPreservedState(), before);
+      assert.equal((await pool.query("SELECT COUNT(*)::int n FROM queue_events WHERE event_type='queue_day_interval_advanced'")).rows[0].n, 1);
+      assert.equal((await pool.query("SELECT COUNT(*)::int n FROM queue_events WHERE event_type='queue_day_break_started'")).rows[0].n, 0);
+    });
+    await t.test('manual pause and close can resume or reopen during an authorized extension', async () => {
+      await splitHourDay();
+      await pool.query(`UPDATE queue_days SET current_closes_at=clock_timestamp()+interval '10 minutes',
+        deadline_version=2,intake_mode='paused' WHERE id=1`);
+      assert.equal((await run('resume')).queueDay.intakeMode, 'accepting');
+      assert.equal((await day()).state, 'open');
+      await run('close');
+      assert.equal((await run('reopen')).queueDay.intakeMode, 'accepting');
+      assert.equal((await day()).state, 'open');
+    });
+    await t.test('manual close during a split gap cannot reopen before the next window', async () => {
+      await splitHourDay();
+      assert.equal((await service.reconcileQueueDayById('1')).break, true);
+      await run('close'); const closed = await day();
+      await assert.rejects(run('reopen'), { code: 'QUEUE_OUTSIDE_EFFECTIVE_HOURS' });
+      assert.deepEqual(await day(), closed);
+      await assert.rejects(service.assertIntakeOpen(tenant, location), { code: 'QUEUE_DAY_UNOPENED' });
+      assert.equal((await pool.query("SELECT COUNT(*)::int n FROM queue_events WHERE event_type='queue_day_reopened'")).rows[0].n, 0);
+    });
     await t.test('operator pause at an adjacent boundary advances and pauses in one scope revision', async () => {
       await splitHourDay({ secondActive: true });
       await pool.query(`UPDATE store_hours SET opens_at=(SELECT MIN(closes_at) FROM store_hours WHERE location_id=10)

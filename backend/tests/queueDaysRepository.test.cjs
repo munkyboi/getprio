@@ -128,6 +128,7 @@ test("reopening clears prior closure metadata before a later re-close", async ()
   assert.match(query.sql, /closure_note = NULL/);
   assert.match(query.sql, /close_source = 'manual'/);
   assert.match(query.sql, /current_closes_at > clock_timestamp\(\)/);
+  assert.match(query.sql, /effective_opens_at <= clock_timestamp\(\)/);
 });
 
 test("split-hours break transition pauses intake without terminal closure", async () => {

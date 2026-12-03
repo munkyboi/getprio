@@ -110,6 +110,28 @@ test("next window may already be active when reconciliation runs late", () => {
   assert.equal(interval.opensAt.toISOString(), "2026-07-31T07:00:00.000Z");
 });
 
+test("late reconciliation retains continuity across already-ended adjacent windows", () => {
+  const hours = [
+    { weekday: 5, opensAt: "09:00", closesAt: "11:00", isClosed: false },
+    { weekday: 5, opensAt: "11:00", closesAt: "13:00", isClosed: false },
+    { weekday: 5, opensAt: "13:00", closesAt: "17:00", isClosed: false }
+  ];
+  const result = resolveNextEffectiveStoreInterval({
+    now: new Date("2026-07-31T05:30:00.000Z"),
+    after: new Date("2026-07-31T03:00:00.000Z"),
+    businessDate: "2026-07-31", timezone: "Asia/Manila", hours
+  });
+  assert.equal(result.opensAt.toISOString(), "2026-07-31T05:00:00.000Z");
+  assert.equal(result.continuousFromAfter, true);
+  const withGap = resolveNextEffectiveStoreInterval({
+    now: new Date("2026-07-31T05:30:00.000Z"),
+    after: new Date("2026-07-31T03:00:00.000Z"),
+    businessDate: "2026-07-31", timezone: "Asia/Manila",
+    hours: [hours[0], { ...hours[1], opensAt: "11:30" }, hours[2]]
+  });
+  assert.equal(withGap.continuousFromAfter, false);
+});
+
 test("an extended queue day re-enters warning before its new deadline", () => {
   const now = new Date("2026-07-31T08:50:00.000Z");
   assert.equal(getWarningPhase({
