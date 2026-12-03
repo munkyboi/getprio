@@ -588,27 +588,33 @@ test("public queue board uses the compact calendar and status clock", () => {
   assert.match(styles, /\.public-board-tv-clock \{[\s\S]*?grid-template-columns: 88px minmax\(0, 1fr\)/);
 });
 
-test("public and customer queue streams retain EventSource automatic reconnect", () => {
+test("public queue streams retain automatic reconnect while ticket details use bounded recovery", () => {
   const frontendRoot = path.resolve(__dirname, "..");
-  for (const file of ["JoinQueuePage.tsx", "PublicQueuePage.tsx", "JoinedQueuePage.tsx"]) {
+  for (const file of ["JoinQueuePage.tsx", "PublicQueuePage.tsx"]) {
     const source = fs.readFileSync(path.join(frontendRoot, "src", "pages", file), "utf8");
     assert.match(source, /Live (queue )?updates interrupted\. Reconnecting…/);
     const onError = source.match(/eventSource\.onerror = \(\) => \{([\s\S]*?)\n    \};/);
     assert.ok(onError, `${file} should define an EventSource error handler`);
     assert.doesNotMatch(onError[1], /eventSource\.close\(\)/);
   }
+  const ticket = fs.readFileSync(path.join(frontendRoot, "src", "pages", "JoinedQueuePage.tsx"), "utf8");
+  assert.match(ticket, /stream\.onerror = recoverStream/);
+  assert.match(ticket, /const recoverStream = \(\) => \{[\s\S]*?closeStream\(\);[\s\S]*?scheduleRead\(ticketRetryDelay\(/);
+  assert.match(ticket, /eventSource\?\.close\(\)/);
+  assert.doesNotMatch(ticket, /setInterval\([\s\S]*?loadSnapshot\(\)/);
 });
 
-test("joined queue details refetch through the authenticated owner boundary", () => {
+test("joined queue details stream only the authorized ticket and preserve owner boundary", () => {
   const source = fs.readFileSync(
     path.join(path.resolve(__dirname, ".."), "src", "pages", "JoinedQueuePage.tsx"),
     "utf8"
   );
 
   assert.match(source, /apiRequest<QueueSnapshot>\(`\$\{basePath\}\/queue\$\{query\}`,[\s\S]*?token/);
-  assert.match(source, /new EventSource\(`\$\{API_BASE_URL\}\$\{basePath\}\/stream`\)/);
-  assert.doesNotMatch(source, /new EventSource\(`\$\{API_BASE_URL\}\$\{basePath\}\/stream\$\{query\}`\)/);
-  assert.match(source, /eventSource\.onmessage = \(\) => \{[\s\S]*?loadSnapshot\(\)/);
+  assert.match(source, /new EventSource\(`\$\{runtimeApiBaseUrl\(\)\}\$\{basePath\}\/stream\$\{query\}`,[\s\S]*?withCredentials: true/);
+  assert.match(source, /parseTicketStreamSnapshot\(event\.data, tenantSlugValue, locationSlug, lookupCode\)/);
+  assert.match(source, /if \(!data\) throw new Error\("Ticket stream scope mismatch\."\)/);
+  assert.match(source, /status === 429[\s\S]*?retryAfterAt = Math\.max\(retryAfterAt, loadError\.retryAt \|\| 0\)/);
   assert.match(source, /\[401, 403, 404\]\.includes\(responseStatus \|\| 0\)/);
 });
 
@@ -1752,9 +1758,8 @@ test("an unknown queue ticket uses the shared not-found recovery state", () => {
   const frontendRoot = path.resolve(__dirname, "..");
   const ticket = fs.readFileSync(path.join(frontendRoot, "src", "pages", "JoinedQueuePage.tsx"), "utf8");
 
-  assert.match(ticket, /import \{ API_BASE_URL, ApiError, apiRequest \} from "\.\.\/api\/client";/);
-  assert.match(ticket, /setResponseStatus\(loadError instanceof ApiError \? loadError\.status : null\);/);
-  assert.match(ticket, /setSnapshot\(null\);[\s\S]*?setResponseStatus\(loadError instanceof ApiError/);
+  assert.match(ticket, /import \{ ApiError, apiRequest, runtimeApiBaseUrl \} from "\.\.\/api\/client";/);
+  assert.match(ticket, /if \(status === 401 \|\| status === 403 \|\| status === 404\) \{[\s\S]*?setSnapshot\(null\);[\s\S]*?setResponseStatus\(status\);/);
   assert.match(ticket, /if \(\[401, 403, 404\]\.includes\(responseStatus \|\| 0\)\)/);
   assert.match(ticket, /resourceName="queue ticket"/);
 });
