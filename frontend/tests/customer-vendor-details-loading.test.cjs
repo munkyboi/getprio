@@ -116,9 +116,9 @@ test('operating hours use 12-hour time for each window, including midnight, noon
     { weekday: 3, opensAt: '00:00', closesAt: '00:00', isClosed: false },
     { weekday: 4, opensAt: '09:00', closesAt: '17:00', isClosed: true },
   ];
-  assert.equal(formatHours(hours, 1), '12:00 AM - 12:00 PM, 1:30 PM - 3:30 PM');
-  assert.equal(formatHours(hours, 2), '6:00 PM - 2:00 AM next day');
-  assert.equal(formatHours(hours, 3), 'Open 24 hours');
-  assert.equal(formatHours(hours, 4), 'Closed');
-  assert.equal(formatHours(hours, 5), 'Closed');
+  assert.deepEqual(Array.from(formatHours(hours, 1)), ['12:00 AM - 12:00 PM', '1:30 PM - 3:30 PM']);
+  assert.deepEqual(Array.from(formatHours(hours, 2)), ['6:00 PM - 2:00 AM next day']);
+  assert.deepEqual(Array.from(formatHours(hours, 3)), ['Open 24 hours']);
+  assert.deepEqual(Array.from(formatHours(hours, 4)), ['Closed']);
+  assert.deepEqual(Array.from(formatHours(hours, 5)), ['Closed']);
 });
