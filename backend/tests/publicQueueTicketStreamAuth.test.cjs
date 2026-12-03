@@ -1,25 +1,21 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { EventEmitter } = require("node:events");
-const path = require("node:path");
+const Module = require("node:module");
 
 function requireWithMocks(targetPath, mocks) {
   const target = require.resolve(targetPath);
-  const originals = new Map();
+  const originalLoad = Module._load;
+  Module._load = function loadWithRouteMocks(request, parent, isMain) {
+    if (parent?.filename === target && Object.hasOwn(mocks, request)) return mocks[request];
+    return originalLoad.call(this, request, parent, isMain);
+  };
   try {
-    for (const [relativePath, exports] of Object.entries(mocks)) {
-      const dependency = require.resolve(path.resolve(path.dirname(target), relativePath));
-      originals.set(dependency, require.cache[dependency]);
-      require.cache[dependency] = { id: dependency, filename: dependency, loaded: true, exports };
-    }
     delete require.cache[target];
     return require(target);
   } finally {
+    Module._load = originalLoad;
     delete require.cache[target];
-    for (const [dependency, original] of originals) {
-      if (original) require.cache[dependency] = original;
-      else delete require.cache[dependency];
-    }
   }
 }
 
