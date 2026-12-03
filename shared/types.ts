@@ -1632,6 +1632,7 @@ export interface PublicVendorLocation {
   addressLine2?: string;
   isPrimary: boolean;
   hours: StoreHourSummary[];
+  timezone?: string;
   imageUrl?: string;
   openStatus?: Pick<StoreOpenStatus, "isOpen" | "summary">;
 }

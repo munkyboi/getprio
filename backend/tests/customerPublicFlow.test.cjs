@@ -125,7 +125,7 @@ function buildPublicRouter(ticket, cancelTicketMock, publicCapabilities = {
   booking: true,
   campaigns: true,
   branding: true
-}, enterpriseInquiryMocks = {}) {
+}, enterpriseInquiryMocks = {}, locationTimezones = {}) {
   const vendorProfiles = [
     {
       name: "Demo Tenant",
@@ -201,7 +201,7 @@ function buildPublicRouter(ticket, cancelTicketMock, publicCapabilities = {
         tenantId: "tenant-1",
         slug: "ayala",
         name: "Ayala",
-        timezone: "Asia/Manila",
+        timezone: Object.hasOwn(locationTimezones, "ayala") ? locationTimezones.ayala : "Asia/Manila",
         isPrimary: true,
         isActive: true
       }),
@@ -214,7 +214,7 @@ function buildPublicRouter(ticket, cancelTicketMock, publicCapabilities = {
               name: "West",
               contactEmail: "west@demo.test",
               contactPhone: "+639179876543",
-              timezone: "Asia/Manila",
+              timezone: Object.hasOwn(locationTimezones, "west") ? locationTimezones.west : "America/Los_Angeles",
               isPrimary: false,
               isActive: true
             }
@@ -225,7 +225,7 @@ function buildPublicRouter(ticket, cancelTicketMock, publicCapabilities = {
               name: "Ayala",
               contactEmail: "hello@demo.test",
               contactPhone: "+639171234567",
-              timezone: "Asia/Manila",
+              timezone: Object.hasOwn(locationTimezones, "ayala") ? locationTimezones.ayala : "Asia/Manila",
               isPrimary: true,
               isActive: true
             },
@@ -760,6 +760,26 @@ test("public vendor profile includes the resolved public board theme", async () 
     assert.equal(body.vendor.contactPhone, undefined);
     assert.equal(body.vendor.locations[0].contactEmail, "hello@demo.test");
     assert.equal(body.vendor.locations[0].contactPhone, "+639171234567");
+    assert.equal(body.vendor.locations[0].timezone, "Asia/Manila");
+    assert.equal(body.vendor.locations[1].timezone, "America/Los_Angeles");
+  } finally {
+    await stopServer(server);
+  }
+});
+
+test("public vendor profile omits missing or invalid legacy location timezones", async () => {
+  const router = buildPublicRouter(null, async () => ({}), undefined, {}, {
+    ayala: undefined,
+    west: "Invalid/Zone"
+  });
+  const { server, baseUrl } = await startServer(router, "/api/public");
+
+  try {
+    const response = await fetch(`${baseUrl}/vendors/demo`);
+    assert.equal(response.status, 200);
+    const body = await response.json();
+    assert.equal(body.vendor.locations[0].timezone, undefined);
+    assert.equal(body.vendor.locations[1].timezone, undefined);
   } finally {
     await stopServer(server);
   }
