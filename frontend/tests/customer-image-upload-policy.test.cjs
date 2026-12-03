@@ -20,20 +20,24 @@ function pngBytes(size) {
   return bytes;
 }
 
-test("Customer avatar and payment proof uploads resize to the current 200 KB policy", async () => {
-  const prior = { fetch: global.fetch, document: global.document, createImageBitmap: global.createImageBitmap };
-  const source = new File([pngBytes(220_000)], "customer image.png", { type: "image/png", lastModified: 123 });
-  const sent = [];
+function mockImageCanvas(outputBytes) {
   global.createImageBitmap = async () => ({ width: 100, height: 50, close() {} });
   global.document = {
     cookie: "",
     createElement() {
       return {
         getContext() { return { drawImage() {} }; },
-        toBlob(resolve, type) { resolve(new Blob([pngBytes(150_000)], { type })); },
+        toBlob(resolve, type) { resolve(new Blob([pngBytes(outputBytes)], { type })); },
       };
     },
   };
+}
+
+test("Customer avatar and payment proof uploads resize to the current 200 KB policy", async () => {
+  const prior = { fetch: global.fetch, document: global.document, createImageBitmap: global.createImageBitmap };
+  const source = new File([pngBytes(220_000)], "customer image.png", { type: "image/png", lastModified: 123 });
+  const sent = [];
+  mockImageCanvas(150_000);
   global.fetch = async (url, options) => {
     if (String(url).endsWith("/public/upload-policy")) {
       return response(200, { maxImageUploadKb: 200, maxImageUploadBytes: 204800 });
@@ -64,16 +68,7 @@ test("Customer image upload reports an unresizable image before sending it", asy
   const prior = { fetch: global.fetch, document: global.document, createImageBitmap: global.createImageBitmap };
   const source = new File([pngBytes(220_000)], "large.png", { type: "image/png" });
   let uploads = 0;
-  global.createImageBitmap = async () => ({ width: 100, height: 50, close() {} });
-  global.document = {
-    cookie: "",
-    createElement() {
-      return {
-        getContext() { return { drawImage() {} }; },
-        toBlob(resolve, type) { resolve(new Blob([pngBytes(220_000)], { type })); },
-      };
-    },
-  };
+  mockImageCanvas(220_000);
   global.fetch = async (url) => {
     if (String(url).endsWith("/public/upload-policy")) {
       return response(200, { maxImageUploadKb: 200, maxImageUploadBytes: 204800 });
