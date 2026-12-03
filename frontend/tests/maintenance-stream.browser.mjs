@@ -1,0 +1,66 @@
+// Run against an isolated Customer Vite port with the API origin intercepted.
+export default async function verify(page, origin = 'http://127.0.0.1:5219') {
+  let getCount = 0
+  let response = { revision: '1', enabled: false, forceScreen: false, message: 'Scheduled maintenance' }
+  let limited = false
+  const requests = []
+  const errors = []
+  page.on('request', request => requests.push(request.url()))
+  page.on('pageerror', error => errors.push(error.message))
+  await page.addInitScript(() => {
+    window.__maintenanceStreams = []
+    window.EventSource = class {
+      constructor(url) { this.url = url; this.handlers = {}; this.closed = false; window.__maintenanceStreams.push(this) }
+      addEventListener(name, handler) { this.handlers[name] = handler }
+      close() { this.closed = true }
+      emit(name, data) { this.handlers[name]?.({ data: JSON.stringify(data) }) }
+      fail() { this.onerror?.(new Event('error')) }
+    }
+  })
+  await page.route('**/api/**', async route => {
+    const path = new URL(route.request().url()).pathname
+    if (!path.startsWith('/api/')) { await route.continue(); return }
+    const headers = { 'Access-Control-Allow-Origin': origin, 'Access-Control-Allow-Credentials': 'true', 'Access-Control-Allow-Headers': 'Content-Type', 'Cache-Control': 'no-store' }
+    if (path.endsWith('/public/maintenance')) {
+      getCount += 1
+      await route.fulfill({ status: limited ? 429 : 200, contentType: 'application/json', headers: { ...headers, ...(limited ? { 'Retry-After': '3' } : {}) }, body: JSON.stringify(limited ? { message: 'Too many requests' } : response) })
+    } else if (route.request().method() === 'OPTIONS') {
+      await route.fulfill({ status: 200, headers })
+    } else {
+      await route.fulfill({ status: 401, contentType: 'application/json', headers, body: JSON.stringify({ message: 'Not signed in' }) })
+    }
+  })
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto(origin)
+  try {
+    await page.waitForFunction(() => window.__maintenanceStreams?.some(stream => !stream.closed), undefined, { timeout: 5_000 })
+  } catch {
+    const state = await page.evaluate(() => ({ streams: window.__maintenanceStreams?.map(stream => ({ url: stream.url, closed: stream.closed })), text: document.body.innerText.slice(0, 240), url: location.href, ready: document.readyState }))
+    throw new Error(`No maintenance stream after GET count ${getCount}: ${JSON.stringify({ state, apiRequests: requests.filter(url => url.includes('/api/')), errors })}`)
+  }
+  const first = await page.evaluate(() => window.__maintenanceStreams.findLast(stream => !stream.closed).url)
+  if (!first.endsWith('/public/maintenance/stream')) throw new Error('Maintenance stream is not scoped to the public endpoint')
+  const initialGets = getCount
+  await page.waitForTimeout(2500)
+  if (getCount !== initialGets) throw new Error('A healthy maintenance stream must not poll the GET endpoint')
+  await page.evaluate(() => { window.__testVisibility = 'hidden'; Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => window.__testVisibility }); document.dispatchEvent(new Event('visibilitychange')) })
+  if (!await page.evaluate(() => window.__maintenanceStreams.findLast(stream => stream.url.endsWith('/public/maintenance/stream')).closed)) throw new Error('Hidden page kept maintenance stream open')
+  await page.evaluate(() => { window.__testVisibility = 'visible'; document.dispatchEvent(new Event('visibilitychange')) })
+  await page.waitForFunction(() => window.__maintenanceStreams.filter(stream => stream.url.endsWith('/public/maintenance/stream')).length > 1)
+  if (getCount <= initialGets) throw new Error('Visible page did not catch up before reopening the stream')
+  await page.evaluate(() => window.__maintenanceStreams.findLast(stream => !stream.closed).emit('maintenance', { revision: '2', enabled: true, forceScreen: true, message: 'Maintenance now' }))
+  await page.getByRole('heading', { name: 'GetPrio is undergoing maintenance' }).waitFor()
+  await page.evaluate(() => window.__maintenanceStreams.findLast(stream => !stream.closed).emit('maintenance', { revision: '1', enabled: false, forceScreen: false, message: 'Old status' }))
+  if (!await page.getByRole('heading', { name: 'GetPrio is undergoing maintenance' }).isVisible()) throw new Error('A stale revision cleared a forced screen')
+  await page.evaluate(() => window.__maintenanceStreams.findLast(stream => !stream.closed).emit('maintenance', { revision: '3', enabled: false, forceScreen: true, message: 'Invalid status' }))
+  await page.waitForFunction(() => window.__maintenanceStreams.filter(stream => stream.url.endsWith('/public/maintenance/stream')).every(stream => stream.closed), undefined, { timeout: 5_000 })
+  limited = true
+  await page.waitForTimeout(2200)
+  const at429 = getCount
+  await page.waitForTimeout(1500)
+  if (getCount !== at429) throw new Error('Maintenance recovery retried inside Retry-After')
+  if (!await page.getByRole('heading', { name: 'GetPrio is undergoing maintenance' }).isVisible()) throw new Error('429 cleared last known forced status')
+  limited = false
+  response = { revision: '4', enabled: false, forceScreen: false, message: 'Maintenance ended' }
+  await page.getByRole('heading', { name: 'GetPrio is undergoing maintenance' }).waitFor({ state: 'hidden', timeout: 12_000 })
+}
