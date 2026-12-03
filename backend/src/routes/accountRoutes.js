@@ -1,7 +1,7 @@
 const express = require("express");
 const { rateLimit, ipKeyGenerator } = require("express-rate-limit");
 const asyncHandler = require("../middleware/asyncHandler");
-const { authenticate } = require("../middleware/auth");
+const { authenticate, revalidateAuthenticatedUser } = require("../middleware/auth");
 const { moderatePublicText } = require("../middleware/moderatePublicText");
 const bookingRepository = require("../repositories/bookings");
 
@@ -11,6 +11,7 @@ const tenantRepository = require("../repositories/tenants");
 const userRepository = require("../repositories/users");
 const bookingService = require("../services/bookingService");
 const bookingSelectionServiceV4 = require("../services/bookingSelectionServiceV4");
+const customerBookingDetailEvents = require("../services/customerBookingDetailEvents");
 const { pool: dbPool } = require("../config/db");
 
 const ratingService = require("../services/ratingService");
@@ -742,6 +743,148 @@ router.get(
     res.json({ booking: { ...formatCustomerBooking(booking),
       customerName: booking.customerName || "", customerEmail: booking.customerEmail || "", customerPhone: booking.customerPhone || "",
       resourceSelection: await bookingSelectionServiceV4.publicDetails(dbPool, booking), organizerCampaign: null } });
+  })
+);
+
+router.get(
+  "/bookings/:bookingId/stream",
+  asyncHandler(async (req, res) => {
+    const bookingId = req.params.bookingId;
+    const openedUserId = String(req.user._id);
+    // Authorize before consuming a stream slot or sending SSE headers.
+    const atOpen = await bookingRepository.findBookingById(bookingId);
+    if (!atOpen || String(atOpen.customerUserId) !== openedUserId) {
+      const error = new Error("Booking not found.");
+      error.statusCode = 404;
+      throw error;
+    }
+    const release = customerBookingDetailEvents.acquire(req.ip || req.socket?.remoteAddress, openedUserId);
+    if (!release) {
+      return res.status(429).set("Retry-After", "30").set("Cache-Control", "no-store")
+        .json({ message: "Too many booking detail streams. Please try again later." });
+    }
+
+    let closed = false;
+    let started = false;
+    let sending = false;
+    let pending = false;
+    let lastPayload = null;
+    let expiryTimer = null;
+    let heartbeat = null;
+    let unsubscribe = () => {};
+    const cleanup = () => {
+      if (closed) return;
+      closed = true;
+      clearTimeout(expiryTimer);
+      clearInterval(heartbeat);
+      unsubscribe();
+      release();
+      if (res.headersSent && !res.writableEnded) res.end();
+    };
+    const readAuthorizedDetail = async () => {
+      await revalidateAuthenticatedUser(req);
+      if (String(req.user._id) !== openedUserId) {
+        const error = new Error("Booking not found."); error.statusCode = 404; throw error;
+      }
+      const booking = await customerBookingDetailEvents.coalesceRead(bookingId, async () => {
+        let current = await bookingRepository.findBookingById(bookingId);
+        const now = Date.now();
+        const start = new Date(current?.scheduledStartAt).getTime();
+        const reminderReady = current && ["confirmed", "rescheduled"].includes(current.status)
+          && !current.checkedInAt && !current.queueTicketId && Number.isFinite(start)
+          && ((!current.checkInWindowNotifiedAt && now >= start - 15 * 60_000 && now <= start + 15 * 60_000)
+            || (!current.checkInClosingNotifiedAt && now >= start + 10 * 60_000 && now <= start + 15 * 60_000));
+        const expiryReady = current?.status === "pending" && current.pendingExpiresAt
+          && new Date(current.pendingExpiresAt).getTime() <= now
+          && !current.paymentProofObjectKey && !current.checkedInAt && !current.queueTicketId;
+        if (expiryReady || reminderReady) {
+          await bookingService.expirePendingBookingsForCustomer(current.customerUserId);
+          current = await bookingRepository.findBookingById(bookingId);
+        }
+        if (!current) return null;
+        return { booking: current, resourceSelection: await bookingSelectionServiceV4.publicDetails(dbPool, current) };
+      });
+      if (!booking || String(booking.booking.customerUserId) !== openedUserId) {
+        const error = new Error("Booking not found."); error.statusCode = 404; throw error;
+      }
+      await revalidateAuthenticatedUser(req);
+      const owner = await dbPool.query("SELECT customer_user_id FROM bookings WHERE id=$1", [bookingId]);
+      if (String(req.user._id) !== openedUserId
+        || String(owner.rows[0]?.customer_user_id) !== openedUserId) {
+        const error = new Error("Booking not found."); error.statusCode = 404; throw error;
+      }
+      const current = booking.booking;
+      const start = new Date(current.scheduledStartAt).getTime();
+      const reminderWakeTimes = ["confirmed", "rescheduled"].includes(current.status)
+        && !current.checkedInAt && !current.queueTicketId && Number.isFinite(start)
+        ? [!current.checkInWindowNotifiedAt && start - 15 * 60_000,
+          !current.checkInClosingNotifiedAt && start + 10 * 60_000].filter(Number.isFinite)
+        : [];
+      return { nextReminderAt: reminderWakeTimes.filter(time => time > Date.now()).sort((a, b) => a - b)[0] || null,
+        booking: { ...formatCustomerBooking(current),
+        customerName: current.customerName || "", customerEmail: current.customerEmail || "",
+        customerPhone: current.customerPhone || "", resourceSelection: booking.resourceSelection,
+        organizerCampaign: null } };
+    };
+    const scheduleNextWake = (detail) => {
+      clearTimeout(expiryTimer);
+      const booking = detail.booking;
+      const pendingExpiryAt = booking.status === "pending" && booking.pendingExpiresAt && !booking.paymentProof
+        && !booking.checkedInAt && !booking.linkedTicket
+        ? new Date(booking.pendingExpiresAt).getTime() : Number.NaN;
+      const nextWakeAt = Math.min(...[pendingExpiryAt, detail.nextReminderAt].filter(Number.isFinite));
+      if (!Number.isFinite(nextWakeAt)) return;
+      const remaining = nextWakeAt - Date.now();
+      const delay = remaining > 0 ? remaining + 25 : customerBookingDetailEvents.RECOVERY_MS;
+      expiryTimer = setTimeout(() => { void writeSnapshot(); }, Math.min(Math.max(delay, 100), 2_147_483_647));
+      expiryTimer.unref?.();
+    };
+    const writeSnapshot = async () => {
+      if (closed) return;
+      if (!started || sending) { pending = true; return; }
+      sending = true;
+      try {
+        const detail = await readAuthorizedDetail();
+        if (closed) return;
+        const payload = JSON.stringify({ booking: detail.booking });
+        scheduleNextWake(detail);
+        if (payload !== lastPayload) {
+          lastPayload = payload;
+          if (!res.write(`event: booking\ndata: ${payload}\n\n`)) cleanup();
+        }
+      } catch (error) {
+        if ([401, 403, 404].includes(error.statusCode)) cleanup();
+        else console.error("[customer-booking-detail-stream-read]", error);
+      } finally {
+        sending = false;
+        if (pending && !closed) {
+          pending = false;
+          void writeSnapshot();
+        }
+      }
+    };
+
+    res.on("close", cleanup);
+    unsubscribe = customerBookingDetailEvents.subscribe(bookingId, () => { void writeSnapshot(); });
+    try {
+      await readAuthorizedDetail();
+      if (closed) return;
+      res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
+      res.setHeader("Cache-Control", "no-cache, no-transform");
+      res.setHeader("Connection", "keep-alive");
+      res.setHeader("X-Accel-Buffering", "no");
+      res.flushHeaders();
+      started = true;
+      await writeSnapshot();
+      if (closed) return;
+      heartbeat = setInterval(() => {
+        if (!closed && !res.write(": keepalive\n\n")) cleanup();
+      }, 25_000);
+      heartbeat.unref?.();
+    } catch (error) {
+      cleanup();
+      throw error;
+    }
   })
 );
 
