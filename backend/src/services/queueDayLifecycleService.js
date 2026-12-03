@@ -1087,28 +1087,41 @@ async function reconcileSelectedQueueDay(queueDayId, source, skipStale = false, 
   });
 }
 
+function scheduledTransition(result) {
+  if (!result || result.idempotent) return null;
+  let transition = "closed";
+  if (result.break) transition = "break";
+  else if (result.continuous) transition = "continued";
+  return {
+    tenantId: result.queueDay.tenantId,
+    locationId: result.queueDay.locationId,
+    transition
+  };
+}
+
+async function reconcileScheduledCandidate(candidateId) {
+  let selectedScope = null;
+  try {
+    const result = await reconcileSelectedQueueDay(candidateId, "scheduled_reconciliation", true,
+      scope => { selectedScope = scope; });
+    return scheduledTransition(result);
+  } catch (error) {
+    // Unsafe or moved identities must not be coerced into diagnostic writes.
+    if (error.statusCode !== 404 && !["QUEUE_IDENTITY_INVALID", "QUEUE_SCOPE_CHANGED"].includes(error.code)) {
+      await recordReconciliationFailure(candidateId, error, selectedScope);
+    }
+    return null;
+  }
+}
+
 async function reconcileDueQueueDays(limit = 50, options = {}) {
   const candidateIds = await queueDays.listDueCandidateIds(limit);
   let reconciledCount = 0;
   for (const candidateId of candidateIds) {
-    let transition = null;
-    let selectedScope = null;
-    try {
-      const result = await reconcileSelectedQueueDay(candidateId, "scheduled_reconciliation", true, scope => { selectedScope = scope; });
-      if (result && !result.idempotent) transition = {
-        tenantId: result.queueDay.tenantId, locationId: result.queueDay.locationId,
-        transition: result.break ? "break" : result.continuous ? "continued" : "closed"
-      };
-    } catch (error) {
-      // Unsafe or moved identities must not be coerced into diagnostic writes.
-      if (error.statusCode !== 404 && !["QUEUE_IDENTITY_INVALID", "QUEUE_SCOPE_CHANGED"].includes(error.code)) {
-        await recordReconciliationFailure(candidateId, error, selectedScope);
-      }
-    }
-    if (transition) {
-      reconciledCount += 1;
-      await options.onTransition?.(transition);
-    }
+    const transition = await reconcileScheduledCandidate(candidateId);
+    if (!transition) continue;
+    reconciledCount += 1;
+    await options.onTransition?.(transition);
   }
   return reconciledCount;
 }
