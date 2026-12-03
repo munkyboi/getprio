@@ -1133,16 +1133,12 @@ export default function BookingRequestPage({ renderPresentation, renderResourceS
     };
   }, [otp, resendSecondsRemaining]);
 
-  function buildBookingPayload(verificationToken: string): PendingBookingPayload {
-    if (!vendor || !selectedSlot) {
-      throw new Error("Select an available booking slot.");
-    }
-
+  function buildBookingRequestFields(scopedVendor: NonNullable<typeof vendor>, selectedBookingSlot: NonNullable<typeof selectedSlot>) {
     return {
-      tenantSlug: vendor.slug,
+      tenantSlug: scopedVendor.slug,
       locationSlug: selectedLocationSlug,
       serviceSlug: selectedServiceSlug,
-      scheduledStartAt: String(selectedSlot.startAt),
+      scheduledStartAt: String(selectedBookingSlot.startAt),
       ...resourcePayload,
       bookingQuantity: resourceMode?1:quantityForRequest,
       executionMode:resourceMode?resourceExecutionMode:executionMode,
@@ -1153,9 +1149,15 @@ export default function BookingRequestPage({ renderPresentation, renderResourceS
       customerName,
       customerEmail,
       customerPhone,
-      notes,
-      bookingVerificationToken: verificationToken
+      notes
     };
+  }
+
+  function buildBookingPayload(verificationToken: string): PendingBookingPayload {
+    if (!vendor || !selectedSlot) {
+      throw new Error("Select an available booking slot.");
+    }
+    return {...buildBookingRequestFields(vendor,selectedSlot),bookingVerificationToken:verificationToken};
   }
 
   const submitBooking = useCallback(async (payload: PendingBookingPayload) => {
@@ -1211,6 +1213,10 @@ export default function BookingRequestPage({ renderPresentation, renderResourceS
     setCatalogRetry(value=>value+1);
   }
 
+  function buildBookingOtpBody(scopedVendor: NonNullable<typeof vendor>, selectedBookingSlot: NonNullable<typeof selectedSlot>) {
+    return {...buildBookingRequestFields(scopedVendor,selectedBookingSlot),channel:"email"};
+  }
+
   async function handleSubmit(event?: FormEvent<HTMLFormElement>) {
     event?.preventDefault();
     if (submitting) return;
@@ -1235,24 +1241,7 @@ export default function BookingRequestPage({ renderPresentation, renderResourceS
           {
             method: "POST",
             token,
-            body: {
-              ...resourcePayload,
-              tenantSlug: vendor.slug,
-              locationSlug: selectedLocationSlug,
-              serviceSlug: selectedServiceSlug,
-              scheduledStartAt: String(selectedSlot.startAt),
-              bookingQuantity: resourceMode?1:quantityForRequest,
-              executionMode:resourceMode?resourceExecutionMode:executionMode,
-              bundleItems: resourceMode?resourceSelections.map(root=>({serviceSlug:resourceCatalog!.services.find(service=>service.id===root.serviceId)!.slug,bookingQuantity:1})):selectedBundleServices.map((service) => ({
-                serviceSlug: service.slug,
-                bookingQuantity: getBundleItemQuantity(service)
-              })),
-              customerName,
-              customerEmail,
-              customerPhone,
-              notes,
-              channel: "email"
-            }
+            body: buildBookingOtpBody(vendor, selectedSlot)
           }
         );
         if(availabilityEpoch!==bookingAvailabilityEpochRef.current)return;
