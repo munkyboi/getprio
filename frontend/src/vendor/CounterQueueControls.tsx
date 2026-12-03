@@ -19,7 +19,7 @@ import { useVendorNotifications } from './VendorToasts';
 import type { ReactNode } from 'react';
 import { listQueueSelections } from '../api/queueSelectionsV3';
 import { refreshCounterRequests, refreshCounterDependents, subscribeCounterUpdates, queueStreamScope, useQueueStreamHealthy } from './queueCounterLiveUpdates';
-import { queueReadCoolingDown, queueReadCooldownDelay } from './queueReadRequest';
+import { queueReadCoolingDown, queueReadCooldownDelay, scheduleQueueAutoPage, withQueueReadCooldown } from './queueReadRequest';
 import { CounterRequestCards } from './CounterRequestCards';
 import { RequestPreviewResources } from './RequestPreviewResources';
 import { requestCallNotification } from './callRequestNotifications';
@@ -60,8 +60,9 @@ export function CounterQueueControls({token,tenant,location,counterSlug,busy,onS
  const currentPlanId=data?.current?.planId,backendNextPlanId=data?.next?.planId;
  const nextPlanQuery=useQuery({queryKey:['queue-counter-next-plan',token,tenant,location,currentPlanId,backendNextPlanId],enabled:Boolean(currentPlanId||backendNextPlanId),retry:false,queryFn:async({signal})=>({plans:await Promise.all([...new Set([currentPlanId,backendNextPlanId].filter((id):id is string=>Boolean(id)))].map(async id=>{const response=await queueReadRequest<{plan:CounterCardPlan}>(`/vendor/tenant/${encodeURIComponent(tenant)}/queue/plans/${encodeURIComponent(id)}?location=${encodeURIComponent(location)}`,{token,signal});if(response.plan.id!==id)throw new Error('Refresh this counter to load the correct request.');return response.plan;}))})});
 
- const activePlans=useInfiniteQuery({queryKey:['queue-counter-resource-conflicts',token,tenant,location],initialPageParam:undefined as string|undefined,queryFn:({signal,pageParam})=>listQueueSelections(token,tenant,location,'active',signal,pageParam),getNextPageParam:page=>page.nextCursor||undefined,retry:false,enabled:Boolean(token&&tenant&&location)});
- useEffect(()=>{if(activePlans.isPending||activePlans.isFetchingNextPage||!activePlans.hasNextPage)return;void activePlans.fetchNextPage();},[activePlans,activePlans.fetchNextPage,activePlans.hasNextPage,activePlans.isFetchingNextPage,activePlans.isPending]);
+ const activePlans=useInfiniteQuery({queryKey:['queue-counter-resource-conflicts',token,tenant,location],initialPageParam:undefined as string|undefined,queryFn:({signal,pageParam})=>withQueueReadCooldown(()=>listQueueSelections(token,tenant,location,'active',signal,pageParam)),getNextPageParam:page=>page.nextCursor||undefined,retry:false,enabled:Boolean(token&&tenant&&location)});
+ const fetchActivePage=activePlans.fetchNextPage;
+ useEffect(()=>scheduleQueueAutoPage({hasNextPage:activePlans.hasNextPage,isPending:activePlans.isPending,isFetchingNextPage:activePlans.isFetchingNextPage,isFetchNextPageError:activePlans.isFetchNextPageError,error:activePlans.error},()=>{void fetchActivePage();}),[activePlans.hasNextPage,activePlans.isPending,activePlans.isFetchingNextPage,activePlans.isFetchNextPageError,activePlans.error,fetchActivePage]);
  const requestDetailsQuery=useQuery({queryKey:['queue-counter-request-details',token,tenant,location,requestDetailsPlanId],enabled:Boolean(requestDetailsPlanId),retry:false,queryFn:async({signal})=>queueReadRequest<{plan:QueuePublishedPlanV2|QueuePublishedSelectionPlanV3|QueuePublishedSelectionPlanV4}>(`/vendor/tenant/${encodeURIComponent(tenant)}/queue/plans/${encodeURIComponent(requestDetailsPlanId!)}?location=${encodeURIComponent(location)}`,{token,signal})});
  const hydratedPlans=nextPlanQuery.data?.plans||[];
  const activePublishedPlans=activePlans.data?.pages.flatMap(page=>page.plans).filter((plan):plan is QueuePublishedSelectionPlanV3|QueuePublishedSelectionPlanV4=>plan.state!=='draft')||[];

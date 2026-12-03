@@ -2,6 +2,39 @@ require('tsx/cjs');
 const test=require('node:test'),assert=require('node:assert/strict');
 const {QueryClient,QueryObserver}=require('@tanstack/react-query');
 const {refreshCounterRequests,subscribeCounterUpdates}=require('../src/vendor/queueCounterLiveUpdates.ts');
+test('counter active plans share the 429 pause and recover one page after the deadline',async()=>{
+ const fs=require('node:fs'),path=require('node:path'),ts=require('typescript'),vm=require('node:vm');
+ const {ApiError}=require('../src/api/client.ts');
+ const {withQueueReadCooldown,queueReadCoolingDown,scheduleQueueAutoPage,queueAutoPageDelay}=require('../src/vendor/queueReadRequest.ts');
+ const source=fs.readFileSync(path.resolve(__dirname,'../src/vendor/CounterQueueControls.tsx'),'utf8');
+ const ast=ts.createSourceFile('CounterQueueControls.tsx',source,ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX);
+ let queryFn;
+ function visit(node){if(ts.isVariableDeclaration(node)&&node.name.getText(ast)==='activePlans'){
+  const options=node.initializer.arguments[0];queryFn=options.properties.find(property=>property.name?.getText(ast)==='queryFn').initializer;
+ }ts.forEachChild(node,visit);}visit(ast);assert.ok(queryFn);
+ assert.match(source,/useEffect\(\(\)=>scheduleQueueAutoPage\(\{hasNextPage:activePlans\.hasNextPage/);
+ const originalNow=Date.now,originalSchedule=global.setTimeout,originalCancel=global.clearTimeout;
+ let now=100_000,timerId=0,calls=0,recovery;const timers=new Map();
+ Date.now=()=>now;
+ global.setTimeout=(fn,delay)=>{const id=++timerId;timers.set(id,{fn,delay});return id;};
+ global.clearTimeout=id=>timers.delete(id);
+ const limited=new ApiError('limited',429,{retryAt:105_000});
+ const context={exports:{},withQueueReadCooldown,token:'session',tenant:'tenant',location:'main',listQueueSelections:async()=>{calls++;if(calls===1)throw limited;return {plans:[],nextCursor:null};}};
+ vm.createContext(context);
+ vm.runInContext(ts.transpileModule(`exports.read=${queryFn.getText(ast)}`,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText,context);
+ try{
+  await assert.rejects(context.exports.read({signal:undefined,pageParam:undefined}),limited);
+  assert.equal(queueReadCoolingDown(),true);
+  await assert.rejects(context.exports.read({signal:undefined,pageParam:undefined}),limited);
+  assert.equal(calls,1,'dependent invalidation must not bypass the pause');
+  const page={hasNextPage:true,isPending:false,isFetchingNextPage:false,isFetchNextPageError:true,error:limited};
+  const cancel=scheduleQueueAutoPage(page,()=>{recovery=context.exports.read({signal:undefined,pageParam:'second-page'});});
+  assert.equal(calls,1);assert.deepEqual([...timers.values()].map(timer=>timer.delay),[5_025]);
+  now=105_000;for(const [id,timer] of [...timers]){timers.delete(id);timer.fn();}
+  await recovery;assert.equal(calls,2);assert.equal(timers.size,0);cancel();
+  assert.equal(queueAutoPageDelay({...page,error:new ApiError('failed',500)}),null);
+ }finally{Date.now=originalNow;global.setTimeout=originalSchedule;global.clearTimeout=originalCancel;}
+});
 test('bounded dependent reconciliation refreshes plan details and conflicts without duplicating counter controls',async()=>{
  const {refreshCounterDependents}=require('../src/vendor/queueCounterLiveUpdates.ts');
  const client=new QueryClient({defaultOptions:{queries:{retry:false,staleTime:Infinity}}});
