@@ -16,6 +16,11 @@ try {
   assert.equal((first.match(/frame-ancestors 'none'/g) || []).length, 5); // two servers and three nested overrides
   assert.match(first, /add_header X-Existing "one" always;/); assert.match(first, /add_header Cache-Control "max-age=30" always;/); assert.match(first, /add_header X-Inner "ok";/); assert.match(first, /server_name api\.getprio\.online; add_header X-API untouched;/);
   fs.writeFileSync(site, first.replace('add_header Referrer-Policy "no-referrer" always;', 'add_header Referrer-Policy "origin" always;')); assert.throws(() => execFileSync('python3', [helper, 'verify', site], { stdio: 'pipe' }));
+  for (const quotedName of ['"Referrer-Policy"', "'Referrer-Policy'"]) {
+    fs.writeFileSync(site, `server { server_name app.getprio.online; add_header ${quotedName} "unsafe-url" always; }`);
+    assert.throws(() => execFileSync('python3', [helper, 'apply', site], { stdio: 'pipe' }));
+    assert.throws(() => execFileSync('python3', [helper, 'verify', site], { stdio: 'pipe' }));
+  }
   const include = path.join(dir, 'headers.conf'); fs.writeFileSync(include, 'add_header X-External value;\n');
   fs.writeFileSync(site, `server { server_name app.getprio.online; location / { include ${include}; } }`); assert.throws(() => execFileSync('python3', [helper, 'apply', site], { stdio: 'pipe' }));
   fs.writeFileSync(include, 'ssl_protocols TLSv1.2 TLSv1.3;\n'); apply(site); verify(site);

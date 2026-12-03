@@ -17,6 +17,9 @@ with tempfile.TemporaryDirectory(prefix='getprio-nginx-http-') as temp:
     cert_config.write_text('[req]\ndistinguished_name=dn\nx509_extensions=local\n[dn]\n[local]\nsubjectAltName=IP:127.0.0.1\n')
     subprocess.run(['openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', str(root / 'key.pem'), '-out', str(root / 'cert.pem'), '-subj', '/CN=app.getprio.online', '-days', '1', '-config', str(cert_config)], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     site = root / 'site.conf'
+    conflicting_site = root / 'conflicting.conf'
+    conflicting_site.write_text('server { server_name app.getprio.online; add_header "Referrer-Policy" "unsafe-url" always; }')
+    assert subprocess.run(['python3', str(helper), 'apply', str(conflicting_site)], capture_output=True).returncode != 0
     site.write_text(f'''server {{ listen 127.0.0.1:{port}; server_name app.getprio.online; root {root};
       add_header X-Parent present always;
       location / {{ try_files $uri /index.html; }}

@@ -24,12 +24,14 @@ for required in "$site_file" "$developer_site_file"; do
 done
 
 # Validate every active literal browser server, including duplicate virtual hosts.
+# The top-level modules-enabled directory contains main-context module loaders,
+# not browser server blocks, and may link to the system module directory.
 python3 "$(dirname "$0")/nginx-document-security.py" verify "$site_file"
 python3 "$(dirname "$0")/nginx-document-security.py" verify "$developer_site_file"
 if [[ -n "$config_dir" && -d "$config_dir" ]]; then
   while IFS= read -r config_file; do
     python3 "$(dirname "$0")/nginx-document-security.py" verify "$config_file"
-  done < <(find "$config_dir" \( -type f -o -type l \) -print)
+  done < <(find "$config_dir" -path "${config_dir%/}/modules-enabled" -prune -o \( -type f -o -type l \) -print)
 fi
 
 site_contents="$(cat "$site_file")"

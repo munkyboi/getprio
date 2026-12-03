@@ -111,7 +111,8 @@ def check_context_directive(directive):
         safe_include(directive[1].strip('"\''))
     if directive[0] in ('add_header', 'add_header_inherit') and len(directive) > 1:
         if directive[0] == 'add_header_inherit': raise ValueError('unsupported add_header_inherit')
-        if directive[1].lower() == 'referrer-policy' and (len(directive) < 3 or directive[2].strip('"\'') != 'no-referrer'):
+        if '\\' in directive[1]: raise ValueError('escaped header name cannot be safely inspected')
+        if directive[1].strip('"\'').lower() == 'referrer-policy' and (len(directive) < 3 or directive[2].strip('"\'') != 'no-referrer'):
             raise ValueError('conflicting existing Referrer-Policy')
 
 def checked_contexts(node):
