@@ -621,10 +621,9 @@ export default function BookingRequestPage({ renderPresentation, renderResourceS
         }).finally(()=>{if(controller===requestController)controller=undefined;});
     };
     const onVisibility=()=>{
-      if(document.visibilityState!=="visible"){
-        window.clearTimeout(timer);
-        if(controller){controller.abort();controller=undefined;dueAt=Date.now();}
-      }else arm();
+      if(document.visibilityState==="visible"){arm();return;}
+      window.clearTimeout(timer);
+      if(controller){controller.abort();controller=undefined;dueAt=Date.now();}
     };
     document.addEventListener("visibilitychange",onVisibility);
     schedule(0);
@@ -1156,6 +1155,16 @@ export default function BookingRequestPage({ renderPresentation, renderResourceS
     await submitBooking(buildBookingPayload(verificationToken));
   }
 
+  function recoverBookingConflict(submitError: unknown) {
+    if(!(submitError instanceof ApiError&&submitError.status===409))return;
+    setOtp(null);
+    setOtpCode("");
+    setBookingVerificationToken("");
+    setSelectedSlotStartAt("");
+    setSlotsRetry(value=>value+1);
+    setCatalogRetry(value=>value+1);
+  }
+
   async function handleSubmit(event?: FormEvent<HTMLFormElement>) {
     event?.preventDefault();
     if (submitting) return;
@@ -1224,14 +1233,7 @@ export default function BookingRequestPage({ renderPresentation, renderResourceS
 
       await continueAfterVerification(bookingVerificationToken);
     } catch (submitError) {
-      if(submitError instanceof ApiError&&submitError.status===409){
-        setOtp(null);
-        setOtpCode("");
-        setBookingVerificationToken("");
-        setSelectedSlotStartAt("");
-        setSlotsRetry(value=>value+1);
-        setCatalogRetry(value=>value+1);
-      }
+      recoverBookingConflict(submitError);
       showCustomerError(getErrorMessage(submitError), "Could not continue booking");
     } finally {
       setSubmitting(false);
@@ -1548,9 +1550,8 @@ export default function BookingRequestPage({ renderPresentation, renderResourceS
                             </div>
                             {selectedSlot ? <Badge color="teal" variant="light">Selected</Badge> : null}
                           </Group>
-                          {slotsLoading ? (
-                            <Text c="dimmed" size="sm">Loading available times...</Text>
-                          ) : visibleSlots.length ? (
+                          {slotsLoading && <Text c="dimmed" size="sm">Loading available times...</Text>}
+                          {!slotsLoading && visibleSlots.length > 0 && (
                             <div aria-label="Available start times" role="radiogroup">
                               <Carousel
                                 className="booking-time-slot-carousel"
@@ -1594,9 +1595,8 @@ export default function BookingRequestPage({ renderPresentation, renderResourceS
                                 ))}
                               </Carousel>
                             </div>
-                          ) : (
-                            <Alert color="yellow">No available slots for this date.</Alert>
                           )}
+                          {!slotsLoading && visibleSlots.length === 0 && <Alert color="yellow">No available slots for this date.</Alert>}
                           {selectedSlot ? (
                             <Card className="booking-time-slot-summary" p="sm" withBorder>
                               <Text c="dimmed" size="xs">Selected slot</Text>
