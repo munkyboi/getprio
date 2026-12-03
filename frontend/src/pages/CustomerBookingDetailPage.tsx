@@ -17,7 +17,7 @@ import type {
   SubmitBookingPaymentProofRequest
 } from "@shared";
 import { customerTicketStatus } from "../customer/utils/customerTicketStatus";
-import { API_BASE_URL, ApiError, apiRequest } from "../api/client";
+import { ApiError, apiRequest, runtimeApiBaseUrl } from "../api/client";
 import { customerAccountApi } from "../api/customerAccount";
 import ResourceErrorState from "../components/ResourceErrorState";
 import FiveStarRatingInput from "../components/FiveStarRatingInput";
@@ -153,6 +153,29 @@ export function selectLinkedBookingFocusTicket(
   return snapshot.focusTicket;
 }
 
+export function parseOwnedBookingStreamDetail(
+  raw: string,
+  expected: Pick<CustomerBookingDetailResponse["booking"], "id" | "tenantId" | "locationId" | "tenantSlug" | "locationSlug" | "reference">,
+): CustomerBookingDetailResponse["booking"] | null {
+  try {
+    const booking = (JSON.parse(raw) as CustomerBookingDetailResponse).booking;
+    if (!booking || String(booking.id) !== String(expected.id) ||
+      String(booking.tenantId) !== String(expected.tenantId) ||
+      String(booking.locationId) !== String(expected.locationId) ||
+      booking.tenantSlug !== expected.tenantSlug || booking.locationSlug !== expected.locationSlug ||
+      booking.reference !== expected.reference ||
+      typeof booking.customerEmail !== "string" || typeof booking.status !== "string" ||
+      !Number.isFinite(Date.parse(String(booking.updatedAt)))) return null;
+    return booking;
+  } catch {
+    return null;
+  }
+}
+
+export function bookingStreamRetryDelay(attempt: number, retryAt = 0, now = Date.now()) {
+  return Math.max(Math.min(60_000, 2_000 * 2 ** Math.min(attempt, 5)), retryAt - now, 0);
+}
+
 export interface CustomerBookingDetailPresentationModel {
  booking: CustomerBookingDetailResponse["booking"]; vendorProfile: PublicVendorProfile|null; vendorTheme: PublicBoardThemeSettings|null;
  error:string; busy:boolean; proofBusy:boolean; arrivalBusy:boolean; proofViewBusy:boolean;
@@ -201,6 +224,8 @@ function OwnedBookingDetail({renderPresentation,renderUnavailable,renderLoading}
   useLayoutEffect(() => { gate.mount(); return () => gate.unmount(); }, [gate]);
   const isCurrent = (scope: number) => gate.sameScope(scope);
   const [booking, setBooking] = useState<CustomerBookingDetailResponse["booking"] | null>(null);
+  const bookingRef = useRef(booking);
+  bookingRef.current = booking;
   const [linkedQueue, setLinkedQueue] = useState<{ scope: string; ticket: NonNullable<QueueSnapshot["focusTicket"]> } | null>(null);
   const [reason, setReason] = useState("");
   const [paymentReference, setPaymentReference] = useState("");
@@ -243,9 +268,9 @@ function OwnedBookingDetail({renderPresentation,renderUnavailable,renderLoading}
     }
   }
 
-  const loadBooking = useCallback(async (options: { showLoading?: boolean } = {}) => {
+  const loadBooking = useCallback(async (options: { showLoading?: boolean; signal?: AbortSignal } = {}) => {
     if (!token || !bookingId) {
-      return;
+      return null;
     }
 
     const generation = gate.begin();
@@ -254,17 +279,19 @@ function OwnedBookingDetail({renderPresentation,renderUnavailable,renderLoading}
     }
 
     try {
-      const data = await apiRequest<CustomerBookingDetailResponse>(`/account/bookings/${bookingId}`, { token });
-      if (!gate.current(generation)) return;
+      const data = await apiRequest<CustomerBookingDetailResponse>(`/account/bookings/${bookingId}`, { token, signal: options.signal });
+      if (!gate.current(generation) || options.signal?.aborted) return null;
       if (String(data.booking.id) !== bookingId) throw new Error("Booking does not match this page.");
       setBooking(data.booking);
       setError("");
       setResponseStatus(null);
+      return { ok: true as const };
     } catch (loadError) {
-      if (!gate.current(generation)) return;
+      if (!gate.current(generation) || options.signal?.aborted) return null;
       if (loadError instanceof ApiError && [401, 403, 404].includes(loadError.status)) setBooking(null);
       setResponseStatus(loadError instanceof ApiError ? loadError.status : null);
       setError(getErrorMessage(loadError));
+      return { ok: false as const, error: loadError };
     } finally {
       if (gate.current(generation)) {
         setLoading(false);
@@ -287,70 +314,209 @@ function OwnedBookingDetail({renderPresentation,renderUnavailable,renderLoading}
 
   useEffect(() => {
     if (!token || !bookingId) return undefined;
-    void loadBooking({ showLoading: true });
-    return () => { gate.invalidate(); };
+    let active = true;
+    let finished = false;
+    let attempts = 0;
+    let retryAt = 0;
+    let timer: number | null = null;
+    let controller: AbortController | null = null;
+    const clearTimer = () => { if (timer !== null) { window.clearTimeout(timer); } timer = null; };
+    const schedule = (delay: number) => {
+      clearTimer();
+      if (!active || finished || document.hidden) return;
+      timer = window.setTimeout(() => { timer = null; void read(); }, Math.max(delay, retryAt - Date.now(), 0));
+    };
+    const read = async () => {
+      if (!active || finished || document.hidden) return;
+      if (bookingRef.current) { finished = true; clearTimer(); return; }
+      controller?.abort();
+      const current = new AbortController();
+      controller = current;
+      const result = await loadBooking({ showLoading: attempts === 0, signal: current.signal });
+      if (!active || current.signal.aborted) return;
+      if (!result) { if (!bookingRef.current) { schedule(bookingStreamRetryDelay(attempts++, retryAt)); } return; }
+      if (controller === current) controller = null;
+      if (result.ok) { finished = true; return; }
+      const failure = result.error;
+      if (failure instanceof ApiError && [401, 403, 404].includes(failure.status)) { finished = true; return; }
+      if (failure instanceof ApiError && failure.status === 429) retryAt = Math.max(retryAt, failure.retryAt || 0);
+      schedule(bookingStreamRetryDelay(attempts++, retryAt));
+    };
+    const onVisibility = () => {
+      if (document.hidden) { clearTimer(); controller?.abort(); gate.invalidate(); }
+      else if (!finished && !bookingRef.current) schedule(0);
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    void read();
+    return () => {
+      active = false; clearTimer(); controller?.abort(); gate.invalidate();
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
   }, [bookingId, gate, loadBooking, token]);
 
   useEffect(() => {
-    if (!token || !booking?.tenantSlug || !booking.locationSlug) {
-      setLinkedQueue(null);
-      return undefined;
-    }
-
-    const linkedScope = JSON.stringify([booking.id, booking.tenantSlug, booking.locationSlug, booking.linkedTicket?.id, booking.linkedTicket?.lookupCode]);
-    const linkedBooking = booking;
+    const expected = bookingRef.current;
+    if (!token || !expected) return undefined;
     let active = true;
-    let requestId = 0;
-    const queuePath = `/public/tenant/${encodeURIComponent(booking.tenantSlug)}/location/${encodeURIComponent(booking.locationSlug)}`;
-    const loadLinkedQueue = () => {
-      if (!linkedBooking.linkedTicket) {
+    let terminal = false;
+    let attempts = 0;
+    let retryAt = 0;
+    let timer: number | null = null;
+    let controller: AbortController | null = null;
+    let source: EventSource | null = null;
+    const scope = gate.capture();
+    const closeStream = () => { source?.close(); source = null; };
+    const clearTimer = () => { if (timer !== null) { window.clearTimeout(timer); } timer = null; };
+    const scheduleRead = (delay: number) => {
+      clearTimer();
+      if (!active || terminal || document.hidden) return;
+      timer = window.setTimeout(() => { timer = null; void readBooking(); }, Math.max(delay, retryAt - Date.now(), 0));
+    };
+    const startStream = () => {
+      if (!active || terminal || document.hidden || source) return;
+      const stream = new EventSource(`${runtimeApiBaseUrl()}/account/bookings/${encodeURIComponent(expected.id)}/stream`, { withCredentials: true });
+      source = stream;
+      stream.addEventListener("booking", (event) => {
+        if (!active || source !== stream || !gate.sameScope(scope)) return;
+        const next = parseOwnedBookingStreamDetail((event as MessageEvent).data, expected);
+        if (!next) { recover(); return; }
+        gate.invalidate(); // Fence an older in-flight GET before applying the stream snapshot.
+        setBooking(current => current && toTimestamp(next.updatedAt) >= toTimestamp(current.updatedAt) ? next : current);
+        setError("");
+        setResponseStatus(null);
+        attempts = 0;
+        retryAt = 0;
+      });
+      stream.onerror = () => recover();
+    };
+    const recover = () => {
+      if (!active || !source) return;
+      closeStream(); // Native EventSource retry conceals 429 and Retry-After.
+      scheduleRead(bookingStreamRetryDelay(attempts++, retryAt));
+    };
+    const readBooking = async () => {
+      if (!active || terminal || document.hidden) return;
+      controller?.abort();
+      const read = new AbortController();
+      controller = read;
+      const result = await loadBooking({ signal: read.signal });
+      if (!active || read.signal.aborted || !gate.sameScope(scope)) return;
+      if (controller === read) controller = null;
+      if (result?.ok) { retryAt = 0; startStream(); return; }
+      if (!result) {
+        if (!source) scheduleRead(bookingStreamRetryDelay(attempts++, retryAt));
+        return;
+      }
+      const failure = result.error;
+      if (failure instanceof ApiError && [401, 403, 404].includes(failure.status)) {
+        terminal = true;
+        closeStream();
+        clearTimer();
         setLinkedQueue(null);
         return;
       }
-      const currentRequest = ++requestId;
-      void apiRequest<QueueSnapshot>(`${queuePath}/queue?lookupCode=${encodeURIComponent(linkedBooking.linkedTicket.lookupCode)}`, { token })
-        .then(snapshot => {
-          if (!active || currentRequest !== requestId) return;
-          const ticket = selectLinkedBookingFocusTicket(snapshot, linkedBooking);
-          setLinkedQueue(ticket ? { scope: linkedScope, ticket } : null);
-        })
-        .catch(() => {
-          if (active && currentRequest === requestId) setLinkedQueue(null);
-        });
+      if (failure instanceof ApiError && failure.status === 429) retryAt = Math.max(retryAt, failure.retryAt || 0);
+      scheduleRead(bookingStreamRetryDelay(attempts++, retryAt));
     };
-    void loadLinkedQueue();
-    const streamUrl = `${API_BASE_URL}${queuePath}/stream`;
-    const eventSource = new EventSource(streamUrl);
-    eventSource.onopen = () => {
-      void loadBooking();
-      loadLinkedQueue();
+    const onVisibility = () => {
+      if (document.hidden) {
+        clearTimer(); closeStream(); controller?.abort(); gate.invalidate();
+      } else if (!terminal) scheduleRead(0);
     };
-    eventSource.onmessage = () => {
-      void loadBooking();
-      loadLinkedQueue();
-    };
-
-    const intervalId = window.setInterval(() => {
-      void loadBooking();
-      loadLinkedQueue();
-    }, 10000);
-
-    const handleVisibilityChange = () => {
-      if (document.visibilityState === "visible") {
-        void loadBooking();
-        loadLinkedQueue();
-      }
-    };
-    document.addEventListener("visibilitychange", handleVisibilityChange);
-
+    document.addEventListener("visibilitychange", onVisibility);
+    startStream();
     return () => {
       active = false;
-      requestId += 1;
-      eventSource.close();
-      window.clearInterval(intervalId);
-      document.removeEventListener("visibilitychange", handleVisibilityChange);
+      clearTimer(); closeStream(); controller?.abort();
+      document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [booking?.id, booking?.locationSlug, booking?.tenantSlug, booking?.linkedTicket?.id, booking?.linkedTicket?.lookupCode, loadBooking, token]);
+  }, [booking?.id, booking?.tenantId, booking?.locationId, booking?.tenantSlug, booking?.locationSlug, booking?.reference, gate, loadBooking, token]);
+
+  useEffect(() => {
+    const linkedBooking = bookingRef.current;
+    if (!token || !linkedBooking?.linkedTicket || !linkedBooking.tenantSlug || !linkedBooking.locationSlug) {
+      setLinkedQueue(null);
+      return undefined;
+    }
+    const linkedScope = JSON.stringify([linkedBooking.id, linkedBooking.tenantSlug, linkedBooking.locationSlug, linkedBooking.linkedTicket.id, linkedBooking.linkedTicket.lookupCode]);
+    const queuePath = `/public/tenant/${encodeURIComponent(linkedBooking.tenantSlug)}/location/${encodeURIComponent(linkedBooking.locationSlug)}`;
+    const query = `?lookupCode=${encodeURIComponent(linkedBooking.linkedTicket.lookupCode)}`;
+    let active = true;
+    let terminal = false;
+    let attempts = 0;
+    let retryAt = 0;
+    let timer: number | null = null;
+    let controller: AbortController | null = null;
+    let source: EventSource | null = null;
+    let requestId = 0;
+    const closeStream = () => { source?.close(); source = null; };
+    const clearTimer = () => { if (timer !== null) { window.clearTimeout(timer); } timer = null; };
+    const scheduleRead = (delay: number) => {
+      clearTimer();
+      if (!active || terminal || document.hidden) return;
+      timer = window.setTimeout(() => { timer = null; void readQueue(); }, Math.max(delay, retryAt - Date.now(), 0));
+    };
+    const recover = () => {
+      if (!active || !source) return;
+      closeStream();
+      requestId += 1;
+      controller?.abort();
+      scheduleRead(bookingStreamRetryDelay(attempts++, retryAt));
+    };
+    const startStream = () => {
+      if (!active || terminal || document.hidden || source) return;
+      const stream = new EventSource(`${runtimeApiBaseUrl()}${queuePath}/stream${query}`, { withCredentials: true });
+      source = stream;
+      stream.onmessage = (event) => {
+        if (!active || source !== stream) return;
+        try {
+          const ticket = selectLinkedBookingFocusTicket(JSON.parse(event.data) as QueueSnapshot, linkedBooking);
+          if (!ticket) { recover(); return; }
+          requestId += 1;
+          controller?.abort();
+          setLinkedQueue({ scope: linkedScope, ticket });
+          attempts = 0;
+          retryAt = 0;
+        } catch { recover(); }
+      };
+      stream.onerror = recover;
+    };
+    const readQueue = async () => {
+      if (!active || terminal || document.hidden) return;
+      controller?.abort();
+      const read = new AbortController();
+      controller = read;
+      const currentRequest = ++requestId;
+      try {
+        const snapshot = await apiRequest<QueueSnapshot>(`${queuePath}/queue${query}`, { token, signal: read.signal });
+        if (!active || currentRequest !== requestId || read.signal.aborted) return;
+        const ticket = selectLinkedBookingFocusTicket(snapshot, linkedBooking);
+        if (!ticket) throw new Error("Linked queue ticket could not be verified.");
+        setLinkedQueue({ scope: linkedScope, ticket });
+        retryAt = 0;
+        startStream();
+      } catch (error_) {
+        if (!active || currentRequest !== requestId || read.signal.aborted) return;
+        if (error_ instanceof ApiError && [401, 403, 404].includes(error_.status)) {
+          terminal = true; closeStream(); clearTimer(); setLinkedQueue(null); return;
+        }
+        if (error_ instanceof ApiError && error_.status === 429) retryAt = Math.max(retryAt, error_.retryAt || 0);
+        scheduleRead(bookingStreamRetryDelay(attempts++, retryAt));
+      } finally { if (controller === read) controller = null; }
+    };
+    const onVisibility = () => {
+      if (document.hidden) { clearTimer(); closeStream(); controller?.abort(); }
+      else if (!terminal) scheduleRead(0);
+    };
+    setLinkedQueue(null);
+    document.addEventListener("visibilitychange", onVisibility);
+    startStream(); // Initial scoped event is a complete queue snapshot; no healthy GET is needed.
+    return () => {
+      active = false; requestId += 1;
+      clearTimer(); closeStream(); controller?.abort();
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [booking?.id, booking?.tenantSlug, booking?.locationSlug, booking?.linkedTicket?.id, booking?.linkedTicket?.lookupCode, token]);
 
   useEffect(() => {
     if (!booking?.tenantSlug) {
