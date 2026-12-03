@@ -89,8 +89,9 @@ export default function MaintenanceBoundary({ children, renderPresentation }: { 
       if (Date.now() < retryAt.current) { schedule(recover); return; }
       try {
         const result = await refetch.current();
-        if (closed || isHidden()) return;
+        if (closed) return;
         if (result.error) throw result.error;
+        if (isHidden()) return;
         if (result.data) connect();
         else schedule(recover);
       } catch (error) {

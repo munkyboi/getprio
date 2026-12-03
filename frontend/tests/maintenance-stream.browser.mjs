@@ -27,7 +27,7 @@ export default async function verify(page, origin = 'http://127.0.0.1:5219', lon
       getCount += 1
       const snapshot = response
       if (slowGet) await new Promise(resolve => setTimeout(resolve, 6_000))
-      await route.fulfill({ status: limited ? 429 : 200, contentType: 'application/json', headers: { ...headers, ...(limited ? { 'Retry-After': '3' } : {}) }, body: JSON.stringify(limited ? { message: 'Too many requests' } : snapshot) })
+      await route.fulfill({ status: limited ? 429 : 200, contentType: 'application/json', headers: { ...headers, ...(limited ? { 'Retry-After': '3' } : {}) }, body: JSON.stringify(limited ? { message: 'Too many requests', retryAt: Date.now() + 3_000 } : snapshot) })
     } else if (route.request().method() === 'OPTIONS') {
       await route.fulfill({ status: 200, headers })
     } else {
@@ -102,4 +102,21 @@ export default async function verify(page, origin = 'http://127.0.0.1:5219', lon
   await page.waitForTimeout(300)
   if (getCount !== beforeManual429 + 1) throw new Error('Manual refresh bypassed the 429 cooldown')
   if (!await page.evaluate(() => window.__maintenanceStreams.findLast(stream => stream.url.endsWith('/public/maintenance/stream')).closed === false)) throw new Error('Manual 429 closed the healthy maintenance stream')
+  limited = false
+  await page.waitForTimeout(3_100)
+  limited = true
+  slowGet = true
+  const delayed429 = page.waitForRequest(request => new URL(request.url()).pathname.endsWith('/public/maintenance') && request.method() === 'GET')
+  await page.evaluate(() => window.__maintenanceStreams.findLast(stream => !stream.closed).emit('maintenance', { revision: '8', enabled: false, forceScreen: true, message: 'Invalid status' }))
+  await delayed429
+  await page.evaluate(() => { window.__testVisibility = 'hidden'; document.dispatchEvent(new Event('visibilitychange')) })
+  await page.waitForTimeout(6_200)
+  const hiddenGets = getCount
+  await page.evaluate(() => { window.__testVisibility = 'visible'; document.dispatchEvent(new Event('visibilitychange')) })
+  await page.waitForTimeout(1_000)
+  requireCondition(getCount === hiddenGets, 'Visible resume ignored a 429 received while hidden')
+  limited = false
+  slowGet = false
+  response = { revision: '9', enabled: false, forceScreen: false, message: 'Maintenance ended' }
+  await page.getByRole('heading', { name: 'GetPrio is undergoing maintenance' }).waitFor({ state: 'hidden', timeout: 15_000 })
 }
