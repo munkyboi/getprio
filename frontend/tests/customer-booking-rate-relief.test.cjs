@@ -4,7 +4,7 @@ const test=require('node:test');
 const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const path=require('node:path');
-const {nextBookingRefreshDelay,availableBookingSlots,sameBookingCatalog}=require('../src/pages/BookingRequestPage.tsx');
+const {nextBookingRefreshDelay,nextBookingVisibilityDelay,availableBookingSlots,sameBookingCatalog}=require('../src/pages/BookingRequestPage.tsx');
 
 test('transient failures back off and a shared Retry-After deadline dominates both refresh loops',()=>{
   const now=1_000_000;
@@ -13,6 +13,15 @@ test('transient failures back off and a shared Retry-After deadline dominates bo
   assert.equal(nextBookingRefreshDelay(6,0,now),60_000);
   assert.equal(nextBookingRefreshDelay(2,now+90_000,now),90_000);
   assert.equal(nextBookingRefreshDelay(2,now-1,now),4_000);
+});
+
+test('short visibility changes keep the original due time; overdue reads resume once',()=>{
+  const now=1_000_000;
+  assert.equal(nextBookingVisibilityDelay(now+300_000,0,now+1_000),299_000);
+  assert.equal(nextBookingVisibilityDelay(now+60_000,0,now+1_000),59_000);
+  assert.equal(nextBookingVisibilityDelay(now+60_000,0,now+61_000),0);
+  assert.equal(nextBookingVisibilityDelay(now,now+90_000,now+1_000),89_000);
+  assert.equal(nextBookingVisibilityDelay(now+60_000,now+90_000,now+1_000),89_000);
 });
 
 test('expired starts leave the display and cannot remain selected as the clock advances',()=>{
@@ -53,5 +62,6 @@ test('switching branch fences prior responses without clearing an active 429 dea
   assert.match(catalogEffect,/if\(!active\|\|requestController\.signal\.aborted\)return/);
   assert.match(catalogEffect,/controller\?\.abort\(\)/);
   assert.doesNotMatch(catalogEffect,/formRetryAtRef\.current\s*=\s*0/);
-  assert.match(source,/Math\.max\(delay,formRetryAtRef\.current-Date\.now\(\),0\)/g);
+  assert.match(source,/nextBookingVisibilityDelay\(dueAt,formRetryAtRef\.current\)/g);
+  assert.doesNotMatch(source,/else schedule\(0\)/);
 });

@@ -74,6 +74,10 @@ export function nextBookingRefreshDelay(errorCount: number, retryAt = 0, now = D
   return Math.max(Math.min(2_000 * 2 ** Math.min(errorCount - 1, 5), RETRY_CAP_MS), retryAt - now, 0);
 }
 
+export function nextBookingVisibilityDelay(dueAt: number, retryAt: number, now = Date.now()) {
+  return Math.max(dueAt - now, retryAt - now, 0);
+}
+
 export function availableBookingSlots(slots: BookingSlotSummary[], now: number) {
   return slots.filter(slot => toTimestamp(slot.startAt) > now);
 }
@@ -590,10 +594,12 @@ export default function BookingRequestPage({ renderPresentation, renderResourceS
     let timer:number|undefined;
     let controller:AbortController|undefined;
     let failures=0;
-    const schedule=(delay:number)=>{
+    let dueAt=Date.now();
+    const arm=()=>{
       window.clearTimeout(timer);
-      if(active&&document.visibilityState==="visible") timer=window.setTimeout(refresh,Math.max(delay,formRetryAtRef.current-Date.now(),0));
+      if(active&&document.visibilityState==="visible") timer=window.setTimeout(refresh,nextBookingVisibilityDelay(dueAt,formRetryAtRef.current));
     };
+    const schedule=(delay:number)=>{dueAt=Date.now()+delay;arm();};
     const refresh=()=>{
       if(!active||document.visibilityState!=="visible"||controller)return;
       if(formRetryAtRef.current>Date.now()){schedule(formRetryAtRef.current-Date.now());return;}
@@ -616,8 +622,9 @@ export default function BookingRequestPage({ renderPresentation, renderResourceS
     };
     const onVisibility=()=>{
       if(document.visibilityState!=="visible"){
-        window.clearTimeout(timer);controller?.abort();controller=undefined;
-      }else schedule(0);
+        window.clearTimeout(timer);
+        if(controller){controller.abort();controller=undefined;dueAt=Date.now();}
+      }else arm();
     };
     document.addEventListener("visibilitychange",onVisibility);
     schedule(0);
@@ -882,10 +889,12 @@ export default function BookingRequestPage({ renderPresentation, renderResourceS
     let timer:number|undefined;
     let controller:AbortController|undefined;
     let failures=0;
-    const schedule=(delay:number)=>{
+    let dueAt=Date.now();
+    const arm=()=>{
       window.clearTimeout(timer);
-      if(active&&document.visibilityState==="visible")timer=window.setTimeout(refresh,Math.max(delay,formRetryAtRef.current-Date.now(),0));
+      if(active&&document.visibilityState==="visible")timer=window.setTimeout(refresh,nextBookingVisibilityDelay(dueAt,formRetryAtRef.current));
     };
+    const schedule=(delay:number)=>{dueAt=Date.now()+delay;arm();};
 
     const requestedItems = selectedBundleServices.map((service) => ({
       serviceSlug: service.slug,
@@ -952,8 +961,9 @@ export default function BookingRequestPage({ renderPresentation, renderResourceS
     };
     const onVisibility=()=>{
       if(document.visibilityState!=="visible"){
-        window.clearTimeout(timer);controller?.abort();controller=undefined;
-      }else schedule(0);
+        window.clearTimeout(timer);
+        if(controller){controller.abort();controller=undefined;dueAt=Date.now();}
+      }else arm();
     };
     document.addEventListener("visibilitychange",onVisibility);
     schedule(0);
