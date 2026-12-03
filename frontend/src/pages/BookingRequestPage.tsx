@@ -1738,6 +1738,7 @@ export default function BookingRequestPage({ renderPresentation, renderResourceS
                           color="dark"
                           disabled={
                             submitting ||
+                            Boolean(slotsError) ||
                             !vendor?.services.length ||
                             !selectedSlot ||
                             ((!selectedBundleServices.length)) ||

@@ -90,4 +90,5 @@ test('stale catalog slot errors reconcile the catalog and stop stale slot retrie
   assert.doesNotMatch(staleBranch,/refreshTimer\.schedule/);
   assert.match(source,/if\(!active\|\|waitingForCatalogChange\|\|document\.visibilityState!=="visible"\|\|controller\)return/);
   assert.match(source,/if\(slotsNeedCatalogRefresh\)setCatalogRetry\(value=>value\+1\)/);
+  assert.match(source,/disabled=\{\s*submitting \|\|\s*Boolean\(slotsError\)/);
 });
