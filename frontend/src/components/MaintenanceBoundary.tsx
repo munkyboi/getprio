@@ -49,14 +49,15 @@ export default function MaintenanceBoundary({ children, renderPresentation }: { 
       return previous && BigInt(previous.revision) > BigInt(next.revision) ? previous : next;
     },
     staleTime: 60_000, refetchOnWindowFocus: false,
-    retry: (count, error) => !(error instanceof ApiError && error.status === 429) && count < 1,
+    retry: false,
   });
   const refetch = useRef(status.refetch);
   refetch.current = status.refetch;
   const retryAt = useRef(0);
   const retryAction = useRef<() => void>(() => {});
+  const initialCheckPending = status.isPending && !status.isFetched;
   useEffect(() => {
-    if (status.isPending) return;
+    if (initialCheckPending) return;
     const isHidden = () => document.visibilityState === 'hidden';
     let closed = false;
     let stream: EventSource | null = null;
@@ -126,7 +127,6 @@ export default function MaintenanceBoundary({ children, renderPresentation }: { 
             const current = queryClient.getQueryData<Status>(STATUS_KEY);
             if (current && BigInt(snapshot.revision) < BigInt(current.revision)) return;
             failures = 0;
-            retryAt.current = 0;
             if (!current || BigInt(snapshot.revision) > BigInt(current.revision)) queryClient.setQueryData(STATUS_KEY, snapshot);
           } catch { closeStream(); failures += 1; schedule(recover); }
         });
@@ -158,7 +158,7 @@ export default function MaintenanceBoundary({ children, renderPresentation }: { 
       else schedule(recover);
     }
     return () => { closed = true; closeStream(); clearTimer(); document.removeEventListener('visibilitychange', visibility); retryAction.current = () => {}; };
-  }, [status.isPending, queryClient]);
+  }, [initialCheckPending, queryClient]);
   const staffPath = pathname.startsWith('/dashboard') && activeMemberships(user?.tenants || []).length > 0;
   // This only keeps the return UI reachable. The backend independently verifies
   // the stored paid payment and OTP; query parameters never authorize intake.
@@ -173,8 +173,8 @@ export default function MaintenanceBoundary({ children, renderPresentation }: { 
     heading.current?.focus();
     return () => { document.title = previousTitle; };
   }, [forced]);
-  if (renderPresentation) return renderPresentation({ pending: !exempt && status.isPending, forced: Boolean(forced), enabled: Boolean(status.data?.enabled), message: status.data?.message || "", isError: status.isError, isFetching: status.isFetching, headingRef: heading, children, onRetry: () => retryAction.current() });
-  if (!exempt && status.isPending) return <Container className="maintenance-page" size="sm"><Stack align="center"><Loader aria-label="Checking service availability" /><Text>Checking service availability…</Text></Stack></Container>;
+  if (renderPresentation) return renderPresentation({ pending: !exempt && initialCheckPending, forced: Boolean(forced), enabled: Boolean(status.data?.enabled), message: status.data?.message || "", isError: status.isError, isFetching: status.isFetching, headingRef: heading, children, onRetry: () => retryAction.current() });
+  if (!exempt && initialCheckPending) return <Container className="maintenance-page" size="sm"><Stack align="center"><Loader aria-label="Checking service availability" /><Text>Checking service availability…</Text></Stack></Container>;
   if (forced) return <Container className="maintenance-page" size="sm">
     <Paper p="xl" radius="xl" withBorder><Stack gap="lg">
       <BrandMark />
