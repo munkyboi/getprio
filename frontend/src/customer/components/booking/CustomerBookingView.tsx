@@ -8,7 +8,7 @@ import { Field, FieldGroup, FieldLabel } from "../shadcn/field";
 import { Textarea } from "../shadcn/textarea";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
-import { CustomerDrawer, CustomerDrawerClose, CustomerDrawerContent, CustomerDrawerTitle, CustomerDrawerDescription } from "../shadcn/drawer";
+import { CustomerDrawer, CustomerDrawerClose, CustomerDrawerContent, CustomerDrawerTitle, CustomerDrawerDescription, CustomerDrawerBody } from "../shadcn/drawer";
 import {
   ArrowLeft as IconArrowLeft,
   Check as IconCheck,
@@ -450,7 +450,7 @@ export function CustomerBookingView({
                 <IconX />
               </CustomerDrawerClose>
             </header>
-            <div className="customer-drawer-body">
+            <CustomerDrawerBody>
               <form id="customer-booking-verify" onSubmit={submitWhenSlotsReady}>
                 <CustomerOtpField
                   label="Email verification code"
@@ -473,7 +473,7 @@ export function CustomerBookingView({
                   {m.resendOtpLabel}
                 </Button>
               </form>
-            </div>
+            </CustomerDrawerBody>
             <footer className="customer-drawer-footer">
               <CustomerDrawerClose disabled={m.submitting} render={<Button type="button" variant="outline" />}>Cancel verification</CustomerDrawerClose>
               <Button

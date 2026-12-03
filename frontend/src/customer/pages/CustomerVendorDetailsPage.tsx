@@ -6,8 +6,6 @@ import { VendorReviews } from "../components/vendor/VendorReviews";
 import { Link, useLocation, useParams, useSearchParams } from "react-router-dom";
 import {
   Info,
-  Check,
-  Plus,
   ArrowLeft as IconArrowLeft,
   Clock as IconClock,
   Heart as IconHeart,
@@ -122,10 +120,6 @@ export default function CustomerVendorDetailsPage() {
   useEffect(() => { if (!reviewApi) return; const update=()=>setReviewIndex(reviewApi.selectedScrollSnap()); reviewApi.on("select", update); update(); return () => {reviewApi.off("select",update);}; },[reviewApi]);
   const [failedCover, setFailedCover] = useState("");
   const [failedLogo, setFailedLogo] = useState("");
-  const [selectedServiceSlugs, setSelectedServiceSlugs] = useState<string[]>([]);
-  useEffect(() => {
-    setSelectedServiceSlugs([]);
-  }, [selected?.slug]);
   if (data.profile.isPending) return <p role="status">Loading vendor…</p>;
   if (data.profile.error || !vendor)
     return (
@@ -153,9 +147,6 @@ export default function CustomerVendorDetailsPage() {
   const queueMetrics = currentQueue ? getCustomerQueueCardMetrics(currentQueue) : null;
   const bookingQuery = new URLSearchParams();
   if (selected) bookingQuery.set("location", selected.slug);
-  if (selectedServiceSlugs.length) {
-    bookingQuery.set("services", selectedServiceSlugs.join(","));
-  }
   const bookingPath = `/vendors/${encodeURIComponent(vendor.slug)}/book?${bookingQuery}`;
   return (
     <section className="customer-vendor-details" ref={vendorSectionRef} tabIndex={-1}>
@@ -288,14 +279,27 @@ export default function CustomerVendorDetailsPage() {
         <section>
           <h2>About</h2>
           {vendor.description ? (
-            <RichCampaignDescription
-              className={aboutExpanded ? "customer-vendor-about" : "customer-vendor-about customer-vendor-about-clamped"}
-              content={vendor.description}
-            />
+            <div id="customer-vendor-about-content">
+              <RichCampaignDescription
+                className={aboutExpanded ? "customer-vendor-about" : "customer-vendor-about customer-vendor-about-clamped"}
+                content={vendor.description}
+              />
+            </div>
           ) : (
             <p>This vendor hasn’t added an introduction yet.</p>
           )}
-          {vendor.description && vendor.description.length > 160 ? <Button variant="ghost" onClick={() => setAboutExpanded(v => !v)}>{aboutExpanded ? "Show less" : "Read more"}</Button> : null}
+          {vendor.description && vendor.description.length > 160 ? (
+            <Button
+              type="button"
+              variant="ghost"
+              className="customer-vendor-about-toggle"
+              aria-expanded={aboutExpanded}
+              aria-controls="customer-vendor-about-content"
+              onClick={() => setAboutExpanded((value) => !value)}
+            >
+              {aboutExpanded ? "Show less" : "Read more"}
+            </Button>
+          ) : null}
         </section>
         <section>
           <h2>Locations</h2>
@@ -455,7 +459,7 @@ export default function CustomerVendorDetailsPage() {
           ) : data.services.data?.length ? (
             <div className="customer-vendor-services">
               {data.services.data.map((service) => (
-                <Card className="customer-vendor-service" data-selected={selectedServiceSlugs.includes(service.slug)} key={service.slug}>
+                <Card className="customer-vendor-service" key={service.slug}>
                   <div className="customer-service-image">
                     {service.imageUrl ? (
                       <ResponsiveDrawer
@@ -491,19 +495,7 @@ export default function CustomerVendorDetailsPage() {
                       {service.description ||
                         "Ask the vendor for more information about this service."}
                     </p>
-                  </ResponsiveDrawer>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon"
-                    aria-label={`${selectedServiceSlugs.includes(service.slug) ? "Remove" : "Select"} ${service.name}`}
-                    aria-pressed={selectedServiceSlugs.includes(service.slug)}
-                    onClick={() => setSelectedServiceSlugs((current) => current.includes(service.slug)
-                      ? current.filter((slug) => slug !== service.slug)
-                      : [...current, service.slug])}
-                  >
-                    {selectedServiceSlugs.includes(service.slug) ? <Check /> : <Plus />}
-                  </Button></CardFooter>
+                  </ResponsiveDrawer></CardFooter>
                 </Card>
               ))}
             </div>
@@ -558,11 +550,7 @@ export default function CustomerVendorDetailsPage() {
           <Button variant="outline" render={<Link to={bookingPath} />}>
             {queueType === "simple" ? "Book" : "Book services"}
           </Button>
-        ) : (
-          <Button variant="outline" disabled>
-            Book
-          </Button>
-        )}
+        ) : null}
         {vendor.capabilities.queue &&
         selected &&
         currentQueue &&

@@ -6,7 +6,7 @@ import {
   ScanLine as IconScan,
   ArrowRight as IconArrowRight,
 } from "lucide-react";
-import { CustomerDrawer, CustomerDrawerClose, CustomerDrawerContent, CustomerDrawerTitle, CustomerDrawerDescription } from "../components/shadcn/drawer";
+import { CustomerDrawer, CustomerDrawerClose, CustomerDrawerContent, CustomerDrawerTitle, CustomerDrawerDescription, CustomerDrawerBody } from "../components/shadcn/drawer";
 import { appUrl } from "../../surfaces/surfaceConfig";
 import { Button, Card, Input, Alert } from "../components/ui";
 import { CustomerPage } from "../components/account/CustomerPage";
@@ -131,7 +131,7 @@ export default function CustomerJoinEntryPage() {
                 Close
               </CustomerDrawerClose>
             </header>
-            <div className="customer-drawer-body">
+            <CustomerDrawerBody>
               <video
                 ref={setVideoElement}
                 autoPlay
@@ -140,7 +140,7 @@ export default function CustomerJoinEntryPage() {
                 className="customer-camera-video"
               />
               <p>Point your camera at the business&apos;s GetPrio queue QR code.</p>
-            </div>
+            </CustomerDrawerBody>
             <footer className="customer-drawer-footer">
               <CustomerDrawerClose render={<Button variant="outline" />}>Cancel scan</CustomerDrawerClose>
             </footer>
