@@ -13,7 +13,9 @@ with tempfile.TemporaryDirectory(prefix='getprio-nginx-http-') as temp:
         probe.bind(('127.0.0.1', 0)); port = probe.getsockname()[1]
     with socket.socket() as probe:
         probe.bind(('127.0.0.1', 0)); tls_port = probe.getsockname()[1]
-    subprocess.run(['openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', str(root / 'key.pem'), '-out', str(root / 'cert.pem'), '-subj', '/CN=app.getprio.online', '-days', '1'], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    cert_config = root / 'openssl.cnf'
+    cert_config.write_text('[req]\ndistinguished_name=dn\nx509_extensions=local\n[dn]\n[local]\nsubjectAltName=IP:127.0.0.1\n')
+    subprocess.run(['openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', str(root / 'key.pem'), '-out', str(root / 'cert.pem'), '-subj', '/CN=app.getprio.online', '-days', '1', '-config', str(cert_config)], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     site = root / 'site.conf'
     site.write_text(f'''server {{ listen 127.0.0.1:{port}; server_name app.getprio.online; root {root};
       add_header X-Parent present always;
@@ -51,7 +53,7 @@ with tempfile.TemporaryDirectory(prefix='getprio-nginx-http-') as temp:
                 if url.startswith('/assets/'): assert response.headers['Cache-Control'] == 'public'
                 else: assert response.headers['X-Parent'] == 'present'
         request = urllib.request.Request(f'https://127.0.0.1:{tls_port}/deep/route', headers={'Host': 'app.getprio.online'})
-        with urllib.request.urlopen(request, context=ssl._create_unverified_context(), timeout=3) as response:
+        with urllib.request.urlopen(request, context=ssl.create_default_context(cafile=str(root / 'cert.pem')), timeout=3) as response:
             assert response.status == 200
             assert response.headers.get_all('Content-Security-Policy') == ["frame-ancestors 'none'; base-uri 'self'; object-src 'none'"]
             assert response.headers.get_all('Referrer-Policy') == ['no-referrer']

@@ -29,7 +29,7 @@ fi
 
 if [[ "${NGINX_SKIP_RELOAD:-0}" == "1" ]]; then
   run_privileged() { "$@"; }
-elif [ "$(id -u)" -eq 0 ]; then
+elif [[ "$(id -u)" -eq 0 ]]; then
   run_privileged() { "$@"; }
 elif sudo -n true 2>/dev/null; then
   run_privileged() { sudo -n "$@"; }
@@ -79,12 +79,12 @@ if [[ -L "$developer_enabled_file" ]]; then had_enabled=1; old_enabled="$(readli
 elif [[ -e "$developer_enabled_file" ]]; then echo "Developer enabled path must be a symlink." >&2; exit 1; fi
 cleanup() { rm -f "$site_tmp" "$developer_site_tmp" "$old_site" "$old_developer" "$expanded_config"; }
 trap cleanup EXIT
-if [[ "${NGINX_SKIP_RELOAD:-0}" != 1 ]]; then
-  if ! run_privileged nginx -T > "$expanded_config" 2>/dev/null ||
-     ! python3 "$(dirname "$0")/nginx-document-security.py" guard-global "$expanded_config"; then
-    echo "Cannot safely preserve global Nginx headers; routing was not changed." >&2
-    exit 1
-  fi
+if [[ "${NGINX_SKIP_RELOAD:-0}" != 1 ]] && {
+  ! run_privileged nginx -T > "$expanded_config" 2>/dev/null ||
+  ! python3 "$(dirname "$0")/nginx-document-security.py" guard-global "$expanded_config";
+}; then
+  echo "Cannot safely preserve global Nginx headers; routing was not changed." >&2
+  exit 1
 fi
 python3 - "$site_tmp" <<'PYCODE'
 import pathlib, re, sys

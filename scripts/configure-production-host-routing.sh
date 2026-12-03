@@ -34,12 +34,12 @@ old_realip="$(mktemp)"
 expanded_config="$(mktemp)"
 had_realip=0
 trap 'rm -f "$tmp_file" "$old_site" "$old_realip" "$expanded_config"' EXIT
-if [[ "${NGINX_SKIP_RELOAD:-0}" != 1 ]]; then
-  if ! run_privileged nginx -T > "$expanded_config" 2>/dev/null ||
-     ! python3 "$(dirname "$0")/nginx-document-security.py" guard-global "$expanded_config"; then
-    echo "Cannot safely preserve global Nginx headers; routing was not changed." >&2
-    exit 1
-  fi
+if [[ "${NGINX_SKIP_RELOAD:-0}" != 1 ]] && {
+  ! run_privileged nginx -T > "$expanded_config" 2>/dev/null ||
+  ! python3 "$(dirname "$0")/nginx-document-security.py" guard-global "$expanded_config";
+}; then
+  echo "Cannot safely preserve global Nginx headers; routing was not changed." >&2
+  exit 1
 fi
 cp -p "$site_file" "$old_site"
 if [[ -f "$realip_include" ]]; then

@@ -1,3 +1,4 @@
+const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -8,6 +9,7 @@ const helper = path.join(__dirname, 'nginx-document-security.py');
 const site = path.join(dir, 'site.conf');
 const apply = file => execFileSync('python3', [helper, 'apply', file]);
 const verify = file => execFileSync('python3', [helper, 'verify', file]);
+test('document headers and rollback are safe', () => {
 try {
   const source = `server { listen 80; server_name app.getprio.online; add_header X-Existing "one" always; location / { try_files $uri /index.html; } location /assets { add_header Cache-Control "max-age=30" always; if ($request_method = GET) { add_header X-Inner "ok"; } } }\nserver { listen 443 ssl; server_name app.getprio.online; location / { add_header X-Other "value; brace { safe"; } }\nserver { server_name api.getprio.online; add_header X-API untouched; }\n`;
   fs.writeFileSync(site, source); apply(site); const first = fs.readFileSync(site, 'utf8'); verify(site); apply(site); assert.equal(fs.readFileSync(site, 'utf8'), first);
@@ -17,6 +19,17 @@ try {
   const include = path.join(dir, 'headers.conf'); fs.writeFileSync(include, 'add_header X-External value;\n');
   fs.writeFileSync(site, `server { server_name app.getprio.online; location / { include ${include}; } }`); assert.throws(() => execFileSync('python3', [helper, 'apply', site], { stdio: 'pipe' }));
   fs.writeFileSync(include, 'ssl_protocols TLSv1.2 TLSv1.3;\n'); apply(site); verify(site);
+  const outside = '/etc/passwd';
+  const escaped = path.join(dir, 'escaped');
+  fs.symlinkSync(outside, escaped);
+  assert.throws(() => execFileSync('python3', [helper, 'apply', escaped], { stdio: 'pipe' }));
+  fs.writeFileSync(site, `server { server_name app.getprio.online; include ${escaped}; }`);
+  assert.throws(() => execFileSync('python3', [helper, 'apply', site], { stdio: 'pipe' }));
+  assert.throws(() => execFileSync('python3', [helper, 'apply', `${dir}/../outside`], { stdio: 'pipe' }));
+  const insideLink = path.join(dir, 'inside-link');
+  fs.symlinkSync(include, insideLink);
+  fs.writeFileSync(site, `server { server_name app.getprio.online; include ${insideLink}; }`);
+  apply(site); verify(site);
   const expanded = path.join(dir, 'expanded'); fs.writeFileSync(expanded, 'events {} http { add_header X-Global hello; server { server_name app.getprio.online; } }');
   assert.throws(() => execFileSync('python3', [helper, 'guard-global', expanded], { stdio: 'pipe' }));
   fs.writeFileSync(expanded, 'events {} http { server { server_name app.getprio.online; add_header X-Local value; } }'); execFileSync('python3', [helper, 'guard-global', expanded]);
@@ -37,3 +50,4 @@ try {
   execFileSync('bash', [path.join(__dirname, 'configure-developer-hosts.sh')], { env: { ...env, NGINX_SKIP_RELOAD: '1' }, stdio: 'pipe' }); verify(developer);
   console.log('Nginx document security transform and rollback tests passed');
 } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
