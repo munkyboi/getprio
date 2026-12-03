@@ -94,3 +94,13 @@ test('stale catalog slot errors reconcile the catalog and stop stale slot retrie
   assert.match(source,/disabled=\{\s*submitting \|\|\s*Boolean\(slotsError\)/);
   assert.match(source,/if\(scopeChanged\)\{[\s\S]*?setSelectedSlotStartAt\(""\);setSlotsLoading\(true\);\s*setOtp\(null\);setOtpCode\(""\);setBookingVerificationToken\(""\)/);
 });
+
+test('pending verification responses cannot restore an invalidated booking time',()=>{
+  const source=fs.readFileSync(path.join(__dirname,'../src/pages/BookingRequestPage.tsx'),'utf8');
+  const submit=source.slice(source.indexOf('async function handleSubmit('),source.indexOf('async function handleSubmitPaymentProof('));
+  assert.match(source,/bookingAvailabilityEpochRef\.current\+\+;[\s\S]*setSelectedSlotStartAt\(""\)/);
+  assert.match(submit,/const availabilityEpoch=bookingAvailabilityEpochRef\.current/);
+  assert.match(submit,/if\(availabilityEpoch!==bookingAvailabilityEpochRef\.current\)return;\s*setOtp\(otpResponse\)/);
+  assert.match(submit,/if\(availabilityEpoch!==bookingAvailabilityEpochRef\.current\)return;\s*setBookingVerificationToken\(verified\.bookingVerificationToken\)/);
+  assert.match(submit,/if\(availabilityEpoch!==bookingAvailabilityEpochRef\.current\)return;\s*setOtp\(nextOtp\)/);
+});

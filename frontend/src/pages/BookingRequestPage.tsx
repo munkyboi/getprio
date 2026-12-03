@@ -534,6 +534,7 @@ export default function BookingRequestPage({ renderPresentation, renderResourceS
   const catalogScopeRef=useRef("");
   const slotsScopeRef=useRef("");
   const staleCatalogRefreshKeyRef=useRef("");
+  const bookingAvailabilityEpochRef=useRef(0);
   const [resourceSelectionError,setResourceSelectionError]=useState("");
   const [resourceRequestKey]=useState(()=>crypto.randomUUID());
   const bookingFlowAvailability=getCustomerBookingFlowAvailability(resourceCatalog,locationServices);
@@ -880,6 +881,7 @@ export default function BookingRequestPage({ renderPresentation, renderResourceS
   const availabilityScope=JSON.stringify([token,vendor?.slug,selectedLocationSlug,selectedServiceSlug,bookingDate,resourceMode,resourcePayload,resourceExecutionMode,executionMode,selectedBundleServices.map(service=>[service.slug,getBundleItemQuantity(service)]),quantityForRequest]);
   useEffect(() => {
     if (bookingId || !vendor || !selectedLocationSlug || !selectedServiceSlug || !bookingDate || !resourceCatalog || booking) {
+      bookingAvailabilityEpochRef.current++;
       setSlots([]);
       setSlotsLoading(false);
       setSelectedSlotStartAt("");
@@ -891,6 +893,7 @@ export default function BookingRequestPage({ renderPresentation, renderResourceS
     const scopedVendor=vendor;
 
     if (!canRequestCustomerBookingSlots(resourceMode, resourceCatalog, resourceSelections, resourceExecutionMode)) {
+      bookingAvailabilityEpochRef.current++;
       setSlots([]);
       setSlotsLoading(false);
       setSelectedSlotStartAt("");
@@ -906,6 +909,7 @@ export default function BookingRequestPage({ renderPresentation, renderResourceS
     const scopeChanged=slotsScopeRef.current!==scope;
     slotsScopeRef.current=scope;
     if(scopeChanged){
+      bookingAvailabilityEpochRef.current++;
       setSlots([]);setSlotsError("");setSlotsNeedCatalogRefresh(false);
       setSelectedSlotStartAt("");setSlotsLoading(true);
       setOtp(null);setOtpCode("");setBookingVerificationToken("");
@@ -961,6 +965,7 @@ export default function BookingRequestPage({ renderPresentation, renderResourceS
         if(slotError instanceof ApiError&&slotError.status===429)formRetryAtRef.current=Math.max(formRetryAtRef.current,slotError.retryAt||0);
         if(slotError instanceof ApiError&&slotError.code==="BOOKING_CATALOG_CHANGED"){
           waitingForCatalogChange=true;
+          bookingAvailabilityEpochRef.current++;
           setSlotsError("Service settings changed. Update services and available times.");
           setSlotsNeedCatalogRefresh(true);
           setOtp(null);setOtpCode("");setBookingVerificationToken("");
@@ -1213,6 +1218,7 @@ export default function BookingRequestPage({ renderPresentation, renderResourceS
 
     setSubmitting(true);
     setError("");
+    const availabilityEpoch=bookingAvailabilityEpochRef.current;
 
     try {
 
@@ -1242,6 +1248,7 @@ export default function BookingRequestPage({ renderPresentation, renderResourceS
             }
           }
         );
+        if(availabilityEpoch!==bookingAvailabilityEpochRef.current)return;
         setOtp(otpResponse);
         setOtpCode("");
         showCustomerSuccess("Verification code sent", "Check your email for the booking verification code.");
@@ -1259,6 +1266,7 @@ export default function BookingRequestPage({ renderPresentation, renderResourceS
             }
           }
         );
+        if(availabilityEpoch!==bookingAvailabilityEpochRef.current)return;
         setBookingVerificationToken(verified.bookingVerificationToken);
         showCustomerSuccess("Email verified", "Your booking request is being created.");
         await continueAfterVerification(verified.bookingVerificationToken);
@@ -1267,6 +1275,7 @@ export default function BookingRequestPage({ renderPresentation, renderResourceS
 
       await continueAfterVerification(bookingVerificationToken);
     } catch (submitError) {
+      if(availabilityEpoch!==bookingAvailabilityEpochRef.current)return;
       recoverBookingConflict(submitError);
       showCustomerError(getErrorMessage(submitError), "Could not continue booking");
     } finally {
@@ -1281,15 +1290,18 @@ export default function BookingRequestPage({ renderPresentation, renderResourceS
 
     setSubmitting(true);
     setError("");
+    const availabilityEpoch=bookingAvailabilityEpochRef.current;
     try {
       const nextOtp = await apiRequest<BookingOtpResponse>(
         `/public/vendors/${vendor.slug}/booking-otp/${otp.otpId}/resend`,
         { method: "POST" }
       );
+      if(availabilityEpoch!==bookingAvailabilityEpochRef.current)return;
       setOtp(nextOtp);
       setOtpCode("");
       showCustomerSuccess("Verification code resent", "Check your email for the new code.");
     } catch (resendError) {
+      if(availabilityEpoch!==bookingAvailabilityEpochRef.current)return;
       showCustomerError(getErrorMessage(resendError), "Could not resend verification code");
     } finally {
       setSubmitting(false);
