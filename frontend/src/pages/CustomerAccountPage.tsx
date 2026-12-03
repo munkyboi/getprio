@@ -158,7 +158,7 @@ export interface CustomerAccountPresentationModel {
  profileForm: CustomerProfileUpdateRequest; setProfileForm: Dispatch<SetStateAction<CustomerProfileUpdateRequest>>;
  savingProfile: boolean; handleProfileSave: (event: FormEvent<HTMLFormElement>)=>Promise<void>;
  avatarPreviewUrl: string | null; avatarFile: File | null; uploadingAvatar: boolean; maxImageUploadKb: number | null;
- handleAvatarFileChange: (file:File|null)=>void; handleAvatarUpload: ()=>Promise<void>;
+ handleAvatarFileChange: (file:File|null)=>void; handleAvatarUpload: ()=>Promise<boolean>;
  notificationSettings: CustomerNotificationSettings; savingNotificationSettings: boolean;
  handleNotificationToggle: (key:"bookingAlerts"|"queueAlerts",checked:boolean)=>Promise<void>;
  browserPermission: NotificationPermission; browserPushSubscribed:boolean; requestingBrowserPermission:boolean;
@@ -562,7 +562,7 @@ export default function CustomerAccountPage({renderPresentation,renderSecurityPr
 
   async function handleAvatarUpload() {
     if (!token || !avatarFile) {
-      return;
+      return false;
     }
 
     setUploadingAvatar(true);
@@ -587,8 +587,10 @@ export default function CustomerAccountPage({renderPresentation,renderSecurityPr
       setAvatarFile(null);
       void refreshUser().catch(() => undefined);
       showCustomerSuccess("Profile photo updated", response.message);
+      return true;
     } catch (uploadError) {
       showCustomerError(getErrorMessage(uploadError), "Could not upload profile photo");
+      return false;
     } finally {
       setUploadingAvatar(false);
     }

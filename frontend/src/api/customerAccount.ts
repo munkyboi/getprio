@@ -1,4 +1,5 @@
 import { apiRequest, apiUpload } from "./client";
+import { prepareImageUpload } from "../utils/prepareImageUpload";
 import type {
   BookingPaymentProofUploadResponse,
   CustomerAvatarUploadResponse,
@@ -12,6 +13,14 @@ import type {
   UpdateCustomerNotificationSettingsRequest,
   UpdateCustomerNotificationSettingsResponse
 } from "@shared";
+
+async function prepareCustomerUpload(file: File): Promise<File> {
+  const policy = await apiRequest<{ maxImageUploadBytes: number }>("/public/upload-policy");
+  const prepared = await prepareImageUpload(file, policy.maxImageUploadBytes);
+  return prepared === file
+    ? file
+    : new File([prepared], file.name, { type: prepared.type, lastModified: file.lastModified });
+}
 
 export const customerAccountApi = {
   getOverview(token: string) {
@@ -73,16 +82,18 @@ export const customerAccountApi = {
       body
     });
   },
-  uploadAvatar(token: string, file: File) {
+  async uploadAvatar(token: string, file: File) {
+    const prepared = await prepareCustomerUpload(file);
     return apiUpload<CustomerAvatarUploadResponse>(
-      `/account/profile/avatar?fileName=${encodeURIComponent(file.name)}`,
-      { token, body: file, contentType: file.type }
+      `/account/profile/avatar?fileName=${encodeURIComponent(prepared.name)}`,
+      { token, body: prepared, contentType: prepared.type }
     );
   },
-  uploadBookingPaymentProof(token: string, bookingId: string, file: File) {
+  async uploadBookingPaymentProof(token: string, bookingId: string, file: File) {
+    const prepared = await prepareCustomerUpload(file);
     return apiUpload<BookingPaymentProofUploadResponse>(
-      `/account/bookings/${encodeURIComponent(bookingId)}/payment-proof/uploads/direct?fileName=${encodeURIComponent(file.name)}`,
-      { token, body: file, contentType: file.type }
+      `/account/bookings/${encodeURIComponent(bookingId)}/payment-proof/uploads/direct?fileName=${encodeURIComponent(prepared.name)}`,
+      { token, body: prepared, contentType: prepared.type }
     );
   },
   claimTicket(token: string, lookupCode: string) {

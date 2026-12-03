@@ -1894,7 +1894,8 @@ test("customer settings upload and preview a campaign profile photo", () => {
   assert.match(account, /src=\{avatarPreviewUrl \|\| accountUser\?\.avatarUrl \|\| undefined\}/);
   assert.match(api, /\/account\/profile\/avatar\?fileName=/);
   assert.match(api, /apiUpload<CustomerAvatarUploadResponse>/);
-  assert.match(api, /contentType: file\.type/);
+  assert.match(api, /prepareCustomerUpload\(file\)/);
+  assert.match(api, /contentType: prepared\.type/);
   assert.match(app, /src=\{user\?\.avatarUrl \|\| undefined\}/);
 });
 
