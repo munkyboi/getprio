@@ -36,8 +36,9 @@ with tempfile.TemporaryDirectory(prefix='getprio-nginx-http-') as temp:
         modules.mkdir()
         loader = root / 'module-loader.conf'
         loader.write_text(f'load_module {os.environ["NGINX_TEST_MODULE"]};\n')
-        (modules / 'module.conf').symlink_to(loader)
-        subprocess.run(['python3', str(helper), 'verify-module', str(modules / 'module.conf')], check=True)
+        module_link = modules / 'module.conf'
+        module_link.symlink_to(loader)
+        subprocess.run(['python3', str(helper), 'verify-module', str(module_link)], check=True)
         main_context = root / 'module-main.conf'
         main_context.write_text(f'include {modules}/*.conf;\n' + config.read_text())
         subprocess.run([binary, '-t', '-p', temp, '-c', str(main_context)], check=True, capture_output=True)
@@ -45,7 +46,7 @@ with tempfile.TemporaryDirectory(prefix='getprio-nginx-http-') as temp:
         http_context = root / 'module-http.conf'
         http_context.write_text(config.read_text().replace('http {', f'http {{ include {modules}/*.conf;'))
         subprocess.run([binary, '-t', '-p', temp, '-c', str(http_context)], check=True, capture_output=True)
-        assert subprocess.run(['python3', str(helper), 'verify-module', str(modules / 'module.conf')], capture_output=True).returncode != 0
+        assert subprocess.run(['python3', str(helper), 'verify-module', str(module_link)], capture_output=True).returncode != 0
     expanded = root / 'expanded.conf'
     expanded.write_bytes(subprocess.run([binary, '-T', '-p', temp, '-c', str(config)], check=True, capture_output=True).stdout)
     subprocess.run(['python3', str(helper), 'guard-global', str(expanded)], check=True)
