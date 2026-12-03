@@ -31,8 +31,8 @@ async function read(user) {
   return readPolicy();
 }
 async function publicStatus() {
-  const { enabled, forceScreen, message } = await readPolicy();
-  return { enabled, forceScreen, message };
+  const { revision, enabled, forceScreen, message } = await readPolicy();
+  return { revision, enabled, forceScreen, message };
 }
 async function operationStatus(user, operationKey) {
   permissions.assertPermission(user, MANAGE);
@@ -115,6 +115,9 @@ async function update({ user, session, draft, reason, expectedRevision, confirma
       outcome: 'success', beforeState: current, afterState: updated,
       metadata: { existingWorkPreserved: true, staffAndAdminAccessPreserved: true } }, { client });
     await client.query('INSERT INTO platform_maintenance_operations(actor_user_id,operation_key,payload_digest,response) VALUES($1,$2,$3,$4::jsonb)', [user._id, operationKey, digest, JSON.stringify(updated)]);
+    // PostgreSQL delivers a transaction's notifications only after COMMIT.
+    // Readers load the public shape themselves, so no audit or actor data leaves this service.
+    await client.query('SELECT pg_notify($1,$2)', ['getprio_platform_maintenance_v1', updated.revision]);
     // JSON-normalize dates so an idempotent replay has the same public shape.
     return JSON.parse(JSON.stringify(updated));
   });

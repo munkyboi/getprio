@@ -53,7 +53,7 @@ test('maintenance controls preserve operations and serialize new intake', { skip
       const responses = await Promise.all([service.update(input), service.update(input)]);
       assert.deepEqual(responses[0], responses[1]);
       assert.equal(responses[0].revision, '2');
-      assert.deepEqual(await service.publicStatus(), { enabled: true, forceScreen: true, message: draft.message });
+      assert.deepEqual(await service.publicStatus(), { revision: '2', enabled: true, forceScreen: true, message: draft.message });
       await assert.rejects(service.assertNewIntake(), { code: 'PLATFORM_MAINTENANCE', statusCode: 503 });
     });
     await t.test('real booking, queue, OTP and checkout entry points reject new intake', async () => {
@@ -116,7 +116,7 @@ test('maintenance controls preserve operations and serialize new intake', { skip
       try {
         const publicResponse = await fetch(`${base}/public/maintenance`);
         assert.equal(publicResponse.headers.get('cache-control'), 'no-store');
-        assert.deepEqual(await publicResponse.json(), {enabled:true,forceScreen:true,message:draft.message});
+        assert.deepEqual(await publicResponse.json(), {revision:'4',enabled:true,forceScreen:true,message:draft.message});
         assert.equal((await fetch(`${base}/admin`)).status, 200);
         assert.equal((await fetch(`${base}/admin`, {headers:{'x-test-role':'customer'}})).status, 403);
         const denial = await fetch(`${base}/admin/preview`, {method:'POST',headers:{'Content-Type':'application/json','x-test-role':'customer'},body:JSON.stringify({policy:draft,reason})});
