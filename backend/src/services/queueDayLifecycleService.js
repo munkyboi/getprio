@@ -225,11 +225,54 @@ async function activatePendingCarryOvers(client, tenant, location, queueDay) {
   return activated;
 }
 
+async function resumeExistingQueueDay(client, previousOpen, interval, options) {
+  const resumed = await queueDays.resumeAtInterval(previousOpen._id, {
+    timezone: interval.timezone,
+    effectiveOpensAt: interval.opensAt,
+    effectiveClosesAt: interval.closesAt,
+    expectedVersion: options.expectedVersion
+  }, { client });
+  if (!resumed) {
+    throw stateError("Queue Day state changed. Refresh and try again.", "QUEUE_STATE_CHANGED");
+  }
+  await outbox.obsoleteStaleWarnings(resumed._id, resumed.deadlineVersion, { client });
+  const event = await recordLifecycleEvent(client, resumed, "queue_day_break_ended", {
+    actorUserId: options.actorUserId,
+    actorRole: options.actorRole,
+    source: options.source || "vendor",
+    reasonCode: "next_store_window_open",
+    eventKey: `queue-day:${resumed._id}:version:${resumed.version}:break-ended`,
+    previousState: eventState(previousOpen),
+    nextState: eventState(resumed),
+    note: options.note
+  });
+  await enqueueStaffIntent(client, event, resumed, "queue_opened");
+  return { queueDay: resumed, activatedCarryOverCount: 0, idempotent: false };
+}
+
+async function reconcilePreviousOpenQueueDay(client, tenant, location, previousOpen, interval, now) {
+  let reconciledContinuous = false;
+  if (previousOpen && new Date(previousOpen.currentClosesAt) <= now) {
+    const due = await reconcileDueLockedQueueDay(client, previousOpen, now, "request_reconciliation");
+    reconciledContinuous = due.continuous === true;
+    previousOpen = due.break || due.continuous ? due.queueDay : null;
+  }
+  if (previousOpen && previousOpen.businessDate !== interval.businessDate) {
+    if (new Date(previousOpen.currentClosesAt) > now) {
+      throw stateError("Another Queue Day is already open for this location.", "QUEUE_STATE_CHANGED");
+    }
+    await closeLockedQueueDay(client, tenant, location, previousOpen, {
+      source: "request_reconciliation",
+      reason: "effective_hours_ended"
+    });
+  }
+  return { previousOpen, reconciledContinuous };
+}
+
 async function openQueueDay(tenant, location, options = {}) {
   return withEnforcedQueueDayTransaction(tenant, location, options, async (client, currentOptions) => {
     options = currentOptions;
-    let reconciledContinuous = false;
-    let previousOpen = await queueDays.findLatestByLocation(
+    const latestOpen = await queueDays.findLatestByLocation(
       tenant._id,
       location._id,
       { client, state: "open", forUpdate: true }
@@ -241,47 +284,12 @@ async function openQueueDay(tenant, location, options = {}) {
     if (!interval) {
       throw stateError("The queue can only be opened during this location's effective store hours.", "QUEUE_OUTSIDE_EFFECTIVE_HOURS");
     }
-    if (previousOpen && new Date(previousOpen.currentClosesAt) <= now) {
-      const due = await reconcileDueLockedQueueDay(client, previousOpen, now, "request_reconciliation");
-      reconciledContinuous = due.continuous === true;
-      previousOpen = due.break || due.continuous ? due.queueDay : null;
-    }
-    if (previousOpen && previousOpen.businessDate !== interval.businessDate) {
-      if (new Date(previousOpen.currentClosesAt) > now) {
-        throw stateError(
-          "Another Queue Day is already open for this location.",
-          "QUEUE_STATE_CHANGED"
-        );
-      }
-      await closeLockedQueueDay(client, tenant, location, previousOpen, {
-        source: "request_reconciliation",
-        reason: "effective_hours_ended"
-      });
-    }
+    const { previousOpen, reconciledContinuous } = await reconcilePreviousOpenQueueDay(
+      client, tenant, location, latestOpen, interval, now
+    );
     if (previousOpen?.businessDate === interval.businessDate) {
       if (previousOpen.intakeMode === "paused") {
-        const resumed = await queueDays.resumeAtInterval(previousOpen._id, {
-          timezone: interval.timezone,
-          effectiveOpensAt: interval.opensAt,
-          effectiveClosesAt: interval.closesAt,
-          expectedVersion: options.expectedVersion
-        }, { client });
-        if (!resumed) {
-          throw stateError("Queue Day state changed. Refresh and try again.", "QUEUE_STATE_CHANGED");
-        }
-        await outbox.obsoleteStaleWarnings(resumed._id, resumed.deadlineVersion, { client });
-        const event = await recordLifecycleEvent(client, resumed, "queue_day_break_ended", {
-          actorUserId: options.actorUserId,
-          actorRole: options.actorRole,
-          source: options.source || "vendor",
-          reasonCode: "next_store_window_open",
-          eventKey: `queue-day:${resumed._id}:version:${resumed.version}:break-ended`,
-          previousState: eventState(previousOpen),
-          nextState: eventState(resumed),
-          note: options.note
-        });
-        await enqueueStaffIntent(client, event, resumed, "queue_opened");
-        return { queueDay: resumed, activatedCarryOverCount: 0, idempotent: false };
+        return resumeExistingQueueDay(client, previousOpen, interval, options);
       }
       return {
         queueDay: previousOpen,
@@ -1109,24 +1117,22 @@ async function reconcileQueueDayById(queueDayId) {
   return reconcileSelectedQueueDay(queueDayId, "platform_reconciliation_retry");
 }
 
+function openAvailabilityReason(intakeMode, phase) {
+  if (intakeMode === "paused") return "paused";
+  if (phase === "warning") return "closing_soon";
+  if (phase === "extended") return "extended";
+  if (phase === "overdue") return "reconciling";
+  return "accepting";
+}
+
 function formatQueueDayStatus(queueDay, location, now = new Date(), options = {}) {
   const phase = getWarningPhase(queueDay, now);
   const state = queueDay?.state || (options.withinEffectiveHours === false ? "closed" : "unopened");
   const intakeMode = state === "open" ? queueDay.intakeMode : null;
-  let availabilityReason = queueDay
-    ? (state === "closed" ? "closed" : "not_opened")
-    : (options.withinEffectiveHours === false ? "outside_store_hours" : "not_opened");
-  if (state === "open") {
-    availabilityReason = intakeMode === "paused"
-      ? "paused"
-      : phase === "warning"
-        ? "closing_soon"
-        : phase === "extended"
-          ? "extended"
-          : phase === "overdue"
-            ? "reconciling"
-            : "accepting";
-  }
+  let availabilityReason = "not_opened";
+  if (!queueDay && options.withinEffectiveHours === false) availabilityReason = "outside_store_hours";
+  if (queueDay && state === "closed") availabilityReason = "closed";
+  if (state === "open") availabilityReason = openAvailabilityReason(intakeMode, phase);
   const businessDate = queueDay?.businessDate || options.businessDate
     || new Intl.DateTimeFormat("en-CA", { timeZone: location.timezone }).format(now);
   return {

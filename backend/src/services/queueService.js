@@ -143,43 +143,45 @@ async function resolveQueueDayForSnapshot(tenant, location) {
   return resolution;
 }
 
+async function assertEnforcedQueueDayOpen(tenant, location, options) {
+  const queueDay = await queueDayLifecycleService.getAuthoritativeQueueDay(
+    tenant._id,
+    location._id,
+    { client: options.client, state: "open", forUpdate: Boolean(options.client) }
+  );
+  const now = options.client
+    ? (await options.client.query("SELECT clock_timestamp() AS now")).rows[0].now
+    : new Date();
+  if (queueDay && new Date(queueDay.currentClosesAt) > now) return queueDay;
+  let reconciliation;
+  if (queueDay && options.client) {
+    reconciliation = await queueDayLifecycleService.reconcileDueQueueDayWithClient(
+      options.client, tenant, location, queueDay, now
+    );
+  } else if (queueDay) {
+    reconciliation = await queueDayLifecycleService.closeQueueDay(tenant, location, {
+      source: "request_reconciliation",
+      reason: "effective_hours_ended"
+    });
+  }
+  if (reconciliation?.continuous) {
+    if (options.client) {
+      await options.client.query("UPDATE resource_ledger_scopes SET revision=revision+1 WHERE tenant_id=$1 AND location_id=$2",
+        [tenant._id, location._id]);
+    }
+    return reconciliation.queueDay;
+  }
+  throw Object.assign(new Error(queueDay
+    ? "The Queue Day deadline has passed."
+    : "The queue has not been opened by staff."), {
+    statusCode: 409,
+    code: queueDay ? "QUEUE_DAY_OVERDUE" : "QUEUE_DAY_UNOPENED"
+  });
+}
+
 async function assertQueueDayOpen(tenant, location, options = {}) {
   if (location?.queueLifecycleMode === "enforced") {
-    const queueDay = await queueDayLifecycleService.getAuthoritativeQueueDay(
-      tenant._id,
-      location._id,
-      { client: options.client, state: "open", forUpdate: Boolean(options.client) }
-    );
-    const now = options.client
-      ? (await options.client.query("SELECT clock_timestamp() AS now")).rows[0].now
-      : new Date();
-    if (queueDay && new Date(queueDay.currentClosesAt) > now) {
-      return queueDay;
-    }
-    let reconciliation;
-    if (queueDay && options.client) {
-      reconciliation = await queueDayLifecycleService.reconcileDueQueueDayWithClient(
-        options.client, tenant, location, queueDay, now
-      );
-    } else if (queueDay) {
-      reconciliation = await queueDayLifecycleService.closeQueueDay(tenant, location, {
-        source: "request_reconciliation",
-        reason: "effective_hours_ended"
-      });
-    }
-    if (reconciliation?.continuous) {
-      if (options.client) {
-        await options.client.query("UPDATE resource_ledger_scopes SET revision=revision+1 WHERE tenant_id=$1 AND location_id=$2",
-          [tenant._id, location._id]);
-      }
-      return reconciliation.queueDay;
-    }
-    throw Object.assign(new Error(queueDay
-      ? "The Queue Day deadline has passed."
-      : "The queue has not been opened by staff."), {
-      statusCode: 409,
-      code: queueDay ? "QUEUE_DAY_OVERDUE" : "QUEUE_DAY_UNOPENED"
-    });
+    return assertEnforcedQueueDayOpen(tenant, location, options);
   }
   const queueDateKey = options.queueDateKey || getDateKey();
   const activeClosure = await queueDayClosureRepository.findActiveClosure(
