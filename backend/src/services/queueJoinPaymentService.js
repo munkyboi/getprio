@@ -448,10 +448,12 @@ async function issueBoundPaidTicket(payment, tenant, location, providerPaymentId
   if (!boundPaidDayAvailable(day, tenant, location, now) || !await boundPaidCustomerAvailable(payment, options.client)) {
     return blockBoundPaidTicket(payment, tenant, location, providerPaymentId, paymentAttributes, options);
   }
-  return persistBoundPaidTicketWithRecovery(payment, tenant, location, providerPaymentId, paymentAttributes, options, day, true);
+  return persistBoundPaidTicketWithRecovery(payment, tenant, location, providerPaymentId, paymentAttributes, options,
+    { day, allowRetry: true });
 }
 
-async function persistBoundPaidTicketWithRecovery(payment, tenant, location, providerPaymentId, paymentAttributes, options, day, allowRetry) {
+async function persistBoundPaidTicketWithRecovery(payment, tenant, location, providerPaymentId, paymentAttributes, options,
+  { day, allowRetry }) {
   await options.client.query("SAVEPOINT bound_paid_issuance");
   try {
     await assertWaitingIntakeCapacityAvailable(tenant, location, { client: options.client, queueDateKey: String(day.businessDate).replaceAll("-", ""), issuance: true });
@@ -467,7 +469,7 @@ async function persistBoundPaidTicketWithRecovery(payment, tenant, location, pro
       const { day: reconciledDay, now, transition } = await reconcileBoundPaidDay(lockedDay, tenant, location, options.client);
       if (transition?.continuous && boundPaidDayAvailable(reconciledDay, tenant, location, now)) {
         return persistBoundPaidTicketWithRecovery(payment, tenant, location, providerPaymentId, paymentAttributes,
-          options, reconciledDay, false);
+          options, { day: reconciledDay, allowRetry: false });
       }
     }
     return blockBoundPaidTicket(payment, tenant, location, providerPaymentId, paymentAttributes, options);
