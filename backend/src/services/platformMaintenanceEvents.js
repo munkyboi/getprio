@@ -45,17 +45,18 @@ function acquire(ip) {
 async function reconcile() {
   if (!subscribers) return;
   if (reading) { readAgain = true; return reading; }
-  reading = (async () => {
-    do {
-      readAgain = false;
-      const next = publicShape(await maintenance.publicStatus());
-      if (subscribers && (!current || BigInt(next.revision) > BigInt(current.revision))) {
-        current = next;
-        emitter.emit('maintenance', next);
-      }
-    } while (readAgain && subscribers);
-  })().finally(() => { reading = null; });
+  reading = readUntilCurrent().finally(() => { reading = null; });
   return reading;
+}
+
+async function readUntilCurrent() {
+  readAgain = false;
+  const next = publicShape(await maintenance.publicStatus());
+  if (subscribers && (!current || BigInt(next.revision) > BigInt(current.revision))) {
+    current = next;
+    emitter.emit('maintenance', next);
+  }
+  if (readAgain && subscribers) return readUntilCurrent();
 }
 
 function reconnectLater() {
@@ -71,10 +72,22 @@ function detach(client) {
   if (listenerClient !== client) return;
   listenerClient = null;
   client.removeListener('notification', onNotification);
-  client.removeListener('error', onListenerError);
   client.removeListener('end', onListenerEnd);
-  client.release(true);
+  try { client.release(true); }
+  finally { client.removeListener('error', onListenerError); }
   reconnectLater();
+}
+
+async function stopListener(client) {
+  client.removeListener('notification', onNotification);
+  client.removeListener('end', onListenerEnd);
+  let damaged = false;
+  try { await client.query(`UNLISTEN ${CHANNEL}`); }
+  catch { damaged = true; }
+  finally {
+    try { client.release(damaged); }
+    finally { client.removeListener('error', onListenerError); }
+  }
 }
 
 function onListenerError() { if (listenerClient) detach(listenerClient); }
@@ -96,11 +109,7 @@ function connectListener() {
       client.on('end', onListenerEnd);
       await client.query(`LISTEN ${CHANNEL}`);
       if (!subscribers) {
-        client.removeListener('notification', onNotification);
-        client.removeListener('error', onListenerError);
-        client.removeListener('end', onListenerEnd);
-        await client.query(`UNLISTEN ${CHANNEL}`);
-        client.release();
+        await stopListener(client);
         return;
       }
       listenerClient = client;
@@ -108,9 +117,9 @@ function connectListener() {
       void reconcile().catch(() => {});
     } catch (error) {
       client.removeListener('notification', onNotification);
-      client.removeListener('error', onListenerError);
       client.removeListener('end', onListenerEnd);
-      client.release(true);
+      try { client.release(true); }
+      finally { client.removeListener('error', onListenerError); }
       throw error;
     }
   })().catch(() => reconnectLater()).finally(() => {
@@ -142,10 +151,7 @@ function subscribe(handler) {
     const client = listenerClient;
     if (client) {
       listenerClient = null;
-      client.removeListener('notification', onNotification);
-      client.removeListener('error', onListenerError);
-      client.removeListener('end', onListenerEnd);
-      void client.query(`UNLISTEN ${CHANNEL}`).catch(() => {}).finally(() => client.release());
+      void stopListener(client);
     }
   };
 }

@@ -22,6 +22,11 @@ function withMocks(targetPath, mocks) {
 
 const tick = () => new Promise(resolve => setImmediate(resolve));
 const publicStatus = revision => ({ revision: String(revision), enabled: true, forceScreen: false, message: 'Maintenance soon' });
+function deferred() {
+  let resolve, reject;
+  const promise = new Promise((yes, no) => { resolve = yes; reject = no; });
+  return { promise, resolve, reject };
+}
 
 test('anonymous maintenance stream sends only public status, deduplicates revisions, and releases its slot', async () => {
   let active = 0, handler;
@@ -119,6 +124,31 @@ test('maintenance fanout uses one database listener, checks committed revisions,
   await tick();
   assert.equal(sql.at(-1), `UNLISTEN ${events.CHANNEL}`);
 });
+
+for (const disconnectDuringListen of [false, true]) {
+  test(`connection errors during ${disconnectDuringListen ? 'late LISTEN cleanup' : 'UNLISTEN cleanup'} cannot crash the process`, async () => {
+    const listen = deferred(), unlisten = deferred();
+    const listener = new EventEmitter();
+    const releases = [];
+    listener.release = damaged => { releases.push(damaged); };
+    listener.query = query => query.startsWith('UNLISTEN') ? unlisten.promise : listen.promise;
+    const events = withMocks('../src/services/platformMaintenanceEvents.js', {
+      '../config/db': { pool: { connect: async () => listener } },
+      './platformMaintenanceService': { publicStatus: async () => publicStatus(1) }
+    });
+    const unsubscribe = events.subscribe(() => {});
+    if (disconnectDuringListen) unsubscribe();
+    listen.resolve();
+    await tick(); await tick();
+    if (!disconnectDuringListen) unsubscribe();
+    assert.equal(listener.listenerCount('error'), 1, 'error handler stays attached until release');
+    assert.doesNotThrow(() => listener.emit('error', new Error('connection ended during UNLISTEN')));
+    unlisten.reject(new Error('UNLISTEN failed'));
+    await tick(); await tick();
+    assert.deepEqual(releases, [true]);
+    assert.equal(listener.listenerCount('error'), 0);
+  });
+}
 
 test('PostgreSQL sends maintenance changes after commit across connections, never after rollback',
   { skip: !process.env.MAINTENANCE_TEST_DATABASE_URL }, async () => {
