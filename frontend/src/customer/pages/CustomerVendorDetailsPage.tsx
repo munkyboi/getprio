@@ -1,5 +1,6 @@
 import { Carousel, CarouselContent, CarouselItem, type CarouselApi } from "../components/shadcn/carousel";
 import { Alert } from "../components/shadcn/alert";
+import { Skeleton } from "../components/shadcn/skeleton";
 import { useCustomerTheme } from "../CustomerTheme";
 import { useEffect, useRef, useState } from "react";
 import { VendorReviews } from "../components/vendor/VendorReviews";
@@ -87,6 +88,63 @@ function Stars({ value }: { value: number }) {
     </span>
   );
 }
+function VendorDetailsSkeleton() {
+  return (
+    <section className="customer-vendor-details customer-vendor-skeleton" aria-busy="true" aria-label="Loading vendor details">
+      <span className="sr-only" role="status">Loading vendor details…</span>
+      <div className="customer-vendor-back"><Skeleton className="customer-vendor-skeleton-back" aria-hidden="true" /></div>
+      <div className="customer-vendor-hero">
+        <Skeleton className="customer-vendor-skeleton-cover" aria-hidden="true" />
+        <Skeleton className="customer-vendor-logo customer-vendor-skeleton-logo" aria-hidden="true" />
+      </div>
+      <div className="customer-vendor-content">
+        <header className="customer-vendor-heading">
+          <div className="customer-vendor-skeleton-heading"><Skeleton aria-hidden="true" /><Skeleton aria-hidden="true" /></div>
+          <Skeleton className="customer-vendor-skeleton-contact" aria-hidden="true" />
+        </header>
+        <div className="customer-vendor-summary" aria-hidden="true">
+          <div><Skeleton /><Skeleton /></div><div><Skeleton /><Skeleton /></div>
+        </div>
+        <section className="customer-vendor-skeleton-section" aria-hidden="true">
+          <Skeleton className="customer-vendor-skeleton-title" /><Skeleton className="customer-vendor-skeleton-line" /><Skeleton className="customer-vendor-skeleton-line short" />
+        </section>
+        <section className="customer-vendor-skeleton-section" aria-hidden="true">
+          <Skeleton className="customer-vendor-skeleton-title" /><Skeleton className="customer-vendor-skeleton-card" />
+        </section>
+        <section className="customer-vendor-skeleton-section" aria-hidden="true">
+          <Skeleton className="customer-vendor-skeleton-title" /><Skeleton className="customer-vendor-skeleton-card" />
+        </section>
+        <section className="customer-vendor-skeleton-section" aria-hidden="true">
+          <Skeleton className="customer-vendor-skeleton-title" /><Skeleton className="customer-vendor-skeleton-card" /><Skeleton className="customer-vendor-skeleton-card" />
+        </section>
+        <section className="customer-vendor-skeleton-section" aria-hidden="true">
+          <Skeleton className="customer-vendor-skeleton-title" /><Skeleton className="customer-vendor-skeleton-card" />
+        </section>
+      </div>
+      <footer className="customer-vendor-actions" aria-hidden="true"><Skeleton className="customer-vendor-skeleton-action" /></footer>
+    </section>
+  );
+}
+export function shouldShowVendorDetailsSkeleton(state: {
+  hasSlug: boolean;
+  profilePending: boolean;
+  hasVendor: boolean;
+  hasLocation: boolean;
+  queueEnabled: boolean;
+  bookingEnabled: boolean;
+  queuePending: boolean;
+  servicesPending: boolean;
+  ratingsPending: boolean;
+  signedIn: boolean;
+  favoritesPending: boolean;
+}) {
+  if (state.hasSlug && state.profilePending) return true;
+  if (!state.hasVendor) return false;
+  return (state.hasLocation && state.queueEnabled && state.queuePending) ||
+    (state.hasLocation && state.bookingEnabled && state.servicesPending) ||
+    state.ratingsPending ||
+    (state.signedIn && state.favoritesPending);
+}
 export default function CustomerVendorDetailsPage() {
   const { theme: mode } = useCustomerTheme();
   const fallbackCover =
@@ -120,7 +178,20 @@ export default function CustomerVendorDetailsPage() {
   useEffect(() => { if (!reviewApi) return; const update=()=>setReviewIndex(reviewApi.selectedScrollSnap()); reviewApi.on("select", update); update(); return () => {reviewApi.off("select",update);}; },[reviewApi]);
   const [failedCover, setFailedCover] = useState("");
   const [failedLogo, setFailedLogo] = useState("");
-  if (data.profile.isPending) return <p role="status">Loading vendor…</p>;
+  const initialContextPending = shouldShowVendorDetailsSkeleton({
+    hasSlug: !!tenantSlug,
+    profilePending: data.profile.isPending,
+    hasVendor: !!vendor,
+    hasLocation: !!selected,
+    queueEnabled: !!vendor?.capabilities.queue,
+    bookingEnabled: !!vendor?.capabilities.booking,
+    queuePending: data.queue.isPending,
+    servicesPending: data.services.isPending,
+    ratingsPending: data.ratings.isPending,
+    signedIn: !!token,
+    favoritesPending: data.favorites.isPending,
+  });
+  if (initialContextPending) return <VendorDetailsSkeleton />;
   if (data.profile.error || !vendor)
     return (
       <>
@@ -276,7 +347,7 @@ export default function CustomerVendorDetailsPage() {
             </span>
           </div>
         </div>
-        <section>
+        <section className="customer-vendor-about-section">
           <h2>About</h2>
           {vendor.description ? (
             <div id="customer-vendor-about-content">
