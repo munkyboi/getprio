@@ -3,19 +3,22 @@ const assert = require("node:assert/strict");
 const { EventEmitter } = require("node:events");
 const Module = require("node:module");
 
-function requireWithMocks(targetPath, mocks) {
-  const target = require.resolve(targetPath);
-  const originalLoad = Module._load;
-  Module._load = function loadWithRouteMocks(request, parent, isMain) {
-    if (parent?.filename === target && Object.hasOwn(mocks, request)) return mocks[request];
-    return originalLoad.call(this, request, parent, isMain);
-  };
+function loadPublicRouter(stubs) {
+  const routerPath = require.resolve("../src/routes/publicRoutes.js");
+  const load = Module._load;
   try {
-    delete require.cache[target];
-    return require(target);
+    Module._load = (...args) => {
+      const [request, parent] = args;
+      if (parent?.filename === routerPath && Object.prototype.hasOwnProperty.call(stubs, request)) {
+        return stubs[request];
+      }
+      return load.apply(Module, args);
+    };
+    delete require.cache[routerPath];
+    return require(routerPath);
   } finally {
-    Module._load = originalLoad;
-    delete require.cache[target];
+    Module._load = load;
+    delete require.cache[routerPath];
   }
 }
 
@@ -31,7 +34,7 @@ function harness({ scoped = true, guest = false } = {}) {
     snapshots: [], writes: [], ended: false, headersFlushed: false, onEvent: null,
     beforeSnapshot: null, afterFirstTenantRead: null, scopeError: null
   };
-  const router = requireWithMocks("../src/routes/publicRoutes.js", {
+  const router = loadPublicRouter({
     "../middleware/asyncHandler": handler => handler,
     "../middleware/auth": {
       maybeAuthenticate: (_req, _res, next) => next(),
