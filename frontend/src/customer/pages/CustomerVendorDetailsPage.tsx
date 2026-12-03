@@ -26,7 +26,7 @@ import { Badge, Button, Card, CardHeader, CardTitle, CardDescription, CardFooter
 import { ResponsiveDrawer } from "../components/vendor/ResponsiveDrawer";
 import { useVendorDetails } from "../components/vendor/useVendorDetails";
 import RichCampaignDescription from "../../components/RichCampaignDescription";
-import type { QueueSnapshot } from "@shared";
+import type { QueueSnapshot, StoreHourSummary } from "@shared";
 
 export function getCustomerQueueCardMetrics(snapshot: Pick<QueueSnapshot, "location" | "stats" | "activeResourceService">) {
   const resourceQueue = snapshot.location?.queueType === "resource";
@@ -53,6 +53,41 @@ const days = [
   "Friday",
   "Saturday",
 ];
+function currentLocationWeekday(timezone: string | undefined, now = new Date()) {
+  if (!timezone) return null;
+  try {
+    const day = new Intl.DateTimeFormat("en-US", { weekday: "long", timeZone: timezone }).format(now);
+    const index = days.indexOf(day);
+    return index === -1 ? null : index;
+  } catch {
+    // A missing or invalid legacy timezone cannot imply the browser's day.
+    return null;
+  }
+}
+function parseHourMinutes(value: string) {
+  const match = /^(\d{1,2}):(\d{2})(?::\d{2})?$/.exec(value);
+  if (!match) return null;
+  const hour = Number(match[1]);
+  const minute = Number(match[2]);
+  if (hour > 24 || minute > 59 || (hour === 24 && minute !== 0)) return null;
+  return hour * 60 + minute;
+}
+function formatCustomerHourWindow(opensAt: string, closesAt: string) {
+  const start = parseHourMinutes(opensAt);
+  const end = parseHourMinutes(closesAt);
+  if (start === null || end === null) return "Hours unavailable";
+  if (start === end) return "Open 24 hours";
+  const timeLabel = (minutes: number) => new Intl.DateTimeFormat("en-US", {
+    hour: "numeric", minute: "2-digit", hour12: true, timeZone: "UTC",
+  }).format(new Date(Date.UTC(2020, 0, 1, 0, minutes)));
+  return `${timeLabel(start)} - ${timeLabel(end)}${end < start ? " next day" : ""}`;
+}
+function formatCustomerHoursForDay(hours: StoreHourSummary[], weekday: number) {
+  const windows = hours.filter((hour) => hour.weekday === weekday && !hour.isClosed);
+  return windows.length
+    ? windows.map((hour) => formatCustomerHourWindow(hour.opensAt, hour.closesAt)).join(", ")
+    : "Closed";
+}
 function LoadError({
   title,
   error,
@@ -91,7 +126,7 @@ function Stars({ value }: { value: number }) {
 function VendorDetailsSkeleton() {
   return (
     <section className="customer-vendor-details customer-vendor-skeleton" aria-busy="true" aria-label="Loading vendor details">
-      <span className="sr-only" role="status">Loading vendor details…</span>
+      <output className="sr-only">Loading vendor details…</output>
       <div className="customer-vendor-back"><Skeleton className="customer-vendor-skeleton-back" aria-hidden="true" /></div>
       <div className="customer-vendor-hero">
         <Skeleton className="customer-vendor-skeleton-cover" aria-hidden="true" />
@@ -152,6 +187,13 @@ export function shouldShowVendorDetailsSkeleton(state: {
     (state.ratingsPending && !state.ratingsFetched) ||
     (state.signedIn && state.favoritesPending && !state.favoritesFetched);
 }
+function restoreVendorJoinFocus(section: HTMLElement | null, activeElement: Element | null, body: HTMLElement | null) {
+  if (!section) return false;
+  // An explicit focus move while the initial context loads takes precedence.
+  if (activeElement && activeElement !== body && activeElement !== section) return true;
+  (section.querySelector<HTMLElement>("[data-join-queue-trigger]:not([disabled])") || section).focus();
+  return true;
+}
 export default function CustomerVendorDetailsPage() {
   const { theme: mode } = useCustomerTheme();
   const fallbackCover =
@@ -172,19 +214,7 @@ export default function CustomerVendorDetailsPage() {
     user?.id,
   );
   const { vendor, selected } = data;
-  useEffect(() => {
-    if (vendor && !restoredJoinFocus.current && route.pathname.startsWith("/vendors/") && route.state?.restoreJoinFocus) {
-      const section = vendorSectionRef.current;
-      (section?.querySelector<HTMLElement>("[data-join-queue-trigger]:not([disabled])") || section)?.focus();
-      restoredJoinFocus.current = true;
-    }
-  }, [vendor, data.queue.data, route.pathname, route.state]);
-  const [aboutExpanded, setAboutExpanded] = useState(false);
-  const [reviewIndex, setReviewIndex] = useState(0);
-  const [reviewApi, setReviewApi] = useState<CarouselApi>();
-  useEffect(() => { if (!reviewApi) return; const update=()=>setReviewIndex(reviewApi.selectedScrollSnap()); reviewApi.on("select", update); update(); return () => {reviewApi.off("select",update);}; },[reviewApi]);
-  const [failedCover, setFailedCover] = useState("");
-  const [failedLogo, setFailedLogo] = useState("");
+  const currentWeekday = selected ? currentLocationWeekday(selected.timezone) : null;
   const initialContextPending = shouldShowVendorDetailsSkeleton({
     hasSlug: !!tenantSlug,
     profilePending: data.profile.isPending,
@@ -203,6 +233,17 @@ export default function CustomerVendorDetailsPage() {
     favoritesPending: data.favorites.isPending,
     favoritesFetched: data.favorites.isFetched,
   });
+  useEffect(() => {
+    if (vendor && !initialContextPending && !restoredJoinFocus.current && route.pathname.startsWith("/vendors/") && route.state?.restoreJoinFocus) {
+      restoredJoinFocus.current = restoreVendorJoinFocus(vendorSectionRef.current, document.activeElement, document.body);
+    }
+  }, [vendor, initialContextPending, data.queue.data, route.pathname, route.state]);
+  const [aboutExpanded, setAboutExpanded] = useState(false);
+  const [reviewIndex, setReviewIndex] = useState(0);
+  const [reviewApi, setReviewApi] = useState<CarouselApi>();
+  useEffect(() => { if (!reviewApi) return; const update=()=>setReviewIndex(reviewApi.selectedScrollSnap()); reviewApi.on("select", update); update(); return () => {reviewApi.off("select",update);}; },[reviewApi]);
+  const [failedCover, setFailedCover] = useState("");
+  const [failedLogo, setFailedLogo] = useState("");
   if (initialContextPending) return <VendorDetailsSkeleton />;
   if (data.profile.error || !vendor)
     return (
@@ -431,25 +472,12 @@ export default function CustomerVendorDetailsPage() {
               >
                 <p>Times are shown as provided by this location.</p>
                 {selected.hours.length ? (
-                  days.map((day, index) => {
-                    const windows = selected.hours.filter(
-                      (hour) => hour.weekday === index && !hour.isClosed,
-                    );
-                    return (
-                      <div className="customer-hours-row" key={day}>
-                        <strong>{day}</strong>
-                        <span>
-                          {windows.length
-                            ? windows
-                                .map(
-                                  (hour) => `${hour.opensAt}–${hour.closesAt}`,
-                                )
-                                .join(", ")
-                            : "Closed"}
-                        </span>
-                      </div>
-                    );
-                  })
+                  days.map((day, index) => (
+                    <div className="customer-hours-row" key={day} aria-current={index === currentWeekday ? "date" : undefined}>
+                      <strong>{day}{index === currentWeekday ? <span className="customer-hours-today">Today</span> : null}</strong>
+                      <span>{formatCustomerHoursForDay(selected.hours, index)}</span>
+                    </div>
+                  ))
                 ) : (
                   <p>Operating hours haven’t been provided.</p>
                 )}

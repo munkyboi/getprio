@@ -102,6 +102,17 @@ function formatPublicVendorService(service) {
   };
 }
 
+function validPublicTimezone(value) {
+  if (typeof value !== "string" || !value.trim()) return undefined;
+  const timezone = value.trim();
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: timezone });
+    return timezone;
+  } catch {
+    return undefined;
+  }
+}
+
 async function attachPublicVendorDetails(vendor) {
   const tenant = await tenantRepository.findTenantBySlug(vendor.slug, { activeOnly: true });
   const capabilities = tenant
@@ -145,12 +156,14 @@ async function attachPublicVendorDetails(vendor) {
   const locations = tenant
     ? await Promise.all(vendor.locations.map(async (location) => {
         const fullLocation = await storeLocationRepository.findLocationByTenantAndSlug(tenant._id, location.slug);
+        const timezone = validPublicTimezone(fullLocation?.timezone);
         const openStatus = fullLocation
-          ? await storeHoursService.getOpenStatus(fullLocation, { hours: location.hours })
+          ? await storeHoursService.getOpenStatus({ ...fullLocation, timezone }, { hours: location.hours })
           : null;
 
         return {
           ...location,
+          timezone,
           contactEmail: fullLocation?.contactEmail || "",
           contactPhone: fullLocation?.contactPhone || "",
           openStatus: openStatus

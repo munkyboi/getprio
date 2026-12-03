@@ -1136,6 +1136,26 @@ html[data-customer-theme="dark"] {
   padding: 14px 0;
   border-bottom: 1px solid var(--line);
 }
+.customer-hours-row[aria-current="date"] {
+  padding-inline: 12px;
+  border-inline-start: 3px solid var(--primary);
+  border-radius: 8px;
+  background: var(--customer-soft);
+}
+.customer-hours-row strong {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.customer-hours-row > span {
+  min-width: 0;
+  text-align: right;
+}
+.customer-hours-today {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+}
 @media (max-width: 959px) {
   .customer-vendor-drawer {
     top: auto;
