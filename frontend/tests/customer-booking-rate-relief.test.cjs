@@ -85,7 +85,9 @@ test('stale catalog slot errors reconcile the catalog and stop stale slot retrie
   assert.notEqual(catchStart,-1);
   const staleBranch=source.slice(catchStart,source.indexOf('setSlotsNeedCatalogRefresh(false);',catchStart));
   assert.match(staleBranch,/setCatalogRetry\(value=>value\+1\)/);
+  assert.match(staleBranch,/waitingForCatalogChange=true/);
   assert.match(staleBranch,/return;/);
   assert.doesNotMatch(staleBranch,/refreshTimer\.schedule/);
+  assert.match(source,/if\(!active\|\|waitingForCatalogChange\|\|document\.visibilityState!=="visible"\|\|controller\)return/);
   assert.match(source,/if\(slotsNeedCatalogRefresh\)setCatalogRetry\(value=>value\+1\)/);
 });

@@ -905,13 +905,14 @@ export default function BookingRequestPage({ renderPresentation, renderResourceS
     let controller:AbortController|undefined;
     let failures=0;
     const refreshTimer=createVisibleBookingRefreshTimer(refresh,()=>formRetryAtRef.current,()=>active);
+    let waitingForCatalogChange=false;
 
     const requestedItems = selectedBundleServices.map((service) => ({
       serviceSlug: service.slug,
       bookingQuantity: getBundleItemQuantity(service)
     }));
     function refresh(){
-      if(!active||document.visibilityState!=="visible"||controller)return;
+      if(!active||waitingForCatalogChange||document.visibilityState!=="visible"||controller)return;
       if(formRetryAtRef.current>Date.now()){refreshTimer.schedule(formRetryAtRef.current-Date.now());return;}
       controller=new AbortController();
       const requestController=controller;
@@ -950,6 +951,7 @@ export default function BookingRequestPage({ renderPresentation, renderResourceS
         failures++;
         if(slotError instanceof ApiError&&slotError.status===429)formRetryAtRef.current=Math.max(formRetryAtRef.current,slotError.retryAt||0);
         if(slotError instanceof ApiError&&slotError.code==="BOOKING_CATALOG_CHANGED"){
+          waitingForCatalogChange=true;
           setSlotsError("Service settings changed. Update services and available times.");
           setSlotsNeedCatalogRefresh(true);
           const staleKey=`${scopedVendor.slug}:${selectedLocationSlug}:${resourceCatalogVersion}`;
