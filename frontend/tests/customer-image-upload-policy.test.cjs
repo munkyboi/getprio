@@ -94,7 +94,7 @@ test("Customer upload feedback reaches the mounted Customer toast manager", () =
   const priorDocument = global.document;
   const priorShow = customerNotifications.show;
   const shown = [];
-  global.document = { documentElement: { hasAttribute(name) { return name === "data-customer-theme"; } } };
+  global.document = { documentElement: { dataset: { customerTheme: "light" } } };
   customerNotifications.show = (options) => { shown.push(options); return "toast-id"; };
   try {
     showCustomerError("This image cannot fit the current 200 KB limit.", "Could not upload profile photo");

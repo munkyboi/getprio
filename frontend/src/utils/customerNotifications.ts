@@ -3,8 +3,12 @@ import { notifications } from "@mantine/notifications";
 import { customerNotifications } from "../customer/components/customerNotifications";
 import { IconAlertCircle, IconCircleCheck } from "@tabler/icons-react";
 
+function isCustomerSurface() {
+  return typeof document !== "undefined" && document.documentElement.dataset.customerTheme !== undefined;
+}
+
 export function showCustomerSuccess(title: string, message: string) {
-  const notify = typeof document !== "undefined" && document.documentElement.hasAttribute("data-customer-theme")
+  const notify = isCustomerSurface()
     ? customerNotifications.show
     : notifications.show;
   notify({
@@ -17,7 +21,7 @@ export function showCustomerSuccess(title: string, message: string) {
 }
 
 export function showCustomerError(message: string, title = "Could not complete that action") {
-  const notify = typeof document !== "undefined" && document.documentElement.hasAttribute("data-customer-theme")
+  const notify = isCustomerSurface()
     ? customerNotifications.show
     : notifications.show;
   notify({
