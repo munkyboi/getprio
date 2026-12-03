@@ -8,6 +8,7 @@ import { Link, useLocation, useParams, useSearchParams } from "react-router-dom"
 import {
   Info,
   ArrowLeft as IconArrowLeft,
+  ChevronRight as IconChevronRight,
   Clock as IconClock,
   Heart as IconHeart,
   Mail as IconMail,
@@ -85,8 +86,8 @@ function formatCustomerHourWindow(opensAt: string, closesAt: string) {
 function formatCustomerHoursForDay(hours: StoreHourSummary[], weekday: number) {
   const windows = hours.filter((hour) => hour.weekday === weekday && !hour.isClosed);
   return windows.length
-    ? windows.map((hour) => formatCustomerHourWindow(hour.opensAt, hour.closesAt)).join(", ")
-    : "Closed";
+    ? windows.map((hour) => formatCustomerHourWindow(hour.opensAt, hour.closesAt))
+    : ["Closed"];
 }
 function LoadError({
   title,
@@ -474,8 +475,13 @@ export default function CustomerVendorDetailsPage() {
                 {selected.hours.length ? (
                   days.map((day, index) => (
                     <div className="customer-hours-row" key={day} aria-current={index === currentWeekday ? "date" : undefined}>
-                      <strong>{day}{index === currentWeekday ? <span className="customer-hours-today">Today</span> : null}</strong>
-                      <span>{formatCustomerHoursForDay(selected.hours, index)}</span>
+                      <strong>{day}</strong>
+                      <span className="customer-hours-windows">
+                        {formatCustomerHoursForDay(selected.hours, index).map((window, windowIndex) => (
+                          <span key={`${windowIndex}-${window}`}>{window}</span>
+                        ))}
+                      </span>
+                      {index === currentWeekday ? <IconChevronRight className="customer-hours-chevron" aria-hidden="true" /> : null}
                     </div>
                   ))
                 ) : (

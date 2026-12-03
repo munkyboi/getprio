@@ -1130,31 +1130,36 @@ html[data-customer-theme="dark"] {
   overflow-wrap: anywhere;
 }
 .customer-hours-row {
-  display: flex;
-  justify-content: space-between;
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr);
+  align-items: center;
   gap: 16px;
-  padding: 14px 0;
+  padding: 14px 24px 14px 0;
   border-bottom: 1px solid var(--line);
 }
 .customer-hours-row[aria-current="date"] {
-  padding-inline: 12px;
-  border-inline-start: 3px solid var(--primary);
-  border-radius: 8px;
-  background: var(--customer-soft);
+  color: var(--primary);
+  font-weight: 700;
+}
+html[data-customer-theme="dark"] .customer-hours-row[aria-current="date"] {
+  --primary: var(--customer-primary);
 }
 .customer-hours-row strong {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
+  min-width: 0;
 }
-.customer-hours-row > span {
+.customer-hours-windows {
+  display: grid;
+  gap: 2px;
   min-width: 0;
   text-align: right;
 }
-.customer-hours-today {
-  color: var(--muted);
-  font-size: 12px;
-  font-weight: 500;
+.customer-hours-chevron {
+  position: absolute;
+  right: 0;
+  width: 18px;
+  height: 18px;
+  color: currentColor;
 }
 @media (max-width: 959px) {
   .customer-vendor-drawer {
