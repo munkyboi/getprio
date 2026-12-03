@@ -12,7 +12,7 @@ const vendorServiceRepository = require("../repositories/vendorServices");
 const locationServiceRepository = require("../repositories/locationServices");
 const ticketRepository = require("../repositories/tickets");
 const asyncHandler = require("../middleware/asyncHandler");
-const { maybeAuthenticate } = require("../middleware/auth");
+const { maybeAuthenticate, revalidateAuthenticatedUser } = require("../middleware/auth");
 const { moderatePublicText } = require("../middleware/moderatePublicText");
 const queueEvents = require("../services/queueEvents");
 const turnstileService = require("../services/turnstileService");
@@ -910,20 +910,22 @@ router.get(
     const lookupCode = req.query.lookupCode
       ? String(req.query.lookupCode).trim().toUpperCase()
       : "";
-    let authorizedJourneyTicket;
-    if (lookupCode) {
-      const ticket = await ticketRepository.findTicketByTenantAndLookupCode(
-        tenant._id,
-        lookupCode
-      );
-      if (!ticket) {
+    const authenticatedAtOpen = Boolean(req.user);
+    const readAuthorizedTicket = async () => {
+      const ticket = await ticketRepository.findTicketByTenantAndLookupCode(tenant._id, lookupCode);
+      if (!ticket || String(ticket.locationId) !== String(location._id)) {
         const error = new Error("Queue ticket not found.");
         error.statusCode = 404;
         throw error;
       }
       assertQueueTicketDetailsAccess(req, ticket);
-      authorizedJourneyTicket=ticket;
-    }
+      if (authenticatedAtOpen) {
+        await revalidateAuthenticatedUser(req);
+        assertQueueTicketDetailsAccess(req, ticket);
+      }
+      return ticket;
+    };
+    if (lookupCode) await readAuthorizedTicket();
 
     res.setHeader("Content-Type", "text/event-stream");
     res.setHeader("Cache-Control", "no-cache");
@@ -933,15 +935,33 @@ router.get(
     let closed = false;
     let sending = false;
     let pending = false;
+    let unsubscribe = () => {};
+    let heartbeat;
+    let recovery;
+    const cleanup = () => {
+      if (closed) return;
+      closed = true;
+      clearInterval(heartbeat);
+      clearInterval(recovery);
+      unsubscribe();
+      res.end();
+    };
     const writeSnapshot = async () => {
       if (closed) return;
       if (sending) { pending = true; return; }
       sending = true;
       try {
         const payload = lookupCode
-          ? await queueJourneyProjection.attach(withoutStaffServiceTiming(await getQueueSnapshot(tenant, { lookupCode, location })),authorizedJourneyTicket)
+          ? await queueJourneyProjection.attach(
+            withoutStaffServiceTiming(await getQueueSnapshot(tenant, { lookupCode, location })),
+            await readAuthorizedTicket()
+          )
           : formatPublicQueueSnapshot(await getQueueSnapshot(tenant, { location }));
+        if (lookupCode) await readAuthorizedTicket();
         if (!closed) res.write(`data: ${JSON.stringify(payload)}\n\n`);
+      } catch (error) {
+        if (lookupCode && [401, 403, 404].includes(error.statusCode)) cleanup();
+        else console.error(error);
       } finally {
         sending = false;
         if (pending && !closed) {
@@ -951,34 +971,22 @@ router.get(
       }
     };
 
+    res.on("close", cleanup);
     await writeSnapshot();
+    if (closed) return;
 
-    const unsubscribe = queueEvents.subscribe(
+    unsubscribe = queueEvents.subscribe(
       tenant.slug,
-      async () => {
-        try {
-          await writeSnapshot();
-        } catch (error) {
-          console.error(error);
-        }
-      },
+      () => { void writeSnapshot(); },
       { locationId: location._id }
     );
 
-    const heartbeat = setInterval(() => {
-      res.write(`event: heartbeat\ndata: ${Date.now()}\n\n`);
+    heartbeat = setInterval(() => {
+      if (!closed) res.write(`event: heartbeat\ndata: ${Date.now()}\n\n`);
     }, 25000);
     // LISTEN/NOTIFY reconnects automatically; this bounded read also covers
     // a notification lost while the database connection was unavailable.
-    const recovery = setInterval(() => { void writeSnapshot().catch(console.error); }, 15000);
-
-    req.on("close", () => {
-      closed = true;
-      clearInterval(heartbeat);
-      clearInterval(recovery);
-      unsubscribe();
-      res.end();
-    });
+    recovery = setInterval(() => { void writeSnapshot(); }, 15000);
   })
 );
 
