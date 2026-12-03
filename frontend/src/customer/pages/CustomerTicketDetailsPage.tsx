@@ -24,6 +24,7 @@ import {
   StatusBadge,
 } from "../components/account/CustomerPage";
 import { BusinessMedia } from "../components/details/BusinessMedia";
+import { resolveVendorProfileMedia } from "../../utils/vendorTheme";
 import { ControlledDrawer } from "../components/details/ControlledDrawer";
 function TicketView({ model: m }: { model: JoinedQueuePresentationModel }) {
   const [params] = useSearchParams();
@@ -66,8 +67,10 @@ function TicketView({ model: m }: { model: JoinedQueuePresentationModel }) {
       });
     }
   }, [qr, qrTicket, t]);
-  const theme =
-    s?.businessProfileTheme?.theme || s?.publicBoardTheme?.theme || null;
+  const theme = resolveVendorProfileMedia(
+    s?.publicBoardTheme?.theme,
+    s?.businessProfileTheme?.theme,
+  );
   const completed = t?.status === "served" || t?.serviceOutcome === "completed";
   const ticketStatus = customerTicketStatus(t);
   const confirmed = ticketStatus.key === "confirmed";
