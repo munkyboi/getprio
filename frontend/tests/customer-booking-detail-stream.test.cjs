@@ -18,6 +18,19 @@ function extract(name) {
 
 const parse = extract('parseOwnedBookingStreamDetail');
 const delay = extract('bookingStreamRetryDelay');
+function extractLocalArrow(name, globals) {
+  let declaration;
+  const visit = node => {
+    if (ts.isVariableDeclaration(node) && node.name.getText(ast) === name) declaration = node;
+    if (!declaration) ts.forEachChild(node, visit);
+  };
+  visit(ast);
+  assert.ok(declaration?.initializer, `${name} must exist`);
+  const js = ts.transpileModule(`module.exports = ${declaration.initializer.getText(ast)}`, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText;
+  const box = { module: { exports: null }, ...globals };
+  vm.runInNewContext(js, box);
+  return box.module.exports;
+}
 const expected = { id: 'b1', tenantId: 't1', locationId: 'l1', tenantSlug: 'vendor', locationSlug: 'main', reference: 'BOOK-1' };
 const detail = { ...expected, customerEmail: 'customer@example.test', status: 'confirmed', updatedAt: '2026-12-03T12:00:00Z' };
 
@@ -36,6 +49,19 @@ test('booking stream reconnect uses bounded exponential delay and Retry-After', 
   assert.equal(delay(1, 0, 1000), 4000);
   assert.equal(delay(9, 0, 1000), 60000);
   assert.equal(delay(0, 12000, 1000), 11000);
+});
+
+test('an invalidated fallback GET still schedules stream recovery after an action', async () => {
+  const delays = [];
+  const readBooking = extractLocalArrow('readBooking', {
+    active: true, terminal: false, document: { hidden: false }, controller: null,
+    loadBooking: async () => null, gate: { sameScope: () => true }, scope: 1,
+    source: null, scheduleRead: value => delays.push(value),
+    bookingStreamRetryDelay: delay, attempts: 0, retryAt: 0,
+    AbortController
+  });
+  await readBooking();
+  assert.deepEqual(delays, [2000]);
 });
 
 test('healthy owner and scoped queue streams do not poll or refetch on every event', () => {
