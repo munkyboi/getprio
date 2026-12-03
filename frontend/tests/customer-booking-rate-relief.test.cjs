@@ -1,0 +1,57 @@
+require('tsx/cjs');
+require.extensions['.css']=()=>{};
+const test=require('node:test');
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const path=require('node:path');
+const {nextBookingRefreshDelay,availableBookingSlots,sameBookingCatalog}=require('../src/pages/BookingRequestPage.tsx');
+
+test('transient failures back off and a shared Retry-After deadline dominates both refresh loops',()=>{
+  const now=1_000_000;
+  assert.equal(nextBookingRefreshDelay(1,0,now),2_000);
+  assert.equal(nextBookingRefreshDelay(2,0,now),4_000);
+  assert.equal(nextBookingRefreshDelay(6,0,now),60_000);
+  assert.equal(nextBookingRefreshDelay(2,now+90_000,now),90_000);
+  assert.equal(nextBookingRefreshDelay(2,now-1,now),4_000);
+});
+
+test('expired starts leave the display and cannot remain selected as the clock advances',()=>{
+  const now=Date.parse('2026-12-04T10:00:00Z');
+  const slots=[
+    {startAt:new Date(now-1).toISOString(),endAt:new Date(now+1000).toISOString()},
+    {startAt:new Date(now).toISOString(),endAt:new Date(now+1000).toISOString()},
+    {startAt:new Date(now+30*60_000).toISOString(),endAt:new Date(now+60*60_000).toISOString()},
+  ];
+  assert.deepEqual(availableBookingSlots(slots,now),[slots[2]]);
+  assert.deepEqual(availableBookingSlots(slots,now+30*60_000),[]);
+});
+
+test('catalog identity changes only for a changed version or changed content',()=>{
+  const current={catalogVersion:'v1',enabled:true,services:[{id:'one',name:'Service'}]};
+  assert.equal(sameBookingCatalog(current,{...current,services:[{...current.services[0]}]}),true);
+  assert.equal(sameBookingCatalog(current,{...current,catalogVersion:'v2'}),false);
+  assert.equal(sameBookingCatalog(current,{...current,services:[{id:'one',name:'Updated'}]}),false);
+  assert.equal(sameBookingCatalog(null,current),false);
+});
+
+test('form refreshes reconcile at bounded intervals without reacting to queue messages',()=>{
+  const source=fs.readFileSync(path.join(__dirname,'../src/pages/BookingRequestPage.tsx'),'utf8');
+  const catalogEffect=source.slice(source.indexOf('const scope=`${token}:${vendor.slug}:${selectedLocationSlug}`'),source.indexOf('const changeResourceSelections='));
+  assert.match(catalogEffect,/schedule\(CATALOG_RECONCILE_MS\)/);
+  assert.doesNotMatch(catalogEffect,/EventSource|\.onmessage|setInterval/);
+  assert.match(source,/schedule\(SLOT_RECONCILE_MS\)/);
+  assert.doesNotMatch(source,/resourceRefresh/);
+  assert.match(source,/document\.visibilityState/g);
+  assert.match(source,/formRetryAtRef\.current>Date\.now\(\)/g);
+  assert.match(source,/toTimestamp\(selectedSlot\.startAt\)<=Date\.now\(\)/);
+});
+
+test('switching branch fences prior responses without clearing an active 429 deadline',()=>{
+  const source=fs.readFileSync(path.join(__dirname,'../src/pages/BookingRequestPage.tsx'),'utf8');
+  const catalogEffect=source.slice(source.indexOf('const scope=`${token}:${vendor.slug}:${selectedLocationSlug}`'),source.indexOf('const changeResourceSelections='));
+  assert.match(catalogEffect,/if\(scopeChanged\)\{[\s\S]*setResourceCatalog\(null\)/);
+  assert.match(catalogEffect,/if\(!active\|\|requestController\.signal\.aborted\)return/);
+  assert.match(catalogEffect,/controller\?\.abort\(\)/);
+  assert.doesNotMatch(catalogEffect,/formRetryAtRef\.current\s*=\s*0/);
+  assert.match(source,/Math\.max\(delay,formRetryAtRef\.current-Date\.now\(\),0\)/g);
+});
