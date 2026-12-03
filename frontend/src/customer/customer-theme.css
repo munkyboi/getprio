@@ -1021,9 +1021,11 @@ html[data-customer-theme="dark"] {
   position: fixed;
   inset: 0;
   background: rgb(0 0 0 / 0.45);
+  z-index: 1000;
+}
+html[data-customer-theme] [data-slot="customer-drawer-backdrop"] {
   backdrop-filter: blur(6px);
   -webkit-backdrop-filter: blur(6px);
-  z-index: 1000;
 }
 .customer-vendor-drawer {
   position: fixed;
