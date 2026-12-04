@@ -6,6 +6,7 @@ const DEFAULT_PUBLIC_BOARD_THEME = {
   heroSubtitle: "",
   logoUrl: "",
   logoFit: "contain",
+  logoBackgroundColor: "",
   backgroundImageUrl: "",
   backgroundImageFit: "cover",
   pageBackgroundImageUrl: "",
@@ -70,6 +71,14 @@ function normalizeColor(value, fallback) {
   return fallback;
 }
 
+function normalizeLogoBackgroundColor(value, fallback = "") {
+  if (value == null) return fallback;
+  if (typeof value !== "string") return fallback;
+  const text = value.trim();
+  if (text === "") return "";
+  return /^#[0-9a-f]{8}$/i.test(text) ? text.toUpperCase() : fallback;
+}
+
 function normalizeText(value, fallback, maxLength) {
   return String(value ?? fallback ?? "").trim().slice(0, maxLength);
 }
@@ -113,6 +122,7 @@ function normalizeTheme(input = {}, fallback = DEFAULT_PUBLIC_BOARD_THEME) {
     heroSubtitle: normalizeText(input.heroSubtitle, fallback.heroSubtitle, 220),
     logoUrl: normalizeUrl(input.logoUrl || fallback.logoUrl),
     logoFit: normalizeBackgroundImageFit(input.logoFit, fallback.logoFit),
+    logoBackgroundColor: normalizeLogoBackgroundColor(input.logoBackgroundColor, fallback.logoBackgroundColor),
     backgroundImageUrl: normalizeUrl(input.backgroundImageUrl || fallback.backgroundImageUrl),
     backgroundImageFit: normalizeBackgroundImageFit(input.backgroundImageFit, fallback.backgroundImageFit),
     pageBackgroundImageUrl: normalizeUrl(input.pageBackgroundImageUrl || fallback.pageBackgroundImageUrl),
@@ -139,6 +149,7 @@ function normalizeProfileMediaTheme(theme) {
   return normalizeTheme({
     logoUrl: theme?.logoUrl,
     logoFit: theme?.logoFit,
+    logoBackgroundColor: theme?.logoBackgroundColor,
     backgroundImageUrl: theme?.backgroundImageUrl,
     backgroundImageFit: theme?.backgroundImageFit
   });
