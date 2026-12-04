@@ -54,7 +54,7 @@ async function loadAuthenticatedUser(req, strict, { touchSession = true } = {}) 
   }
 
   try {
-    const payload = jwt.verify(token, env.jwtSecret);
+    const payload = jwt.verify(token, env.jwtSecret, { algorithms: ["HS256"] });
     const sessionId = payload.session_id ? Number(payload.session_id) : null;
     if (!sessionId) {
       const error = new Error("User session is no longer valid.");
