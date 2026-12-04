@@ -333,7 +333,7 @@ async function applyThemeToAllLocations({ tenantId, theme, userId, hasLogoBackgr
 }
 
 async function saveTheme({ tenantId, locationId, theme, applyToAllLocations, userId }) {
-  const hasLogoBackgroundColor = Object.prototype.hasOwnProperty.call(theme ?? {}, "logoBackgroundColor");
+  const hasLogoBackgroundColor = Object.hasOwn(theme ?? {}, "logoBackgroundColor");
   const normalizedTheme = normalizeTheme(theme);
 
   return db.withTransaction(async (client) => {
