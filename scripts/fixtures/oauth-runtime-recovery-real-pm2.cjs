@@ -3,7 +3,9 @@
 const fs=require('node:fs'),path=require('node:path'),{execFile,spawn}=require('node:child_process'),{promisify}=require('node:util');
 const {runtime,transaction}=require('../apple-oauth-runtime-transaction.cjs');
 const dotenv=require('dotenv'),exec=promisify(execFile),root=process.argv[2],bin=process.argv[3],mode=process.argv[4],sha='a'.repeat(40);
-if(!root || !path.resolve(root).startsWith('/tmp/getprio-oauth-proof-20261205/') || !path.isAbsolute(bin))throw Error('invalid isolated test identity');
+const ownedParent=path.resolve('/tmp/getprio-oauth-proof-20261205');
+const parentInfo=fs.lstatSync(ownedParent);
+if(!parentInfo.isDirectory() || parentInfo.isSymbolicLink() || parentInfo.uid!==process.getuid() || (parentInfo.mode&0o077)!==0 || !root || path.dirname(path.resolve(root))!==ownedParent || !path.isAbsolute(bin))throw Error('invalid isolated test identity');
 const home=path.join(root,'home'),pmhome=path.join(root,'pm2'),proc=path.join(root,'proc'),journal=path.join(root,'journal'),envFile=path.join(root,'.env'),dumpFile=path.join(root,'dump'),app=path.join(root,'app.cjs');
 const source='APPLE_CLIENT_ID=old\nSECRET=synthetic\nGOOGLE_CLIENT_SECRET=google-fake\nFACEBOOK_APP_SECRET=facebook-fake\nAPPLE_PRIVATE_KEY=apple-fake\nAPPLE_MOBILE_CLIENT_ID=mobile-fake\n',dump=JSON.stringify([{name:'getprio-api',APPLE_CLIENT_ID:'old',env:{APPLE_CLIENT_ID:'old',SECRET:'synthetic',GOOGLE_CLIENT_SECRET:'google-fake',FACEBOOK_APP_SECRET:'facebook-fake',APPLE_PRIVATE_KEY:'apple-fake',APPLE_MOBILE_CLIENT_ID:'mobile-fake'}}]);
 const initial={HOME:home,PM2_HOME:pmhome,PATH:'/usr/bin:/bin',APPLE_CLIENT_ID:'old',SECRET:'synthetic',GOOGLE_CLIENT_SECRET:'google-fake',FACEBOOK_APP_SECRET:'facebook-fake',APPLE_PRIVATE_KEY:'apple-fake',APPLE_MOBILE_CLIENT_ID:'mobile-fake',PROC_ROOT:proc};

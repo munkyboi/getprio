@@ -7,6 +7,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 HELPER = pathlib.Path(__file__).with_name('getprio-runtime-lock.py')
 
@@ -65,6 +66,16 @@ class RuntimeLockTests(unittest.TestCase):
         self.lock.symlink_to(self.base / 'target')
         self.assertNotEqual(self.invoke(sys.executable, '-c', 'pass').returncode, 0)
         self.assertFalse((self.base / 'target').exists())
+
+    def test_privileged_execution_rejects_any_other_lock_path(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location('getprio_runtime_lock', HELPER)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        with mock.patch.object(sys, 'argv', ['lock', '--lock-file', str(self.lock), '--', 'true']), mock.patch.object(os, 'geteuid', return_value=0):
+            with self.assertRaisesRegex(ValueError, 'unexpected privileged lock path'):
+                module.main()
+        self.assertFalse(self.lock.parent.exists())
 
     def test_crash_staging_removed_only_after_previous_holder_exits(self):
         self.hold()

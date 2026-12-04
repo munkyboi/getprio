@@ -83,11 +83,16 @@ function secureRead(path,owner=0) {
 }
 function atomicWrite(path,data,meta) {
   const temp=path+'.oauth-'+crypto.randomBytes(12).toString('hex');
-  let fd;
+  let fd, failure;
   try {
     fd=fs.openSync(temp,'wx',0o600);fs.writeFileSync(fd,data);fs.fchmodSync(fd,meta.mode);fs.fchownSync(fd,meta.uid,meta.gid);fs.fsyncSync(fd);fs.closeSync(fd);fd=undefined;fs.renameSync(temp,path);
     const dir=fs.openSync(require('node:path').dirname(path),'r');try{fs.fsyncSync(dir)}finally{fs.closeSync(dir)}
-  } finally { if(fd!==undefined)fs.closeSync(fd);try{fs.unlinkSync(temp)}catch(e){if(e.code!=='ENOENT')throw e} }
+  } catch(error) { failure=error; }
+  finally {
+    if(fd!==undefined)try{fs.closeSync(fd)}catch(error){failure ||= error}
+    try{fs.unlinkSync(temp)}catch(error){if(error.code!=='ENOENT')failure ||= error}
+  }
+  if(failure)throw failure;
 }
 function runtime(options={}) {
   const root=options.root || '/root/getprio-apple-oauth-recovery', journal=root+'/pending.json';

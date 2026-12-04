@@ -47,6 +47,10 @@ def main():
     command = args.command[1:] if args.command[:1] == ['--'] else args.command
     if not command or not os.path.isabs(args.lock_file) or args.timeout < 1:
         raise ValueError('absolute lock path, positive timeout and command required')
+    # Privileged execution is restricted to the one shared production lock.
+    # Non-root execution supports private, owner-validated synthetic test paths.
+    if os.geteuid() == 0 and args.lock_file != '/root/getprio-runtime-lock/writer.lock':
+        raise ValueError('unexpected privileged lock path')
     directory = os.path.dirname(args.lock_file)
     try:
         os.mkdir(directory, 0o700)
