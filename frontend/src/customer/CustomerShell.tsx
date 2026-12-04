@@ -34,10 +34,14 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "./components/ui";
+function notificationIcon(kind?: string) {
+  if (kind?.includes("booking")) return <IconCalendar aria-hidden="true" />;
+  if (kind?.includes("queue") || kind?.includes("ticket")) return <IconTicket aria-hidden="true" />;
+  return <IconBell aria-hidden="true" />;
+}
 export function NotificationPreview({ notification }: { notification: { title: string; body: string; kind?: string; targetUrl?: string | null } }) {
   const target = notificationTarget(notification.targetUrl);
-  const Icon = notification.kind?.includes("booking") ? IconCalendar : notification.kind?.includes("queue") || notification.kind?.includes("ticket") ? IconTicket : IconBell;
-  const content = <><Icon aria-hidden="true" /><span className="customer-notification-preview-copy"><strong>{notification.title}</strong><span>{notification.body}</span></span></>;
+  const content = <>{notificationIcon(notification.kind)}<span className="customer-notification-preview-copy"><strong>{notification.title}</strong><span>{notification.body}</span></span></>;
   return target ? (
     <DropdownMenuItem render={<Link to={target.to} />} className="customer-notification-preview">{content}</DropdownMenuItem>
   ) : (

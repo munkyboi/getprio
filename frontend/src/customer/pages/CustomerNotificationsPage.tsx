@@ -48,7 +48,7 @@ export default function CustomerNotificationsPage() {
     queryKey: ["customer-inbox", user?.id, "page", cursor],
     queryFn: ({ signal }) =>
       apiRequest<Inbox>(
-        `/account/notifications?limit=10${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`,
+        "/account/notifications?limit=10" + (cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""),
         { token: token!, signal },
       ),
     enabled: !!token,
@@ -221,7 +221,8 @@ export default function CustomerNotificationsPage() {
           >
             Load more
           </Button>
-        ) : cursor && inbox.error ? (
+        ) : null}
+        {!inbox.data?.nextCursor && cursor && inbox.error ? (
           <Button variant="outline" disabled={inbox.isFetching} onClick={() => void inbox.refetch()}>
             Load more
           </Button>
