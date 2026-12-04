@@ -1,6 +1,7 @@
 import { useCustomerTheme } from "../../CustomerTheme";
 import { useState } from "react";
 import type { PublicBoardThemeSettings } from "@shared";
+import { getVendorLogoBackgroundColor } from "../../../utils/vendorTheme";
 export function BusinessMedia({
   theme,
   name,
@@ -28,7 +29,7 @@ export function BusinessMedia({
         alt=""
         onError={() => setFailedCover(cover)}
       /></div>
-      <div className={variant === "pass" ? "vendor-profile-logo" : "customer-detail-logo"} data-vendor-logo={Boolean(theme?.logoUrl && failedLogo !== logo)} data-logo-fit={theme?.logoUrl && failedLogo !== logo && theme.logoFit === "cover" ? "cover" : "contain"}>
+      <div className={variant === "pass" ? "vendor-profile-logo" : "customer-detail-logo"} data-vendor-logo={Boolean(theme?.logoUrl && failedLogo !== logo)} data-logo-fit={theme?.logoUrl && failedLogo !== logo && theme.logoFit === "cover" ? "cover" : "contain"} style={theme?.logoUrl && failedLogo !== logo ? { backgroundColor: getVendorLogoBackgroundColor(theme) } : undefined}>
         <img
           src={failedLogo === logo ? defaultLogo : logo}
           alt={`${name} logo`}

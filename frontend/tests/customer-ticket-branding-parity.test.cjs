@@ -3,7 +3,10 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
-const { resolveVendorProfileMedia } = require("../src/utils/vendorTheme.ts");
+const React = require("react");
+const { renderToStaticMarkup } = require("react-dom/server");
+const { buildVendorThemeStyle, getVendorLogoBackgroundColor, resolveVendorProfileMedia } = require("../src/utils/vendorTheme.ts");
+const { BusinessMedia } = require("../src/customer/components/details/BusinessMedia.tsx");
 
 const ticketPage = fs.readFileSync(
   path.resolve(__dirname, "../src/customer/pages/CustomerTicketDetailsPage.tsx"),
@@ -32,11 +35,13 @@ test("business default logo and its fit win while location cover remains selecte
     ...location,
     logoUrl: business.logoUrl,
     logoFit: business.logoFit,
+    logoBackgroundColor: "",
   });
   assert.deepEqual(resolveVendorProfileMedia({ ...location, backgroundImageUrl: "" }, business), {
     ...location,
     logoUrl: business.logoUrl,
     logoFit: business.logoFit,
+    logoBackgroundColor: "",
     backgroundImageUrl: business.backgroundImageUrl,
     backgroundImageFit: business.backgroundImageFit,
   });
@@ -53,10 +58,43 @@ test("historical location logo and fit are used only when business logo is absen
     ...location,
     logoUrl: "/default.png",
     logoFit: "contain",
+    logoBackgroundColor: "",
   });
-  assert.deepEqual(resolveVendorProfileMedia(location, null), location);
-  assert.deepEqual(resolveVendorProfileMedia(null, business), business);
+  assert.deepEqual(resolveVendorProfileMedia(location, null), { ...location, logoBackgroundColor: "" });
+  assert.deepEqual(resolveVendorProfileMedia(null, business), { ...business, logoBackgroundColor: "" });
   assert.equal(resolveVendorProfileMedia(null, null), null);
+});
+
+test("the background color follows the selected logo, including explicit transparency", () => {
+  const location = { logoUrl: "/location.png", logoFit: "cover", logoBackgroundColor: "#AABBCCDD" };
+  const business = { logoUrl: "/business.png", logoFit: "contain", logoBackgroundColor: "#00000000" };
+  const selected = resolveVendorProfileMedia(location, business);
+  assert.equal(selected.logoUrl, business.logoUrl);
+  assert.equal(selected.logoFit, business.logoFit);
+  assert.equal(selected.logoBackgroundColor, "#00000000");
+  assert.equal(getVendorLogoBackgroundColor(selected), "#00000000");
+  assert.equal(buildVendorThemeStyle(selected)["--vendor-theme-logo-custom-bg"], "#00000000");
+
+  const withoutBusinessColor = resolveVendorProfileMedia(location, { ...business, logoBackgroundColor: "" });
+  assert.equal(withoutBusinessColor.logoBackgroundColor, "");
+  assert.equal(getVendorLogoBackgroundColor(withoutBusinessColor), undefined);
+  assert.equal(buildVendorThemeStyle(withoutBusinessColor)["--vendor-theme-logo-custom-bg"], undefined);
+
+  const legacyLocation = resolveVendorProfileMedia(location, { ...business, logoUrl: "" });
+  assert.equal(legacyLocation.logoBackgroundColor, location.logoBackgroundColor);
+  assert.equal(getVendorLogoBackgroundColor(legacyLocation), location.logoBackgroundColor);
+  assert.equal(resolveVendorProfileMedia({ ...location, logoUrl: "" }, { ...business, logoUrl: "" }).logoBackgroundColor, "");
+});
+
+test("Customer ticket and queue media render explicit alpha without changing legacy fallback", () => {
+  const media = (theme, variant = "pass") => renderToStaticMarkup(
+    React.createElement(BusinessMedia, { theme, name: "Test vendor", variant }),
+  );
+  const transparent = media({ logoUrl: "/business.png", logoFit: "contain", logoBackgroundColor: "#00000000" });
+  assert.match(transparent, /data-vendor-logo="true" data-logo-fit="contain" style="background-color:#00000000"/);
+  assert.match(media({ logoUrl: "/location.png", logoFit: "cover", logoBackgroundColor: "#AABBCC88" }, "join"), /data-vendor-logo="true" data-logo-fit="cover" style="background-color:#AABBCC88"/);
+  assert.doesNotMatch(media({ logoUrl: "/legacy.png", logoFit: "contain", logoBackgroundColor: "" }), /background-color:/);
+  assert.doesNotMatch(media({ logoUrl: "", logoFit: "contain", logoBackgroundColor: "#AABBCCDD" }), /background-color:/);
 });
 
 test("ticket keeps the shared media component's load-error fallback", () => {

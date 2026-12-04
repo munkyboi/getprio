@@ -19,15 +19,23 @@ export function resolveVendorProfileMedia(
   if (logoSource?.logoUrl) {
     resolved.logoUrl = logoSource.logoUrl;
     resolved.logoFit = logoSource.logoFit;
+    resolved.logoBackgroundColor = logoSource.logoBackgroundColor ?? "";
+  } else {
+    resolved.logoBackgroundColor = "";
   }
 
   return resolved;
+}
+
+export function getVendorLogoBackgroundColor(theme?: PublicBoardThemeSettings | null): string | undefined {
+  return theme?.logoUrl && theme.logoBackgroundColor ? theme.logoBackgroundColor : undefined;
 }
 
 export function buildVendorThemeStyle(theme?: PublicBoardThemeSettings | null): CSSProperties | undefined {
   if (!theme) {
     return undefined;
   }
+  const logoBackgroundColor = getVendorLogoBackgroundColor(theme);
 
   return {
     "--vendor-theme-page-bg": theme.pageBackgroundColor,
@@ -49,6 +57,9 @@ export function buildVendorThemeStyle(theme?: PublicBoardThemeSettings | null): 
     "--vendor-theme-button-border-width": theme.presetId === "sports" ? "0px" : "1px",
     "--vendor-theme-logo-bg": theme.cardBackgroundColor,
     "--vendor-theme-logo-fit": theme.logoFit,
+    ...(logoBackgroundColor
+      ? { "--vendor-theme-logo-custom-bg": logoBackgroundColor }
+      : {}),
     ...(theme.logoFit === "cover" ? { "--vendor-theme-logo-frame-padding": "0px" } : {}),
     ...(theme.pageBackgroundImageUrl
       ? {

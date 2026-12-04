@@ -1009,7 +1009,7 @@ body {
   padding: var(--vendor-theme-logo-frame-padding, 0.6rem);
   border-radius: 9999px;
   border: 6px solid var(--vendor-theme-card-bg, rgba(255, 255, 255, 0.82));
-  background: linear-gradient(135deg, var(--vendor-theme-card-bg, rgba(255, 255, 255, 0.82)), color-mix(in srgb, var(--vendor-theme-card-bg, rgba(255, 255, 255, 0.82)) 74%, white));
+  background: var(--vendor-theme-logo-custom-bg, linear-gradient(135deg, var(--vendor-theme-card-bg, rgba(255, 255, 255, 0.82)), color-mix(in srgb, var(--vendor-theme-card-bg, rgba(255, 255, 255, 0.82)) 74%, white)));
   box-shadow: 0 18px 42px rgba(36, 30, 25, 0.18);
   overflow: hidden;
 }
@@ -1961,7 +1961,7 @@ body {
   overflow: hidden;
   border: 8px solid var(--vendor-theme-button-bg, #ea6a1f);
   border-radius: 9999px;
-  background: #fff;
+  background: var(--vendor-theme-logo-custom-bg, #fff);
   box-shadow: 0 18px 40px rgba(15, 23, 42, 0.22);
 }
 
@@ -2673,7 +2673,7 @@ body {
   width: min(240px, 70%);
   aspect-ratio: 1;
   border-radius: 99999px;
-  background: linear-gradient(135deg, var(--vendor-theme-logo-bg, var(--vendor-theme-button-bg, #ea6a1f)), color-mix(in srgb, var(--vendor-theme-logo-bg, var(--vendor-theme-button-bg, #ea6a1f)) 74%, white));
+  background: var(--vendor-theme-logo-custom-bg, linear-gradient(135deg, var(--vendor-theme-logo-bg, var(--vendor-theme-button-bg, #ea6a1f)), color-mix(in srgb, var(--vendor-theme-logo-bg, var(--vendor-theme-button-bg, #ea6a1f)) 74%, white)));
   box-shadow: 0 18px 40px color-mix(in srgb, var(--vendor-theme-logo-bg, var(--vendor-theme-button-bg, #ea6a1f)) 28%, transparent);
   overflow: hidden;
   padding: var(--vendor-theme-logo-frame-padding, 1rem);

@@ -1311,9 +1311,9 @@ test("vendor discovery uses a mobile-first search and card layout", () => {
   assert.match(styles, /\.vendor-card-actions > \.mantine-Button-root \{\s+min-height: 3\.25rem;/);
   assert.match(styles, /\.vendor-card \{\s+min-height: 0;/);
   assert.match(styles, /\.vendor-card-description \{[\s\S]*?-webkit-line-clamp: 2;/);
-  assert.match(source, /"--vendor-theme-logo-fit": "cover"/);
-  assert.match(source, /"--vendor-theme-logo-frame-padding": "0px"/);
-  assert.match(source, /style=\{\{ objectFit: "cover" \}\}/);
+  assert.match(source, /"--vendor-theme-logo-fit": theme\.logoFit/);
+  assert.match(source, /"--vendor-theme-logo-frame-padding": theme\.logoFit === "cover" \? "0px" : "0\.6rem"/);
+  assert.doesNotMatch(source, /style=\{\{ objectFit: "cover" \}\}/);
   assert.match(dashboard, /businessProfileTheme\.logoFit === "cover" \? "0px" : undefined/);
   assert.match(themeUtils, /theme\.logoFit === "cover" \? \{ "--vendor-theme-logo-frame-padding": "0px" \} : \{\}/);
   assert.match(styles, /\.vendor-card-logo-frame \{[\s\S]*?padding: var\(--vendor-theme-logo-frame-padding, 0\.6rem\);/);

@@ -33,7 +33,7 @@ import { buildJoinPath, buildJoinedQueuePathWithTicket } from "../queuePaths";
 import ContactForm from "../components/ContactForm";
 import FiveStarRatingInput from "../components/FiveStarRatingInput";
 import { clearJoinedQueueAccess, getJoinedQueueAccess } from "../utils/joinedQueueAccess";
-import { resolveVendorProfileMedia } from "../utils/vendorTheme";
+import { buildVendorThemeStyle, resolveVendorProfileMedia } from "../utils/vendorTheme";
 import { getErrorMessage } from "../utils/errors";
 import {
   getCustomerTicketStateSummary,
@@ -310,36 +310,7 @@ export default function JoinedQueuePage({renderPresentation,renderUnavailable,re
         border: "1px solid rgba(234, 220, 207, 0.9)",
         borderRadius: 28
       };
-  const themeStyle: CSSProperties | undefined = theme
-    ? ({
-        "--vendor-theme-page-bg": theme.pageBackgroundColor,
-        "--vendor-theme-card-bg": theme.cardBackgroundColor,
-        "--vendor-theme-card-alpha": String(theme.cardAlpha),
-        "--vendor-theme-card-border": theme.cardBorderColor,
-        "--vendor-theme-header": theme.headerColor,
-        "--vendor-theme-subheader": theme.subheaderColor,
-        "--vendor-theme-body": theme.bodyColor,
-        "--vendor-theme-button-bg": theme.buttonBackgroundColor,
-        "--vendor-theme-button-text": theme.buttonTextColor,
-        "--vendor-theme-button-border": theme.buttonBorderColor,
-        "--vendor-theme-pill-primary-bg": theme.buttonBackgroundColor,
-        "--vendor-theme-pill-primary-text": theme.buttonTextColor,
-        "--vendor-theme-pill-secondary-bg": theme.subheaderColor,
-        "--vendor-theme-pill-secondary-text": theme.pageBackgroundColor,
-        "--vendor-theme-pill-muted-bg": theme.bodyColor,
-        "--vendor-theme-pill-muted-text": theme.pageBackgroundColor,
-        "--vendor-theme-button-border-width": theme.presetId === "sports" ? "0px" : "1px",
-        "--vendor-theme-logo-bg": theme.cardBackgroundColor,
-        ...(theme.pageBackgroundImageUrl
-          ? {
-              "--vendor-theme-page-image": `url(${theme.pageBackgroundImageUrl})`,
-              "--vendor-theme-page-image-position": "center",
-              "--vendor-theme-page-image-repeat": "no-repeat",
-              "--vendor-theme-page-image-size": theme.pageBackgroundImageFit
-            }
-          : {})
-      } as CSSProperties)
-    : undefined;
+  const themeStyle = buildVendorThemeStyle(theme);
   const buttonStyle: CSSProperties | undefined = theme
     ? {
         background: theme.buttonBackgroundColor,
