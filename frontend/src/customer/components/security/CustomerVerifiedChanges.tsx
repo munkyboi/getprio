@@ -26,12 +26,16 @@ export function PasswordField({
   onChange,
   disabled = false,
   required = false,
+  autoComplete = "current-password",
+  ariaDescribedBy,
 }: {
   label: string;
   value: string;
   onChange: (v: string) => void;
   disabled?: boolean;
   required?: boolean;
+  autoComplete?: "current-password" | "new-password";
+  ariaDescribedBy?: string;
 }) {
   const id = useId();
   const [show, setShow] = useState(false);
@@ -43,7 +47,8 @@ export function PasswordField({
         <InputGroupInput
           id={id}
           type={show ? "text" : "password"}
-          autoComplete="current-password"
+          autoComplete={autoComplete}
+          aria-describedby={ariaDescribedBy}
           value={value}
           required={required}
           disabled={disabled}
@@ -52,8 +57,10 @@ export function PasswordField({
         <InputGroupAddon align="inline-end"><InputGroupButton
           variant="ghost"
           size="icon-sm"
+          style={{ minWidth: 44, minHeight: 44 }}
           type="button"
-          aria-label={show ? "Hide password" : "Show password"}
+          aria-pressed={show}
+          aria-label={`${show ? "Hide" : "Show"} ${label.toLowerCase()}`}
           onClick={() => setShow(!show)}
         >
           {show ? <IconEyeOff /> : <IconEye />}

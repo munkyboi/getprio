@@ -2,11 +2,15 @@ import type { ReactNode, FormEvent } from "react";
 import type { UseFormReturn } from "react-hook-form";
 import { AuthAppLinks } from "../surfaces/AuthAppLinks";
 import { currentSurface, safeSurfaceNext } from "../surfaces/surfaceConfig";
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
-import { Alert, Button, Paper, PasswordInput, Stack, Text, TextInput, Title } from "@mantine/core";
+import { PasswordGuidance } from "../components/PasswordGuidance";
+import { Field, FieldLabel, FieldError } from "../customer/components/shadcn/field";
+import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "../customer/components/shadcn/input-group";
+import { Eye, EyeOff } from "lucide-react";
+import { Alert, Button, Paper, Stack, Text, TextInput, Title } from "@mantine/core";
 import { Navigate, useLocation, useNavigate } from "react-router-dom";
 import type { RegisterCustomerRequest, UsernameAvailabilityResponse } from "@shared";
 import PhilippineMobileInput from "../components/PhilippineMobileInput";
@@ -30,6 +34,23 @@ const customerSchema = z.object({
 });
 
 type CustomerFormValues = z.infer<typeof customerSchema>;
+
+export function LegacyRegistrationPassword({ form }: Readonly<{ form: UseFormReturn<CustomerFormValues> }>) {
+  const id = useId();
+  const helpId = `${id}-guidance`;
+  const errorId = `${id}-error`;
+  const [shown, setShown] = useState(false);
+  const error = form.formState.errors.password?.message;
+  return <Field className="password-guidance-legacy-field" data-invalid={Boolean(error)}>
+    <FieldLabel htmlFor={id}>Password</FieldLabel>
+    <PasswordGuidance id={helpId} value={form.watch("password") || ""} minimumEight />
+    <InputGroup>
+      <InputGroupInput id={id} type={shown ? "text" : "password"} autoComplete="new-password" required aria-invalid={Boolean(error)} aria-describedby={[helpId, error ? errorId : undefined].filter(Boolean).join(" ")} {...form.register("password")} />
+      <InputGroupAddon align="inline-end"><InputGroupButton type="button" size="icon-sm" aria-label={shown ? "Hide password" : "Show password"} aria-pressed={shown} onClick={() => setShown((value) => !value)}>{shown ? <EyeOff aria-hidden="true" /> : <Eye aria-hidden="true" />}</InputGroupButton></InputGroupAddon>
+    </InputGroup>
+    {error ? <FieldError id={errorId}>{error}</FieldError> : null}
+  </Field>;
+}
 
 export interface CustomerRegistrationPresentationModel {
   form: UseFormReturn<CustomerFormValues>; handleSubmit: (e?: FormEvent<HTMLFormElement>) => Promise<void>;
@@ -212,12 +233,7 @@ export default function RegisterCustomerPage({ renderPresentation, renderLoading
                 value={form.watch("phone")}
                 onChange={(nextValue) => form.setValue("phone", nextValue, { shouldValidate: true })}
               />
-              <PasswordInput
-                label="Password"
-                required
-                error={form.formState.errors.password?.message}
-                {...form.register("password")}
-              />
+              <LegacyRegistrationPassword form={form} />
               {error ? <Alert color="red">{error}</Alert> : null}
               <Button className="auth-primary-action" color="dark" fullWidth loading={form.formState.isSubmitting || checkingUsername} size="lg" type="submit">
                 Create account
