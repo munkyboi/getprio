@@ -10,7 +10,7 @@ const ticketPage = fs.readFileSync(
   "utf8",
 );
 
-test("ticket uses the same location-first media selection as vendor details and queue join", () => {
+test("ticket uses the same media resolver as vendor details and queue join", () => {
   const expectedSelection = /resolveVendorProfileMedia\(\s*s\?\.publicBoardTheme\?\.theme,\s*s\?\.businessProfileTheme\?\.theme,\s*\)/;
   assert.match(ticketPage, expectedSelection);
 
@@ -25,15 +25,36 @@ test("ticket uses the same location-first media selection as vendor details and 
   }
 });
 
-test("selected location's media wins while missing fields inherit business media", () => {
+test("business default logo and its fit win while location cover remains selected", () => {
   const business = { logoUrl: "/business-logo.png", backgroundImageUrl: "/business-cover.png", logoFit: "contain", backgroundImageFit: "cover" };
-  const location = { logoUrl: "/location-logo.png", backgroundImageUrl: "", logoFit: "cover", backgroundImageFit: "contain" };
+  const location = { logoUrl: "/location-logo.png", backgroundImageUrl: "/location-cover.png", logoFit: "cover", backgroundImageFit: "contain" };
   assert.deepEqual(resolveVendorProfileMedia(location, business), {
     ...location,
+    logoUrl: business.logoUrl,
+    logoFit: business.logoFit,
+  });
+  assert.deepEqual(resolveVendorProfileMedia({ ...location, backgroundImageUrl: "" }, business), {
+    ...location,
+    logoUrl: business.logoUrl,
+    logoFit: business.logoFit,
     backgroundImageUrl: business.backgroundImageUrl,
     backgroundImageFit: business.backgroundImageFit,
   });
-  assert.equal(resolveVendorProfileMedia({ ...location, logoUrl: "" }, business).logoUrl, business.logoUrl);
+});
+
+test("historical location logo and fit are used only when business logo is absent", () => {
+  const business = { logoUrl: "", logoFit: "contain", backgroundImageUrl: "/business-cover.png" };
+  const location = { logoUrl: "/location-logo.png", logoFit: "cover", backgroundImageUrl: "/location-cover.png" };
+  const resolved = resolveVendorProfileMedia(location, business);
+  assert.equal(resolved.logoUrl, location.logoUrl);
+  assert.equal(resolved.logoFit, location.logoFit);
+  assert.equal(resolved.backgroundImageUrl, location.backgroundImageUrl);
+  assert.deepEqual(resolveVendorProfileMedia({ ...location, logoUrl: "" }, { ...business, logoUrl: "/default.png", logoFit: "contain" }), {
+    ...location,
+    logoUrl: "/default.png",
+    logoFit: "contain",
+  });
+  assert.deepEqual(resolveVendorProfileMedia(location, null), location);
   assert.deepEqual(resolveVendorProfileMedia(null, business), business);
   assert.equal(resolveVendorProfileMedia(null, null), null);
 });

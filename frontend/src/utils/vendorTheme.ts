@@ -14,9 +14,11 @@ export function resolveVendorProfileMedia(
     resolved.backgroundImageUrl = defaultTheme.backgroundImageUrl;
     resolved.backgroundImageFit = defaultTheme.backgroundImageFit;
   }
-  if (!resolved.logoUrl && defaultTheme?.logoUrl) {
-    resolved.logoUrl = defaultTheme.logoUrl;
-    resolved.logoFit = defaultTheme.logoFit;
+  // The business logo is authoritative; a location logo is legacy fallback only.
+  const logoSource = defaultTheme?.logoUrl ? defaultTheme : theme;
+  if (logoSource?.logoUrl) {
+    resolved.logoUrl = logoSource.logoUrl;
+    resolved.logoFit = logoSource.logoFit;
   }
 
   return resolved;
