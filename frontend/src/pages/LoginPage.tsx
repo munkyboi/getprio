@@ -5,16 +5,43 @@ import type { UseFormReturn } from "react-hook-form";
 import { AuthAppLinks } from "../surfaces/AuthAppLinks";
 import { currentSurface, safeSurfaceNext } from "../surfaces/surfaceConfig";
 import { isVendorLoginContext, vendorPasswordResetRequest } from "../vendor/authContext";
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useId, useState, type FormEvent } from "react";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
-import { LoginPresentation, Alert, Anchor, Button, Paper, PasswordInput, Stack, Text, TextInput, Title } from "../vendor/LoginPresentation";
+import { LoginPresentation, Alert, Anchor, Button, Paper, Stack, Text, TextInput, Title } from "../vendor/LoginPresentation";
 import { Navigate, Link, useNavigate, useSearchParams } from "react-router-dom";
 import { OtpInputField } from "../components/OtpInputField";
 import SocialAuthButtons from "../components/SocialAuthButtons";
 import { useAuth } from "../context/AuthContext";
 import { getErrorMessage } from "../utils/errors";
+import { PasswordGuidance } from "../components/PasswordGuidance";
+import { Field, FieldLabel, FieldError } from "../customer/components/shadcn/field";
+import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "../customer/components/shadcn/input-group";
+import { Eye, EyeOff } from "lucide-react";
+
+function LoginPasswordField({ label, registration, error, value, isNew = false }: Readonly<{
+  label: string;
+  registration: ReturnType<UseFormReturn<SignInValues>["register"]> | ReturnType<UseFormReturn<ResetConfirmValues>["register"]>;
+  error?: string;
+  value?: string;
+  isNew?: boolean;
+}>) {
+  const id = useId();
+  const [shown, setShown] = useState(false);
+  const helpId = `${id}-help`;
+  const errorId = `${id}-error`;
+  return <Field className="password-guidance-legacy-field" data-invalid={Boolean(error)}>
+    <FieldLabel htmlFor={id}>{label}</FieldLabel>
+    {isNew ? <PasswordGuidance id={helpId} value={value || ""} minimumEight /> : null}
+    <InputGroup>
+      <InputGroupInput {...registration} id={id} type={shown ? "text" : "password"} autoComplete={isNew ? "new-password" : "current-password"} required aria-invalid={Boolean(error)} aria-describedby={[isNew ? helpId : undefined, error ? errorId : undefined].filter(Boolean).join(" ") || undefined} />
+      <InputGroupAddon align="inline-end"><InputGroupButton type="button" size="icon-sm" aria-label={shown ? `Hide ${label.toLowerCase()}` : `Show ${label.toLowerCase()}`} aria-pressed={shown} onClick={() => setShown((previous) => !previous)}>{shown ? <EyeOff aria-hidden="true" /> : <Eye aria-hidden="true" />}</InputGroupButton></InputGroupAddon>
+    </InputGroup>
+    {error ? <FieldError id={errorId}>{error}</FieldError> : null}
+  </Field>;
+}
+
 
 function getSafeRedirectPath(value: string | null): string | null {
   if (!value || !value.startsWith("/") || value.startsWith("//")) {
@@ -283,13 +310,7 @@ export default function LoginPage({ renderPresentation, renderLoading }: { rende
         {resetToken ? (
           <form onSubmit={handlePasswordResetConfirm}>
             <Stack gap="md">
-              <PasswordInput
-                label="New password"
-                autoComplete="new-password"
-                required
-                error={resetConfirmForm.formState.errors.newPassword?.message}
-                {...resetConfirmForm.register("newPassword")}
-              />
+              <LoginPasswordField label="New password" isNew registration={resetConfirmForm.register("newPassword")} error={resetConfirmForm.formState.errors.newPassword?.message} value={resetConfirmForm.watch("newPassword")} />
               {error ? <Alert color="red">{error}</Alert> : null}
               {resetConfirmMessage ? <Alert color="teal">{resetConfirmMessage}</Alert> : null}
               <Button className="auth-primary-action" color="dark" loading={resetConfirmForm.formState.isSubmitting} size="lg" type="submit">
@@ -379,13 +400,7 @@ export default function LoginPage({ renderPresentation, renderLoading }: { rende
                   error={signInForm.formState.errors.identifier?.message}
                   {...signInForm.register("identifier")}
                 />
-                <PasswordInput
-                  label="Password"
-                  autoComplete="current-password"
-                  required
-                  error={signInForm.formState.errors.password?.message}
-                  {...signInForm.register("password")}
-                />
+                <LoginPasswordField label="Password" registration={signInForm.register("password")} error={signInForm.formState.errors.password?.message} />
                 <Anchor
                   component="button"
                   size="sm"
