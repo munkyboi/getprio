@@ -10,6 +10,8 @@ import type {
   CustomerBookingDetailResponse,
   CustomerBookingSummary,
   CustomerBookingResponse,
+  CustomerVisitReview,
+  CustomerVisitReviewStatus,
   PublicBoardThemeSettings,
   PublicVendorProfile,
   PublicVendorProfileResponse,
@@ -172,6 +174,34 @@ export function parseOwnedBookingStreamDetail(
   }
 }
 
+function isCustomerVisitReviewStatus(value: unknown): value is CustomerVisitReviewStatus {
+  if (!value || typeof value !== "object") return false;
+  const status = value as Partial<CustomerVisitReviewStatus>;
+  if (typeof status.eligible !== "boolean") return false;
+  if (status.rating === null) return true;
+  if (!status.rating || typeof status.rating !== "object") return false;
+  const rating = status.rating as Partial<CustomerVisitReview>;
+  return (typeof rating.id === "string" || typeof rating.id === "number")
+    && typeof rating.stars === "number" && Number.isInteger(rating.stars) && rating.stars >= 1 && rating.stars <= 5
+    && (rating.comment === undefined || rating.comment === null || typeof rating.comment === "string")
+    && (rating.created_at === undefined || rating.created_at === null || typeof rating.created_at === "string")
+    && (rating.vendor_reply === undefined || rating.vendor_reply === null || typeof rating.vendor_reply === "string");
+}
+
+export function parseOwnedBookingStreamResponse(
+  raw: string,
+  expected: Parameters<typeof parseOwnedBookingStreamDetail>[1],
+): CustomerBookingDetailResponse | null {
+  const booking = parseOwnedBookingStreamDetail(raw, expected);
+  if (!booking) return null;
+  try {
+    const { ratingStatus } = JSON.parse(raw) as Partial<CustomerBookingDetailResponse>;
+    return isCustomerVisitReviewStatus(ratingStatus) ? { booking, ratingStatus } : null;
+  } catch {
+    return null;
+  }
+}
+
 export function bookingStreamRetryDelay(attempt: number, retryAt = 0, now = Date.now()) {
   return Math.max(Math.min(60_000, 2_000 * 2 ** Math.min(attempt, 5)), retryAt - now, 0);
 }
@@ -188,7 +218,7 @@ export interface CustomerBookingDetailPresentationModel {
  paymentReference:string;setPaymentReference:Dispatch<SetStateAction<string>>; paymentProofFile:File|null;setPaymentProofFile:Dispatch<SetStateAction<File|null>>;handleSubmitPaymentProof:()=>Promise<void>;
  proofModalOpen:boolean;setProofModalOpen:Dispatch<SetStateAction<boolean>>;proofAccessUrl:string;handleViewPaymentProof:()=>Promise<void>;
  markArrival:()=>Promise<void>;refresh:()=>void;
- ratingStars:number;setRatingStars:Dispatch<SetStateAction<number>>;ratingComment:string;setRatingComment:Dispatch<SetStateAction<string>>;ratingSubmitted:boolean;submitVendorRating:()=>Promise<void>;
+ ratingStars:number;setRatingStars:Dispatch<SetStateAction<number>>;ratingComment:string;setRatingComment:Dispatch<SetStateAction<string>>;ratingStatus:CustomerVisitReviewStatus|null;submitVendorRating:()=>Promise<void>;
 }
 // CUSTOMER PRESENTATION CONTRACT END
 export function createBookingScopeGate() {
@@ -246,7 +276,7 @@ function OwnedBookingDetail({renderPresentation,renderUnavailable,renderLoading}
   const [currentTime, setCurrentTime] = useState(() => Date.now());
   const [ratingStars, setRatingStars] = useState(0);
   const [ratingComment, setRatingComment] = useState("");
-  const [ratingSubmitted, setRatingSubmitted] = useState(false);
+  const [ratingStatus, setRatingStatus] = useState<CustomerVisitReviewStatus | null>(null);
 
   async function markArrival() {
     if (!booking || !token || arrivalBusy) return;
@@ -283,12 +313,16 @@ function OwnedBookingDetail({renderPresentation,renderUnavailable,renderLoading}
       if (!gate.current(generation) || options.signal?.aborted) return null;
       if (String(data.booking.id) !== bookingId) throw new Error("Booking does not match this page.");
       setBooking(data.booking);
+      setRatingStatus(isCustomerVisitReviewStatus(data.ratingStatus) ? data.ratingStatus : null);
       setError("");
       setResponseStatus(null);
       return { ok: true as const };
     } catch (loadError) {
       if (!gate.current(generation) || options.signal?.aborted) return null;
-      if (loadError instanceof ApiError && [401, 403, 404].includes(loadError.status)) setBooking(null);
+      if (loadError instanceof ApiError && [401, 403, 404].includes(loadError.status)) {
+        setBooking(null);
+        setRatingStatus(null);
+      }
       setResponseStatus(loadError instanceof ApiError ? loadError.status : null);
       setError(getErrorMessage(loadError));
       return { ok: false as const, error: loadError };
@@ -300,15 +334,21 @@ function OwnedBookingDetail({renderPresentation,renderUnavailable,renderLoading}
   }, [bookingId, gate, token]);
 
   async function submitVendorRating() {
-    if (!token || !booking || !ratingStars) return;
+    if (!token || !booking || !ratingStars || !ratingStatus?.eligible || ratingStatus.rating) return;
     const actionScope = gate.capture();
     setBusy(true);
     try {
-      await apiRequest(`/account/bookings/${booking.id}/rating`, { method: "POST", token, body: { stars: ratingStars, comment: ratingComment } });
+      const data = await apiRequest<{ rating: CustomerVisitReview }>(`/account/bookings/${booking.id}/rating`, { method: "POST", token, body: { stars: ratingStars, comment: ratingComment } });
       if (!isCurrent(actionScope)) return;
-      setRatingSubmitted(true);
+      gate.invalidate(); // A GET started before this POST must not restore the unreviewed form.
+      setRatingStatus({ eligible: true, rating: data.rating });
       notifications.show({ color: "teal", title: "Rating submitted", message: "Thank you for rating this vendor." });
-    } catch (ratingError) { if (isCurrent(actionScope)) showCustomerError(getErrorMessage(ratingError), "Could not submit rating"); }
+    } catch (ratingError) {
+      if (isCurrent(actionScope)) {
+        showCustomerError(getErrorMessage(ratingError), "Could not submit rating");
+        if (ratingError instanceof ApiError && ratingError.status === 409) await loadBooking();
+      }
+    }
     finally { if (isCurrent(actionScope)) setBusy(false); }
   }
 
@@ -378,10 +418,13 @@ function OwnedBookingDetail({renderPresentation,renderUnavailable,renderLoading}
       source = stream;
       stream.addEventListener("booking", (event) => {
         if (!active || source !== stream || !gate.sameScope(scope)) return;
-        const next = parseOwnedBookingStreamDetail((event as MessageEvent).data, expected);
+        const next = parseOwnedBookingStreamResponse((event as MessageEvent).data, expected);
         if (!next) { recover(); return; }
+        const currentBooking = bookingRef.current;
+        if (currentBooking && toTimestamp(next.booking.updatedAt) < toTimestamp(currentBooking.updatedAt)) return;
         gate.invalidate(); // Fence an older in-flight GET before applying the stream snapshot.
-        setBooking(current => current && toTimestamp(next.updatedAt) >= toTimestamp(current.updatedAt) ? next : current);
+        setBooking(current => current && toTimestamp(next.booking.updatedAt) >= toTimestamp(current.updatedAt) ? next.booking : current);
+        setRatingStatus(next.ratingStatus);
         setError("");
         setResponseStatus(null);
         attempts = 0;
@@ -806,8 +849,9 @@ function OwnedBookingDetail({renderPresentation,renderUnavailable,renderLoading}
   );
   const themeStyle = buildVendorThemeStyle(vendorTheme);
   const themedMediaStyle = buildVendorThemeMediaStyle(vendorTheme);
+  const submittedReview = ratingStatus?.rating;
 
-  if(renderPresentation)return renderPresentation({booking,vendorProfile,vendorTheme,error,busy,proofBusy,arrivalBusy,proofViewBusy,cancellationAllowed,proofSubmissionAllowed,isGroupFundedBooking,linkedQueuePath,linkedQueueStatus,checkInActionLabel,customerArrivalAvailable,totalBookingHoursLabel,bookingTotalFeeDisplay,services:bookingServiceItemsWithImages,reason,setReason,cancelModalOpen,setCancelModalOpen,handleCancel,paymentReference,setPaymentReference,paymentProofFile,setPaymentProofFile,handleSubmitPaymentProof,proofModalOpen,setProofModalOpen,proofAccessUrl,handleViewPaymentProof,markArrival,refresh:()=>void loadBooking(),ratingStars,setRatingStars,ratingComment,setRatingComment,ratingSubmitted,submitVendorRating});
+  if(renderPresentation)return renderPresentation({booking,vendorProfile,vendorTheme,error,busy,proofBusy,arrivalBusy,proofViewBusy,cancellationAllowed,proofSubmissionAllowed,isGroupFundedBooking,linkedQueuePath,linkedQueueStatus,checkInActionLabel,customerArrivalAvailable,totalBookingHoursLabel,bookingTotalFeeDisplay,services:bookingServiceItemsWithImages,reason,setReason,cancelModalOpen,setCancelModalOpen,handleCancel,paymentReference,setPaymentReference,paymentProofFile,setPaymentProofFile,handleSubmitPaymentProof,proofModalOpen,setProofModalOpen,proofAccessUrl,handleViewPaymentProof,markArrival,refresh:()=>void loadBooking(),ratingStars,setRatingStars,ratingComment,setRatingComment,ratingStatus,submitVendorRating});
 
   return (
     <Stack className="vendor-profile-page" gap="xl" style={themeStyle}>
@@ -822,7 +866,19 @@ function OwnedBookingDetail({renderPresentation,renderUnavailable,renderLoading}
             </Alert>
           ) : null}
 
-        {["completed", "reviewed"].includes(booking.status) && !ratingSubmitted ? (
+        {submittedReview ? (
+          <Card mb="md" p="lg">
+            <Stack gap="sm">
+              <Title order={3}>Your submitted review</Title>
+              <Group gap={4} role="img" aria-label={`${submittedReview.stars} out of 5 stars`}>
+                {[1, 2, 3, 4, 5].map(star => <IconStar key={star} size={18} color={star <= submittedReview.stars ? "#ffd000" : "#d3d3d3"} fill={star <= submittedReview.stars ? "#ffd000" : "none"} aria-hidden="true" />)}
+              </Group>
+              {submittedReview.comment ? <Text>{submittedReview.comment}</Text> : null}
+              {submittedReview.vendor_reply ? <Text><strong>Vendor reply:</strong> {submittedReview.vendor_reply}</Text> : null}
+            </Stack>
+          </Card>
+        ) : null}
+        {!submittedReview && ratingStatus?.eligible ? (
           <Card mb="md" p="lg">
             <Stack gap="sm"><Group justify="space-between"><Title order={3}>Rate this vendor</Title>{ratingStars ? <Group gap={6}><IconStar color="#ffd000" fill="#ffd000" size={22}/><Text fw={900}>{ratingStars}.0</Text></Group> : null}</Group><FiveStarRatingInput value={ratingStars} onChange={setRatingStars}/><Textarea label="Optional public comment" maxLength={500} value={ratingComment} onChange={(event) => setRatingComment(event.currentTarget.value)}/><Button disabled={!ratingStars} loading={busy} onClick={submitVendorRating} w="fit-content">Submit rating</Button></Stack>
           </Card>
