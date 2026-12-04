@@ -4,7 +4,7 @@ require('tsx/cjs');
 const React = require('react');
 global.React = React;
 const { renderToStaticMarkup } = require('react-dom/server');
-const { DeveloperPasswordField } = require('../src/components/DeveloperPasswordField.tsx');
+const { DeveloperPasswordField, PasswordRequirement } = require('../src/components/DeveloperPasswordField.tsx');
 const { Progress } = require('../src/components/ui/progress.tsx');
 
 test('Developer password field preserves form semantics and labels the visibility control', () => {
@@ -19,6 +19,14 @@ test('Developer password field preserves form semantics and labels the visibilit
   assert.match(markup, /aria-describedby="password-policy"/);
   assert.match(markup, /aria-label="Show new password"/);
   assert.match(markup, /aria-pressed="false"/);
+});
+
+test('password requirements expose both met and unmet states to assistive technology', () => {
+  for (const [passed, state] of [[true, 'met'], [false, 'not met']]) {
+    const markup = renderToStaticMarkup(React.createElement(PasswordRequirement, { label: '2 numbers', passed }));
+    assert.match(markup, new RegExp(`aria-label="2 numbers: ${state}"`));
+    assert.match(markup, /aria-hidden="true"/);
+  }
 });
 
 test('registry progress exposes value and accessible strength text', () => {

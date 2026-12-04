@@ -4,6 +4,12 @@ import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "
 
 type Props = Omit<ComponentProps<"input">, "type"> & { label: string };
 
+export function PasswordRequirement({ label, passed }: Readonly<{ label: string; passed: boolean }>) {
+  return <li data-complete={passed || undefined} aria-label={`${label}: ${passed ? "met" : "not met"}`}>
+    <span aria-hidden="true">{passed ? "✓" : "○"}</span>{label}
+  </li>;
+}
+
 /** Registry-derived InputGroup composition, styled with Developer palette tokens. */
 export function DeveloperPasswordField({ label, id, ...props }: Readonly<Props>) {
   const generatedId = useId();

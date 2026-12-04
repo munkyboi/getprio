@@ -2,7 +2,7 @@ import { coreApiBase, sandboxApiBase, marketingOrigin } from "./surfaceUrls";
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Badge, Button, Paper, PasswordInput, Select, Tabs, TextInput } from "@mantine/core";
 import QRCodeStyling from "qr-code-styling";
-import { DeveloperPasswordField } from "./components/DeveloperPasswordField";
+import { DeveloperPasswordField, PasswordRequirement } from "./components/DeveloperPasswordField";
 import { Progress } from "./components/ui/progress";
 import {
   IconBell,
@@ -141,10 +141,7 @@ function DeveloperPasswordPolicy({ value, id }: { value: string; id: string }) {
       <Progress className="developer-password-policy-meter" value={strength} aria-label="Password strength" aria-valuetext={strengthLabel} />
       <ul>
         {checks.map((rule) => (
-          <li key={rule.id} data-complete={rule.passed || undefined}>
-            <span aria-hidden="true">{rule.passed ? "✓" : "○"}</span>
-            {rule.label}
-          </li>
+          <PasswordRequirement key={rule.id} label={rule.label} passed={rule.passed} />
         ))}
       </ul>
     </div>
