@@ -352,9 +352,9 @@ function minutesFromTime(value) {
   return hours * 60 + minutes;
 }
 
-function getLocalDateKey(date) {
+function getLocalDateKey(date, timezone = "Asia/Manila") {
   return new Intl.DateTimeFormat("en-CA", {
-    timeZone: "Asia/Manila",
+    timeZone: timezone,
     year: "numeric",
     month: "2-digit",
     day: "2-digit"
@@ -365,7 +365,10 @@ function getAvailabilityExceptionDateKey(exceptionDate) {
   if (!exceptionDate) {
     return "";
   }
-
+  if (typeof exceptionDate === "string" && /^\d{4}-\d{2}-\d{2}/.test(exceptionDate)) {
+    return exceptionDate.slice(0, 10);
+  }
+  // PostgreSQL DATE values are calendar dates, not instants in the branch timezone.
   return getLocalDateKey(new Date(exceptionDate));
 }
 
@@ -378,18 +381,18 @@ function parseDateKey(value) {
   return dateKey;
 }
 
-function getWeekdayInManila(date) {
-  const shortDay = date.toLocaleString("en-US", { timeZone: "Asia/Manila", weekday: "short" });
+function getWeekdayInTimezone(date, timezone = "Asia/Manila") {
+  const shortDay = date.toLocaleString("en-US", { timeZone: timezone, weekday: "short" });
   return ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].indexOf(shortDay);
 }
 
 function getWeekdayForDateKey(dateKey) {
-  return getWeekdayInManila(new Date(`${dateKey}T00:00:00+08:00`));
+  return new Date(`${dateKey}T00:00:00Z`).getUTCDay();
 }
 
-function getLocalTimeMinutes(date) {
+function getLocalTimeMinutes(date, timezone = "Asia/Manila") {
   const parts = new Intl.DateTimeFormat("en-US", {
-    timeZone: "Asia/Manila",
+    timeZone: timezone,
     hour: "2-digit",
     minute: "2-digit",
     hourCycle: "h23"
@@ -399,80 +402,150 @@ function getLocalTimeMinutes(date) {
   return hour * 60 + minute;
 }
 
-function dateKeyAndMinutesToDate(dateKey, minutes) {
-  const startOfDay = new Date(`${dateKey}T00:00:00+08:00`);
-  return new Date(startOfDay.getTime() + minutes * 60 * 1000);
+function dateKeyAndMinutesToDate(dateKey, minutes, timezone = "Asia/Manila") {
+  const [year, month, day] = String(dateKey).split("-").map(Number);
+  const desiredCalendar = Date.UTC(year, month - 1, day) + minutes * 60 * 1000;
+  let candidate = new Date(desiredCalendar);
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    const parts = new Intl.DateTimeFormat("en-US", {
+      timeZone: timezone, year: "numeric", month: "2-digit", day: "2-digit",
+      hour: "2-digit", minute: "2-digit", hourCycle: "h23"
+    }).formatToParts(candidate);
+    const actualCalendar = Date.UTC(
+      Number(parts.find((part) => part.type === "year")?.value),
+      Number(parts.find((part) => part.type === "month")?.value) - 1,
+      Number(parts.find((part) => part.type === "day")?.value),
+      Number(parts.find((part) => part.type === "hour")?.value),
+      Number(parts.find((part) => part.type === "minute")?.value)
+    );
+    const correction = desiredCalendar - actualCalendar;
+    if (!correction) return candidate;
+    candidate = new Date(candidate.getTime() + correction);
+  }
+  // A DST spring gap has no instant for the requested local wall time.
+  return null;
 }
 
-function bookingFitsTimeRange({ startsAt, endsAt }, startMinutes, endMinutes) {
-  const openMinutes = minutesFromTime(startsAt);
-  const closeMinutes = minutesFromTime(endsAt);
-
-  if (openMinutes === closeMinutes) {
-    return true;
+function wallClockInstants(dateKey, minutes, timezone) {
+  const resolved = dateKeyAndMinutesToDate(dateKey, minutes, timezone);
+  if (!resolved) return [];
+  const targetDate = new Date(`${dateKey}T00:00:00Z`);
+  targetDate.setUTCMinutes(targetDate.getUTCMinutes() + minutes);
+  const targetKey = targetDate.toISOString().slice(0, 10);
+  const targetMinute = ((minutes % 1440) + 1440) % 1440;
+  const matches = new Map();
+  for (const offsetMinutes of [-120, -60, -30, 0, 30, 60, 120]) {
+    const instant = new Date(resolved.getTime() + offsetMinutes * 60 * 1000);
+    if (getLocalDateKey(instant, timezone) === targetKey && getLocalTimeMinutes(instant, timezone) === targetMinute) {
+      matches.set(instant.getTime(), instant);
+    }
   }
-
-  if (openMinutes < closeMinutes) {
-    return startMinutes >= openMinutes && endMinutes <= closeMinutes;
-  }
-
-  const normalizedStart = startMinutes < openMinutes ? startMinutes + 24 * 60 : startMinutes;
-  const normalizedEnd = endMinutes < openMinutes ? endMinutes + 24 * 60 : endMinutes;
-  return normalizedStart >= openMinutes && normalizedEnd > normalizedStart && normalizedEnd <= closeMinutes + 24 * 60;
+  return [...matches.values()].sort((left, right) => left - right);
 }
 
 function rangesOverlap(startA, endA, startB, endB) {
   return startA < endB && endA > startB;
 }
 
-function bookingFitsRule(rule, startMinutes, endMinutes) {
-  return bookingFitsTimeRange(
-    {
-      startsAt: rule.startsAt,
-      endsAt: rule.endsAt
-    },
-    startMinutes,
-    endMinutes
-  );
-}
-
 function isOvernightBlockForPreviousDay(block, weekday) {
   return Boolean(block.endsNextDay) && block.weekday === (weekday + 6) % 7;
 }
 
-function blockAllowsBookingOnWeekday(block, weekday, startMinutes, endMinutes) {
+function blockAllowsBookingOnWeekday(block, weekday, startMinutes, endMinutes, localDaySpan) {
+  const open = minutesFromTime(block.startsAt);
+  const close = minutesFromTime(block.endsAt);
+  const endOffset = localDaySpan * 1440 + endMinutes;
   if (block.weekday === weekday) {
-    if (block.endsNextDay && startMinutes < minutesFromTime(block.startsAt)) {
-      return false;
+    const closeOffset = close + (block.endsNextDay || close <= open ? 1440 : 0);
+    return startMinutes >= open && endOffset > startMinutes && endOffset <= closeOffset;
+  }
+  return isOvernightBlockForPreviousDay(block, weekday) && startMinutes < close &&
+    endOffset > startMinutes && endOffset <= close;
+}
+
+function blockContainsLocalMinute(block, weekday, minute) {
+  const { start, end } = block;
+  if (block.weekday === weekday) {
+    if (block.endsNextDay || start >= end) return minute >= start;
+    return minute >= start && minute < end;
+  }
+  return isOvernightBlockForPreviousDay(block, weekday) && minute < end;
+}
+
+function storeHourWindowsForWeekday(hour, weekday) {
+  if (hour.isClosed || !hour.opensAt || !hour.closesAt) return [];
+  const open = minutesFromTime(hour.opensAt);
+  const close = minutesFromTime(hour.closesAt);
+  const windows = [];
+  if (Number(hour.weekday) === weekday) {
+    windows.push({ startMinutes: open, endMinutes: close <= open ? close + 1440 : close });
+  }
+  if (Number(hour.weekday) === (weekday + 6) % 7 && close <= open && close > 0) {
+    windows.push({ startMinutes: 0, endMinutes: close });
+  }
+  return windows;
+}
+
+function extendLastWindowIntoNextDay(hours, dateKey, merged) {
+  const last = merged.at(-1);
+  if (!last || last.endMinutes < 1440) return;
+  const nextDate = new Date(`${dateKey}T00:00:00Z`);
+  nextDate.setUTCDate(nextDate.getUTCDate() + 1);
+  const nextWeekday = getWeekdayForDateKey(nextDate.toISOString().slice(0, 10));
+  const nextWindows = hours.flatMap((hour) => storeHourWindowsForWeekday(hour, nextWeekday))
+    .sort((left, right) => left.startMinutes - right.startMinutes);
+  for (const window of nextWindows) {
+    const shiftedStart = window.startMinutes + 1440;
+    if (shiftedStart > last.endMinutes) break;
+    last.endMinutes = Math.max(last.endMinutes, window.endMinutes + 1440);
+  }
+}
+
+function storeHourWindowsForDate(hours, dateKey) {
+  const weekday = getWeekdayForDateKey(dateKey);
+  const windows = hours.flatMap((hour) => storeHourWindowsForWeekday(hour, weekday));
+  windows.sort((left, right) => left.startMinutes - right.startMinutes || left.endMinutes - right.endMinutes);
+  const merged = [];
+  for (const window of windows) {
+    const previous = merged.at(-1);
+    if (previous && window.startMinutes <= previous.endMinutes) {
+      previous.endMinutes = Math.max(previous.endMinutes, window.endMinutes);
+    } else {
+      merged.push({ ...window });
     }
-    return bookingFitsRule(block, startMinutes, endMinutes);
   }
-
-  return isOvernightBlockForPreviousDay(block, weekday) && endMinutes <= minutesFromTime(block.endsAt);
+  extendLastWindowIntoNextDay(hours, dateKey, merged);
+  return merged;
 }
 
-function ruleOverlapsBooking(rule, startMinutes, endMinutes) {
-  if (!rule.startsAt || !rule.endsAt) {
-    return true;
+function storeHoursAllowBooking({ hours, scheduledStartAt, scheduledEndAt, timezone = "Asia/Manila" }) {
+  if (!hours.length) return false;
+  if (scheduledEndAt <= scheduledStartAt) return false;
+  const formatter = new Intl.DateTimeFormat("en-US", {
+    timeZone: timezone, weekday: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23"
+  });
+  const openHours = hours.filter((hour) => !hour.isClosed && hour.opensAt && hour.closesAt).map((hour) => ({
+    weekday: Number(hour.weekday), open: minutesFromTime(hour.opensAt), close: minutesFromTime(hour.closesAt)
+  }));
+  for (let timestamp = Math.floor(scheduledStartAt.getTime() / 60_000) * 60_000;
+    timestamp < scheduledEndAt.getTime(); timestamp += 60_000) {
+    const parts = formatter.formatToParts(new Date(timestamp));
+    const weekday = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+      .indexOf(parts.find((part) => part.type === "weekday")?.value);
+    const minute = Number(parts.find((part) => part.type === "hour")?.value) * 60 +
+      Number(parts.find((part) => part.type === "minute")?.value);
+    if (!openHours.some((hour) => storeHourContainsLocalMinute(hour, weekday, minute))) return false;
   }
-
-  return rangesOverlap(startMinutes, endMinutes, minutesFromTime(rule.startsAt), minutesFromTime(rule.endsAt));
+  return true;
 }
 
-function storeHoursAllowBooking({ hours, scheduledStartAt, startMinutes, endMinutes }) {
-  const weekday = getWeekdayInManila(scheduledStartAt);
-  return hours
-    .filter((entry) => entry.weekday === weekday)
-    .some((hour) =>
-      !hour.isClosed &&
-      hour.opensAt &&
-      hour.closesAt &&
-      bookingFitsTimeRange(
-        { startsAt: hour.opensAt, endsAt: hour.closesAt },
-        startMinutes,
-        endMinutes
-      )
-    );
+function storeHourContainsLocalMinute(hour, weekday, minute) {
+  if (hour.weekday === weekday) {
+    if (hour.open < hour.close) return minute >= hour.open && minute < hour.close;
+    return minute >= hour.open;
+  }
+  return hour.weekday === (weekday + 6) % 7 && hour.close <= hour.open &&
+    hour.close > 0 && minute < hour.close;
 }
 
 async function assertAvailabilityAllowsBooking({ availability, location, service, scheduledStartAt, scheduledEndAt }) {
@@ -501,19 +574,112 @@ async function assertServiceScheduleAvailability({ tenant, location, service, sc
   return assertAvailabilityAllowsBooking({ availability, location, service, scheduledStartAt, scheduledEndAt });
 }
 
-async function getBookingAvailabilityDecision({ availability, location, service, scheduledStartAt, scheduledEndAt, client }) {
-  const dateKey = getLocalDateKey(scheduledStartAt);
-  const startMinutes = getLocalTimeMinutes(scheduledStartAt);
-  const endMinutes = getLocalTimeMinutes(scheduledEndAt);
+function bookingCrossesClockShift({ scheduledStartAt, scheduledEndAt, dateKey, endDateKey, startMinutes, endMinutes }) {
+  const wallElapsed = Date.parse(`${endDateKey}T00:00:00Z`) - Date.parse(`${dateKey}T00:00:00Z`) +
+    (endMinutes - startMinutes) * 60_000;
+  return Math.abs(wallElapsed - (scheduledEndAt.getTime() - scheduledStartAt.getTime())) >= 30_000;
+}
+
+function exceptionContainsLocalMinute({ exceptionDate, start, end, followingDate }, instant, formatter) {
+  const parts = formatter.formatToParts(instant);
+  const localDate = `${parts.find((part) => part.type === "year")?.value}-${parts.find((part) => part.type === "month")?.value}-${parts.find((part) => part.type === "day")?.value}`;
+  const minute = Number(parts.find((part) => part.type === "hour")?.value) * 60 +
+    Number(parts.find((part) => part.type === "minute")?.value);
+  if (start < end) return localDate === exceptionDate && minute >= start && minute < end;
+  return (localDate === exceptionDate && minute >= start) || (localDate === followingDate && minute < end);
+}
+
+function actualMinutesMatch({ scheduledStartAt, scheduledEndAt, requireAll, contains }) {
+  let occupied = false;
+  for (let timestamp = Math.floor(scheduledStartAt.getTime() / 60_000) * 60_000;
+    timestamp < scheduledEndAt.getTime(); timestamp += 60_000) {
+    occupied = true;
+    const matches = contains(new Date(timestamp));
+    if (requireAll && !matches) return false;
+    if (!requireAll && matches) return true;
+  }
+  return requireAll && occupied;
+}
+
+function actualMinutesMatchException({ exception, scheduledStartAt, scheduledEndAt, timezone, requireAll }) {
+  const exceptionDate = getAvailabilityExceptionDateKey(exception.exceptionDate);
+  if (!exceptionDate) return false;
+  if (!exception.startsAt || !exception.endsAt) {
+    const firstDate = getLocalDateKey(scheduledStartAt, timezone);
+    const lastDate = getLocalDateKey(new Date(scheduledEndAt.getTime() - 1), timezone);
+    if (requireAll) return firstDate === exceptionDate && lastDate === exceptionDate;
+    if (exceptionDate < firstDate || exceptionDate > lastDate) return false;
+    const noon = dateKeyAndMinutesToDate(exceptionDate, 12 * 60, timezone);
+    if (noon && getLocalDateKey(noon, timezone) === exceptionDate) return true;
+  }
+  const start = exception.startsAt ? minutesFromTime(exception.startsAt) : 0;
+  const end = exception.endsAt ? minutesFromTime(exception.endsAt) : 1440;
+  const followingDate = new Date(Date.parse(`${exceptionDate}T00:00:00Z`) + 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  const rule = { exceptionDate, start, end, followingDate };
+  const formatter = new Intl.DateTimeFormat("en-CA", { timeZone: timezone, year: "numeric", month: "2-digit", day: "2-digit",
+    hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+  return actualMinutesMatch({ scheduledStartAt, scheduledEndAt, requireAll,
+    contains: (instant) => exceptionContainsLocalMinute(rule, instant, formatter) });
+}
+
+function blockFitsBooking({ block, clockShift, scheduledStartAt, scheduledEndAt, timezone, weekday, startMinutes, endMinutes, localDaySpan }) {
+  if (clockShift) {
+    const formatter = new Intl.DateTimeFormat("en-US", { timeZone: timezone, weekday: "short",
+      hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+    const rule = { ...block, start: minutesFromTime(block.startsAt), end: minutesFromTime(block.endsAt) };
+    return actualMinutesMatch({ scheduledStartAt, scheduledEndAt, requireAll: true,
+      contains: (instant) => {
+        const parts = formatter.formatToParts(instant);
+        const localWeekday = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+          .indexOf(parts.find((part) => part.type === "weekday")?.value);
+        const localMinute = Number(parts.find((part) => part.type === "hour")?.value) * 60 +
+          Number(parts.find((part) => part.type === "minute")?.value);
+        return blockContainsLocalMinute(rule, localWeekday, localMinute);
+      } });
+  }
+  return blockAllowsBookingOnWeekday(block, weekday, startMinutes, endMinutes, localDaySpan);
+}
+
+function findBlockingException({ exceptions, serviceId, scheduledStartAt, scheduledEndAt, timezone, dateKey, endDateKey }) {
+  const priorDateKey = new Date(Date.parse(`${dateKey}T00:00:00Z`) - 24 * 60 * 60 * 1000)
+    .toISOString().slice(0, 10);
+  return exceptions.find((exception) => {
+    if (exception.isAvailable || (exception.serviceId && String(exception.serviceId) !== String(serviceId))) return false;
+    const exceptionDate = getAvailabilityExceptionDateKey(exception.exceptionDate);
+    if (!exceptionDate || exceptionDate < priorDateKey || exceptionDate > endDateKey) return false;
+    return actualMinutesMatchException({ exception, scheduledStartAt, scheduledEndAt, timezone, requireAll: false });
+  });
+}
+
+function availableExceptionFitsBooking({ exception, scheduledStartAt, scheduledEndAt, timezone }) {
+  return actualMinutesMatchException({ exception, scheduledStartAt, scheduledEndAt, timezone, requireAll: true });
+}
+
+async function getBookingAvailabilityDecision({ availability, location, service, scheduledStartAt, scheduledEndAt, client, storeHours }) {
+  const timezone = location?.timezone || "Asia/Manila";
+  const dateKey = getLocalDateKey(scheduledStartAt, timezone);
+  const endDateKey = getLocalDateKey(scheduledEndAt, timezone);
+  const startMinutes = getLocalTimeMinutes(scheduledStartAt, timezone);
+  const endMinutes = getLocalTimeMinutes(scheduledEndAt, timezone);
+  const localDaySpan = (Date.parse(`${endDateKey}T00:00:00Z`) - Date.parse(`${dateKey}T00:00:00Z`)) / 86_400_000;
+  const clockShift = bookingCrossesClockShift({
+    scheduledStartAt, scheduledEndAt, dateKey, endDateKey,
+    startMinutes, endMinutes
+  });
+  const hours = storeHours || (typeof storeLocationRepository.listHoursByLocationId === "function"
+    ? await storeLocationRepository.listHoursByLocationId(location._id, { client })
+    : []);
+  const fitsStoreHours = !hours.length || storeHoursAllowBooking({ hours, scheduledStartAt, scheduledEndAt, timezone });
   const matchingExceptions = availability.exceptions.filter((exception) =>
     getAvailabilityExceptionDateKey(exception.exceptionDate) === dateKey &&
       (!exception.serviceId || String(exception.serviceId) === String(service._id))
   );
 
-  const blockingException = matchingExceptions.find((exception) =>
-    !exception.isAvailable &&
-      ruleOverlapsBooking(exception, startMinutes, endMinutes)
-  );
+  const blockingException = findBlockingException({
+    exceptions: availability.exceptions, serviceId: service._id,
+    scheduledStartAt, scheduledEndAt, timezone, dateKey,
+    endDateKey: getLocalDateKey(new Date(scheduledEndAt.getTime() - 1), timezone)
+  });
   if (blockingException) {
     return {
       allowed: false,
@@ -523,9 +689,9 @@ async function getBookingAvailabilityDecision({ availability, location, service,
 
   const availableException = matchingExceptions.find((exception) =>
     exception.isAvailable &&
-      (!exception.startsAt || bookingFitsRule(exception, startMinutes, endMinutes))
+      availableExceptionFitsBooking({ exception, scheduledStartAt, scheduledEndAt, timezone })
   );
-  if (availableException) {
+  if (availableException && fitsStoreHours) {
     return {
       allowed: true,
       capacity: availableException.capacity || 1,
@@ -534,15 +700,15 @@ async function getBookingAvailabilityDecision({ availability, location, service,
   }
 
   const activeBlocks = availability.blocks.filter((block) => block.isActive);
-  const weekday = getWeekdayInManila(scheduledStartAt);
+  const weekday = getWeekdayInTimezone(scheduledStartAt, timezone);
   const matchingBlock = activeBlocks.find((block) =>
       (!block.serviceId || String(block.serviceId) === String(service._id)) &&
-      blockAllowsBookingOnWeekday(block, weekday, startMinutes, endMinutes)
+      blockFitsBooking({ block, clockShift, scheduledStartAt, scheduledEndAt, timezone, weekday,
+        startMinutes, endMinutes, localDaySpan })
   );
 
   if (!activeBlocks.length) {
-    const hours = await storeLocationRepository.listHoursByLocationId(location._id, { client });
-    if (storeHoursAllowBooking({ hours, scheduledStartAt, startMinutes, endMinutes })) {
+    if (hours.length && fitsStoreHours) {
       return {
         allowed: true,
         capacity: 1,
@@ -555,6 +721,13 @@ async function getBookingAvailabilityDecision({ availability, location, service,
     return {
       allowed: false,
       message: "The selected time is outside the vendor's availability."
+    };
+  }
+
+  if (!fitsStoreHours) {
+    return {
+      allowed: false,
+      message: "The selected time is outside the vendor's business hours."
     };
   }
 
@@ -594,11 +767,11 @@ function buildAvailabilityWindows({ availability, hours, service, location, date
       }
     }
   } else {
-    for (const hour of hours.filter((entry) => entry.weekday === weekday)) {
-      if (hour.isClosed || !hour.opensAt || !hour.closesAt) continue;
+    for (const hour of storeHourWindowsForDate(hours, dateKey)) {
       windows.push({
-        startsAt: hour.opensAt,
-        endsAt: hour.closesAt,
+        startsAt: `${String(Math.floor(hour.startMinutes / 60)).padStart(2, "0")}:${String(hour.startMinutes % 60).padStart(2, "0")}`,
+        endsAt: `${String(Math.floor(hour.endMinutes % 1440 / 60)).padStart(2, "0")}:${String(hour.endMinutes % 60).padStart(2, "0")}`,
+        endsNextDay: hour.endMinutes >= 1440,
         capacity: 1,
         capacityScope: "service"
       });
@@ -802,7 +975,7 @@ function applyQuotedBundlePrices(items,quote){
  return priced;
 }
 
-async function evaluateComposedPlanAvailability({ tenant, location, availability, plan, excludeBookingId, client }) {
+async function evaluateComposedPlanAvailability({ tenant, location, availability, plan, excludeBookingId, client, storeHours }) {
   const allocations = [];
   let remainingCapacity = Number.POSITIVE_INFINITY;
   for (const item of plan.items) {
@@ -812,7 +985,8 @@ async function evaluateComposedPlanAvailability({ tenant, location, availability
       service: item.service,
       scheduledStartAt: item.scheduledStartAt,
       scheduledEndAt: item.scheduledEndAt,
-      client
+      client,
+      storeHours
     });
     if (!decision.allowed) {
       return { available: false, reason: "outside_availability", message: decision.message };
@@ -900,55 +1074,54 @@ async function evaluateComposedBookingSlots({
 
   await expirePendingBookingsForTenant(tenant._id);
   const availability = await vendorAvailabilityRepository.listAvailabilityByLocation(tenant._id, location._id);
-  const hours = availability.blocks.some((block) => block.isActive)
-    ? []
-    : await storeLocationRepository.listHoursByLocationId(location._id);
+  const hours = await storeLocationRepository.listHoursByLocationId(location._id);
   const windows = buildAvailabilityWindows({ availability, hours, service: plan.items[0].service, location, dateKey });
   const slots = [];
   const unavailableReasons = new Set();
   for (const window of windows) {
-    for (let startMinutes = window.startMinutes; startMinutes + plan.items[0].durationMinutes <= window.endMinutes; startMinutes += slotIntervalMinutes) {
-      const scheduledStartAt = dateKeyAndMinutesToDate(dateKey, startMinutes);
-      if (scheduledStartAt.getTime() <= Date.now()) continue;
-      const materializedPlan = materializeComposedPlanAt({ plan, scheduledStartAt });
-      const result = await evaluateComposedPlanAvailability({
-        tenant, location, availability, plan: materializedPlan, excludeBookingId
-      });
-      if (!result.available) {
-        unavailableReasons.add(result.reason);
-        if (includeUnavailableSlots && result.reason === "capacity_full") {
-          slots.push({
-            startAt: materializedPlan.scheduledStartAt.toISOString(),
-            endAt: materializedPlan.scheduledEndAt.toISOString(),
-            remainingCapacity: 0,
-            isAvailable: false,
-            disabledReason: result.reason,
-            executionMode: materializedPlan.executionMode,
-            items: materializedPlan.items.map((item) => ({
-              serviceSlug: item.service.slug,
-              bookingQuantity: item.bookingQuantity,
-              startAt: item.scheduledStartAt.toISOString(),
-              endAt: item.scheduledEndAt.toISOString(),
-              sortOrder: item.sortOrder
-            }))
-          });
+    for (let startMinutes = window.startMinutes; startMinutes < window.endMinutes; startMinutes += slotIntervalMinutes) {
+      for (const scheduledStartAt of wallClockInstants(dateKey, startMinutes, location.timezone || "Asia/Manila")) {
+        if (scheduledStartAt.getTime() <= Date.now()) continue;
+        const materializedPlan = materializeComposedPlanAt({ plan, scheduledStartAt });
+        const result = await evaluateComposedPlanAvailability({
+          tenant, location, availability, plan: materializedPlan, excludeBookingId, storeHours: hours
+        });
+        if (!result.available) {
+          unavailableReasons.add(result.reason);
+          if (includeUnavailableSlots && result.reason === "capacity_full") {
+            slots.push({
+              startAt: materializedPlan.scheduledStartAt.toISOString(),
+              endAt: materializedPlan.scheduledEndAt.toISOString(),
+              remainingCapacity: 0,
+              isAvailable: false,
+              disabledReason: result.reason,
+              executionMode: materializedPlan.executionMode,
+              items: materializedPlan.items.map((item) => ({
+                serviceSlug: item.service.slug,
+                bookingQuantity: item.bookingQuantity,
+                startAt: item.scheduledStartAt.toISOString(),
+                endAt: item.scheduledEndAt.toISOString(),
+                sortOrder: item.sortOrder
+              }))
+            });
+          }
+          continue;
         }
-        continue;
+        slots.push({
+          startAt: materializedPlan.scheduledStartAt.toISOString(),
+          endAt: materializedPlan.scheduledEndAt.toISOString(),
+          remainingCapacity: result.remainingCapacity,
+          isAvailable: true,
+          executionMode: materializedPlan.executionMode,
+          items: materializedPlan.items.map((item) => ({
+            serviceSlug: item.service.slug,
+            bookingQuantity: item.bookingQuantity,
+            startAt: item.scheduledStartAt.toISOString(),
+            endAt: item.scheduledEndAt.toISOString(),
+            sortOrder: item.sortOrder
+          }))
+        });
       }
-      slots.push({
-        startAt: materializedPlan.scheduledStartAt.toISOString(),
-        endAt: materializedPlan.scheduledEndAt.toISOString(),
-        remainingCapacity: result.remainingCapacity,
-        isAvailable: true,
-        executionMode: materializedPlan.executionMode,
-        items: materializedPlan.items.map((item) => ({
-          serviceSlug: item.service.slug,
-          bookingQuantity: item.bookingQuantity,
-          startAt: item.scheduledStartAt.toISOString(),
-          endAt: item.scheduledEndAt.toISOString(),
-          sortOrder: item.sortOrder
-        }))
-      });
     }
   }
   const slotsByStart = new Map();
@@ -1036,6 +1209,22 @@ async function listBookingSlots({
   return result.slots.map(({ executionMode: _executionMode, items: _items, ...slot }) => slot);
 }
 
+function groupFundedWindowSlots({ window, dateKey, timezone, durationMinutes, hours }) {
+  const slots = [];
+  for (let minute = window.startMinutes; minute < window.endMinutes; minute += 30) {
+    for (const startAt of wallClockInstants(dateKey, minute, timezone)) {
+      const endAt = new Date(startAt.getTime() + durationMinutes * 60 * 1000);
+      if (startAt.getTime() > Date.now() && storeHoursAllowBooking({ hours, scheduledStartAt: startAt, scheduledEndAt: endAt, timezone })) {
+        slots.push({
+          startAt: startAt.toISOString(), endAt: endAt.toISOString(),
+          remainingCapacity: 1, isAvailable: true
+        });
+      }
+    }
+  }
+  return slots;
+}
+
 async function listGroupFundedCandidateSlots({ tenantSlug: tenantSlugValue, locationSlug: locationSlugValue, date, durationMinutes: durationMinutesValue }) {
   const tenantSlug = String(tenantSlugValue || "").trim().toLowerCase();
   const locationSlug = String(locationSlugValue || "").trim().toLowerCase();
@@ -1066,28 +1255,15 @@ async function listGroupFundedCandidateSlots({ tenantSlug: tenantSlugValue, loca
     throw error;
   }
 
-  const weekday = getWeekdayForDateKey(dateKey);
   const hours = await storeLocationRepository.listHoursByLocationId(location._id);
-  const hour = hours.find((entry) => Number(entry.weekday) === weekday);
-  if (!hour || hour.isClosed || !hour.opensAt || !hour.closesAt) {
-    return [];
-  }
-
-  const startMinutes = minutesFromTime(hour.opensAt);
-  const endMinutes = minutesFromTime(hour.closesAt) + (minutesFromTime(hour.closesAt) <= startMinutes ? 24 * 60 : 0);
-  const slots = [];
-  for (let minute = startMinutes; minute + durationMinutes <= endMinutes; minute += 30) {
-    const startAt = dateKeyAndMinutesToDate(dateKey, minute);
-    if (startAt.getTime() > Date.now()) {
-      slots.push({
-        startAt: startAt.toISOString(),
-        endAt: dateKeyAndMinutesToDate(dateKey, minute + durationMinutes).toISOString(),
-        remainingCapacity: 1,
-        isAvailable: true
-      });
+  const timezone = location.timezone || "Asia/Manila";
+  const slots = new Map();
+  for (const window of storeHourWindowsForDate(hours, dateKey)) {
+    for (const slot of groupFundedWindowSlots({ window, dateKey, timezone, durationMinutes, hours })) {
+      slots.set(slot.startAt, slot);
     }
   }
-  return slots;
+  return [...slots.values()].sort((left, right) => left.startAt.localeCompare(right.startAt));
 }
 
 async function listVendorBookingRescheduleSlots({ tenant, bookingId, date }) {

@@ -1,4 +1,5 @@
 const {test}=require('node:test');const assert=require('node:assert/strict');
+const {randomUUID}=require('node:crypto');
 const v4=require('../src/services/bookingSelectionServiceV4');const otp=require('../src/services/bookingOtpService');
 const member='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const value=()=>({tenantSlug:'sports',locationSlug:'courts',serviceSlug:'rental',scheduledStartAt:'2026-11-02T09:00:00+08:00',bookingQuantity:1,executionMode:'parallel',customerName:'Test Customer',customerEmail:'customer@example.test',customerPhone:'',notes:'',notifyBySms:false,selectionContractVersion:4,catalogVersion:'a'.repeat(64),serviceSelections:[{serviceSelectionId:'service',serviceId:'1',resources:[{resourceSelectionId:'court',resourceMemberId:member,quantity:1,durationCount:2,durationVersion:'b'.repeat(64),extras:[]}]}]});
@@ -36,6 +37,80 @@ test('future local split/overnight windows use selected time and exact end bound
  await v4.assertSchedule(client,{tenantId:'7',locationId:'8'},input,'2026-11-03T06:00:00Z');
  close='01:30:00';await assert.rejects(v4.assertSchedule(client,{tenantId:'7',locationId:'8'},input,'2026-11-03T06:00:00Z'),{code:'BOOKING_DURATION_EXCEEDS_STORE_HOURS'});
  assert.equal(JSON.stringify(input),before);assert.ok(queries.every(sql=>!/^\s*(UPDATE|DELETE|INSERT)/iu.test(sql)));
+});
+test('V4 booking schedule crosses adjacent store windows but never a split gap',async()=>{
+ const input=[{serviceId:'1',durationMinutes:60}],before=JSON.stringify(input);
+ let secondOpen='12:00:00';
+ const client={query:async(sql)=>{
+   if(sql.includes('FROM store_locations'))return{rows:[{timezone:'Asia/Manila',is_active:true,observed_at:'2026-07-05T00:00:00Z'}]};
+   if(sql.includes('FROM store_hours'))return{rows:[
+     {weekday:1,opensAt:'09:00:00',closesAt:'12:00:00',isClosed:false},
+     {weekday:1,opensAt:secondOpen,closesAt:'17:00:00',isClosed:false}
+   ]};
+   if(sql.includes('vendor_availability_exceptions')||sql.includes('vendor_availability_blocks'))return{rows:[]};
+   throw Error(sql);
+ }};
+ await v4.assertSchedule(client,{tenantId:'7',locationId:'8'},input,'2026-07-06T03:30:00Z');
+ secondOpen='13:00:00';
+ await assert.rejects(v4.assertSchedule(client,{tenantId:'7',locationId:'8'},input,'2026-07-06T03:30:00Z'),{code:'BOOKING_DURATION_EXCEEDS_STORE_HOURS'});
+ assert.equal(JSON.stringify(input),before);
+});
+test('V4 store hours honor both fall-back split gaps and spring-forward nonexistent closing times',async()=>{
+ const input=[{serviceId:'1',durationMinutes:30}];
+ let hours=[
+   {weekday:0,opensAt:'00:00:00',closesAt:'01:30:00',isClosed:false},
+   {weekday:0,opensAt:'01:45:00',closesAt:'04:00:00',isClosed:false}
+ ];
+ const client={query:async(sql)=>{
+   if(sql.includes('FROM store_locations'))return{rows:[{timezone:'America/New_York',is_active:true,observed_at:'2026-12-01T00:00:00Z'}]};
+   if(sql.includes('FROM store_hours'))return{rows:hours};
+   if(sql.includes('vendor_availability_exceptions')||sql.includes('vendor_availability_blocks'))return{rows:[]};
+   throw Error(sql);
+ }};
+ const scope={tenantId:'7',locationId:'8'};
+ await v4.assertSchedule(client,scope,input,'2027-11-07T05:00:00Z');
+ await assert.rejects(v4.assertSchedule(client,scope,input,'2027-11-07T05:15:00Z'),{code:'BOOKING_DURATION_EXCEEDS_STORE_HOURS'});
+ await assert.rejects(v4.assertSchedule(client,scope,input,'2027-11-07T06:15:00Z'),{code:'BOOKING_DURATION_EXCEEDS_STORE_HOURS'});
+ hours=[{weekday:0,opensAt:'00:00:00',closesAt:'02:30:00',isClosed:false}];
+ await v4.assertSchedule(client,scope,input,'2027-03-14T05:00:00Z');
+ await v4.assertSchedule(client,scope,input,'2027-03-14T06:30:00Z');
+ await assert.rejects(v4.assertSchedule(client,scope,input,'2027-03-14T06:45:00Z'),{code:'BOOKING_DURATION_EXCEEDS_STORE_HOURS'});
+});
+test('V4 real PostgreSQL schedule rechecks adjacent and split hours without touching a confirmed booking',{
+ skip:!process.env.RESOURCE_LEDGER_TEST_DATABASE_URL
+},async()=>{
+ const databaseUrl=process.env.RESOURCE_LEDGER_TEST_DATABASE_URL,url=new URL(databaseUrl);
+ assert.equal(url.hostname,'127.0.0.1');assert.equal(url.pathname,'/getprio_test');
+ const {Pool}=require('pg'),schema=`booking_v4_hours_${randomUUID().replaceAll('-','')}`;
+ const admin=new Pool({connectionString:databaseUrl,max:1});
+ const pool=new Pool({connectionString:databaseUrl,options:`-c search_path=${schema}`,max:2});
+ try{
+   await admin.query(`CREATE SCHEMA ${schema}`);
+   await pool.query(`CREATE TABLE store_locations(id BIGINT,tenant_id BIGINT,timezone TEXT,is_active BOOLEAN);
+     CREATE TABLE store_hours(id BIGSERIAL PRIMARY KEY,location_id BIGINT,weekday INTEGER,opens_at TIME,closes_at TIME,is_closed BOOLEAN);
+     CREATE TABLE vendor_availability_exceptions(tenant_id BIGINT,location_id BIGINT,service_id BIGINT,exception_date DATE,starts_at TIME,ends_at TIME,is_available BOOLEAN);
+     CREATE TABLE vendor_availability_blocks(tenant_id BIGINT,location_id BIGINT,service_id BIGINT,weekday INTEGER,starts_at TIME,ends_at TIME,ends_next_day BOOLEAN,is_active BOOLEAN);
+     CREATE TABLE bookings(id BIGINT,status TEXT,starts_at TIMESTAMPTZ);
+     INSERT INTO store_locations VALUES(8,7,'Asia/Manila',TRUE);
+     INSERT INTO store_hours(location_id,weekday,opens_at,closes_at,is_closed) VALUES(8,1,'09:00','12:00',FALSE),(8,1,'12:00','17:00',FALSE);
+     INSERT INTO bookings VALUES(90,'confirmed','2030-07-08T01:00:00Z')`);
+   const input=[{serviceId:'1',durationMinutes:60}];
+   await v4.assertSchedule(pool,{tenantId:'7',locationId:'8'},input,'2030-07-08T03:30:00Z');
+   await pool.query("UPDATE store_hours SET opens_at='13:00' WHERE opens_at='12:00'");
+   await assert.rejects(v4.assertSchedule(pool,{tenantId:'7',locationId:'8'},input,'2030-07-08T03:30:00Z'),{code:'BOOKING_DURATION_EXCEEDS_STORE_HOURS'});
+   await pool.query("UPDATE store_locations SET timezone='America/New_York' WHERE id=8");
+   await pool.query('DELETE FROM store_hours');
+   await pool.query("INSERT INTO store_hours(location_id,weekday,opens_at,closes_at,is_closed) VALUES(8,0,'00:00','01:30',FALSE),(8,0,'01:45','04:00',FALSE)");
+   const halfHour=[{serviceId:'1',durationMinutes:30}];
+   await v4.assertSchedule(pool,{tenantId:'7',locationId:'8'},halfHour,'2027-11-07T05:00:00Z');
+   await assert.rejects(v4.assertSchedule(pool,{tenantId:'7',locationId:'8'},halfHour,'2027-11-07T05:15:00Z'),{code:'BOOKING_DURATION_EXCEEDS_STORE_HOURS'});
+   await pool.query("UPDATE store_hours SET closes_at='02:30' WHERE opens_at='00:00'");
+   await pool.query("DELETE FROM store_hours WHERE opens_at='01:45'");
+   await v4.assertSchedule(pool,{tenantId:'7',locationId:'8'},halfHour,'2027-03-14T05:00:00Z');
+   assert.deepEqual((await pool.query('SELECT status FROM bookings')).rows.map(row=>row.status),['confirmed']);
+ }finally{
+   await pool.end();await admin.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`);await admin.end();
+ }
 });
 test('V4 reuses identity/payment metadata without inheriting legacy quantity minima or mixed-payment prohibition',async()=>{
  const {loadModuleWithMocks}=require('./helpers/loadModuleWithMocks.cjs');

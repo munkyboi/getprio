@@ -191,6 +191,24 @@ function ruleInterval(rule,date,timezone){
  return{start:time.localDateTimeToInstant({...date,hour:sh,minute:sm},timezone),end:time.localDateTimeToInstant({...localDate(date,rule.ends_next_day?1:0),hour:eh,minute:em},timezone)};
 }
 function covers(intervals,start,end){let cursor=start.getTime();for(const interval of intervals.sort((a,b)=>a.start-b.start)){if(interval.start.getTime()>cursor)break;cursor=Math.max(cursor,interval.end.getTime());if(cursor>=end.getTime())return true;}return false;}
+function storeMinuteOpen(hour,weekday,minute){
+ if(hour.weekday===weekday){
+   if(hour.open<hour.close)return minute>=hour.open&&minute<hour.close;
+   return minute>=hour.open;
+ }
+ return hour.weekday===(weekday+6)%7&&hour.close<=hour.open&&hour.close>0&&minute<hour.close;
+}
+function coversContinuousStoreHours(hours,start,end,timezone){
+ const openHours=hours.filter(hour=>!hour.isClosed&&hour.opensAt&&hour.closesAt).map(hour=>{
+   const [sh,sm]=String(hour.opensAt).split(':').map(Number),[eh,em]=String(hour.closesAt).split(':').map(Number);
+   return{weekday:Number(hour.weekday),open:sh*60+sm,close:eh*60+em};
+ });
+ for(let timestamp=Math.floor(start.getTime()/time.MINUTE_MS)*time.MINUTE_MS;timestamp<end.getTime();timestamp+=time.MINUTE_MS){
+   const parts=time.getZonedParts(new Date(timestamp),timezone),minute=parts.hour*60+parts.minute;
+   if(!openHours.some(hour=>storeMinuteOpen(hour,parts.weekday,minute)))return false;
+ }
+ return start<end;
+}
 async function assertSchedule(client,scope,items,scheduledStartAt,{allowPast=false,executionMode='parallel'}={}){
  const intervals=future.scheduledIntervals(items,scheduledStartAt,executionMode);
  const intervalById=new Map(intervals.map(interval=>[interval.selectionId,interval]));
@@ -200,8 +218,8 @@ async function assertSchedule(client,scope,items,scheduledStartAt,{allowPast=fal
  for(const item of items){
    const {startsAt:itemStart,endsAt:itemEnd}=intervalById.get(item.selectionId);
    if(!allowPast&&itemStart<=new Date(location.observed_at))fail('INVALID_BOOKING_START','Choose a future booking time.',400);
-   const end=itemEnd,interval=time.resolveEffectiveStoreInterval({now:itemStart,timezone:location.timezone,hours});
-   if(!interval||end>interval.closesAt)fail('BOOKING_DURATION_EXCEEDS_STORE_HOURS','Choose a time and duration that finish before closing.');
+   const end=itemEnd;
+   if(!coversContinuousStoreHours(hours,itemStart,end,location.timezone))fail('BOOKING_DURATION_EXCEEDS_STORE_HOURS','Choose a time and duration that finish before closing.');
    const dates=[localDate(time.getZonedParts(itemStart,location.timezone),-1),localDate(time.getZonedParts(itemStart,location.timezone)),localDate(time.getZonedParts(end,location.timezone))];
    const uniqueDates=[...new Map(dates.map(date=>[time.formatBusinessDate(date),date])).values()];
    const exceptions=(await client.query(`SELECT exception_date::text,starts_at::text,ends_at::text,is_available FROM vendor_availability_exceptions
