@@ -34,6 +34,7 @@ const booking = (changes = {}) => ({
 
 function routeHarness() {
   const state = { booking: booking(), userId: '7', revoked: false, capped: false,
+    ratingStatus: { eligible: false, rating: null }, ratingReads: 0,
     subscriptions: [], releases: 0, reads: 0, expiryCalls: 0, writes: [] };
   const router = withMocks('../src/routes/accountRoutes.js', {
     '../middleware/asyncHandler': fn => fn,
@@ -53,6 +54,10 @@ function routeHarness() {
     '../services/bookingService': { expirePendingBookingsForCustomer: async () => {
       state.expiryCalls++;
       state.onExpire?.();
+    } },
+    '../services/ratingService': { getBookingRating: async () => {
+      state.ratingReads++;
+      return state.ratingStatus;
     } },
     '../services/customerBookingDetailEvents': {
       acquire: () => state.capped ? null : () => { state.releases++; },
@@ -88,7 +93,9 @@ test('owner stream sends initial and changed booking, suppresses duplicates, and
   await h.handler(h.req, h.res);
   assert.equal(h.res.headers['Content-Type'], 'text/event-stream; charset=utf-8');
   assert.equal(h.state.writes.length, 1);
-  assert.equal(JSON.parse(h.state.writes[0].split('data: ')[1]).booking.status, 'confirmed');
+  const initial = JSON.parse(h.state.writes[0].split('data: ')[1]);
+  assert.equal(initial.booking.status, 'confirmed');
+  assert.deepEqual(initial.ratingStatus, { eligible: false, rating: null });
   await h.signal();
   assert.equal(h.state.writes.length, 1);
   h.state.booking = booking({ status: 'canceled' });
@@ -99,6 +106,23 @@ test('owner stream sends initial and changed booking, suppresses duplicates, and
   assert.equal(h.res.writableEnded, true);
   assert.equal(h.state.releases, 1);
   assert.equal(h.state.subscriptions.length, 0);
+});
+
+test('review status changes send an owner-scoped booking snapshot without changing the booking row', async () => {
+  const h = routeHarness();
+  await h.handler(h.req, h.res);
+  h.state.ratingStatus = { eligible: false, rating: { id: 'review-1', stars: 5 } };
+  await h.signal();
+  assert.equal(h.state.writes.length, 2);
+  const updated = JSON.parse(h.state.writes[1].split('data: ')[1]);
+  assert.equal(updated.booking.reference, 'BKG-42');
+  assert.deepEqual(updated.ratingStatus, { eligible: false, rating: { id: 'review-1', stars: 5 } });
+  const ownerRatingReads = h.state.ratingReads;
+  h.state.userId = '8';
+  await h.signal();
+  assert.equal(h.res.writableEnded, true);
+  assert.equal(h.state.ratingReads, ownerRatingReads);
+  assert.equal(h.state.writes.length, 2);
 });
 
 test('owner change or deletion closes a live stream without disclosing the replacement', async () => {
