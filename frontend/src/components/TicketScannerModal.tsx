@@ -159,7 +159,6 @@ export default function TicketScannerModal({
           autoCapitalize="characters"
           description="Use this if camera access is unavailable."
           label="Manual ticket code"
-          maxLength={8}
           onChange={event => setLookupCode(event.currentTarget.value.toUpperCase())}
           placeholder="For example, 3C7DF54B"
           value={lookupCode}
