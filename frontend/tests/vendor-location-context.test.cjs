@@ -71,3 +71,47 @@ test('policy and resource navigation clear a stale queue request before remounti
   assert.equal(captured.length, 3);
   assert.equal(captured[0].options.state.policyReviewTarget.location, 'seaside');
 });
+
+test('changing branches retains the selected availability tab after a dashboard remount', () => {
+  const fs = require('node:fs'), path = require('node:path'), ts = require('typescript'), vm = require('node:vm');
+  const { initialServicesTab, locationNavigationState } = require('../src/vendor/locationContext.ts');
+  const source = fs.readFileSync(path.join(__dirname, '../src/pages/VendorDashboardPage.tsx'), 'utf8');
+  const fragment = source.slice(source.indexOf('  function selectConfigurationLocation('), source.indexOf('  function reviewLocationQueuePolicy('));
+  assert.ok(fragment.startsWith('  function selectConfigurationLocation('));
+  for (const tab of ['weekly', 'exceptions']) {
+    const calls = [], reset = () => {};
+    const context = { selectedLocationSlug: 'main', selectedTenantSlug: 'salon', currentSection: 'services', servicesTab: tab,
+      location: { pathname: '/dashboard/services', search: '?business=salon&location=main&request=old&requestLocation=main', hash: '', state: { policyReviewTarget: {location:'main'}, other: 'kept' } },
+      canLeaveFeature: () => true, withLocationContext, locationNavigationState,
+      setSnapshot: reset, setServiceCounters: reset, setVendorBookings: reset, setBookingPagination: reset, setClients: reset, setHistory: reset,
+      setBookingDetailOpen: reset, setBookingDetailBooking: reset, setBookingDetailModalId: reset, setSelectedCounterSlug: reset,
+      setAvailabilityBlocks: reset, setAvailabilityExceptions: reset, setAvailabilitySummary: reset, setSelectedLocationSlug: reset,
+      navigate: (destination, options) => calls.push({destination, options}) };
+    vm.runInNewContext(ts.transpile(`${fragment}\nselectConfigurationLocation('seaside');`), context);
+    assert.equal(calls.length, 1);
+    assert.equal(new URLSearchParams(calls[0].destination.search).get('location'), 'seaside');
+    assert.equal(new URLSearchParams(calls[0].destination.search).has('request'), false);
+    assert.equal(initialServicesTab(calls[0].options.state), tab);
+    assert.equal(calls[0].options.state.other, 'kept');
+    assert.equal('policyReviewTarget' in calls[0].options.state, false);
+    assert.equal(initialServicesTab({vendorServicesTab:'invalid'}), 'catalog');
+    assert.equal(initialServicesTab(null), 'catalog');
+  }
+});
+
+test('sidebar branch change preserves tab and respects the unsaved-changes guard', () => {
+  const fs = require('node:fs'), path = require('node:path'), ts = require('typescript'), vm = require('node:vm');
+  const { initialServicesTab, locationNavigationState } = require('../src/vendor/locationContext.ts');
+  const source = fs.readFileSync(path.join(__dirname, '../src/pages/VendorDashboardPage.tsx'), 'utf8');
+  const fragment = source.slice(source.indexOf('function handleVendorLocationChange('), source.indexOf('function requestVendorEditorLeave('));
+  assert.ok(fragment.startsWith('function handleVendorLocationChange('));
+  const context = { withLocationContext, locationNavigationState, calls: [] };
+  vm.runInNewContext(ts.transpile(fragment), context);
+  const base = { value:'seaside', current:'main', canLeaveFeature:()=>true, reset:()=>{}, setSelectedLocationSlug:()=>{}, navigate:(destination, options)=>context.calls.push({destination, options}), pathname:'/dashboard/services', search:'?request=old&requestLocation=main', hash:'', tenant:'salon', routeState:{}, servicesTab:'exceptions', isServices:true };
+  context.handleVendorLocationChange({...base, canLeaveFeature:()=>false});
+  assert.equal(context.calls.length, 0);
+  context.handleVendorLocationChange(base);
+  assert.equal(context.calls.length, 1);
+  assert.equal(initialServicesTab(context.calls[0].options.state), 'exceptions');
+  assert.equal(new URLSearchParams(context.calls[0].destination.search).has('request'), false);
+});

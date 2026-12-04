@@ -29,3 +29,17 @@ export function withLocationContext(search: string, tenant: string, location: st
   params.set("location", location);
   return params.toString();
 }
+
+type ServicesTab = "catalog" | "weekly" | "exceptions" | "queue-policy";
+
+/** Route state survives the dashboard remount caused by selecting a location. */
+export function initialServicesTab(state: unknown): ServicesTab {
+  const tab = state && typeof state === "object" && "vendorServicesTab" in state ? state.vendorServicesTab : null;
+  return tab === "weekly" || tab === "exceptions" || tab === "queue-policy" ? tab : "catalog";
+}
+
+export function locationNavigationState(state: unknown, tab: ServicesTab, isServices: boolean): Record<string, unknown> {
+  const existing = state && typeof state === "object" ? state as Record<string, unknown> : {};
+  const { policyReviewTarget: _oldTarget, vendorServicesTab: _oldTab, ...rest } = existing;
+  return isServices ? { ...rest, vendorServicesTab: tab } : rest;
+}

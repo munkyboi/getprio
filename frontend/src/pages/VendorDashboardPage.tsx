@@ -5,7 +5,7 @@ import { appUrl } from "../surfaces/surfaceConfig";
 import {apiRequest} from "../api/client";
 import { ResourceReadStatus } from '../vendor/ResourceReadStatus';
 import { initialQueueLocation } from '../vendor/queueReviewRoute';
-import { readLocationPreference, requestedLocation, saveLocationPreference, withLocationContext } from '../vendor/locationContext';
+import { initialServicesTab, locationNavigationState, readLocationPreference, requestedLocation, saveLocationPreference, withLocationContext } from '../vendor/locationContext';
 import { SkippedQueueRequests } from "../vendor/SkippedQueueRequests";
 import { CounterQueueControls } from "../vendor/CounterQueueControls";
 import { queueReadCoolingDown, withQueueReadCooldown } from "../vendor/queueReadRequest";
@@ -301,15 +301,16 @@ function navigateVendorWorkspace({ canSwitchWorkspace, canLeaveFeature, next, vi
   navigate(workspacePath(destination, next, search, hash));
 }
 
-function handleVendorLocationChange({ value, current, canLeaveFeature, reset, setSelectedLocationSlug, locationSlug, navigate, pathname, search, hash, tenant }: {
-  value: string | null; current: string; canLeaveFeature: () => boolean; reset: () => void; setSelectedLocationSlug: (value: string) => void; locationSlug?: string; navigate: ReturnType<typeof useNavigate>; pathname: string; search: string; hash: string; tenant: string;
+function handleVendorLocationChange({ value, current, canLeaveFeature, reset, setSelectedLocationSlug, locationSlug, navigate, pathname, search, hash, tenant, routeState, servicesTab, isServices }: {
+  value: string | null; current: string; canLeaveFeature: () => boolean; reset: () => void; setSelectedLocationSlug: (value: string) => void; locationSlug?: string; navigate: ReturnType<typeof useNavigate>; pathname: string; search: string; hash: string; tenant: string; routeState: unknown; servicesTab: "catalog" | "weekly" | "exceptions" | "queue-policy"; isServices: boolean;
 }) {
   if (!value || value === current || !canLeaveFeature()) return;
   reset();
   setSelectedLocationSlug(value);
   const nextSearch = withLocationContext(search, tenant, value);
-  if (locationSlug) navigate(workspacePath("tenants", "administration", nextSearch));
-  else navigate({ pathname, search: `?${nextSearch}`, hash }, { replace: true });
+  const state = locationNavigationState(routeState, servicesTab, isServices);
+  if (locationSlug) navigate(workspacePath("tenants", "administration", nextSearch), { state });
+  else navigate({ pathname, search: `?${nextSearch}`, hash }, { replace: true, state });
 }
 
 function requestVendorEditorLeave({ hasEdits, saveDraft, setLeaveAction, proceed, canLeaveFeature }: { hasEdits: boolean; saveDraft: () => void; setLeaveAction: (action: () => void) => void; proceed: () => void; canLeaveFeature: (discardApproved?: boolean) => boolean }) {
@@ -2248,7 +2249,7 @@ function VendorDashboardContent() {
   const [locationsTab, setLocationsTab] = useState("locations");
   const [resourceConfigurationBusy, setResourceConfigurationBusy] = useState(false);
   const [resourceConfigurationDialogOpen, setResourceConfigurationDialogOpen] = useState(false);
-  const [servicesTab, setServicesTab] = useState<"catalog" | "weekly" | "exceptions" | "queue-policy">(() => routedPolicyReviewTarget && currentSection === "services" ? "queue-policy" : "catalog");
+  const [servicesTab, setServicesTab] = useState<"catalog" | "weekly" | "exceptions" | "queue-policy">(() => currentSection === "services" ? (routedPolicyReviewTarget ? "queue-policy" : initialServicesTab(location.state)) : "catalog");
   const [policyReviewTarget, setPolicyReviewTarget] = useState<PolicyReviewTarget | null>(() => routedPolicyReviewTarget);
   useEffect(() => {
     if (selectedTenantSlug && selectedLocationSlug) setPolicyReviewTarget((current) => scopedPolicyReviewTarget(current, selectedTenantSlug, selectedLocationSlug));
@@ -6645,7 +6646,7 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
     setAvailabilityExceptions([]);
     setAvailabilitySummary(null);
     setSelectedLocationSlug(slug);
-    navigate({ pathname: location.pathname, search: `?${withLocationContext(location.search, selectedTenantSlug, slug)}`, hash: location.hash }, { replace: true });
+    navigate({ pathname: location.pathname, search: `?${withLocationContext(location.search, selectedTenantSlug, slug)}`, hash: location.hash }, { replace: true, state: locationNavigationState(location.state, servicesTab, currentSection === "services") });
   }
   function reviewLocationQueuePolicy(serviceId: string) {
     requestLocationLeave(() => {
@@ -10609,7 +10610,7 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
         selectedLocationSlug={selectedLocationSlug}
         locationOptions={locationOptions}
         disabled={Boolean(busyAction) || boardScannerBusy || boardSettingsBusy || savingNotificationSettings || requestingBrowserPermission || accountPanelBusy || accountProfileBusy || passwordBusy || mfaBusy}
-        onLocationChange={(value) => handleVendorLocationChange({ value, current: selectedLocationSlug, canLeaveFeature, reset: () => { setSnapshot(null); setServiceCounters([]); setVendorBookings([]); setBookingPagination(null); setClients(null); setHistory(null); setBookingDetailOpen(false); setBookingDetailBooking(null); setBookingDetailModalId(null); setAvailabilityBlocks([]); setAvailabilityExceptions([]); setAvailabilitySummary(null); setSelectedCounterSlug(""); }, setSelectedLocationSlug, locationSlug, navigate, pathname: location.pathname, search: location.search, hash: location.hash, tenant: selectedTenantSlug })}
+        onLocationChange={(value) => handleVendorLocationChange({ value, current: selectedLocationSlug, canLeaveFeature, reset: () => { setSnapshot(null); setServiceCounters([]); setVendorBookings([]); setBookingPagination(null); setClients(null); setHistory(null); setBookingDetailOpen(false); setBookingDetailBooking(null); setBookingDetailModalId(null); setAvailabilityBlocks([]); setAvailabilityExceptions([]); setAvailabilitySummary(null); setSelectedCounterSlug(""); }, setSelectedLocationSlug, locationSlug, navigate, pathname: location.pathname, search: location.search, hash: location.hash, tenant: selectedTenantSlug, routeState: location.state, servicesTab, isServices: currentSection === "services" })}
       />}
       dialogs={<>
       {renderPlanDialog()}
