@@ -4,3 +4,4 @@
 .customer-notification-menu-state { padding: .75rem; margin: 0; }
 .customer-notification-view-all { justify-content: center; font-weight: 600; }
 .inbox-item-action { margin: .5rem 0 1rem; min-height: 44px; }
+.customer-notification-preview-static { padding: .5rem; }

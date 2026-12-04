@@ -17,6 +17,7 @@ import { Link, useLocation } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import "./customer-theme.css";
 import "./customer-notifications.css";
+import { notificationTarget } from "./components/account/inboxPresentation";
 import { appUrl } from "../surfaces/surfaceConfig";
 import { useCustomerTheme } from "./CustomerTheme";
 import {
@@ -31,6 +32,15 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "./components/ui";
+export function NotificationPreview({ notification }: { notification: { title: string; body: string; targetUrl?: string | null } }) {
+  const target = notificationTarget(notification.targetUrl);
+  const content = <><strong>{notification.title}</strong><span>{notification.body}</span></>;
+  return target ? (
+    <DropdownMenuItem render={<Link to={target.to} />} className="customer-notification-preview">{content}</DropdownMenuItem>
+  ) : (
+    <div className="customer-notification-preview customer-notification-preview-static">{content}</div>
+  );
+}
 const navigation = [
   { label: "Home", path: "/dashboard", icon: IconHome },
   { label: "Explore", path: "/vendors", icon: IconSearch },
@@ -52,7 +62,7 @@ export default function CustomerShell({ children }: { children: ReactNode }) {
   const inbox = useQuery({
     queryKey: ["customer-inbox", user?.id, undefined],
     queryFn: () =>
-      apiRequest<{ unreadCount: number; notifications: Array<{ id: string; title: string; body: string; createdAt: string; readAt: string | null }> }>("/account/notifications", {
+      apiRequest<{ unreadCount: number; notifications: Array<{ id: string; title: string; body: string; createdAt: string; readAt: string | null; targetUrl?: string | null }> }>("/account/notifications", {
         token: token!,
       }),
     enabled: !!(user && token),
@@ -127,9 +137,7 @@ export default function CustomerShell({ children }: { children: ReactNode }) {
                     {inbox.isLoading ? <p className="customer-notification-menu-state">Loading notifications…</p> : null}
                     {inbox.error ? <p className="customer-notification-menu-state">Notifications unavailable.</p> : null}
                     {inbox.data?.notifications?.slice(0, 3).map((notification) => (
-                      <DropdownMenuItem key={notification.id} render={<Link to="/inbox" />} className="customer-notification-preview">
-                        <strong>{notification.title}</strong><span>{notification.body}</span>
-                      </DropdownMenuItem>
+                      <NotificationPreview key={notification.id} notification={notification} />
                     ))}
                     {inbox.data && !inbox.data.notifications?.length ? <p className="customer-notification-menu-state">No notifications yet.</p> : null}
                   </DropdownMenuGroup>
