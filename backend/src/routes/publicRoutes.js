@@ -250,9 +250,14 @@ async function attachPublicVendorDetails(vendor) {
 router.get(
   "/vendors",
   asyncHandler(async (req, res) => {
+    const rawCategories = req.query.category === undefined ? [] : [req.query.category].flat();
+    if (rawCategories.length > 20 || rawCategories.some((value) => typeof value !== "string" || !value.trim() || value.trim().length > 100)) {
+      return res.status(400).json({ message: "Choose valid categories." });
+    }
     const vendors = await tenantRepository.listPublicVendorProfiles({
       search: req.query.search,
-      limit: req.query.limit
+      limit: req.query.limit,
+      categories: rawCategories.map((value) => value.trim().toLowerCase())
     });
     const discoverableVendors = (
       await Promise.all(vendors.map(async (vendor) =>

@@ -311,6 +311,11 @@ async function listPublicVendorProfiles(options = {}) {
     `;
   }
 
+  let categoryClause = "";
+  if (Array.isArray(options.categories) && options.categories.length) {
+    values.push(options.categories);
+    categoryClause = ` AND LOWER(BTRIM(COALESCE(tenants.public_profile_category, ''))) = ANY($${values.length}::text[])`;
+  }
   values.push(limit);
 
   const result = await queryClient.query(
@@ -374,6 +379,7 @@ async function listPublicVendorProfiles(options = {}) {
         AND tenants.public_profile_enabled = TRUE
         AND tenants.vendor_approval_status = 'approved'
         ${searchClause}
+        ${categoryClause}
       ORDER BY tenants.name ASC
       LIMIT $${values.length}
     `,

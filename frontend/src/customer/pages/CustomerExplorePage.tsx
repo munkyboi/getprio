@@ -1,10 +1,11 @@
+import { VendorCategoryFilter } from "../components/vendor/VendorCategoryFilter";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../components/shadcn/input-group";
 import { FieldLabel } from "../components/shadcn/field";
 import { useQuery } from "@tanstack/react-query";
 import type { VendorRatings } from "../components/vendor/useVendorDetails";
 import { CustomerPage } from "../components/account/CustomerPage";
 import { RefreshCw, Star } from "lucide-react";
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import {
   CircleAlert as IconAlertCircle,
@@ -34,18 +35,29 @@ import {
   Skeleton,
 } from "../components/ui";
 
-export function buildVendorFilterParams(current: URLSearchParams, search: string, category: string) {
+export function normalizeVendorCategories(values: string[]) {
+  const categories = new Map<string, string>();
+  for (const value of values) {
+    const label = value.trim();
+    if (label && label !== "All" && !categories.has(label.toLowerCase())) categories.set(label.toLowerCase(), label);
+  }
+  return [...categories.values()];
+}
+
+export function buildVendorFilterParams(current: URLSearchParams, search: string, categories: string[]) {
   const params = new URLSearchParams(current);
   const normalizedSearch = search.trim();
   if (normalizedSearch) params.set("search", normalizedSearch);
   else params.delete("search");
-  if (category && category !== "All") params.set("category", category);
-  else params.delete("category");
+  params.delete("category");
+  for (const category of normalizeVendorCategories(categories)) params.append("category", category);
   return params;
 }
 
-export function filterVendorProfiles(vendors: PublicVendorProfile[], category: string) {
-  return category === "All" ? vendors : vendors.filter((vendor) => vendor.category === category);
+export function filterVendorProfiles(vendors: PublicVendorProfile[], categories: string[]) {
+  if (!categories.length) return vendors;
+  const selected = new Set(categories.map((value) => value.toLocaleLowerCase()));
+  return vendors.filter((vendor) => selected.has(vendor.category.trim().toLocaleLowerCase()));
 }
 
 function VendorCard({ vendor }: { vendor: PublicVendorProfile }) {
@@ -142,36 +154,41 @@ function VendorCard({ vendor }: { vendor: PublicVendorProfile }) {
 export default function CustomerExplorePage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const query = searchParams.get("search") || "";
-  const categoryQuery = searchParams.get("category") || "All";
+  const categoryKey = JSON.stringify(normalizeVendorCategories(searchParams.getAll("category")));
+  const categories: string[] = useMemo(() => JSON.parse(categoryKey), [categoryKey]);
   const joinIntent = searchParams.get("intent") === "join";
   const [search, setSearch] = useState(query);
   const [vendors, setVendors] = useState<PublicVendorProfile[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [retry, setRetry] = useState(0);
-  const [category, setCategory] = useState(categoryQuery);
+  const [knownCategories, setKnownCategories] = useState<string[]>([]);
+  const catalog = useQuery({
+    queryKey: ["public-business-categories"],
+    queryFn: ({ signal }) => apiRequest<{ items: { name: string }[] }>("/public/business-categories", { signal }),
+    staleTime: 300000,
+  });
   useEffect(() => {
     setSearch(query);
-    setCategory(categoryQuery);
-  }, [categoryQuery, query]);
+  }, [query]);
   useEffect(() => {
     const normalized = search.trim();
     if (normalized === query) return;
     const timer = window.setTimeout(() => {
-      const params = buildVendorFilterParams(searchParams, normalized, category);
+      const params = buildVendorFilterParams(searchParams, normalized, categories);
       setSearchParams(params, { replace: true });
     }, 350);
     return () => window.clearTimeout(timer);
-  }, [query, search, searchParams, setSearchParams]);
+  }, [query, search, searchParams, setSearchParams, categories]);
   useEffect(() => {
     const controller = new AbortController();
     setLoading(true);
     setError("");
     setVendors([]);
+    const requestParams = buildVendorFilterParams(new URLSearchParams(), query, categories);
+    const requestQuery = requestParams.toString();
     apiRequest<PublicVendorListResponse>(
-      query
-        ? `/public/vendors?search=${encodeURIComponent(query)}`
-        : "/public/vendors",
+      `/public/vendors${requestQuery ? `?${requestQuery}` : ""}`,
       { signal: controller.signal },
     )
       .then((data) => {
@@ -179,7 +196,10 @@ export default function CustomerExplorePage() {
           throw new Error(
             "The vendor list could not be read. Please try again.",
           );
-        if (!controller.signal.aborted) setVendors(data.vendors);
+        if (!controller.signal.aborted) {
+          setVendors(data.vendors);
+          setKnownCategories((previous) => [...new Set([...previous, ...data.vendors.map((vendor) => vendor.category).filter(Boolean)])]);
+        }
       })
       .catch((reason) => {
         if (!controller.signal.aborted) setError(getErrorMessage(reason));
@@ -188,17 +208,23 @@ export default function CustomerExplorePage() {
         if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
-  }, [query, retry]);
+  }, [query, retry, categories]);
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const params = buildVendorFilterParams(searchParams, search, category);
+    const params = buildVendorFilterParams(searchParams, search, categories);
     setSearchParams(params);
   }
-  function selectCategory(value: string) {
-    setCategory(value);
-    const params = buildVendorFilterParams(searchParams, search, value);
-    setSearchParams(params);
+  function selectCategories(values: string[]) {
+    setSearchParams(buildVendorFilterParams(searchParams, search, values));
   }
+  const catalogItems = Array.isArray(catalog.data?.items) ? catalog.data.items : [];
+  const categoryOptions = new Map<string, string>();
+  for (const name of [...categories, ...catalogItems.map((item) => item.name), ...knownCategories]) {
+    const label = typeof name === "string" ? name.trim() : "";
+    if (label && !categoryOptions.has(label.toLowerCase())) categoryOptions.set(label.toLowerCase(), label);
+  }
+  const availableCategories = [...categoryOptions.values()].sort((a, b) => a.localeCompare(b));
+
   return (
     <CustomerPage
       title={joinIntent ? "Join a queue" : "Explore vendors"}
@@ -229,21 +255,8 @@ export default function CustomerExplorePage() {
         </div>
       </form>
       <div className="customer-explore-filterbar">
-        <div className="customer-action-row" aria-label="Vendor categories">
-          {[
-            "All",
-            ...new Set(vendors.map((v) => v.category).filter(Boolean)),
-          ].map((label) => (
-            <Button
-              key={label}
-              variant="ghost"
-              aria-pressed={category === label}
-              onClick={() => selectCategory(label)}
-            >
-              {label}
-            </Button>
-          ))}
-        </div>
+        <VendorCategoryFilter options={availableCategories} value={categories} onChange={selectCategories} />
+        {catalog.isError ? <p role="status">Some categories could not be loaded. <Button variant="link" onClick={() => void catalog.refetch()}>Retry categories</Button></p> : null}
       </div>
       <div className="customer-directory-status">
         <Badge variant="outline">Vendor directory</Badge>
@@ -288,8 +301,7 @@ export default function CustomerExplorePage() {
         </div>
       ) : error ? null : vendors.length ? (
         <div className="customer-directory-grid">
-          {filterVendorProfiles(vendors, category)
-            .map((vendor) => (
+          {vendors.map((vendor) => (
               <VendorCard vendor={vendor} key={vendor.slug} />
             ))}
         </div>
@@ -298,9 +310,14 @@ export default function CustomerExplorePage() {
           <CardHeader>
             <CardTitle>No vendors found</CardTitle>
             <CardDescription>
-              Try another name or location, or check back later.
+              Try another category, name or location, or check back later.
             </CardDescription>
           </CardHeader>
+          {categories.length ? (
+            <CardFooter>
+              <Button variant="outline" onClick={() => selectCategories([])}>Clear categories</Button>
+            </CardFooter>
+          ) : null}
           {query ? (
             <CardFooter>
               <Button
