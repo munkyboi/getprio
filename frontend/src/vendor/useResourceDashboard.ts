@@ -31,7 +31,7 @@ export function useResourceDashboard(token: string | null, scope: DashboardScope
     refetchOnWindowFocus: "always",
     refetchOnReconnect: "always",
     refetchIntervalInBackground: false,
-    refetchInterval: query => query.state.error instanceof ApiError && [401,403,404].includes(query.state.error.status) ? false : 15000,
+    refetchInterval: query => query.state.error instanceof ApiError && [401,403,404].includes(query.state.error.status) ? false : stream.scope === scopeKey && stream.session === token && stream.state === "connected" ? 60000 : 15000,
   });
   const refetchResourceDashboard = query.refetch;
   // No placeholderData: a business/location change must never carry another scope's last-good observation.
@@ -46,7 +46,7 @@ export function useResourceDashboard(token: string | null, scope: DashboardScope
     });
   }, [enabled, accessDenied, token, scopeKey, scope.tenantSlug, scope.locationSlug, scope.locationId, refetchResourceDashboard]);
   const disconnected = enabled && stream.scope === scopeKey && stream.session === token && stream.state === "disconnected";
-  return {query, enabled, offline, disconnected, accessDenied, stale: Boolean(query.data && (offline || disconnected || query.isError || now - Date.parse(query.data.asOf) > 45000))};
+  return {query, enabled, offline, disconnected, accessDenied, stale: Boolean(query.data && (offline || disconnected || query.isError || now - Date.parse(query.data.asOf) > 90000))};
 }
 
 type StreamSource = Pick<EventSource, "addEventListener" | "removeEventListener" | "close">;

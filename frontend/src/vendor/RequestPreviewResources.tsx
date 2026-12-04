@@ -9,7 +9,7 @@ import { requestPreviewSelections, requestPreviewAvailability, previewAvailabili
 /** Child-owned reads keep the parent dialog/controller hook order and its command owner stable. */
 export function RequestPreviewResources({plan,scope}:{plan:CounterCardPlan;scope:NamedAvailabilityScope}){
  const v4=plan.contractVersion===4?plan as QueuePublishedSelectionPlanV4:undefined;
- const options=useQuery({queryKey:['queue-request-preview-options',scope.token,scope.tenant,scope.location],enabled:Boolean(v4),retry:false,refetchInterval:15000,queryFn:({signal})=>withQueueReadCooldown(()=>getQueueSelectionOptionsV4(scope.token,scope.tenant,scope.location,signal))});
+ const options=useQuery({queryKey:['queue-options-v4',scope.token,scope.tenant,scope.location],enabled:Boolean(v4),retry:false,queryFn:({signal})=>withQueueReadCooldown(()=>getQueueSelectionOptionsV4(scope.token,scope.tenant,scope.location,signal))});
  const selections=v4?requestPreviewSelections(v4):[];
  const availability=useQueueNamedAvailability({...scope,draftId:v4?.draftId},Boolean(v4&&options.data&&!options.isError),options.data?.catalogRevision||'',selections);
  const badge=(serviceId:string,selectionId:string,memberId:string|null)=>{const status=previewAvailabilityPresentation(requestPreviewAvailability(availability.response,serviceId,selectionId,memberId),Boolean(v4&&!options.isError&&(options.isPending||availability.checking)));return <Badge variant={status.variant}>{status.label}</Badge>;};

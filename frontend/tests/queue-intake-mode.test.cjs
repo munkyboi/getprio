@@ -95,16 +95,17 @@ test('closed panel refreshes scoped setup options on SSE and visible fallback wi
  const readiness=source.match(/ const configuredForIntake=[^\n]+;\n useEffect\(\(\)=>\{setupCallback.current\?\.\(configuredForIntake,inventoryScope\);\},\[configuredForIntake,inventoryScope\]\);/)[0];
  const draft={selectedResource:'member-A',durationCount:2};const reads=[];const targets=new Map();const timers=new Map();let sequence=0,cleanup;
  const target=name=>({addEventListener(type,fn){const key=name+':'+type;if(!targets.has(key))targets.set(key,new Set());targets.get(key).add(fn);},removeEventListener(type,fn){targets.get(name+':'+type)?.delete(fn);}});
- const window={...target('window'),setInterval(fn,ms){assert.equal(ms,15000);timers.set(++sequence,fn);return sequence;},clearInterval(id){timers.delete(id);}};
+ const window={...target('window'),setInterval(fn,ms){assert.equal(ms,60000);timers.set(++sequence,fn);return sequence;},clearInterval(id){timers.delete(id);}};
  const document={...target('document'),visibilityState:'visible'};
  const options={isSuccess:true,isPlaceholderData:false,data:{resourceSetup:{services:[{requestable:false}]}}};let serverReady=false,coolingDown=false;
- const context={window,document,editor:null,queueReadCoolingDown:()=>coolingDown,client:{invalidateQueries({queryKey}){reads.push(queryKey);if(queryKey[0]==='queue-options-v4')options.data.resourceSetup.services[0].requestable=serverReady;return Promise.resolve();}},token:'private-test-token',tenant:'free',location:'main',staffMode:false,useEffect(fn){cleanup=fn();},setEditor(){assert.fail('Do not reset the editor');},setDraft(){assert.fail('Do not reset selected resources/count');}};
+ const context={window,document,editor:null,streamHealthy:true,queueReadCoolingDown:()=>coolingDown,client:{invalidateQueries({queryKey}){reads.push(queryKey);if(queryKey[0]==='queue-options-v4')options.data.resourceSetup.services[0].requestable=serverReady;return Promise.resolve();}},token:'private-test-token',tenant:'free',location:'main',staffMode:false,useEffect(fn){cleanup=fn();},setEditor(){assert.fail('Do not reset the editor');},setDraft(){assert.fail('Do not reset selected resources/count');}};
  const ready=[];const sample=()=>vm.runInNewContext(readiness,{v4Options:options,inventoryScope:'free:main',setupCallback:{current:(value,scope)=>ready.push({value,scope})},useEffect:fn=>fn()});
  const fire=(name,type)=>{for(const fn of [...(targets.get(name+':'+type)||[])])fn();};
  sample();assert.equal(ready.at(-1).value,false);vm.runInNewContext(effect,context);
  reads.length=0;serverReady=true;fire('window','queue-plans-updated');sample();assert.equal(ready.at(-1).value,true,'activation SSE invalidates options with closed editor and exposes setup readiness');
  assert.ok(reads.some(key=>key[0]==='queue-options-v4'));assert.ok(reads.every(key=>JSON.stringify(key.slice(1))===JSON.stringify(['private-test-token','free','main'])));
- for(const event of ['vendor-queue-snapshot-updated','focus','online']){reads.length=0;fire('window',event);assert.ok(reads.some(key=>key[0]==='queue-options-v4'),event);}
+ for(const event of ['focus','online']){reads.length=0;fire('window',event);assert.ok(reads.some(key=>key[0]==='queue-options-v4'),event);}
+ reads.length=0;fire('window','vendor-queue-snapshot-updated');assert.equal(reads.length,0,'queue snapshots do not duplicate catalog reads');
  reads.length=0;for(const fn of timers.values())fn();assert.ok(reads.length>0);
  coolingDown=true;reads.length=0;for(const fn of timers.values())fn();fire('window','queue-plans-updated');assert.equal(reads.length,0,'429 cooldown pauses automatic queue reads');coolingDown=false;
  document.visibilityState='hidden';reads.length=0;for(const fn of timers.values())fn();fire('window','focus');fire('document','visibilitychange');assert.equal(reads.length,0,'hidden tabs do not poll');
