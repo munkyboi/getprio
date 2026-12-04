@@ -581,6 +581,17 @@ async function assertServiceScheduleAvailability({ tenant, location, service, sc
   return assertAvailabilityAllowsBooking({ availability, location, service, scheduledStartAt, scheduledEndAt });
 }
 
+function blockingExceptionForBooking({ exceptions, serviceId, dateKey, endDateKey, crossesMidnight, startMinutes, endMinutes }) {
+  return exceptions.find((exception) => {
+    if (exception.isAvailable || (exception.serviceId && String(exception.serviceId) !== String(serviceId))) return false;
+    const exceptionDate = getAvailabilityExceptionDateKey(exception.exceptionDate);
+    if (exceptionDate === dateKey) {
+      return ruleOverlapsBooking(exception, startMinutes, crossesMidnight ? 1440 : endMinutes);
+    }
+    return crossesMidnight && exceptionDate === endDateKey && ruleOverlapsBooking(exception, 0, endMinutes);
+  });
+}
+
 async function getBookingAvailabilityDecision({ availability, location, service, scheduledStartAt, scheduledEndAt, client, storeHours }) {
   const timezone = location?.timezone || "Asia/Manila";
   const dateKey = getLocalDateKey(scheduledStartAt, timezone);
@@ -595,10 +606,15 @@ async function getBookingAvailabilityDecision({ availability, location, service,
       (!exception.serviceId || String(exception.serviceId) === String(service._id))
   );
 
-  const blockingException = matchingExceptions.find((exception) =>
-    !exception.isAvailable &&
-      ruleOverlapsBooking(exception, startMinutes, endMinutes)
-  );
+  const blockingException = blockingExceptionForBooking({
+    exceptions: availability.exceptions,
+    serviceId: service._id,
+    dateKey,
+    endDateKey: getLocalDateKey(new Date(scheduledEndAt.getTime() - 1), timezone),
+    crossesMidnight: getLocalDateKey(scheduledEndAt, timezone) !== dateKey,
+    startMinutes,
+    endMinutes
+  });
   if (blockingException) {
     return {
       allowed: false,
@@ -997,7 +1013,7 @@ async function evaluateComposedBookingSlots({
   const slots = [];
   const unavailableReasons = new Set();
   for (const window of windows) {
-    for (let startMinutes = window.startMinutes; startMinutes + plan.items[0].durationMinutes <= window.endMinutes; startMinutes += slotIntervalMinutes) {
+    for (let startMinutes = window.startMinutes; startMinutes < window.endMinutes; startMinutes += slotIntervalMinutes) {
       for (const scheduledStartAt of wallClockInstants(dateKey, startMinutes, location.timezone || "Asia/Manila")) {
         if (scheduledStartAt.getTime() <= Date.now()) continue;
         const materializedPlan = materializeComposedPlanAt({ plan, scheduledStartAt });
