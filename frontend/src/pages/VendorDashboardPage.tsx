@@ -5,7 +5,7 @@ import { appUrl } from "../surfaces/surfaceConfig";
 import {apiRequest} from "../api/client";
 import { ResourceReadStatus } from '../vendor/ResourceReadStatus';
 import { initialQueueLocation } from '../vendor/queueReviewRoute';
-import { initialContextTab, initialServicesTab, locationNavigationState, readLocationPreference, requestedLocation, saveLocationPreference, withLocationContext } from '../vendor/locationContext';
+import { initialContextTab, initialServicesTab, locationNavigationState, readLocationPreference, requestedLocation, saveLocationPreference, selectedContextTab, withLocationContext } from '../vendor/locationContext';
 import { SkippedQueueRequests } from "../vendor/SkippedQueueRequests";
 import { CounterQueueControls } from "../vendor/CounterQueueControls";
 import { queueReadCoolingDown, withQueueReadCooldown } from "../vendor/queueReadRequest";
@@ -10613,7 +10613,7 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
         selectedLocationSlug={selectedLocationSlug}
         locationOptions={locationOptions}
         disabled={Boolean(busyAction) || boardScannerBusy || boardSettingsBusy || savingNotificationSettings || requestingBrowserPermission || accountPanelBusy || accountProfileBusy || passwordBusy || mfaBusy}
-        onLocationChange={(value) => handleVendorLocationChange({ value, current: selectedLocationSlug, canLeaveFeature, reset: () => { setSnapshot(null); setServiceCounters([]); setVendorBookings([]); setBookingPagination(null); setClients(null); setHistory(null); setBookingDetailOpen(false); setBookingDetailBooking(null); setBookingDetailModalId(null); setAvailabilityBlocks([]); setAvailabilityExceptions([]); setAvailabilitySummary(null); setSelectedCounterSlug(""); }, setSelectedLocationSlug, locationSlug, navigate, pathname: location.pathname, search: location.search, hash: location.hash, tenant: selectedTenantSlug, routeState: location.state, servicesTab, isServices: currentSection === "services", contextTab: { section: currentSection, tab: currentSection === "tenants" ? locationsTab : currentSection === "settings" ? settingsTab : accountTab } })}
+        onLocationChange={(value) => handleVendorLocationChange({ value, current: selectedLocationSlug, canLeaveFeature, reset: () => { setSnapshot(null); setServiceCounters([]); setVendorBookings([]); setBookingPagination(null); setClients(null); setHistory(null); setBookingDetailOpen(false); setBookingDetailBooking(null); setBookingDetailModalId(null); setAvailabilityBlocks([]); setAvailabilityExceptions([]); setAvailabilitySummary(null); setSelectedCounterSlug(""); }, setSelectedLocationSlug, locationSlug, navigate, pathname: location.pathname, search: location.search, hash: location.hash, tenant: selectedTenantSlug, routeState: location.state, servicesTab, isServices: currentSection === "services", contextTab: { section: currentSection, tab: selectedContextTab(currentSection, locationsTab, settingsTab, accountTab) } })}
       />}
       dialogs={<>
       {renderPlanDialog()}

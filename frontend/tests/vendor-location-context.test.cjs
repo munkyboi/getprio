@@ -1,7 +1,7 @@
 require('tsx/cjs');
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { locationPreferenceKey, requestedLocation, withLocationContext, readLocationPreference, saveLocationPreference, locationNavigationState, initialContextTab } = require('../src/vendor/locationContext.ts');
+const { locationPreferenceKey, requestedLocation, withLocationContext, readLocationPreference, saveLocationPreference, locationNavigationState, initialContextTab, selectedContextTab } = require('../src/vendor/locationContext.ts');
 const { initialQueueLocation } = require('../src/vendor/queueReviewRoute.ts');
 const locations = [{slug:'main',isPrimary:true},{slug:'seaside'}];
 
@@ -149,4 +149,11 @@ test('sidebar branch changes restore only the current valid location, settings o
     assert.equal(initialContextTab(state, 'different', 'fallback'), 'fallback');
   }
   assert.equal(initialContextTab({vendorContextTab:{section:'tenants',tab:'untrusted'}}, 'tenants', 'locations'), 'locations');
+});
+
+
+test('active context tab is selected by the current section', () => {
+  assert.equal(selectedContextTab('tenants', 'resources', 'notifications', 'profile'), 'resources');
+  assert.equal(selectedContextTab('settings', 'resources', 'notifications', 'profile'), 'notifications');
+  assert.equal(selectedContextTab('account', 'resources', 'notifications', 'profile'), 'profile');
 });

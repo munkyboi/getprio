@@ -57,3 +57,9 @@ export function locationNavigationState(state: unknown, tab: ServicesTab, isServ
   if (context && validContextTabs[context.section]?.includes(context.tab)) return { ...rest, vendorContextTab: context };
   return rest;
 }
+
+export function selectedContextTab(section: string, locationsTab: string, settingsTab: string, accountTab: string): string {
+  if (section === "tenants") return locationsTab;
+  if (section === "settings") return settingsTab;
+  return accountTab;
+}
