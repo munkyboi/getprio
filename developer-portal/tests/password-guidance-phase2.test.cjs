@@ -14,7 +14,8 @@ test('Developer password field preserves form semantics and labels the visibilit
   }));
   assert.match(markup, /<label id="new-password-label" for="new-password">New password<\/label>/);
   assert.match(markup, /<fieldset[^>]*aria-labelledby="new-password-label"/);
-  assert.match(markup, /class="developer-password-addon-focus" for="new-password" aria-hidden="true"/);
+  assert.match(markup, /class="developer-password-addon-focus" for="new-password"><span class="developer-portal-sr-only">New password<\/span><\/label>/);
+  assert.match(markup, /aria-labelledby="new-password-label"/);
   assert.match(markup, /data-slot="input-group-control"/);
   assert.match(markup, /type="password"/);
   assert.match(markup, /autocomplete="new-password"/i);
