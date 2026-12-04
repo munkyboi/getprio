@@ -5,7 +5,7 @@ const path = require("node:path");
 
 function load(mocks) {
   const target = require.resolve("../src/services/ratingService.js"); const originals = new Map();
-  const dependencies = { "../config/db": { withTransaction: async (callback) => callback({}) }, ...mocks };
+  const dependencies = { "../config/db": { withTransaction: async (callback) => callback({ query: async () => ({ rows: [] }) }) }, "./customerBookingDetailEvents": { CHANNEL: 'test_booking_detail' }, ...mocks };
   for (const [request, exports] of Object.entries(dependencies)) { const resolved = require.resolve(request, { paths: [path.dirname(target)] }); originals.set(resolved, require.cache[resolved]); require.cache[resolved] = { id: resolved, filename: resolved, loaded: true, exports }; }
   try { delete require.cache[target]; return require(target); } finally { delete require.cache[target]; for (const [resolved, original] of originals) { if (original) require.cache[resolved] = original; else delete require.cache[resolved]; } }
 }

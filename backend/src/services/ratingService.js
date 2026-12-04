@@ -1,4 +1,5 @@
 const bookingRepository = require("../repositories/bookings");
+const customerBookingDetailEvents = require("./customerBookingDetailEvents");
 const db = require("../config/db");
 const ratingRepository = require("../repositories/ratings");
 const { assertPublicTextFieldsAllowed } = require("./contentModeration");
@@ -82,7 +83,9 @@ async function rateVendor({ user, bookingId, body }) {
     }
     const existing = await visitReview({ bookingId: current._id, ticketId: ticket?._id, tenantId: current.tenantId }, { client });
     if (existing) throw error("You have already rated this booking.", 409);
-    return ratingRepository.createVendorReview({ bookingId: current._id, ticketId: null, tenantId: current.tenantId, customerUserId: user._id, ...review }, { client });
+    const created = await ratingRepository.createVendorReview({ bookingId: current._id, ticketId: null, tenantId: current.tenantId, customerUserId: user._id, ...review }, { client });
+    await client.query("SELECT pg_notify($1, $2)", [customerBookingDetailEvents.CHANNEL, String(current._id)]);
+    return created;
   }); }
   catch (next) { if (next?.code === "23505") throw error("You have already rated this booking.", 409); throw next; }
 }
@@ -118,13 +121,15 @@ async function rateQueueTicket({ user, lookupCode, body }) {
       if (linked.ambiguous) throw error("This queue visit needs review by support.", 409);
       const existing = await visitReview({ bookingId: linked.booking?._id, ticketId: current._id, tenantId: current.tenantId }, { client });
       if (existing) throw error("You have already rated this queue visit.", 409);
-      return ratingRepository.createVendorReview({
+      const created = await ratingRepository.createVendorReview({
         bookingId: linked.booking?._id || null,
         ticketId: linked.booking ? null : current._id,
         tenantId: current.tenantId,
         customerUserId: user._id,
         ...review
       }, { client });
+      if (linked.booking) await client.query("SELECT pg_notify($1, $2)", [customerBookingDetailEvents.CHANNEL, String(linked.booking._id)]);
+      return created;
     });
   } catch (next) {
     if (next?.code === "23505") throw error("You have already rated this queue visit.", 409);

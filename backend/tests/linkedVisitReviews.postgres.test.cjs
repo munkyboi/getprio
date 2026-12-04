@@ -1,6 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { randomUUID } = require('node:crypto');
+const { Client } = require('pg');
 
 const url = process.env.LINKED_VISIT_REVIEW_TEST_DATABASE_URL;
 
@@ -14,6 +15,12 @@ test('linked booking and ticket share one review on owned PostgreSQL', { skip: !
   const db = require('../src/config/db');
   const ratings = require('../src/repositories/ratings');
   const service = require('../src/services/ratingService');
+  const detailEvents = require('../src/services/customerBookingDetailEvents');
+  const listener = new Client(url);
+  await listener.connect();
+  await listener.query(`LISTEN ${detailEvents.CHANNEL}`);
+  const notifications = [];
+  listener.on('notification', message => notifications.push(message));
   const tenantIds = [];
   const userIds = [];
   let sequence = 1000;
@@ -59,6 +66,8 @@ test('linked booking and ticket share one review on owned PostgreSQL', { skip: !
   try {
     await t.test('opposite-path concurrent submissions serialize to one booking-source row', async () => {
       const visit = await fixture();
+      await new Promise(resolve => setTimeout(resolve, 30));
+      const before = notifications.filter(message => message.payload === visit.bookingId).length;
       const attempts = await Promise.allSettled([
         service.rateVendor({ user: visit.user, bookingId: visit.bookingId, body: { stars: 5, comment: 'Booking' } }),
         service.rateQueueTicket({ user: visit.user, lookupCode: visit.lookupCode, body: { stars: 4, comment: 'Ticket' } })
@@ -74,6 +83,8 @@ test('linked booking and ticket share one review on owned PostgreSQL', { skip: !
       assert.equal(bookingRead.rating.id, rows[0].id);
       assert.equal(ticketRead.rating.id, rows[0].id);
       assert.equal((await ratings.getVendorAggregate(visit.tenantId)).count, 1);
+      await new Promise(resolve => setTimeout(resolve, 30));
+      assert.equal(notifications.filter(message => message.payload === visit.bookingId).length, before + 1);
     });
 
     await t.test('legacy pair stays stored, owner reads earliest and public views count once', async () => {
@@ -112,15 +123,31 @@ test('linked booking and ticket share one review on owned PostgreSQL', { skip: !
 
     await t.test('unlinked queue and booking keep separate source uniqueness and 409 on repeats', async () => {
       const visit = await fixture({ linked: false });
+      await new Promise(resolve => setTimeout(resolve, 30));
+      const before = notifications.filter(message => message.payload === visit.bookingId).length;
       const queueReview = await service.rateQueueTicket({ user: visit.user, lookupCode: visit.lookupCode, body: { stars: 4 } });
+      await new Promise(resolve => setTimeout(resolve, 30));
+      assert.equal(notifications.filter(message => message.payload === visit.bookingId).length, before);
       const bookingReview = await service.rateVendor({ user: visit.user, bookingId: visit.bookingId, body: { stars: 5 } });
       assert.equal(String(queueReview.ticket_id), visit.ticketId);
       assert.equal(String(bookingReview.booking_id), visit.bookingId);
       await assert.rejects(service.rateQueueTicket({ user: visit.user, lookupCode: visit.lookupCode, body: { stars: 4 } }), { statusCode: 409 });
       await assert.rejects(service.rateVendor({ user: visit.user, bookingId: visit.bookingId, body: { stars: 5 } }), { statusCode: 409 });
+      await new Promise(resolve => setTimeout(resolve, 30));
+      assert.equal(notifications.filter(message => message.payload === visit.bookingId).length, before + 1);
       assert.equal((await ratings.getVendorAggregate(visit.tenantId)).count, 2);
     });
+    await t.test('a rolled-back notification is not delivered', async () => {
+      const marker = String(Date.now());
+      await assert.rejects(db.withTransaction(async client => {
+        await client.query('SELECT pg_notify($1,$2)', [detailEvents.CHANNEL, marker]);
+        throw new Error('forced rollback');
+      }), /forced rollback/);
+      await new Promise(resolve => setTimeout(resolve, 30));
+      assert.equal(notifications.some(message => message.payload === marker), false);
+    });
   } finally {
+    await listener.end();
     for (const id of tenantIds) await db.pool.query('DELETE FROM tenants WHERE id=$1', [id]);
     for (const id of userIds) await db.pool.query('DELETE FROM users WHERE id=$1', [id]);
     await db.pool.end();
