@@ -16,7 +16,7 @@ import { ButtonGroup, ButtonGroupSeparator } from "../vendor/components/ui/butto
 import { DateExceptionsGrid } from "../vendor/DateExceptionsGrid";
 import { WeeklyAvailabilityGrid } from "../vendor/WeeklyAvailabilityGrid";
 import { serviceEditorPath, resolveServiceEditor } from "../vendor/serviceEditorRoute";
-import { ServiceCatalog } from "../vendor/ServiceCatalog";
+import { ServiceCatalog, locationServiceCounts } from "../vendor/ServiceCatalog";
 import { CountersGrid } from "../vendor/CountersGrid";
 import { IconArrowLeft } from "@tabler/icons-react";
 import { locationEditorPath, resolveLocationEditor } from "../vendor/locationEditorRoute";
@@ -7629,7 +7629,7 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
       locationServicesQuery.data && !locationServicesQuery.isError,
     );
     const availabilityReady = hasReadyAvailability(availabilityQuery.data, availabilityQuery.error, catalogReady);
-    const activeServices = services.filter((service) => service.isActive && (locationServicesQuery.data?.locationServices || []).some(item => item.serviceId === service.id && item.locationId === selectedLocation?.id && item.isActive)).length;
+    const serviceCounts = locationServiceCounts(services, locationServicesQuery.data?.locationServices || [], selectedLocation?.id);
     const changeTab = (value: unknown) => selectServicesTab(value, servicesTab, canLeaveFeature, (next) => {
       if (next !== "queue-policy") {
         setPolicyReviewTarget(null);
@@ -7659,12 +7659,12 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
           <div className="ops-grid ops-grid-3">
             <OperationMetric
               label="Active location services"
-              value={catalogReady && assignmentsReady && selectedLocation ? activeServices : "—"}
+              value={catalogReady && assignmentsReady && selectedLocation ? serviceCounts.active : "—"}
               detail="Services available at the selected location."
             />
             <OperationMetric
               label="Inactive location services"
-              value={catalogReady && assignmentsReady && selectedLocation ? services.length - activeServices : "—"}
+              value={catalogReady && assignmentsReady && selectedLocation ? serviceCounts.inactive : "—"}
               detail="Existing requests and service records are retained."
             />
             <OperationMetric

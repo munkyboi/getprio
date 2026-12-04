@@ -30,6 +30,12 @@ export function managementCatalogItems<T extends Pick<VendorServiceSummary, "id"
   return services.filter(service => assigned.has(service.id));
 }
 
+export function locationServiceCounts(services: VendorServiceSummary[], assignments: LocationServiceSummary[], locationId?: string) {
+  const assigned = managementCatalogItems(services, assignments, locationId, "location", true);
+  const active = assigned.filter(service => isServiceActiveAtLocation(service, assignments, locationId)).length;
+  return { active, inactive: assigned.length - active };
+}
+
 type Props = {
   services: VendorServiceSummary[];
   assignments: LocationServiceSummary[];

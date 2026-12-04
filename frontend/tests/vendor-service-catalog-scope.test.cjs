@@ -1,7 +1,7 @@
 require('tsx/cjs');
 const test=require('node:test'),assert=require('node:assert/strict'),React=require('react'),fs=require('node:fs'),path=require('node:path');
 const {renderToStaticMarkup}=require('react-dom/server');
-const {ServiceCatalog,serviceCatalogItems,managementCatalogItems,isServiceActiveAtLocation}=require('../src/vendor/ServiceCatalog.tsx');
+const {ServiceCatalog,serviceCatalogItems,managementCatalogItems,isServiceActiveAtLocation,locationServiceCounts}=require('../src/vendor/ServiceCatalog.tsx');
 const base={durationMinutes:60,priceAmountCents:0,isActive:true,sortOrder:0};
 const services=[{...base,id:'court',slug:'court',name:'Court Rental'},{...base,id:'trainer',slug:'trainer',name:'Trainers'},{...base,id:'inactive',slug:'inactive',name:'Inactive shared service',isActive:false},{...base,id:'unassigned',slug:'unassigned',name:'Unassigned service'}];
 const locations=[{id:'4',slug:'mandaue',name:'Mandaue'},{id:'1',slug:'demo-courts',name:'Demo Courts'}];
@@ -47,6 +47,13 @@ test('management scope distinguishes assigned inactive services from the complet
  assert.deepEqual(managementCatalogItems(services,assignments,'4','business',true).map(item=>item.id),['court','trainer','inactive','unassigned']);
  assert.deepEqual(managementCatalogItems(services,assignments,'1','location',true).map(item=>item.id),['trainer']);
  assert.deepEqual(managementCatalogItems(services,assignments,'4','business',false),[]);
+});
+test('location metrics count assigned services only, including disabled and globally inactive assignments',()=>{
+ assert.deepEqual(locationServiceCounts(services,assignments,'4'),{active:1,inactive:2});
+ assert.deepEqual(locationServiceCounts(services,assignments,'1'),{active:1,inactive:0});
+ assert.deepEqual(locationServiceCounts(services,assignments,'missing'),{active:0,inactive:0});
+ const source=fs.readFileSync(path.join(__dirname,'../src/pages/VendorDashboardPage.tsx'),'utf8');
+ assert.match(source,/serviceCounts\.active/);assert.match(source,/serviceCounts\.inactive/);
 });
 test('globally inactive legacy service never lists its raw mappings as enabled branches',()=>{
  const {ServicesGrid}=require('../src/vendor/ServicesGrid.tsx');
