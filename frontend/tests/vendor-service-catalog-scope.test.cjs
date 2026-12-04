@@ -1,7 +1,7 @@
 require('tsx/cjs');
 const test=require('node:test'),assert=require('node:assert/strict'),React=require('react'),fs=require('node:fs'),path=require('node:path');
 const {renderToStaticMarkup}=require('react-dom/server');
-const {ServiceCatalog,serviceCatalogItems,isServiceActiveAtLocation}=require('../src/vendor/ServiceCatalog.tsx');
+const {ServiceCatalog,serviceCatalogItems,managementCatalogItems,isServiceActiveAtLocation}=require('../src/vendor/ServiceCatalog.tsx');
 const base={durationMinutes:60,priceAmountCents:0,isActive:true,sortOrder:0};
 const services=[{...base,id:'court',slug:'court',name:'Court Rental'},{...base,id:'trainer',slug:'trainer',name:'Trainers'},{...base,id:'inactive',slug:'inactive',name:'Inactive shared service',isActive:false},{...base,id:'unassigned',slug:'unassigned',name:'Unassigned service'}];
 const locations=[{id:'4',slug:'mandaue',name:'Mandaue'},{id:'1',slug:'demo-courts',name:'Demo Courts'}];
@@ -41,6 +41,17 @@ test('inactive and unassigned services remain available for the inactive filter'
  assert.equal(isServiceActiveAtLocation(services[2],assignments,'4'),false);
  assert.equal(isServiceActiveAtLocation(services[3],assignments,'4'),false);
  const html=render({assignments:[]});assert.doesNotMatch(html,/<h3>Trainers<\/h3>/);assert.doesNotMatch(html,/No business services yet/);
+});
+test('management scope distinguishes assigned inactive services from the complete business catalog',()=>{
+ assert.deepEqual(managementCatalogItems(services,assignments,'4','location',true).map(item=>item.id),['court','trainer','inactive']);
+ assert.deepEqual(managementCatalogItems(services,assignments,'4','business',true).map(item=>item.id),['court','trainer','inactive','unassigned']);
+ assert.deepEqual(managementCatalogItems(services,assignments,'1','location',true).map(item=>item.id),['trainer']);
+ assert.deepEqual(managementCatalogItems(services,assignments,'4','business',false),[]);
+});
+test('globally inactive legacy service never lists its raw mappings as enabled branches',()=>{
+ const {ServicesGrid}=require('../src/vendor/ServicesGrid.tsx');
+ const html=renderToStaticMarkup(React.createElement(ServicesGrid,{items:[services[2]],assignments,locations,selectedLocationId:'4',canManage:true,busyAction:'',assignmentsReady:true,onToggle(){},onEdit(){},onRemove(){}}));
+ assert.match(html,/Location inactive/);assert.match(html,/No enabled branches/);assert.doesNotMatch(html,/<dd>Mandaue<\/dd>/);
 });
 test('unauthorized or busy catalog management remains disabled',()=>{
  for(const overrides of [{canManage:false},{busyAction:'service-status:court'}]){

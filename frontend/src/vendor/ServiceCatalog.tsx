@@ -22,6 +22,14 @@ export function isServiceActiveAtLocation(service: VendorServiceSummary, assignm
   return Boolean(service.isActive && locationId && assignments.some(item => item.locationId === locationId && item.serviceId === service.id && item.isActive));
 }
 
+/** Management includes disabled assignments; unassigned services remain in the business catalog. */
+export function managementCatalogItems<T extends Pick<VendorServiceSummary, "id">>(services: T[], assignments: LocationServiceSummary[], locationId: string | undefined, scope: ServiceCatalogScope, assignmentsReady: boolean) {
+  if (!assignmentsReady || !locationId) return [];
+  if (scope === "business") return services;
+  const assigned = new Set(assignments.filter(item => item.locationId === locationId).map(item => item.serviceId));
+  return services.filter(service => assigned.has(service.id));
+}
+
 type Props = {
   services: VendorServiceSummary[];
   assignments: LocationServiceSummary[];
@@ -44,7 +52,7 @@ export function ServiceCatalog(props: Props) {
   const [scope, setScope] = useState<ServiceCatalogScope>("location");
   // Never use a previous dashboard snapshot as the selected location during a switch.
   const location = props.locations.find(item => item.slug === props.selectedLocationSlug);
-  const items = props.assignmentsReady && location ? props.services : [];
+  const items = managementCatalogItems(props.services, props.assignments, location?.id, scope, props.assignmentsReady);
   const ready = props.catalogReady && props.assignmentsReady && Boolean(location);
   const activeAtLocation = (service: VendorServiceSummary) => isServiceActiveAtLocation(service, props.assignments, location?.id);
   return <div className="ops-stack">

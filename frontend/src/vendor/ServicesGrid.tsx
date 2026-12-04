@@ -11,7 +11,7 @@ export function ServicesGrid({items,assignments,locations,selectedLocationId,can
 }) {
   const disabled=!canManage || Boolean(busyAction) || !assignmentsReady;
   return <EntityGrid label="Service catalog">{items.map(service=>{
-    const branches=assignments.filter(item=>item.serviceId===service.id && item.isActive);
+    const branches=assignments.filter(item=>service.isActive && item.serviceId===service.id && item.isActive);
     const active=Boolean(service.isActive && branches.some(item=>item.locationId===selectedLocationId));
     const saving=busyAction===`service-status:${service.slug}`;
     return <EntityCard key={service.id} title={service.name}
