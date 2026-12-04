@@ -1,6 +1,6 @@
 const env = require("../config/env");
 const { surfaceOrigins } = require("./browserSurfaceUrls");
-const { BRAND, createBrandedEmail: renderBrandedEmail } = require("./emailTemplates");
+const { BRAND, surfaceEmailUrl, createBrandedEmail: renderBrandedEmail } = require("./emailTemplates");
 
 // Queue journey text is an existing delivery contract. Change its HTML only.
 function createBrandedEmail({ details = [], plainTextDetails = details, actionUrl = "", actionLabel = "View queue ticket", footer = "", ...options }) {
@@ -21,8 +21,7 @@ function buildQueueTicketUrl(tenant, ticket) {
     return "";
   }
 
-  const baseUrl = String(env.appBaseUrl || "").replace(/\/$/, "");
-  return `${baseUrl}/ticket/${encodeURIComponent(tenant.slug)}?ticket=${encodeURIComponent(ticket.lookupCode)}`;
+  return surfaceEmailUrl("customer", `/ticket/${encodeURIComponent(tenant.slug)}?ticket=${encodeURIComponent(ticket.lookupCode)}`, env);
 }
 
 function ticketDetails(tenant, ticket) {
