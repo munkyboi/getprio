@@ -146,6 +146,10 @@ test('linked V4 booking reuses a named member in a later service and releases ea
         assert.equal((await conflictProjection.readWaitingConflict(early,{tenantId:'1',locationId:'10'},waitingDraft,serviceSelections,{contractVersion:4})).code,'BOOKING_RESOURCE_NEEDS_REVIEW');
         await assert.rejects(bookingSelections.assertLinkedAdmission(early,{tenantId:'1',locationId:'10'},'301',{required:true}),{code:'BOOKING_RESOURCE_NEEDS_REVIEW'});
         await early.query('UPDATE resource_pool_members SET is_active=true WHERE id=$1',[memberA]);
+        await early.query('SAVEPOINT archived_pool');
+        await early.query('UPDATE location_resource_pools SET archived_at=clock_timestamp(),archived_by_user_id=1 WHERE id=201');
+        assert.equal((await conflictProjection.readWaitingConflict(early,{tenantId:'1',locationId:'10'},waitingDraft,serviceSelections,{contractVersion:4})).code,'BOOKING_RESOURCE_NEEDS_REVIEW','an archived pool remains unavailable for a disabled offering');
+        await early.query('ROLLBACK TO SAVEPOINT archived_pool');
         await early.query('SAVEPOINT missing_offering');
         await early.query('DELETE FROM location_services WHERE location_id=10 AND service_id=101');
         await assert.rejects(bookingSelections.assertCurrentProtection(early,linked),{code:'BOOKING_RESOURCE_NEEDS_REVIEW'});
@@ -173,6 +177,12 @@ test('linked V4 booking reuses a named member in a later service and releases ea
           VALUES(499,1,'other-c',1,10,102,201,$1,1,1,5,$2,$3,'{}')`,[memberA,outsideStart,outsideEnd]);
         await client.query(`INSERT INTO booking_v4_reservations(booking_id,selection_revision,selection_id,tenant_id,location_id,pool_id,resource_member_id,units,starts_at,ends_at)
           VALUES(499,1,'other-c',1,10,201,$1,1,$2,$3)`,[memberA,outsideStart,outsideEnd]);
+      });
+      await transaction(async client => {
+        await client.query('UPDATE location_services SET is_active=false WHERE location_id=10 AND service_id=101');
+        const conflict=await require('../src/services/queueResourceConflictProjection').readWaitingConflict(client,{tenantId:'1',locationId:'10'},{id:draftId,revision:'1',published_ticket_id:'301'},serviceSelections,{contractVersion:4});
+        assert.equal(conflict?.code,'BOOKING_RESOURCE_CONFLICT','a competing reservation still blocks the disabled-offering booking');
+        await client.query('UPDATE location_services SET is_active=true WHERE location_id=10 AND service_id=101');
       });
       await assert.rejects(transaction(client => ledger.reserve(client,scope,'301')),{code:'RESOURCE_CAPACITY_UNAVAILABLE'});
       assert.deepEqual((await states()).map(row=>row.state),['protected','protected','protected','protected']);
