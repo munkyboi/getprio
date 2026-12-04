@@ -1,7 +1,7 @@
 require('tsx/cjs');
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { locationPreferenceKey, requestedLocation, withLocationContext, readLocationPreference, saveLocationPreference } = require('../src/vendor/locationContext.ts');
+const { locationPreferenceKey, requestedLocation, withLocationContext, readLocationPreference, saveLocationPreference, locationNavigationState, initialContextTab } = require('../src/vendor/locationContext.ts');
 const { initialQueueLocation } = require('../src/vendor/queueReviewRoute.ts');
 const locations = [{slug:'main',isPrimary:true},{slug:'seaside'}];
 
@@ -47,7 +47,7 @@ test('policy and resource navigation clear a stale queue request before remounti
   const { workspacePath } = require('../src/vendor/workspace.js');
   const stale = '?workspace=operations&request=old&requestLocation=main&business=salon&location=main&filter=waiting';
   const captured = [];
-  const ctx = { location: { search: stale, state: {} }, selectedTenantSlug: 'salon', selectedLocationSlug: 'seaside', withLocationContext, workspacePath,
+  const ctx = { location: { search: stale, state: {} }, selectedTenantSlug: 'salon', selectedLocationSlug: 'seaside', withLocationContext, locationNavigationState, workspacePath,
     requestLocationLeave: fn => fn(), requestServiceLeave: fn => fn(), setPolicyReviewTarget: () => {}, setServicesTab: () => {}, setLocationsTab: () => {}, setSelectedLocationSlug: () => {},
     crypto: { randomUUID: () => 'test-key' }, withoutPolicyReviewTarget: () => ({}), navigate: (url, options) => captured.push({ url, options }) };
   for (const [start, end, invoke] of [
@@ -70,6 +70,7 @@ test('policy and resource navigation clear a stale queue request before remounti
   }
   assert.equal(captured.length, 3);
   assert.equal(captured[0].options.state.policyReviewTarget.location, 'seaside');
+  assert.equal(initialContextTab(captured[1].options.state, 'tenants', 'locations'), 'resources');
 });
 
 test('changing branches retains the selected availability tab after a dashboard remount', () => {
@@ -114,6 +115,8 @@ test('sidebar branch change preserves tab and respects the unsaved-changes guard
   assert.equal(context.calls.length, 1);
   assert.equal(initialServicesTab(context.calls[0].options.state), 'exceptions');
   assert.equal(new URLSearchParams(context.calls[0].destination.search).has('request'), false);
+  context.handleVendorLocationChange({...base, isServices:false, contextTab:{section:'tenants',tab:'counters'}});
+  assert.equal(initialContextTab(context.calls[1].options.state, 'tenants', 'locations'), 'counters');
 });
 
 test('saving weekly availability to another branch retains its tab and clears the old request', async () => {
@@ -135,4 +138,15 @@ test('saving weekly availability to another branch retains its tab and clears th
   assert.equal(initialServicesTab(calls[0].options.state), 'weekly');
   assert.equal(new URLSearchParams(calls[0].destination.search).get('location'), 'seaside');
   assert.equal(new URLSearchParams(calls[0].destination.search).has('request'), false);
+});
+
+test('sidebar branch changes restore only the current valid location, settings or account tab', () => {
+  for (const [section, tab, fallback] of [['tenants','resources','locations'], ['tenants','counters','locations'], ['settings','notifications','contact'], ['account','profile','subscription']]) {
+    const state = locationNavigationState({policyReviewTarget:{location:'old'}, other:'kept'}, 'catalog', false, {section, tab});
+    assert.equal(initialContextTab(state, section, fallback), tab);
+    assert.equal(state.other, 'kept');
+    assert.equal('policyReviewTarget' in state, false);
+    assert.equal(initialContextTab(state, 'different', 'fallback'), 'fallback');
+  }
+  assert.equal(initialContextTab({vendorContextTab:{section:'tenants',tab:'untrusted'}}, 'tenants', 'locations'), 'locations');
 });

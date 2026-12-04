@@ -38,8 +38,22 @@ export function initialServicesTab(state: unknown): ServicesTab {
   return tab === "weekly" || tab === "exceptions" || tab === "queue-policy" ? tab : "catalog";
 }
 
-export function locationNavigationState(state: unknown, tab: ServicesTab, isServices: boolean): Record<string, unknown> {
+const validContextTabs: Record<string, readonly string[]> = {
+  tenants: ["locations", "resources", "counters"],
+  settings: ["contact", "queue", "notifications", "board"],
+  account: ["subscription", "billing", "profile", "security"]
+};
+
+export function initialContextTab(state: unknown, section: string, fallback: string): string {
+  const value = state && typeof state === "object" && "vendorContextTab" in state ? state.vendorContextTab : null;
+  if (!value || typeof value !== "object" || !("section" in value) || !("tab" in value)) return fallback;
+  return value.section === section && typeof value.tab === "string" && validContextTabs[section]?.includes(value.tab) ? value.tab : fallback;
+}
+
+export function locationNavigationState(state: unknown, tab: ServicesTab, isServices: boolean, context?: { section: string; tab: string }): Record<string, unknown> {
   const existing = state && typeof state === "object" ? state as Record<string, unknown> : {};
-  const { policyReviewTarget: _oldTarget, vendorServicesTab: _oldTab, ...rest } = existing;
-  return isServices ? { ...rest, vendorServicesTab: tab } : rest;
+  const { policyReviewTarget: _oldTarget, vendorServicesTab: _oldTab, vendorContextTab: _oldContext, ...rest } = existing;
+  if (isServices) return { ...rest, vendorServicesTab: tab };
+  if (context && validContextTabs[context.section]?.includes(context.tab)) return { ...rest, vendorContextTab: context };
+  return rest;
 }

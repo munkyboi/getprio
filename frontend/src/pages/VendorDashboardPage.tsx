@@ -5,7 +5,7 @@ import { appUrl } from "../surfaces/surfaceConfig";
 import {apiRequest} from "../api/client";
 import { ResourceReadStatus } from '../vendor/ResourceReadStatus';
 import { initialQueueLocation } from '../vendor/queueReviewRoute';
-import { initialServicesTab, locationNavigationState, readLocationPreference, requestedLocation, saveLocationPreference, withLocationContext } from '../vendor/locationContext';
+import { initialContextTab, initialServicesTab, locationNavigationState, readLocationPreference, requestedLocation, saveLocationPreference, withLocationContext } from '../vendor/locationContext';
 import { SkippedQueueRequests } from "../vendor/SkippedQueueRequests";
 import { CounterQueueControls } from "../vendor/CounterQueueControls";
 import { queueReadCoolingDown, withQueueReadCooldown } from "../vendor/queueReadRequest";
@@ -301,14 +301,14 @@ function navigateVendorWorkspace({ canSwitchWorkspace, canLeaveFeature, next, vi
   navigate(workspacePath(destination, next, search, hash));
 }
 
-function handleVendorLocationChange({ value, current, canLeaveFeature, reset, setSelectedLocationSlug, locationSlug, navigate, pathname, search, hash, tenant, routeState, servicesTab, isServices }: {
-  value: string | null; current: string; canLeaveFeature: () => boolean; reset: () => void; setSelectedLocationSlug: (value: string) => void; locationSlug?: string; navigate: ReturnType<typeof useNavigate>; pathname: string; search: string; hash: string; tenant: string; routeState: unknown; servicesTab: "catalog" | "weekly" | "exceptions" | "queue-policy"; isServices: boolean;
+function handleVendorLocationChange({ value, current, canLeaveFeature, reset, setSelectedLocationSlug, locationSlug, navigate, pathname, search, hash, tenant, routeState, servicesTab, isServices, contextTab }: {
+  value: string | null; current: string; canLeaveFeature: () => boolean; reset: () => void; setSelectedLocationSlug: (value: string) => void; locationSlug?: string; navigate: ReturnType<typeof useNavigate>; pathname: string; search: string; hash: string; tenant: string; routeState: unknown; servicesTab: "catalog" | "weekly" | "exceptions" | "queue-policy"; isServices: boolean; contextTab: { section: string; tab: string };
 }) {
   if (!value || value === current || !canLeaveFeature()) return;
   reset();
   setSelectedLocationSlug(value);
   const nextSearch = withLocationContext(search, tenant, value);
-  const state = locationNavigationState(routeState, servicesTab, isServices);
+  const state = locationNavigationState(routeState, servicesTab, isServices, contextTab);
   if (locationSlug) navigate(workspacePath("tenants", "administration", nextSearch), { state });
   else navigate({ pathname, search: `?${nextSearch}`, hash }, { replace: true, state });
 }
@@ -2246,7 +2246,7 @@ function VendorDashboardContent() {
   const [serviceSlugMessage, setServiceSlugMessage] = useState("");
   const [serviceSlugAvailable, setServiceSlugAvailable] = useState(false);
   const [checkingServiceSlug, setCheckingServiceSlug] = useState(false);
-  const [locationsTab, setLocationsTab] = useState("locations");
+  const [locationsTab, setLocationsTab] = useState(() => currentSection === "tenants" ? initialContextTab(location.state, "tenants", "locations") : "locations");
   const [resourceConfigurationBusy, setResourceConfigurationBusy] = useState(false);
   const [resourceConfigurationDialogOpen, setResourceConfigurationDialogOpen] = useState(false);
   const [servicesTab, setServicesTab] = useState<"catalog" | "weekly" | "exceptions" | "queue-policy">(() => {
@@ -2274,8 +2274,8 @@ function VendorDashboardContent() {
   const [profileThemeError, setProfileThemeError] = useState<unknown>(null);
   const [profileThemeRetry, setProfileThemeRetry] = useState(0);
   const [boardSettingsBusy, setBoardSettingsBusy] = useState(false);
-  const [accountTab, setAccountTab] = useState<AccountTab>("subscription");
-  const [settingsTab, setSettingsTab] = useState<SettingsTab>("contact");
+  const [accountTab, setAccountTab] = useState<AccountTab>(() => (currentSection === "account" ? initialContextTab(location.state, "account", "subscription") : "subscription") as AccountTab);
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>(() => (currentSection === "settings" ? initialContextTab(location.state, "settings", "contact") : "contact") as SettingsTab);
   const [accountProfileForm, setAccountProfileForm] = useState({
     name: user?.name || "",
     displayName: user?.displayName || ""
@@ -6840,7 +6840,7 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
       const params=withLocationContext(location.search,selectedTenantSlug,locationSlug);
       setSelectedLocationSlug(locationSlug);
       if(kind==='policy')setServicesTab('queue-policy');else setLocationsTab('resources');
-      navigate(workspacePath(kind==='policy'?'services':'tenants','administration',params));
+      navigate(workspacePath(kind==='policy'?'services':'tenants','administration',params), { state: kind === 'policy' ? locationNavigationState(location.state, 'queue-policy', true) : locationNavigationState(location.state, 'catalog', false, { section: 'tenants', tab: 'resources' }) });
     });
   }
   function renderServiceDialog() {
@@ -10613,7 +10613,7 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
         selectedLocationSlug={selectedLocationSlug}
         locationOptions={locationOptions}
         disabled={Boolean(busyAction) || boardScannerBusy || boardSettingsBusy || savingNotificationSettings || requestingBrowserPermission || accountPanelBusy || accountProfileBusy || passwordBusy || mfaBusy}
-        onLocationChange={(value) => handleVendorLocationChange({ value, current: selectedLocationSlug, canLeaveFeature, reset: () => { setSnapshot(null); setServiceCounters([]); setVendorBookings([]); setBookingPagination(null); setClients(null); setHistory(null); setBookingDetailOpen(false); setBookingDetailBooking(null); setBookingDetailModalId(null); setAvailabilityBlocks([]); setAvailabilityExceptions([]); setAvailabilitySummary(null); setSelectedCounterSlug(""); }, setSelectedLocationSlug, locationSlug, navigate, pathname: location.pathname, search: location.search, hash: location.hash, tenant: selectedTenantSlug, routeState: location.state, servicesTab, isServices: currentSection === "services" })}
+        onLocationChange={(value) => handleVendorLocationChange({ value, current: selectedLocationSlug, canLeaveFeature, reset: () => { setSnapshot(null); setServiceCounters([]); setVendorBookings([]); setBookingPagination(null); setClients(null); setHistory(null); setBookingDetailOpen(false); setBookingDetailBooking(null); setBookingDetailModalId(null); setAvailabilityBlocks([]); setAvailabilityExceptions([]); setAvailabilitySummary(null); setSelectedCounterSlug(""); }, setSelectedLocationSlug, locationSlug, navigate, pathname: location.pathname, search: location.search, hash: location.hash, tenant: selectedTenantSlug, routeState: location.state, servicesTab, isServices: currentSection === "services", contextTab: { section: currentSection, tab: currentSection === "tenants" ? locationsTab : currentSection === "settings" ? settingsTab : accountTab } })}
       />}
       dialogs={<>
       {renderPlanDialog()}
