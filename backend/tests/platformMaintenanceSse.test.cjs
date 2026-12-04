@@ -85,6 +85,69 @@ test('maintenance stream connection cap rejects with 429 before SSE headers', as
   assert.equal(res.headers['Content-Type'], undefined);
 });
 
+test('maintenance connection limits preserve process capacity, fairness and private diagnostics', () => {
+  const events = withMocks('../src/services/platformMaintenanceEvents.js', {
+    '../config/db': { pool: {} },
+    './platformMaintenanceService': {}
+  });
+  const oldWarn = console.warn;
+  const warnings = [];
+  console.warn = (...args) => warnings.push(args);
+  const releases = [];
+  try {
+    for (let i = 0; i < 8; i++) releases.push(events.acquire('sensitive-network'));
+    assert.ok(releases.every(Boolean));
+    assert.equal(events.acquire('sensitive-network'), null);
+    assert.equal(events.acquire('sensitive-network'), null);
+    assert.equal(warnings.length, 1);
+    assert.equal(warnings[0][1].scope, 'network');
+    assert.equal(JSON.stringify(warnings).includes('sensitive-network'), false);
+
+    for (let i = 0; i < 142; i++) releases.push(events.acquire(`other-${i}`));
+    assert.ok(releases.every(Boolean));
+    assert.equal(events.acquire('new-network'), null);
+    assert.equal(events.acquire('new-network'), null);
+    assert.equal(warnings.length, 2);
+    assert.equal(warnings[1][1].scope, 'process');
+    assert.equal(warnings[1][1].connections, 150);
+    releases[0]();
+    releases[0]();
+    const reopened = events.acquire('new-network');
+    assert.ok(reopened);
+    assert.equal(events.acquire('another-network'), null);
+    reopened();
+  } finally {
+    releases.forEach(release => release?.());
+    console.warn = oldWarn;
+  }
+});
+
+test('maintenance limits share the IPv6 network bucket', () => {
+  const { ipKeyGenerator } = require('express-rate-limit');
+  const events = withMocks('../src/services/platformMaintenanceEvents.js', {
+    '../config/db': { pool: {} },
+    './platformMaintenanceService': {}
+  });
+  const bucket = ipKeyGenerator('2001:db8:abcd:1200::1');
+  const sameBucket = ipKeyGenerator('2001:db8:abcd:12ff::2');
+  const otherBucket = ipKeyGenerator('2001:db8:abcd:1300::1');
+  assert.equal(bucket, sameBucket);
+  assert.notEqual(bucket, otherBucket);
+  const releases = Array.from({ length: 8 }, () => events.acquire(bucket));
+  const oldWarn = console.warn;
+  console.warn = () => {};
+  try {
+    assert.ok(releases.every(Boolean));
+    assert.equal(events.acquire(sameBucket), null);
+    const other = events.acquire(otherBucket);
+    assert.ok(other);
+    other();
+  } finally {
+    releases.forEach(release => release?.());
+    console.warn = oldWarn;
+  }
+});
+
 test('maintenance fanout uses one database listener, checks committed revisions, and cleans up', async () => {
   const listener = new EventEmitter();
   listener.release = () => {};
@@ -99,7 +162,7 @@ test('maintenance fanout uses one database listener, checks committed revisions,
   const first = [], second = [];
   const releaseFirst = events.acquire('one');
   const releaseSecond = events.acquire('two');
-  const sameIp = Array.from({ length: 4 }, () => events.acquire('limited'));
+  const sameIp = Array.from({ length: 8 }, () => events.acquire('limited'));
   assert.ok(sameIp.every(Boolean));
   assert.equal(events.acquire('limited'), null);
   sameIp.forEach(release => release());
