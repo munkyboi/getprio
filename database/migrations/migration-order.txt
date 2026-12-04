@@ -166,3 +166,4 @@
 20261202_platform_api_rate_limit_policy.sql
 20261202_resource_named_member_interval_exclusion.sql
 20261203_add_customer_booking_detail_notifications.sql
+20261204_customer_notification_destination.sql

@@ -33,6 +33,19 @@ test('account-synchronized notification inbox on disposable PostgreSQL', { skip:
     await db.pool.query("UPDATE customer_notification_inbox SET read_at=NOW(),created_at=NOW()-INTERVAL '1 day' WHERE user_id=$1 AND notification_key='queue-event:123:ticket_expired'",[legacyUser]);
     const before=(await db.pool.query("SELECT created_at,read_at FROM customer_notification_inbox WHERE user_id=$1 AND notification_key='queue-event:123:ticket_expired'",[legacyUser])).rows[0];
     await db.pool.query(fs.readFileSync(require('node:path').resolve(__dirname,'../../database/migrations/20261013_03_add_notification_inbox_kind.sql'),'utf8'));
+    await db.pool.query(fs.readFileSync(require('node:path').resolve(__dirname,'../../database/migrations/20261204_customer_notification_destination.sql'),'utf8'));
+    await t.test('only safe item-specific targets survive and clearing removes targets', async () => {
+      const user = await fixture();
+      for (const url of ['/account/bookings/42', '/ticket/salon/ayala?ticket=ABC123', 'https://evil.test/account/bookings/42', '//evil.test', '/ticket/salon?ticket=ABC123', '/account/bookings/42?next=https://evil.test']) {
+        await inbox.record({userId:user,notificationId:crypto.randomUUID(),title:'Update',body:'Hello',url});
+      }
+      const page = await inbox.list(user);
+      assert.deepEqual(page.notifications.map(n => n.targetUrl), [null,null,null,null,'/ticket/salon/ayala?ticket=ABC123','/account/bookings/42']);
+      assert.ok((await inbox.list(legacyUser)).notifications.every(n => n.targetUrl === null));
+      await inbox.clear(user,page.snapshotCutoff);
+      const rows = await db.pool.query('SELECT target_url FROM customer_notification_inbox WHERE user_id=$1',[user]);
+      assert.ok(rows.rows.every(row => row.target_url === null));
+    });
     await t.test('migration types retained known keys without guessing content or exposing provenance',async()=>{
       const rows=(await inbox.list(legacyUser)).notifications;
       assert.deepEqual(rows.map(row=>row.kind),['general','booking','queue']);
@@ -55,7 +68,7 @@ test('account-synchronized notification inbox on disposable PostgreSQL', { skip:
       assert.equal(await inbox.record({userId:user,notificationId:'old-outbox',title:'Old',body:'Old',occurredAt:'2000-01-01T00:00:00Z'}),null);
       const page = await inbox.list(user);
       assert.equal(page.unreadCount,1); assert.equal(page.totalCount,1);
-      assert.deepEqual(Object.keys(page.notifications[0]),['id','title','body','createdAt','readAt','kind']);
+      assert.deepEqual(Object.keys(page.notifications[0]),['id','title','body','createdAt','readAt','kind','targetUrl']);
     });
     await t.test('ownership, signed cutoffs, idempotent reads and new-arrival bulk protection', async () => {
       const user = await fixture(), other = await fixture();

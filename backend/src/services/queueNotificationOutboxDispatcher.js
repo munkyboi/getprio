@@ -72,8 +72,10 @@ async function dispatchFcmIntent(intent, tenant, ticket, workerId, timeoutMs) {
     return { attempted: 0, sent: 0, skipped: true };
   }
 
+  const location = ticket.locationSlug || !ticket.locationId ? null : await locationRepository.findLocationById(ticket.locationId).catch(() => null);
+  const withLocation = location && location.tenantId === ticket.tenantId ? { ...ticket, locationSlug: location.slug } : ticket;
   const payload = pushNotificationService.buildCustomerQueueNotificationPayload({
-    tenant, ticket, action: customerAction(intent.template_name), notificationId: `outbox:${intent.id}`
+    tenant, ticket: withLocation, action: customerAction(intent.template_name), notificationId: `outbox:${intent.id}`
   });
   await notificationInbox.record({ userId, ...payload,
     notificationId: inboxNotificationId(intent), occurredAt: intent.created_at }, {eventType:payload.eventType});

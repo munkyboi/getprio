@@ -1,8 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
 import { apiRequest } from "../api/client";
-import { customerAccountApi } from "../api/customerAccount";
-import { selectActiveCustomerTicket } from "../utils/customerDashboard";
-import { buildJoinedQueuePathWithTicket } from "../queuePaths";
 import { useState, type ReactNode } from "react";
 import { CustomerSiteFooter } from "./components/CustomerSiteFooter";
 import { CustomerDialog } from "./components/details/CustomerDialog";
@@ -19,6 +16,7 @@ import {
 import { Link, useLocation } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import "./customer-theme.css";
+import "./customer-notifications.css";
 import { appUrl } from "../surfaces/surfaceConfig";
 import { useCustomerTheme } from "./CustomerTheme";
 import {
@@ -51,22 +49,14 @@ export default function CustomerShell({ children }: { children: ReactNode }) {
   const { user, token, logout } = useAuth();
   const [logoutOpen, setLogoutOpen] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
-  const overview = useQuery({
-    queryKey: ["customer-account", token],
-    queryFn: () => customerAccountApi.getOverview(token!),
-    enabled: !!(user && token),
-  });
   const inbox = useQuery({
     queryKey: ["customer-inbox", user?.id, undefined],
     queryFn: () =>
-      apiRequest<{ unreadCount: number }>("/account/notifications", {
+      apiRequest<{ unreadCount: number; notifications: Array<{ id: string; title: string; body: string; createdAt: string; readAt: string | null }> }>("/account/notifications", {
         token: token!,
       }),
     enabled: !!(user && token),
   });
-  const activeTicket = selectActiveCustomerTicket(
-    overview.data?.overview.tickets || [],
-  );
   const { theme, toggleTheme } = useCustomerTheme();
   const location = useLocation();
   const joinIntent =
@@ -112,19 +102,6 @@ export default function CustomerShell({ children }: { children: ReactNode }) {
           />
         </a>
         <div className="customer-web-tools">
-          {activeTicket ? (
-            <Link
-              className="customer-header-ticket"
-              to={buildJoinedQueuePathWithTicket(
-                activeTicket.tenantSlug,
-                activeTicket.lookupCode,
-                activeTicket.locationSlug,
-              )}
-            >
-              <strong>{activeTicket.ticketNumber}</strong>
-              <small>{activeTicket.status.replaceAll("_", " ")}</small>
-            </Link>
-          ) : null}
           <Button
             variant="outline"
             size="icon"
@@ -136,26 +113,30 @@ export default function CustomerShell({ children }: { children: ReactNode }) {
           </Button>
           {user ? (
             <>
-              <Button
-                variant="outline"
-                size="icon"
-                aria-label="Notifications"
-                title="Notifications"
-                render={<Link to="/inbox" />}
-              >
-                <IconBell />
-                {typeof inbox.data?.unreadCount === "number" &&
-                inbox.data.unreadCount > 0 ? (
-                  <span
-                    className="customer-unread-count"
-                    aria-label={`${inbox.data.unreadCount} unread`}
-                  >
-                    {inbox.data.unreadCount > 99
-                      ? "99+"
-                      : inbox.data.unreadCount}
-                  </span>
-                ) : null}
-              </Button>
+              <DropdownMenu>
+                <DropdownMenuTrigger aria-label="Notifications" openOnHover render={<Button variant="outline" size="icon" />}>
+                  <IconBell />
+                  {typeof inbox.data?.unreadCount === "number" && inbox.data.unreadCount > 0 ? (
+                    <span className="customer-unread-count" aria-label={`${inbox.data.unreadCount} unread`}>
+                      {inbox.data.unreadCount > 99 ? "99+" : inbox.data.unreadCount}
+                    </span>
+                  ) : null}
+                </DropdownMenuTrigger>
+                <DropdownMenuContent className="customer-notification-menu" align="end">
+                  <DropdownMenuGroup>
+                    {inbox.isLoading ? <p className="customer-notification-menu-state">Loading notifications…</p> : null}
+                    {inbox.error ? <p className="customer-notification-menu-state">Notifications unavailable.</p> : null}
+                    {inbox.data?.notifications?.slice(0, 3).map((notification) => (
+                      <DropdownMenuItem key={notification.id} render={<Link to="/inbox" />} className="customer-notification-preview">
+                        <strong>{notification.title}</strong><span>{notification.body}</span>
+                      </DropdownMenuItem>
+                    ))}
+                    {inbox.data && !inbox.data.notifications?.length ? <p className="customer-notification-menu-state">No notifications yet.</p> : null}
+                  </DropdownMenuGroup>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem render={<Link to="/inbox" />} className="customer-notification-view-all">View all notifications</DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
               <DropdownMenu>
                 <DropdownMenuTrigger
                   aria-label="Account menu"

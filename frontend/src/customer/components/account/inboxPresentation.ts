@@ -32,12 +32,9 @@ export function groupInboxNotifications<T extends { createdAt: string }>(
   }
   return [...groups.values()];
 }
-export function notificationListLink(
-  kind: string,
-): { to: string; label: string } | null {
-  if (kind.startsWith("booking"))
-    return { to: "/account/bookings", label: "View all bookings" };
-  if (kind.startsWith("queue") || kind.startsWith("ticket"))
-    return { to: "/account/tickets", label: "View all queue tickets" };
+export function notificationTarget(targetUrl?: string | null): { to: string; label: string } | null {
+  if (!targetUrl) return null;
+  if (/^\/account\/bookings\/[1-9][0-9]{0,18}$/u.test(targetUrl)) return { to: targetUrl, label: "View booking" };
+  if (/^\/ticket\/[a-z0-9]+(?:-[a-z0-9]+)*\/[a-z0-9]+(?:-[a-z0-9]+)*\?ticket=[A-Za-z0-9]+$/u.test(targetUrl)) return { to: targetUrl, label: "View ticket" };
   return null;
 }
