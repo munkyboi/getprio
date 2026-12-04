@@ -41,17 +41,23 @@ export default function CustomerNotificationsPage() {
   const [pages, setPages] = useState<string[]>([]);
   const [clearOpen, setClearOpen] = useState(false);
   const [loaded, setLoaded] = useState<Inbox["notifications"]>([]);
+  const [loadedOwner, setLoadedOwner] = useState(user?.id);
   const client = useQueryClient();
   const cursor = pages.at(-1);
   const inbox = useQuery({
-    queryKey: ["customer-inbox", user?.id, cursor],
+    queryKey: ["customer-inbox", user?.id, "page", cursor],
     queryFn: ({ signal }) =>
       apiRequest<Inbox>(
-        `/account/notifications${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""}`,
+        "/account/notifications?limit=10" + (cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""),
         { token: token!, signal },
       ),
     enabled: !!token,
   });
+  useEffect(() => {
+    setPages([]);
+    setLoaded([]);
+    setLoadedOwner(user?.id);
+  }, [user?.id]);
   useEffect(() => {
     if (inbox.data)
       setLoaded((old) =>
@@ -95,8 +101,10 @@ export default function CustomerNotificationsPage() {
         token: token!,
         body: before ? { before } : undefined,
       }),
-    onSuccess: () =>
-      client.invalidateQueries({ queryKey: ["customer-inbox", user?.id] }),
+    onSuccess: () => {
+      setPages([]);
+      return client.invalidateQueries({ queryKey: ["customer-inbox", user?.id] });
+    },
   });
   if (loading) return <p role="status">Loading…</p>;
   if (!user) return <Navigate to="/login" replace />;
@@ -157,7 +165,7 @@ export default function CustomerNotificationsPage() {
           variant="ghost"
           onClick={() => {
             setPages([]);
-            void inbox.refetch();
+            void client.invalidateQueries({ queryKey: ["customer-inbox", user?.id] });
           }}
         >
           <RefreshCw />
@@ -176,7 +184,7 @@ export default function CustomerNotificationsPage() {
         />
       ) : null}
       <div className="customer-record-list">
-        {groupInboxNotifications(loaded).map((group) => (
+        {groupInboxNotifications(loadedOwner === user?.id ? loaded : []).map((group) => (
           <section
             key={group.key}
             aria-label={group.label}
@@ -184,7 +192,7 @@ export default function CustomerNotificationsPage() {
           >
             <h2>{group.label}</h2>
             {group.notifications.map((n) => (
-              <div key={n.id}>
+              <div key={n.id} className="customer-inbox-entry">
               <Button variant="ghost" type="button" className="inbox-row" data-slot="button" key={n.id} data-read={!!n.readAt} disabled={action.isPending} onClick={() => { if (!n.readAt) action.mutate({path: `${encodeURIComponent(n.id)}/read`}); }}>
                 {n.kind.includes("booking") ? <CalendarDays /> : n.kind.includes("queue") ? <Ticket /> : <IconBell />}
                 <span className="inbox-notification-copy"><strong>{n.title}</strong><span>{n.body}</span><time>{new Date(n.createdAt).toLocaleTimeString("en-PH", {hour:"numeric",minute:"2-digit"})}</time></span>
@@ -206,8 +214,14 @@ export default function CustomerNotificationsPage() {
         {inbox.data?.nextCursor ? (
           <Button
             variant="outline"
+            disabled={inbox.isFetching}
             onClick={() => setPages((p) => [...p, inbox.data!.nextCursor!])}
           >
+            Load more
+          </Button>
+        ) : null}
+        {!inbox.data?.nextCursor && cursor && inbox.error ? (
+          <Button variant="outline" disabled={inbox.isFetching} onClick={() => void inbox.refetch()}>
             Load more
           </Button>
         ) : null}

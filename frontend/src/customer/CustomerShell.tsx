@@ -1,10 +1,12 @@
 import { useQuery } from "@tanstack/react-query";
 import { apiRequest } from "../api/client";
-import { useState, type ReactNode } from "react";
+import { Fragment, useState, type ReactNode } from "react";
 import { CustomerSiteFooter } from "./components/CustomerSiteFooter";
 import { CustomerDialog } from "./components/details/CustomerDialog";
 import {
   Bell as IconBell,
+  CalendarDays as IconCalendar,
+  Ticket as IconTicket,
   House as IconHome,
   List as IconList,
   Moon as IconMoon,
@@ -32,9 +34,14 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "./components/ui";
-export function NotificationPreview({ notification }: { notification: { title: string; body: string; targetUrl?: string | null } }) {
+function notificationIcon(kind?: string) {
+  if (kind?.includes("booking")) return <IconCalendar aria-hidden="true" />;
+  if (kind?.includes("queue") || kind?.includes("ticket")) return <IconTicket aria-hidden="true" />;
+  return <IconBell aria-hidden="true" />;
+}
+export function NotificationPreview({ notification }: { notification: { title: string; body: string; kind?: string; targetUrl?: string | null } }) {
   const target = notificationTarget(notification.targetUrl);
-  const content = <><strong>{notification.title}</strong><span>{notification.body}</span></>;
+  const content = <>{notificationIcon(notification.kind)}<span className="customer-notification-preview-copy"><strong>{notification.title}</strong><span>{notification.body}</span></span></>;
   return target ? (
     <DropdownMenuItem render={<Link to={target.to} />} className="customer-notification-preview">{content}</DropdownMenuItem>
   ) : (
@@ -43,9 +50,9 @@ export function NotificationPreview({ notification }: { notification: { title: s
 }
 function NotificationMenu({ userId, token }: Readonly<{ userId: string; token: string }>) {
   const inbox = useQuery({
-    queryKey: ["customer-inbox", userId, undefined],
+    queryKey: ["customer-inbox", userId, "unread-preview"],
     queryFn: () =>
-      apiRequest<{ unreadCount: number; notifications: Array<{ id: string; title: string; body: string; createdAt: string; readAt: string | null; targetUrl?: string | null }> }>("/account/notifications", {
+      apiRequest<{ unreadCount: number; notifications: Array<{ id: string; title: string; body: string; createdAt: string; readAt: string | null; kind: string; targetUrl?: string | null }> }>("/account/notifications?limit=3&unread=true", {
         token: token,
       }),
     enabled: !!token,
@@ -64,10 +71,13 @@ function NotificationMenu({ userId, token }: Readonly<{ userId: string; token: s
                   <DropdownMenuGroup>
                     {inbox.isLoading ? <p className="customer-notification-menu-state">Loading notifications…</p> : null}
                     {inbox.error ? <p className="customer-notification-menu-state">Notifications unavailable.</p> : null}
-                    {inbox.data?.notifications?.slice(0, 3).map((notification) => (
-                      <NotificationPreview key={notification.id} notification={notification} />
+                    {inbox.data?.notifications?.map((notification, index) => (
+                      <Fragment key={notification.id}>
+                        {index > 0 ? <DropdownMenuSeparator /> : null}
+                        <NotificationPreview notification={notification} />
+                      </Fragment>
                     ))}
-                    {inbox.data && !inbox.data.notifications?.length ? <p className="customer-notification-menu-state">No notifications yet.</p> : null}
+                    {inbox.data && !inbox.data.notifications?.length ? <p className="customer-notification-menu-state">No unread notifications.</p> : null}
                   </DropdownMenuGroup>
                   <DropdownMenuSeparator />
                   <DropdownMenuItem render={<Link to="/inbox" />} className="customer-notification-view-all">View all notifications</DropdownMenuItem>
