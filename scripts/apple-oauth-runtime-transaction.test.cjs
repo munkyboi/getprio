@@ -34,6 +34,14 @@ test('syncs the journal directory after rename and does not roll back an uncerta
   assert.equal(io.getCurrent().id,TARGET);
   assert.equal(io.calls.includes('recover'),false);
 });
+test('failed PM2 command leaves the journal instead of racing an uncertain daemon',async()=>{
+  const fs=require('node:fs'),os=require('node:os'),path=require('node:path');
+  const {lockedCommand}=require('./apple-oauth-runtime-transaction.cjs');
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'getprio-lock-fd-')),fd=fs.openSync(path.join(root,'lock'),'w');
+  const io=fake();io.restart=async()=>lockedCommand(process.execPath,['-e','process.exit(7)'],{env:process.env},fd);
+  try{await assert.rejects(transaction(io),/outcome uncertain/);assert.notEqual(io.getJournal(),null);assert.equal(io.calls.includes('recover'),false)}
+  finally{fs.closeSync(fd);fs.rmSync(root,{recursive:true,force:true})}
+});
 test('manual job serializes with production and pins SSH before connecting',()=>{
   const fs=require('node:fs'),path=require('node:path');
   const workflow=fs.readFileSync(path.join(__dirname,'../.github/workflows/oauth-apple-runtime.yml'),'utf8');

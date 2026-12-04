@@ -9,6 +9,7 @@ const { execFile, spawn } = require('node:child_process');
 const exec = promisify(execFile);
 const TARGET = 'online.getprio.web';
 class JournalTransitionError extends Error {}
+class Pm2OutcomeUncertainError extends Error {}
 const IGNORE = new Set(['APPLE_CLIENT_ID', 'created_at', 'unstable_restarts', 'node_version', 'prev_restart_delay', 'exit_code', 'status']);
 
 function comparable(env) {
@@ -70,7 +71,7 @@ async function transaction(io) {
   } catch(error) {
     // Once a journal rename has occurred, a failed directory sync leaves its
     // durability uncertain. Preserve both runtime state and evidence for review.
-    if(error instanceof JournalTransitionError) throw error;
+    if(error instanceof JournalTransitionError || error instanceof Pm2OutcomeUncertainError) throw error;
     if(mutated) {
       await io.recover({before,next});
       await io.markRecovered();
@@ -132,14 +133,15 @@ function durableRename(from,to,filesystem=fs) {
     try{filesystem.fsyncSync(dir)}finally{filesystem.closeSync(dir)}
   } catch(error) { throw new JournalTransitionError('journal transition durability uncertain', {cause:error}); }
 }
-function lockedCommand(file,args,opts,lockFd) {
+function lockedCommand(file,args,opts,lockFd,onSpawn) {
   return new Promise((resolve,reject)=>{
     const child=spawn(file,args,{...opts,stdio:['ignore','pipe','pipe',lockFd]});
+    if(onSpawn)onSpawn(child.pid);
     let output='',size=0,failure;
-    const timer=setTimeout(()=>{failure ||= Error('runtime command timeout');child.kill('SIGTERM')},30000);
-    for(const stream of [child.stdout,child.stderr])stream.on('data',chunk=>{size+=chunk.length;if(size>16*1024*1024){failure ||= Error('runtime command output too large');child.kill('SIGTERM')}else output+=chunk.toString()});
-    child.on('error',error=>{failure ||= error});
-    child.on('close',code=>{clearTimeout(timer);if(failure)reject(failure);else if(code===0)resolve(output);else reject(Error('runtime command failed'))});
+    const timer=setTimeout(()=>{failure ||= new Pm2OutcomeUncertainError('runtime command timeout');child.kill('SIGTERM')},30000);
+    for(const stream of [child.stdout,child.stderr])stream.on('data',chunk=>{size+=chunk.length;if(size>16*1024*1024){failure ||= new Pm2OutcomeUncertainError('runtime command output too large');child.kill('SIGTERM')}else output+=chunk.toString()});
+    child.on('error',error=>{failure ||= new Pm2OutcomeUncertainError('runtime command outcome uncertain', {cause:error})});
+    child.on('close',code=>{clearTimeout(timer);if(failure)reject(failure);else if(code===0)resolve(output);else reject(new Pm2OutcomeUncertainError('runtime command outcome uncertain'))});
   });
 }
 function verifiedLockFd() {

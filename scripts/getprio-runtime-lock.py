@@ -64,6 +64,30 @@ def cleanup_apple_atomic_stage(directory, basename):
     os.rmdir(directory)
 
 
+def begin_operation(directory):
+    """Persist a fail-closed marker before any protected child can run."""
+    parent = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        marker = os.open('operation.pending', os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=parent)
+        try:
+            os.write(marker, b'Runtime operation requires quiescence verification after interruption.\n')
+            os.fsync(marker)
+        finally:
+            os.close(marker)
+        os.fsync(parent)
+    finally:
+        os.close(parent)
+
+
+def finish_operation(directory):
+    parent = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        os.unlink('operation.pending', dir_fd=parent)
+        os.fsync(parent)
+    finally:
+        os.close(parent)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--lock-file', required=True)
@@ -101,6 +125,8 @@ def main():
         named = os.stat(args.lock_file, follow_symlinks=False)
         if (metadata.st_dev, metadata.st_ino) != (named.st_dev, named.st_ino):
             raise ValueError('lock inode changed')
+        if os.path.lexists(os.path.join(directory, 'operation.pending')):
+            raise ValueError('previous runtime operation requires operator review')
         cleanup_abandoned_stages(directory)
         if os.geteuid() == 0:
             for stage, basename in (
@@ -109,10 +135,14 @@ def main():
                 ('/root/getprio-apple-oauth-recovery.getprio-apple-oauth-tmp', 'pending.json'),
             ):
                 cleanup_apple_atomic_stage(stage, basename)
+        begin_operation(directory)
         child_env = os.environ.copy()
         child_env['GETPRIO_RUNTIME_LOCK_FD'] = str(fd)
         child = subprocess.Popen(command, pass_fds=(fd,), start_new_session=True, env=child_env)
+        interrupted = False
         def terminate(signum, _frame):
+            nonlocal interrupted
+            interrupted = True
             try:
                 os.killpg(child.pid, signum)
             except ProcessLookupError:
@@ -126,6 +156,8 @@ def main():
             try:
                 os.killpg(child.pid, 0)
             except ProcessLookupError:
+                if result == 0 and not interrupted:
+                    finish_operation(directory)
                 return result
             time.sleep(0.1)
     finally:

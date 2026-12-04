@@ -33,6 +33,12 @@ class RuntimeLockTests(unittest.TestCase):
     def invoke(self, *cmd, timeout=1):
         return subprocess.run([sys.executable, str(HELPER), '--lock-file', str(self.lock), '--timeout', str(timeout), '--', *cmd], capture_output=True, text=True, timeout=6)
 
+    def acknowledge_synthetic_interruption(self):
+        result = self.invoke(sys.executable, '-c', 'pass', timeout=3)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('requires operator review', result.stderr)
+        (self.lock.parent / 'operation.pending').unlink()
+
     def hold(self):
         marker = self.base / 'child.pid'
         code = 'import os,time; open(%r,"w").write(str(os.getpid())); time.sleep(30)' % str(marker)
@@ -58,6 +64,7 @@ class RuntimeLockTests(unittest.TestCase):
         self.assertNotEqual(self.invoke(sys.executable, '-c', 'pass').returncode, 0)
         os.kill(self.child, signal.SIGKILL)
         self.child = None
+        self.acknowledge_synthetic_interruption()
         result = self.invoke(sys.executable, '-c', 'pass', timeout=3)
         self.assertEqual(result.returncode, 0, result.stderr)
 
@@ -90,6 +97,7 @@ class RuntimeLockTests(unittest.TestCase):
         self.holder.wait()
         os.kill(self.child, signal.SIGKILL)
         self.child = None
+        self.acknowledge_synthetic_interruption()
         self.assertEqual(self.invoke(sys.executable, '-c', 'pass', timeout=3).returncode, 0)
         self.assertFalse(stage.exists())
 
@@ -112,6 +120,7 @@ class RuntimeLockTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual((app / '.env').read_text(), 'SECRET=old-synthetic\n')
         self.assertTrue(any(p.name.startswith('merged.') for p in stage.iterdir()))
+        self.acknowledge_synthetic_interruption()
         self.assertEqual(self.invoke(sys.executable, '-c', 'pass', timeout=3).returncode, 0)
         self.assertFalse(stage.exists())
 
@@ -145,6 +154,7 @@ class RuntimeLockTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual((app / '.env').read_text(), 'SECRET=old-synthetic\n')
         self.assertEqual(len(list(self.lock.parent.glob('stage.*'))), 1)
+        self.acknowledge_synthetic_interruption()
         self.assertEqual(self.invoke(sys.executable, '-c', 'pass', timeout=3).returncode, 0)
         self.assertEqual(list(self.lock.parent.glob('stage.*')), [])
 
@@ -204,6 +214,7 @@ class RuntimeLockTests(unittest.TestCase):
         result = self.invoke(sys.executable, '-c', 'raise SystemExit(23)')
         self.assertEqual(result.returncode, 23)
         inode = self.lock.stat().st_ino
+        self.acknowledge_synthetic_interruption()
         self.assertEqual(self.invoke(sys.executable, '-c', 'pass').returncode, 0)
         self.assertEqual(self.lock.stat().st_ino, inode)
 
@@ -225,6 +236,7 @@ class RuntimeLockTests(unittest.TestCase):
         self.assertNotEqual(self.invoke(sys.executable, '-c', 'pass').returncode, 0)
         os.kill(self.child, signal.SIGKILL)
         self.child = None
+        self.acknowledge_synthetic_interruption()
         self.assertEqual(self.invoke(sys.executable, '-c', 'pass', timeout=3).returncode, 0)
 
     def test_lock_remains_held_when_node_dies_with_execfile_in_flight(self):
@@ -246,6 +258,7 @@ class RuntimeLockTests(unittest.TestCase):
         os.kill(self.child, signal.SIGKILL)
         self.child = None
         self.holder.wait(timeout=5)
+        self.acknowledge_synthetic_interruption()
         self.assertEqual(self.invoke(sys.executable, '-c', 'pass', timeout=3).returncode, 0)
 
     def test_term_stops_worker_and_releases_lock(self):
@@ -253,6 +266,7 @@ class RuntimeLockTests(unittest.TestCase):
         self.holder.terminate()
         self.holder.wait(timeout=3)
         self.child = None
+        self.acknowledge_synthetic_interruption()
         result = self.invoke(sys.executable, '-c', 'pass', timeout=3)
         self.assertEqual(result.returncode, 0, result.stderr)
 
