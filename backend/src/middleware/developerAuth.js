@@ -35,7 +35,7 @@ async function loadDeveloperIdentity(req, strict = true) {
 
   let payload;
   try {
-    payload = jwt.verify(token, env.jwtSecret);
+    payload = jwt.verify(token, env.jwtSecret, { algorithms: ["HS256"] });
   } catch {
     const error = new Error("Developer session is no longer valid.");
     error.statusCode = 401;

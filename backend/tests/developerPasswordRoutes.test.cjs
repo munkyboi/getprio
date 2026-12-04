@@ -158,7 +158,7 @@ test("developer password reset request is generic and only emails active Develop
   assert.deepEqual(sent[0].resendTemplate, {
     id: "getprio-developer-password-reset",
     variables: {
-      ACTION_URL: "http://localhost:5174/reset-password?token=reset-token",
+      ACTION_URL: "http://localhost:5174/reset-password#token=reset-token",
       EXPIRY_TEXT: "2026-09-26T13:00:00.000Z"
     }
   });

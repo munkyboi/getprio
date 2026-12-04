@@ -77,6 +77,7 @@ function buildClientCallbackUrl({ next, error, surface }) {
 
 function createOAuthState(payload) {
   return jwt.sign(payload, env.jwtSecret, {
+    algorithm: "HS256",
     expiresIn: `${env.oauthStateTtlMinutes}m`
   });
 }
@@ -89,7 +90,7 @@ function readOAuthState(value) {
   }
 
   try {
-    return jwt.verify(value, env.jwtSecret);
+    return jwt.verify(value, env.jwtSecret, { algorithms: ["HS256"] });
   } catch {
     const error = new Error("OAuth session expired. Please try again.");
     error.statusCode = 400;

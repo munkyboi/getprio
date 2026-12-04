@@ -33,6 +33,7 @@ const sessionService = require("../services/sessionService");
 const subscriptionLifecycleService = require("../services/subscriptionLifecycleService");
 const mfaFlowService = require("../services/mfaFlowService");
 const customerRegistrationOtpService = require("../services/customerRegistrationOtpService");
+const { assertValidPassword } = require("../services/passwordValidation");
 const securityRateLimitService = require("../services/securityRateLimitService");
 const { userRequiresPrivilegedMfa } = require("../services/mfaService");
 const { localRateLimit } = require("../services/localRateLimitPolicy");
@@ -638,6 +639,7 @@ router.post(
       "Account name": name,
       Username: normalizedUsername.username
     });
+    assertValidPassword(password);
 
     const result = await db.withTransaction(async (client) => {
       const [existingTenant, existingUser, existingUsername] = await Promise.all([
@@ -880,6 +882,7 @@ router.post(
     const normalizedEmail = normalizeEmail(email);
     const normalizedUsername = await assertUsernameAvailable(username);
     assertPublicTextFieldsAllowed({ "Account name": name, Username: normalizedUsername });
+    assertValidPassword(password);
     const existingUser = await userRepository.findUserByEmail(normalizedEmail);
     if (existingUser) {
       const error = new Error(buildExistingAccountMessage(existingUser));
@@ -1307,7 +1310,6 @@ router.post(
         text: [
           `We received a request to reset your GetPrio password.`,
           `Reset link: ${reset.resetUrl}`,
-          `Reset token: ${reset.token}`,
           `This reset token expires at ${new Date(reset.expiresAt).toISOString()}.`,
           `If you did not request this, you can ignore this email.`
         ].join("\n\n"),

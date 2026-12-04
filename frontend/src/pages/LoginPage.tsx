@@ -5,12 +5,12 @@ import type { UseFormReturn } from "react-hook-form";
 import { AuthAppLinks } from "../surfaces/AuthAppLinks";
 import { currentSurface, safeSurfaceNext } from "../surfaces/surfaceConfig";
 import { isVendorLoginContext, vendorPasswordResetRequest } from "../vendor/authContext";
-import { useEffect, useId, useState, type FormEvent } from "react";
+import { useEffect, useId, useLayoutEffect, useState, type FormEvent } from "react";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
 import { LoginPresentation, Alert, Anchor, Button, Paper, Stack, Text, TextInput, Title } from "../vendor/LoginPresentation";
-import { Navigate, Link, useNavigate, useSearchParams } from "react-router-dom";
+import { Navigate, Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { OtpInputField } from "../components/OtpInputField";
 import SocialAuthButtons from "../components/SocialAuthButtons";
 import { useAuth } from "../context/AuthContext";
@@ -49,6 +49,17 @@ function getSafeRedirectPath(value: string | null): string | null {
   }
 
   return value;
+}
+
+export function readResetLink(href: string): { token: string; cleanPath: string | null } {
+  const url = new URL(href);
+  const fragment = new URLSearchParams(url.hash.slice(1));
+  const token = fragment.get("resetToken") || url.searchParams.get("resetToken") || "";
+  if (!token) return { token: "", cleanPath: null };
+  url.searchParams.delete("resetToken");
+  fragment.delete("resetToken");
+  url.hash = fragment.size ? `#${fragment.toString()}` : "";
+  return { token, cleanPath: `${url.pathname}${url.search}${url.hash}` };
 }
 
 export function resolveVendorNextPath(value: string | null): string {
@@ -123,9 +134,18 @@ export interface CustomerLoginPresentationModel {
 }
 export default function LoginPage({ renderPresentation, renderLoading }: { renderPresentation?: (model: CustomerLoginPresentationModel) => ReactNode; renderLoading?: () => ReactNode } = {}) {
   const navigate = useNavigate();
+  const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
   const { login, loading, oauthLoading, requestPasswordReset, confirmPasswordReset, verifyMfaChallenge, sendEmailMfaCode, user } = useAuth();
-  const resetToken = searchParams.get("resetToken") || "";
+  const resetLink = readResetLink(`${window.location.origin}${location.pathname}${location.search}${location.hash}`);
+  const resetToken = resetLink.token;
+  useLayoutEffect(() => {
+    if (!resetLink.cleanPath) return;
+    const current = readResetLink(window.location.href);
+    if (current.token === resetToken && current.cleanPath) {
+      window.history.replaceState(window.history.state, "", current.cleanPath);
+    }
+  }, [location.key, resetLink.cleanPath, resetToken]);
   const passwordChanged = searchParams.get("passwordChanged") === "1";
   const passwordResetSuccess = searchParams.get("reset") === "success";
   const isVendorSurface = import.meta.env.VITE_APP_SURFACE === "vendor";

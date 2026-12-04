@@ -6,6 +6,7 @@ const { surfaceOrigins, authSurface, safeReturnPath } = require("./browserSurfac
 const passwordResetTokenRepository = require("../repositories/passwordResetTokens");
 const sessionService = require("./sessionService");
 const securityEventService = require("./securityEventService");
+const { assertValidPassword } = require("./passwordValidation");
 
 function hashResetToken(token) {
   return crypto.createHash("sha256").update(String(token)).digest("hex");
@@ -41,8 +42,8 @@ function buildPasswordResetUrl(token, next, surface) {
   const selectedSurface = authSurface(surface);
   const baseUrl = selectedSurface ? surfaceOrigins(env)[selectedSurface] : String(env.clientUrl || "").replace(/\/$/, "");
   const returnPath = selectedSurface ? safeReturnPath(next, selectedSurface) : getVendorResetReturnPath(next);
-  const nextQuery = returnPath ? `&next=${encodeURIComponent(returnPath)}` : "";
-  return `${baseUrl}/login?resetToken=${encodeURIComponent(token)}${nextQuery}`;
+  const nextQuery = returnPath ? `?next=${encodeURIComponent(returnPath)}` : "";
+  return `${baseUrl}/login${nextQuery}#resetToken=${encodeURIComponent(token)}`;
 }
 
 function getPasswordResetExpiry() {
@@ -105,6 +106,7 @@ async function resolveValidResetToken(token, options = {}) {
 }
 
 async function resetPassword({ token, newPassword, req, userGuard }) {
+  assertValidPassword(newPassword);
   return db.withTransaction(async (client) => {
     const resetToken = await resolveValidResetToken(token, { client });
     if (!resetToken) {
@@ -162,6 +164,7 @@ async function resetPassword({ token, newPassword, req, userGuard }) {
 }
 
 async function changePassword({ user, currentPassword, newPassword, req }) {
+  assertValidPassword(newPassword);
   const authService = require("./authService");
 
   if (!user.passwordHash) {
