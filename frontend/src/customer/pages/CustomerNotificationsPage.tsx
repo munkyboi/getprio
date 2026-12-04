@@ -14,7 +14,7 @@ import { apiRequest } from "../../api/client";
 import { getErrorMessage } from "../../utils/errors";
 import {
   groupInboxNotifications,
-  notificationListLink,
+  notificationTarget,
 } from "../components/account/inboxPresentation";
 import { Button, Card } from "../components/ui";
 import {
@@ -29,6 +29,7 @@ type Inbox = {
     createdAt: string;
     readAt: string | null;
     kind: string;
+    targetUrl?: string | null;
   }>;
   unreadCount: number;
   totalCount: number;
@@ -189,7 +190,7 @@ export default function CustomerNotificationsPage() {
                 <span className="inbox-notification-copy"><strong>{n.title}</strong><span>{n.body}</span><time>{new Date(n.createdAt).toLocaleTimeString("en-PH", {hour:"numeric",minute:"2-digit"})}</time></span>
                 {!n.readAt ? <span className="inbox-unread-dot" aria-label="Unread" /> : null}
               </Button>
-              {notificationListLink(n.kind) ? <Link to={notificationListLink(n.kind)!.to}>{notificationListLink(n.kind)!.label}</Link> : null}
+              {notificationTarget(n.targetUrl) ? <Button variant="outline" className="inbox-item-action" render={<Link to={notificationTarget(n.targetUrl)!.to} />}>{notificationTarget(n.targetUrl)!.label}</Button> : null}
               </div>
             ))}
           </section>

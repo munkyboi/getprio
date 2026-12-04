@@ -77,11 +77,12 @@ function buildBrowserSubscription(subscription) {
 }
 
 function buildCustomerQueueNotificationPayload({ tenant, ticket, action, notificationId }) {
+  const locationPart = ticket.locationSlug ? `/${encodeURIComponent(ticket.locationSlug)}` : "";
   return {
     title: action === "joined" ? "Joined queue" : "Queue update",
     body: getQueueUpdateBody(tenant, ticket, action),
     url: ticket.lookupCode
-      ? `/ticket/${tenant.slug}?ticket=${encodeURIComponent(ticket.lookupCode)}`
+      ? `/ticket/${tenant.slug}${locationPart}?ticket=${encodeURIComponent(ticket.lookupCode)}`
       : "/account/tickets",
     route: "ticket",
     ticketRef: ticket.lookupCode ? String(ticket.lookupCode) : String(ticket._id),
@@ -565,9 +566,11 @@ async function notifyCustomerQueueUpdate({ tenant, ticket, action, channels, not
     return { attempted: 0, sent: 0 };
   }
 
+  const location = ticket.locationSlug || !ticket.locationId ? null : await require("../repositories/storeLocations").findLocationById(ticket.locationId).catch(() => null);
+  const withLocation = location && location.tenantId === ticket.tenantId ? { ...ticket, locationSlug: location.slug } : ticket;
   return sendUserNotification({
     userId: ticket.userId,
-    ...buildCustomerQueueNotificationPayload({ tenant, ticket, action, notificationId }),
+    ...buildCustomerQueueNotificationPayload({ tenant, ticket: withLocation, action, notificationId }),
     occurredAt,
     channels,
     environment
