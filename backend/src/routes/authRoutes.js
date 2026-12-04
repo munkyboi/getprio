@@ -544,16 +544,16 @@ router.all("/oauth/:provider/callback", async (req, res) => {
   try {
     ensureSupportedProvider(provider);
 
-    if (providerError) {
-      throw new Error(providerErrorReason || `${getProviderLabel(provider)} sign-in was cancelled.`);
-    }
-
     const oauthState = readOAuthState(stateValue);
-    surface = authSurface(oauthState.surface, oauthState.intent);
     ensureValidIntent(oauthState.intent);
 
     if (oauthState.provider !== provider) {
       throw new Error("OAuth provider mismatch. Please try again.");
+    }
+    surface = authSurface(oauthState.surface, oauthState.intent);
+
+    if (providerError) {
+      throw new Error(providerErrorReason || `${getProviderLabel(provider)} sign-in was cancelled.`);
     }
 
     const profile = await exchangeCodeForProfile({

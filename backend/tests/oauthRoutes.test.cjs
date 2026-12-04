@@ -166,6 +166,60 @@ test("oauth start route redirects to the provider authorization URL", () => {
   assert.equal(capturedPayload.next, "/account/dashboard");
 });
 
+test("provider errors return only verified state to the originating app", async () => {
+  const oauthService = require("../src/services/oauthService");
+  const jwt = require("jsonwebtoken");
+  const env = require("../src/config/env");
+  let redirectPayload;
+  let exchangeCount = 0;
+  const authRoutes = requireWithMocks("../src/routes/authRoutes.js", {
+    "../config/db": {},
+    "../repositories/tenants": {},
+    "../repositories/authSessions": {},
+    "../repositories/users": {},
+    "../middleware/asyncHandler": (handler) => handler,
+    "../middleware/auth": { authenticate: (_req, _res, next) => next(), maybeAuthenticate: (_req, _res, next) => next() },
+    "../services/authService": {},
+    "../services/oauthService": {
+      ...oauthService,
+      buildClientCallbackUrl: (payload) => { redirectPayload = payload; return "https://example.test/oauth/callback"; },
+      exchangeCodeForProfile: async () => { exchangeCount += 1; throw new Error("unexpected exchange"); }
+    },
+    "../services/notificationService": {},
+    "../services/passwordResetService": {},
+    "../services/securityEventService": {},
+    "../services/sessionService": {}
+  });
+  const [handler] = getRouteHandlers(authRoutes, "all", "/oauth/:provider/callback");
+  const invoke = async (provider, method, state) => {
+    redirectPayload = undefined;
+    const fields = { state, error: "access_denied", error_description: "Provider denied access" };
+    await handler({ method, params: { provider }, query: method === "GET" ? fields : {}, body: method === "POST" ? fields : {} }, createMockRes());
+    return redirectPayload;
+  };
+
+  for (const provider of ["google", "facebook", "apple"]) {
+    for (const surface of ["customer", "vendor"]) {
+      const state = oauthService.createOAuthState({ provider, surface, intent: "login" });
+      const result = await invoke(provider, provider === "apple" ? "POST" : "GET", state);
+      assert.equal(result.surface, surface);
+      assert.equal(result.error, "Provider denied access");
+    }
+  }
+
+  const validState = oauthService.createOAuthState({ provider: "google", surface: "vendor", intent: "login" });
+  const expiredState = jwt.sign({ provider: "google", surface: "vendor", intent: "login" }, env.jwtSecret, { expiresIn: -1 });
+  for (const state of [undefined, `${validState}tampered`, expiredState]) {
+    const result = await invoke("google", "GET", state);
+    assert.equal(result.surface, undefined);
+    assert.notEqual(result.error, "Provider denied access");
+  }
+  const mismatch = await invoke("facebook", "GET", validState);
+  assert.equal(mismatch.surface, undefined);
+  assert.match(mismatch.error, /provider mismatch/i);
+  assert.equal(exchangeCount, 0);
+});
+
 test("oauth callback route completes login and redirects with tokens", async () => {
   const sessionResult = {
     accessToken: "access-token",
