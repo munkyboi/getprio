@@ -93,6 +93,61 @@ class RuntimeLockTests(unittest.TestCase):
         self.assertEqual(self.invoke(sys.executable, '-c', 'pass', timeout=3).returncode, 0)
         self.assertFalse(stage.exists())
 
+    def test_deploy_merge_sigkill_preserves_live_env_and_cleans_staged_copy(self):
+        workflow = HELPER.parent.parent / '.github/workflows/deploy-digitalocean.yml'
+        content = workflow.read_text().replace('\n          ', '\n')
+        start = content.index('production_patch_file="${RUNTIME_STAGE}/production.env"')
+        end = content.index('rm -f "${production_patch_file}"', content.index('mv -f "${production_tmp_file}"', start))
+        snippet = content[start:end]
+        snippet = snippet.replace('mv -f "${production_tmp_file}" "${production_env_file}"', 'kill -KILL $$\nmv -f "${production_tmp_file}" "${production_env_file}"')
+        app = self.base / 'app'
+        app.mkdir()
+        (app / '.env').write_text('SECRET=old-synthetic\n')
+        self.lock.parent.mkdir(mode=0o700)
+        stage = self.lock.parent / 'stage.ABC123'
+        env = dict(os.environ, DO_APP_DIR=str(app), RUNTIME_STAGE=str(stage))
+        # macOS stat differs from GNU stat; both owned directories share a device.
+        command = 'set -euo pipefail\numask 077\nmkdir "$RUNTIME_STAGE"\nprintf "SECRET=new-synthetic\\n" > "$RUNTIME_STAGE/production.env"\nstat(){ echo 1; }\n' + snippet
+        result = subprocess.run([sys.executable, str(HELPER), '--lock-file', str(self.lock), '--timeout', '3', '--', 'bash', '-c', command], env=env, capture_output=True, text=True, timeout=10)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual((app / '.env').read_text(), 'SECRET=old-synthetic\n')
+        self.assertTrue(any(p.name.startswith('merged.') for p in stage.iterdir()))
+        self.assertEqual(self.invoke(sys.executable, '-c', 'pass', timeout=3).returncode, 0)
+        self.assertFalse(stage.exists())
+
+    def test_deploy_rejects_cross_device_before_changing_env(self):
+        workflow = HELPER.parent.parent / '.github/workflows/deploy-digitalocean.yml'
+        content = workflow.read_text().replace('\n          ', '\n')
+        start = content.index('production_patch_file="${RUNTIME_STAGE}/production.env"')
+        end = content.index('production_tmp_file="$(mktemp', start)
+        app = self.base / 'app'
+        app.mkdir()
+        (app / '.env').write_text('SECRET=old-synthetic\n')
+        env = dict(os.environ, DO_APP_DIR=str(app), RUNTIME_STAGE=str(self.base / 'stage'))
+        command = 'stat(){ case "$3" in "$RUNTIME_STAGE") echo 1;; *) echo 2;; esac; }\n' + content[start:end]
+        result = subprocess.run(['bash', '-c', command], env=env, capture_output=True, text=True, timeout=5)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual((app / '.env').read_text(), 'SECRET=old-synthetic\n')
+
+    def test_sandbox_merge_sigkill_is_cleaned_by_next_holder(self):
+        workflow = HELPER.parent.parent / '.github/workflows/deploy-sandbox-digitalocean.yml'
+        content = workflow.read_text().replace('\n          ', '\n')
+        start = content.index('[ "$(stat -c %d /root/getprio-runtime-lock)"')
+        end = content.index('trap - EXIT', start)
+        snippet = content[start:end].replace('/root/getprio-runtime-lock', str(self.lock.parent))
+        snippet = snippet.replace('mv -f "${capture_tmp_file}" .env', 'kill -KILL $$\nmv -f "${capture_tmp_file}" .env')
+        app = self.base / 'app'
+        app.mkdir()
+        (app / '.env').write_text('SECRET=old-synthetic\n')
+        env = dict(os.environ, DO_APP_DIR=str(app))
+        command = 'set -euo pipefail\nstat(){ echo 1; }\ncd "$DO_APP_DIR"\n' + snippet
+        result = subprocess.run([sys.executable, str(HELPER), '--lock-file', str(self.lock), '--timeout', '3', '--', 'bash', '-c', command], env=env, capture_output=True, text=True, timeout=10)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual((app / '.env').read_text(), 'SECRET=old-synthetic\n')
+        self.assertEqual(len(list(self.lock.parent.glob('stage.*'))), 1)
+        self.assertEqual(self.invoke(sys.executable, '-c', 'pass', timeout=3).returncode, 0)
+        self.assertEqual(list(self.lock.parent.glob('stage.*')), [])
+
     def test_unexpected_stage_contents_fail_closed(self):
         self.lock.parent.mkdir(mode=0o700)
         stage = self.lock.parent / 'stage.ABC123'
@@ -110,6 +165,40 @@ class RuntimeLockTests(unittest.TestCase):
         (self.lock.parent / 'stage.ABC123').symlink_to(target)
         self.assertNotEqual(self.invoke(sys.executable, '-c', 'pass').returncode, 0)
         self.assertTrue((target / 'production.env').exists())
+
+    def test_apple_atomic_cleanup_preserves_unknown_files(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location('getprio_runtime_lock_cleanup', HELPER)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        stage = self.base / 'owned-apple-stage'
+        stage.mkdir(mode=0o700)
+        valid = stage / ('.env.oauth-' + 'a' * 24)
+        valid.write_text('synthetic')
+        valid.chmod(0o600)
+        unknown = stage / 'unowned'
+        unknown.write_text('preserve')
+        with self.assertRaisesRegex(ValueError, 'unexpected Apple atomic staging contents'):
+            module.cleanup_apple_atomic_stage(str(stage), '.env')
+        self.assertTrue(valid.exists())
+        self.assertTrue(unknown.exists())
+        unknown.unlink()
+        module.cleanup_apple_atomic_stage(str(stage), '.env')
+        self.assertFalse(stage.exists())
+
+    def test_apple_atomic_cleanup_rejects_stage_symlink(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location('getprio_runtime_lock_symlink', HELPER)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        target = self.base / 'outside'
+        target.mkdir()
+        (target / ('.env.oauth-' + 'a' * 24)).write_text('preserve')
+        stage = self.base / 'apple-stage'
+        stage.symlink_to(target)
+        with self.assertRaises(OSError):
+            module.cleanup_apple_atomic_stage(str(stage), '.env')
+        self.assertTrue((target / ('.env.oauth-' + 'a' * 24)).exists())
 
     def test_exit_status_and_inode_persist(self):
         result = self.invoke(sys.executable, '-c', 'raise SystemExit(23)')
@@ -136,6 +225,27 @@ class RuntimeLockTests(unittest.TestCase):
         self.assertNotEqual(self.invoke(sys.executable, '-c', 'pass').returncode, 0)
         os.kill(self.child, signal.SIGKILL)
         self.child = None
+        self.assertEqual(self.invoke(sys.executable, '-c', 'pass', timeout=3).returncode, 0)
+
+    def test_lock_remains_held_when_node_dies_with_execfile_in_flight(self):
+        worker_file = self.base / 'node.pid'
+        child_file = self.base / 'exec.pid'
+        code = ('const fs=require("fs"),c=require("child_process");'
+                'fs.writeFileSync(process.argv[1],String(process.pid));'
+                'const child=c.execFile("sleep",["30"]);'
+                'fs.writeFileSync(process.argv[2],String(child.pid));setInterval(()=>{},1000)')
+        self.holder = subprocess.Popen([sys.executable, str(HELPER), '--lock-file', str(self.lock), '--timeout', '3', '--', 'node', '-e', code, str(worker_file), str(child_file)])
+        for _ in range(100):
+            if child_file.exists():
+                self.child = int(child_file.read_text())
+                break
+            time.sleep(.02)
+        self.assertIsNotNone(self.child)
+        os.kill(int(worker_file.read_text()), signal.SIGKILL)
+        self.assertNotEqual(self.invoke(sys.executable, '-c', 'pass').returncode, 0)
+        os.kill(self.child, signal.SIGKILL)
+        self.child = None
+        self.holder.wait(timeout=5)
         self.assertEqual(self.invoke(sys.executable, '-c', 'pass', timeout=3).returncode, 0)
 
     def test_term_stops_worker_and_releases_lock(self):

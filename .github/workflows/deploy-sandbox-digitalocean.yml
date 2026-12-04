@@ -158,8 +158,11 @@ jobs:
           NODE_OPTIONS="--max-old-space-size=4096" npm run build
           NODE_OPTIONS="--max-old-space-size=4096" npm run build:backend
 
-          capture_tmp_file="$(mktemp .env.wait-time.XXXXXX)"
-          trap 'rm -f "${capture_tmp_file}"' EXIT
+          [ "$(stat -c %d /root/getprio-runtime-lock)" = "$(stat -c %d "${DO_APP_DIR}")" ] || { echo 'Runtime staging and app directory must share a filesystem.' >&2; exit 1; }
+          umask 077
+          sandbox_stage="$(mktemp -d /root/getprio-runtime-lock/stage.XXXXXX)"
+          capture_tmp_file="$(mktemp "${sandbox_stage}/merged.XXXXXX")"
+          trap 'rm -rf -- "${sandbox_stage}"' EXIT
           awk -F= '
             $1 == "WAIT_TIME_PREDICTION_CAPTURE_ENABLED" {
               if (!written) print "WAIT_TIME_PREDICTION_CAPTURE_ENABLED=true"
@@ -173,8 +176,13 @@ jobs:
           ' .env > "${capture_tmp_file}"
           chmod 600 "${capture_tmp_file}"
           mv -f "${capture_tmp_file}" .env
+          rmdir "${sandbox_stage}"
           trap - EXIT
 
           pm2 restart getprio-api --update-env
           pm2 save
+          pm2 jlist | node -e '
+            const fs=require("node:fs"),path=require("node:path");let text="";
+            process.stdin.on("data",chunk=>text+=chunk).on("end",()=>{try{const apps=JSON.parse(text).filter(x=>x.name==="getprio-api"),root=fs.realpathSync(process.env.DO_APP_DIR),cwd=fs.realpathSync(apps[0].pm2_env.pm_cwd);if(apps.length!==1||apps[0].pm2_env.status!=="online"||!(cwd===root||cwd.startsWith(root+path.sep)))throw Error()}catch(_){console.error("Sandbox runtime verification failed.");process.exitCode=1}});
+          '
           REMOTE

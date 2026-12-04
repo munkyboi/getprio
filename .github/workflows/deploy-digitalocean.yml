@@ -193,7 +193,10 @@ jobs:
 
           production_patch_file="${RUNTIME_STAGE}/production.env"
           production_env_file="${DO_APP_DIR}/.env"
-          production_tmp_file="$(mktemp "${DO_APP_DIR}/.env.XXXXXX")"
+          # The merged secrets must be recoverable after SIGKILL and rename
+          # must remain atomic; refuse hosts with separate filesystems.
+          [ "$(stat -c %d "${RUNTIME_STAGE}")" = "$(stat -c %d "${DO_APP_DIR}")" ] || { echo 'Runtime staging and app directory must share a filesystem.' >&2; exit 1; }
+          production_tmp_file="$(mktemp "${RUNTIME_STAGE}/merged.XXXXXX")"
           trap 'rm -f "${production_patch_file}" "${production_tmp_file}"' EXIT
 
           if [ -f "${production_env_file}" ]; then
@@ -393,6 +396,15 @@ jobs:
 
           pm2 restart getprio-api --update-env
           pm2 save
+          runtime_health_ok=0
+          for attempt in 1 2 3 4 5 6 7 8; do
+            if curl -fsS --max-time 5 https://api.getprio.online/api/health | DEPLOY_SHA="${DEPLOY_SHA}" node -e 'let s="";process.stdin.on("data",c=>s+=c).on("end",()=>{try{let x=JSON.parse(s);if(x.status!=="ok"||x.deploymentSha!==process.env.DEPLOY_SHA)process.exitCode=1}catch(_){process.exitCode=1}})'; then
+              runtime_health_ok=1
+              break
+            fi
+            sleep 1
+          done
+          [ "${runtime_health_ok}" = 1 ] || { echo 'Deployed runtime health or identity check failed.' >&2; exit 1; }
           REMOTE
 
           tar -C "${runtime_payload_dir}" -cf - production.env deploy.sh | ssh \

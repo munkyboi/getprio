@@ -23,6 +23,17 @@ test('rejects duplicate saved target values and preserves source',()=>{assert.th
 test('detects an added unrelated environment value',async()=>{const io=fake();const capture=io.capture;let n=0;io.capture=async()=>{const s=await capture();if(++n===2)s.pm2.ADDED='unexpected';return s};await assert.rejects(transaction(io));assert.equal(io.getCurrent().id,'old')});
 test('recovers a previously interrupted operation and does not reapply',async()=>{const io=fake();let recovered=false;io.readJournal=async()=>({before:io.baseline,next:prepare(io.baseline.source,io.baseline.dump,'old',io.parseEnv)});io.recover=async()=>{recovered=true};await assert.rejects(transaction(io));assert.equal(recovered,true);assert.equal(io.getCurrent().id,'old')});
 test('leaves journal in place when recovery fails',async()=>{const io=fake('restart');io.recover=async()=>{throw Error('injected recovery failure')};await assert.rejects(transaction(io));assert.notEqual(io.getJournal(),null)});
+test('syncs the journal directory after rename and does not roll back an uncertain transition',async()=>{
+  const {durableRename}=require('./apple-oauth-runtime-transaction.cjs');
+  const operations=[];
+  const filesystem={renameSync:()=>operations.push('rename'),openSync:()=>{operations.push('open');return 7},fsyncSync:()=>operations.push('sync'),closeSync:()=>operations.push('close')};
+  durableRename('/private/pending','/private/completed',filesystem);
+  assert.deepEqual(operations,['rename','open','sync','close']);
+  const io=fake();io.markCompleted=async()=>durableRename('/private/pending','/private/completed',{...filesystem,fsyncSync:()=>{throw Error('injected fsync failure')}});
+  await assert.rejects(transaction(io),/durability uncertain/);
+  assert.equal(io.getCurrent().id,TARGET);
+  assert.equal(io.calls.includes('recover'),false);
+});
 test('manual job serializes with production and pins SSH before connecting',()=>{
   const fs=require('node:fs'),path=require('node:path');
   const workflow=fs.readFileSync(path.join(__dirname,'../.github/workflows/oauth-apple-runtime.yml'),'utf8');
@@ -135,4 +146,33 @@ test('SIGKILL leaves a durable journal that the next run safely restores',()=>{
   const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),{spawnSync}=require('node:child_process');
   const root=fs.mkdtempSync(path.join(os.tmpdir(),'getprio-apple-kill-test-')),fixture=path.join(__dirname,'fixtures/apple-transaction-crash.cjs');
   try {const killed=spawnSync(process.execPath,[fixture,root,'crash'],{encoding:'utf8',timeout:10000});assert.equal(killed.signal,'SIGKILL');assert.ok(fs.existsSync(path.join(root,'journal/pending.json')));const resumed=spawnSync(process.execPath,[fixture,root,'recover'],{encoding:'utf8',timeout:10000});assert.equal(resumed.status,0,resumed.stderr)} finally {fs.rmSync(root,{recursive:true,force:true})}
+});
+
+for(const target of ['journal','env','dump'])test(`SIGKILL before ${target} rename leaves only private staged data and next recovery cleans it`,()=>{
+  const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),{spawnSync}=require('node:child_process');
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'getprio-atomic-stage-'));
+  const fixture=path.join(__dirname,'fixtures/apple-transaction-atomic-stage-kill.cjs');
+  const stage=target==='journal'?path.join(root,'journal.getprio-apple-oauth-tmp'):root+'.getprio-apple-oauth-tmp';
+  try {
+    const killed=spawnSync(process.execPath,[fixture,root,'crash',target],{encoding:'utf8',timeout:10000});
+    assert.equal(killed.signal,'SIGKILL');
+    assert.equal(fs.statSync(stage).mode&0o777,0o700);
+    assert.ok(fs.readdirSync(stage).length>0);
+    const recovered=spawnSync(process.execPath,[fixture,root,'recover',target],{encoding:'utf8',timeout:10000});
+    assert.equal(recovered.status,0,recovered.stderr);
+    assert.equal(fs.existsSync(stage),false);
+  } finally {fs.rmSync(root,{recursive:true,force:true});fs.rmSync(root+'.getprio-apple-oauth-tmp',{recursive:true,force:true})}
+});
+
+test('unexpected atomic staging contents block recovery without deletion',()=>{
+  const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),{spawnSync}=require('node:child_process');
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'getprio-atomic-stage-'));
+  const fixture=path.join(__dirname,'fixtures/apple-transaction-atomic-stage-kill.cjs'),stage=root+'.getprio-apple-oauth-tmp';
+  try {
+    const killed=spawnSync(process.execPath,[fixture,root,'crash','env'],{encoding:'utf8',timeout:10000});assert.equal(killed.signal,'SIGKILL');
+    const original=fs.readdirSync(stage);fs.writeFileSync(path.join(stage,'unknown'),'preserve',{mode:0o600});
+    const recovered=spawnSync(process.execPath,[fixture,root,'recover','env'],{encoding:'utf8',timeout:10000});
+    assert.notEqual(recovered.status,0);
+    assert.deepEqual(new Set(fs.readdirSync(stage)),new Set([...original,'unknown']));
+  } finally {fs.rmSync(root,{recursive:true,force:true});fs.rmSync(stage,{recursive:true,force:true})}
 });

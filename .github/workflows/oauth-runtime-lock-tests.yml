@@ -12,6 +12,7 @@ on:
       - 'scripts/apple-oauth-runtime-transaction*'
       - 'scripts/fixtures/apple-transaction-*'
       - 'scripts/fixtures/oauth-runtime-recovery-real-pm2.cjs'
+      - 'scripts/fixtures/oauth-pm2-inflight-lock.cjs'
 
 permissions:
   contents: read
@@ -48,3 +49,4 @@ jobs:
             node scripts/fixtures/oauth-runtime-recovery-real-pm2.cjs "$proof_root/normal" "$RUNNER_TEMP/oauth-runtime-test/node_modules/pm2/bin/pm2"
           OAUTH_PROOF_PROCESS_DRIFT=1 python3 scripts/getprio-runtime-lock.py --lock-file "$lock_root/private/writer.lock" --timeout 20 -- \
             node scripts/fixtures/oauth-runtime-recovery-real-pm2.cjs "$proof_root/drift" "$RUNNER_TEMP/oauth-runtime-test/node_modules/pm2/bin/pm2"
+          node scripts/fixtures/oauth-pm2-inflight-lock.cjs "$proof_root/inflight" "$RUNNER_TEMP/oauth-runtime-test/node_modules/pm2/bin/pm2" "$GITHUB_WORKSPACE/scripts/getprio-runtime-lock.py"

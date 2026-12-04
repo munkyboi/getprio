@@ -3,10 +3,12 @@
 // later invocation to recover after an uncatchable process or host interruption.
 const fs = require('node:fs');
 const crypto = require('node:crypto');
+const nodePath = require('node:path');
 const { promisify } = require('node:util');
 const { execFile } = require('node:child_process');
 const exec = promisify(execFile);
 const TARGET = 'online.getprio.web';
+class JournalTransitionError extends Error {}
 const IGNORE = new Set(['APPLE_CLIENT_ID', 'created_at', 'unstable_restarts', 'node_version', 'prev_restart_delay', 'exit_code', 'status']);
 
 function comparable(env) {
@@ -66,6 +68,9 @@ async function transaction(io) {
     await io.markCompleted();
     return 'updated';
   } catch(error) {
+    // Once a journal rename has occurred, a failed directory sync leaves its
+    // durability uncertain. Preserve both runtime state and evidence for review.
+    if(error instanceof JournalTransitionError) throw error;
     if(mutated) {
       await io.recover({before,next});
       await io.markRecovered();
@@ -81,8 +86,33 @@ function secureRead(path,owner=0) {
   if(!st.isFile() || st.isSymbolicLink() || st.uid!==owner || st.size>8*1024*1024) throw Error('unsafe source');
   return {text:fs.readFileSync(path,'utf8'),meta:{mode:st.mode&0o777,uid:st.uid,gid:st.gid}};
 }
+function stageDirectory(path,owner,create=false) {
+  const targetDirectory=nodePath.dirname(path);
+  const directory=targetDirectory+'.getprio-apple-oauth-tmp';
+  if(create)try{fs.mkdirSync(directory,{mode:0o700})}catch(error){if(error.code!=='EEXIST')throw error}
+  let st;try{st=fs.lstatSync(directory)}catch(error){if(error.code==='ENOENT'&&!create)return null;throw error}
+  if(!st.isDirectory() || st.isSymbolicLink() || st.uid!==owner || (st.mode&0o777)!==0o700)throw Error('unsafe atomic staging directory');
+  if(st.dev!==fs.statSync(targetDirectory).dev)throw Error('atomic staging must share target filesystem');
+  return directory;
+}
+function cleanupAtomicTemps(paths,owner) {
+  const groups=new Map();
+  for(const path of paths){const directory=stageDirectory(path,owner);if(directory)groups.set(directory,[...(groups.get(directory)||[]),nodePath.basename(path)])}
+  for(const [directory,bases] of groups) {
+    const names=fs.readdirSync(directory);
+    for(const name of names) {
+      if(!bases.some(base=>name.startsWith(base+'.oauth-') && /^[0-9a-f]{24}$/.test(name.slice(base.length+7))))throw Error('unexpected atomic staging file');
+      const file=nodePath.join(directory,name), st=fs.lstatSync(file);
+      if(!st.isFile() || st.isSymbolicLink() || st.uid!==owner || st.nlink!==1 || (st.mode&0o022)!==0)throw Error('unsafe atomic staging file');
+    }
+    for(const name of names)fs.unlinkSync(nodePath.join(directory,name));
+    const dir=fs.openSync(directory,'r');try{fs.fsyncSync(dir)}finally{fs.closeSync(dir)}
+    fs.rmdirSync(directory);
+  }
+}
 function atomicWrite(path,data,meta) {
-  const temp=path+'.oauth-'+crypto.randomBytes(12).toString('hex');
+  const staging=stageDirectory(path,meta.uid,true);
+  const temp=nodePath.join(staging,nodePath.basename(path)+'.oauth-'+crypto.randomBytes(12).toString('hex'));
   let fd, failure;
   try {
     fd=fs.openSync(temp,'wx',0o600);fs.writeFileSync(fd,data);fs.fchmodSync(fd,meta.mode);fs.fchownSync(fd,meta.uid,meta.gid);fs.fsyncSync(fd);fs.closeSync(fd);fd=undefined;fs.renameSync(temp,path);
@@ -91,8 +121,16 @@ function atomicWrite(path,data,meta) {
   finally {
     if(fd!==undefined)try{fs.closeSync(fd)}catch(error){failure ||= error}
     try{fs.unlinkSync(temp)}catch(error){if(error.code!=='ENOENT')failure ||= error}
+    try{fs.rmdirSync(staging)}catch(error){if(error.code!=='ENOENT' && error.code!=='ENOTEMPTY')failure ||= error}
   }
   if(failure)throw failure;
+}
+function durableRename(from,to,filesystem=fs) {
+  filesystem.renameSync(from,to);
+  try {
+    const dir=filesystem.openSync(require('node:path').dirname(from),'r');
+    try{filesystem.fsyncSync(dir)}finally{filesystem.closeSync(dir)}
+  } catch(error) { throw new JournalTransitionError('journal transition durability uncertain', {cause:error}); }
 }
 function runtime(options={}) {
   const root=options.root || '/root/getprio-apple-oauth-recovery', journal=root+'/pending.json';
@@ -137,7 +175,7 @@ function runtime(options={}) {
   }
   return {
     parseEnv:dotenv.parse,
-    readJournal:async()=>{ensureRoot();try{const saved=secureRead(journal,owner);if(saved.meta.mode!==0o600)throw Error('unsafe journal permissions');return JSON.parse(saved.text)}catch(e){if(e.code==='ENOENT')return null;throw e}},
+    readJournal:async()=>{ensureRoot();cleanupAtomicTemps([envFile,dumpFile,journal],owner);try{const saved=secureRead(journal,owner);if(saved.meta.mode!==0o600)throw Error('unsafe journal permissions');return JSON.parse(saved.text)}catch(e){if(e.code==='ENOENT')return null;throw e}},
     capture:current,
     journal:async(before,next)=>{ensureRoot();const data=JSON.stringify({before,next});if(Buffer.byteLength(data)>8*1024*1024)throw Error('recovery journal too large');atomicWrite(journal,data,{mode:0o600,uid:owner,gid:group})},
     checkpoint:async()=>{await new Promise(resolve=>setImmediate(resolve));if(cancelled)throw Error('interrupted')},
@@ -154,12 +192,13 @@ function runtime(options={}) {
       const restored=await current();
       if(restored.id!==before.id || restored.source!==before.source || restored.dump!==before.dump || !sameEnvironment(before.pm2,restored.pm2,Object.keys(dotenv.parse(before.source))) || !(await healthy()))throw Error('recovery verification failed');
     },
-    markRecovered:async()=>{const dest=root+'/recovered-'+Date.now()+'.json';fs.renameSync(journal,dest)},
-    markCompleted:async()=>{const dest=root+'/completed-'+Date.now()+'.json';fs.renameSync(journal,dest)},
+    markRecovered:async()=>{const dest=root+'/recovered-'+Date.now()+'.json';durableRename(journal,dest)},
+    markCompleted:async()=>{const dest=root+'/completed-'+Date.now()+'.json';durableRename(journal,dest)},
   };
 }
 
 module.exports.runtime = runtime;
+module.exports.durableRename = durableRename;
 
 if(require.main===module || process.argv[1]==='-') {
   if(process.getuid?.()!==0){console.error('runtime operation requires root');process.exitCode=1}

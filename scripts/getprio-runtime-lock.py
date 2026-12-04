@@ -8,6 +8,7 @@ import signal
 import stat
 import subprocess
 import sys
+import time
 
 
 def cleanup_abandoned_stages(directory):
@@ -23,7 +24,7 @@ def cleanup_abandoned_stages(directory):
                 if info.st_uid != os.geteuid() or info.st_mode & 0o077:
                     raise ValueError('unsafe abandoned staging directory')
                 files = os.listdir(stage)
-                if set(files) - {'production.env', 'deploy.sh'}:
+                if any(entry not in {'production.env', 'deploy.sh'} and not re.fullmatch(r'merged\.[A-Za-z0-9]{6}', entry) for entry in files):
                     raise ValueError('unexpected abandoned staging contents')
                 for entry in files:
                     item = os.stat(entry, dir_fd=stage, follow_symlinks=False)
@@ -36,6 +37,31 @@ def cleanup_abandoned_stages(directory):
             os.rmdir(name, dir_fd=root)
     finally:
         os.close(root)
+
+
+def cleanup_apple_atomic_stage(directory, basename):
+    """Remove only private, transaction-shaped files from a dedicated stage."""
+    try:
+        stage = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except FileNotFoundError:
+        return
+    try:
+        info = os.fstat(stage)
+        if info.st_uid != os.geteuid() or info.st_mode & 0o077:
+            raise ValueError('unsafe Apple atomic staging directory')
+        names = os.listdir(stage)
+        for name in names:
+            if not name.startswith(basename + '.oauth-') or not re.fullmatch(r'[0-9a-f]{24}', name[len(basename) + 7:]):
+                raise ValueError('unexpected Apple atomic staging contents')
+            item = os.stat(name, dir_fd=stage, follow_symlinks=False)
+            if not stat.S_ISREG(item.st_mode) or item.st_uid != os.geteuid() or item.st_nlink != 1 or item.st_mode & 0o022:
+                raise ValueError('unsafe Apple atomic staging file')
+        for name in names:
+            os.unlink(name, dir_fd=stage)
+        os.fsync(stage)
+    finally:
+        os.close(stage)
+    os.rmdir(directory)
 
 
 def main():
@@ -76,6 +102,13 @@ def main():
         if (metadata.st_dev, metadata.st_ino) != (named.st_dev, named.st_ino):
             raise ValueError('lock inode changed')
         cleanup_abandoned_stages(directory)
+        if os.geteuid() == 0:
+            for stage, basename in (
+                ('/var/www/getprio.getprio-apple-oauth-tmp', '.env'),
+                ('/root/.pm2.getprio-apple-oauth-tmp', 'dump.pm2'),
+                ('/root/getprio-apple-oauth-recovery.getprio-apple-oauth-tmp', 'pending.json'),
+            ):
+                cleanup_apple_atomic_stage(stage, basename)
         child = subprocess.Popen(command, pass_fds=(fd,), start_new_session=True)
         def terminate(signum, _frame):
             try:
@@ -84,7 +117,15 @@ def main():
                 pass
         for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
             signal.signal(sig, terminate)
-        return child.wait()
+        result = child.wait()
+        # A worker (notably Node's execFile) may close the lock fd in its
+        # children. Do not release while an inherited process group survives.
+        while True:
+            try:
+                os.killpg(child.pid, 0)
+            except ProcessLookupError:
+                return result
+            time.sleep(0.1)
     finally:
         os.close(fd)
 
