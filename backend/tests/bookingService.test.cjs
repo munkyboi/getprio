@@ -957,6 +957,38 @@ test("a next-day unavailable exception blocks a continuous overnight slot and fi
   await assert.rejects(closesBeforeMidnight.assertServiceScheduleAvailability(untilMidnight), (error) => error.statusCode === 409);
 });
 
+test("a closure on an intermediate occupied date blocks long slots and final admission", async () => {
+  const hours = Array.from({ length: 7 }, (_, weekday) =>
+    ({ weekday, opensAt: "09:00", closesAt: "09:00", isClosed: false }));
+  const base = { hours, serviceOverride: { durationMinutes: 120, allowBookingQuantity: true,
+    bookingQuantityMin: 1, bookingQuantityMax: 24 } };
+  const request = { tenantSlug: "demo", locationSlug: "main", serviceSlug: "consultation",
+    date: "2026-07-05", bookingQuantity: 24, slotIntervalMinutes: 30 };
+  const startAt = "2026-07-05T01:00:00.000Z";
+  const schedule = { tenant: { _id: "tenant-1" }, location: { _id: "location-1", timezone: "Asia/Manila" },
+    service, scheduledStartAt: new Date(startAt), scheduledEndAt: new Date("2026-07-07T01:00:00.000Z") };
+  const open = buildBookingService({ ...base, availability: { blocks: [], exceptions: [] } });
+  assert.equal((await open.listBookingSlots(request)).some((slot) => slot.startAt === startAt), true);
+  await assert.doesNotReject(open.assertServiceScheduleAvailability(schedule));
+  for (const exception of [
+    { exceptionDate: "2026-07-06", isAvailable: false },
+    { exceptionDate: "2026-07-06", startsAt: "12:00", endsAt: "12:30", isAvailable: false },
+    { exceptionDate: "2026-07-06", startsAt: "23:00", endsAt: "01:00", isAvailable: false }
+  ]) {
+    const closed = buildBookingService({ ...base, availability: { blocks: [], exceptions: [exception] } });
+    assert.equal((await closed.listBookingSlots(request)).some((slot) => slot.startAt === startAt), false);
+    await assert.rejects(closed.assertServiceScheduleAvailability(schedule), (error) => error.statusCode === 409);
+  }
+  const endsBeforeClosure = buildBookingService({ ...base, availability: { blocks: [], exceptions: [
+    { exceptionDate: "2026-07-07", startsAt: "09:00", endsAt: "09:30", isAvailable: false }
+  ] } });
+  await assert.doesNotReject(endsBeforeClosure.assertServiceScheduleAvailability(schedule));
+  const availableOnlyAtStart = buildBookingService({ ...base, availability: { blocks: [
+    { _id: "unrelated", serviceId: null, weekday: 0, startsAt: "12:00", endsAt: "13:00", isActive: true }
+  ], exceptions: [{ exceptionDate: "2026-07-05", isAvailable: true }] } });
+  await assert.rejects(availableOnlyAtStart.assertServiceScheduleAvailability(schedule), (error) => error.statusCode === 409);
+});
+
 test("a short availability block or available exception cannot admit a booking past its midnight boundary", async () => {
   const hours = [{ weekday: 1, opensAt: "22:00", closesAt: "02:00", isClosed: false }];
   const shortRule = { startsAt: "22:00", endsAt: "23:30", capacity: 1 };
