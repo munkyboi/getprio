@@ -1,0 +1,23 @@
+import { useId, useState, type ComponentProps } from "react";
+import { IconEye, IconEyeOff } from "@tabler/icons-react";
+import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "./ui/input-group";
+
+type Props = Omit<ComponentProps<"input">, "type"> & { label: string };
+
+/** Registry-derived InputGroup composition, styled with Developer palette tokens. */
+export function DeveloperPasswordField({ label, id, ...props }: Readonly<Props>) {
+  const generatedId = useId();
+  const inputId = id || generatedId;
+  const [visible, setVisible] = useState(false);
+  return <div className="developer-password-control">
+    <label htmlFor={inputId}>{label}</label>
+    <InputGroup>
+      <InputGroupInput {...props} id={inputId} type={visible ? "text" : "password"} />
+      <InputGroupAddon align="inline-end">
+        <InputGroupButton type="button" aria-label={`${visible ? "Hide" : "Show"} ${label.toLowerCase()}`} aria-pressed={visible} onClick={() => setVisible((previous) => !previous)}>
+          {visible ? <IconEyeOff size={18} aria-hidden="true" /> : <IconEye size={18} aria-hidden="true" />}
+        </InputGroupButton>
+      </InputGroupAddon>
+    </InputGroup>
+  </div>;
+}

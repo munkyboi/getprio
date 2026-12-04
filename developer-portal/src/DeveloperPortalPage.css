@@ -1249,3 +1249,16 @@
   .developer-quickstart-aside { position: sticky; top: 6rem; }
   .developer-quickstart-steps { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+
+/* Registry-derived input-group and progress, adapted to the existing Developer palette. */
+.developer-password-control { display: grid; gap: .4rem; min-width: 0; }
+.developer-password-control > label { color: var(--dp-ink); font-size: .875rem; font-weight: 600; }
+.developer-password-control [data-slot="input-group"] { display: flex; align-items: center; min-height: 48px; border: 1px solid var(--dp-border); border-radius: .75rem; background: var(--dp-bg); }
+.developer-password-control [data-slot="input-group"]:focus-within { border-color: var(--dp-accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--dp-accent) 24%, transparent); }
+.developer-password-control [data-slot="input-group-control"] { flex: 1; width: 100%; min-width: 0; min-height: 46px; padding: 0 .85rem; border: 0 !important; outline: 0; background: transparent !important; color: var(--dp-ink); box-shadow: none !important; }
+.developer-password-control [data-slot="input-group-addon"] { display: flex; }
+.developer-password-control [data-slot="input-group-addon"] button { display: grid; place-items: center; min-width: 44px; min-height: 44px; padding: 0; border: 0; border-radius: .5rem; background: transparent; color: var(--dp-muted); cursor: pointer; }
+.developer-password-control [data-slot="input-group-addon"] button:hover { background: color-mix(in srgb, var(--dp-accent) 12%, transparent); color: var(--dp-ink); }
+.developer-password-control [data-slot="input-group-addon"] button:focus-visible { outline: 2px solid var(--dp-accent); }
+.developer-password-policy-meter [data-slot="progress-track"] { display: block; width: 100%; height: 100%; overflow: hidden; }
+.developer-password-policy-meter [data-slot="progress-indicator"] { height: 100%; background: var(--dp-accent); }
