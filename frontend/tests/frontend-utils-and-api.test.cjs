@@ -4,6 +4,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
+const vm = require("node:vm");
 
 const { ApiError, apiRequest, apiUpload, setAuthHandlers, API_BASE_URL, localizeApiOrigin, runtimeApiBaseUrl } = require("../src/api/client.ts");
 const { getErrorMessage } = require("../src/utils/errors.ts");
@@ -2435,10 +2436,19 @@ test.skip("vendor queue workspace uses a two-thirds and one-third desktop grid",
   assert.doesNotMatch(queuePage, /<SimpleGrid cols=\{\{ base: 1, lg: 2 \}\}/);
 });
 
-test("registered customers can rate a served queue visit from the ticket page", () => {
+test("registered customers can review a served or completed queue visit without repeat status reads", () => {
   const source = fs.readFileSync(path.resolve(__dirname, "../src/pages/JoinedQueuePage.tsx"), "utf8");
 
-  assert.match(source, /snapshot\?\.focusTicket\?\.status !== "served"/);
+  const completeCondition = source.match(/const ratingVisitComplete = ([^;]+);/)?.[1];
+  assert.ok(completeCondition);
+  for (const [ticket, expected] of [
+    [{ status: "served" }, true],
+    [{ status: "called", serviceOutcome: "completed" }, true],
+    [{ status: "waiting" }, false],
+  ]) {
+    assert.equal(vm.runInNewContext(completeCondition, { snapshot: { focusTicket: ticket } }), expected);
+  }
+  assert.match(source, /\}, \[lookupCode, ratingTicketId, ratingVisitComplete, token, userIsCustomer\]\);/);
   assert.match(source, /`\/account\/tickets\/\$\{encodeURIComponent\(lookupCode\)\}\/rating`/);
   assert.match(source, /queueRatingStatus\?\.eligible/);
   assert.match(source, />\s*Rate vendor\s*</);

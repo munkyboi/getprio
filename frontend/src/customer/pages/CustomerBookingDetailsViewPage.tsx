@@ -112,6 +112,7 @@ export function BookingDetailsView({
   model: CustomerBookingDetailPresentationModel;
 }) {
   const b = m.booking;
+  const submittedReview = m.ratingStatus?.rating;
   const [proofOpen, setProofOpen] = useState(false);
   const [contactFor, setContactFor] = useState("");
   const identity = JSON.stringify([b.id, b.tenantSlug, b.locationSlug]);
@@ -367,11 +368,20 @@ export function BookingDetailsView({
           )}
       </div>
       <ControlledDrawer title="Contact vendor" open={contactFor === `${generation}:${b.id}:${b.tenantSlug}:${b.locationSlug}`} onOpenChange={open => { if (!open) setContactFor(""); }}><div className="customer-page-stack">{vendorLocation?.email ? <a href={`mailto:${vendorLocation.email}`}>Email vendor</a> : null}{vendorLocation?.phone ? <a href={`tel:${vendorLocation.phone}`}>Call vendor</a> : null}{!vendorLocation ? <p role="status">Loading contact details…</p> : !vendorLocation.email && !vendorLocation.phone ? <p>Contact details are not available. Please contact the business directly.</p> : null}</div></ControlledDrawer>
-      {["completed", "reviewed"].includes(b.status) ? (
+      {submittedReview || m.ratingStatus?.eligible ? (
         <Card>
-          <h2>Rate your visit</h2>
-          {m.ratingSubmitted ? (
-            <p>Thank you for your review.</p>
+          <h2>{submittedReview ? "Your submitted review" : "Rate your visit"}</h2>
+          {submittedReview ? (
+            <div className="customer-page-stack">
+              <div className="customer-rating-stars" role="img" aria-label={`${submittedReview.stars} out of 5 stars`}>
+                {[1, 2, 3, 4, 5].map((star) => <IconStar key={star} data-filled={star <= submittedReview.stars} aria-hidden="true" />)}
+              </div>
+              {submittedReview.comment ? <p>{submittedReview.comment}</p> : null}
+              {submittedReview.created_at && Number.isFinite(Date.parse(submittedReview.created_at))
+                ? <p>Submitted {new Intl.DateTimeFormat(undefined, { dateStyle: "medium" }).format(new Date(submittedReview.created_at))}</p>
+                : null}
+              {submittedReview.vendor_reply ? <p><strong>Vendor reply:</strong> {submittedReview.vendor_reply}</p> : null}
+            </div>
           ) : (
             <>
               <div className="customer-action-row">

@@ -125,15 +125,17 @@ function TicketActions({ model: m, ticket: t, status, arrivalPassAvailable, refr
   }
   let primaryAction = null;
   if (served) {
-    primaryAction = <Button disabled={!m.customerAuthenticated || !m.queueRatingStatus?.eligible || Boolean(m.queueRatingStatus.rating)} onClick={() => m.setQueueRatingOpen(true)}><IconStar />Rate vendor</Button>;
+    primaryAction = m.customerAuthenticated && m.queueRatingStatus?.rating
+      ? <Button onClick={() => m.setQueueRatingOpen(true)}><IconStar />View submitted review</Button>
+      : <Button disabled={!m.customerAuthenticated || !m.queueRatingStatus?.eligible} onClick={() => m.setQueueRatingOpen(true)}><IconStar />Rate vendor</Button>;
   } else if (m.canCancelTicket) {
     primaryAction = <Button variant="outline" onClick={() => m.setCancelConfirmOpen(true)}>Cancel ticket</Button>;
   }
   return <>
     <div className="customer-detail-refresh customer-ticket-secondary-actions"><Button ref={refreshButton} variant="outline" disabled={served} onClick={() => window.location.reload()}><IconRefresh />Refresh ticket</Button>{joinAgain}</div>
     <div className="customer-action-row">
+      {completed && !served && m.customerAuthenticated && m.queueRatingStatus?.rating ? <Button variant="outline" onClick={() => m.setQueueRatingOpen(true)}><IconStar />View submitted review</Button> : null}
       {completed && !served && m.queueRatingStatus?.eligible && !m.queueRatingStatus.rating ? <Button variant="outline" onClick={() => m.setQueueRatingOpen(true)}><IconStar />Rate vendor</Button> : null}
-      {m.queueRatingStatus?.rating ? <p>Rating submitted</p> : null}
       {!m.customerAuthenticated ? <Button render={<Link to="/register/customer" state={m.registrationState} />}>Create customer account</Button> : null}
     </div>
     {showStickyActions ? <div className="customer-action-row customer-detail-sticky-actions customer-detail-primary-actions customer-ticket-primary-actions">{primaryAction}{showQrAction ? <Button disabled={!arrivalPassAvailable} onClick={openQr}><IconQrcode />Show QR pass</Button> : null}</div> : null}
@@ -171,6 +173,7 @@ function TicketCancellationDrawers({ model: m }: Readonly<{ model: TicketModel }
 }
 
 function TicketRatingDrawer({ model: m }: Readonly<{ model: TicketModel }>) {
+  const submittedReview = m.customerAuthenticated ? m.queueRatingStatus?.rating : null;
   const [composingReview, setComposingReview] = useState(false);
   const [hoveredRating, setHoveredRating] = useState<number | null>(null);
   const reviewContainer = useRef<HTMLDivElement | null>(null);
@@ -183,13 +186,22 @@ function TicketRatingDrawer({ model: m }: Readonly<{ model: TicketModel }>) {
   }, [m.queueRatingOpen, m.queueRatingComment]);
   const reviewLength = Array.from(m.queueRatingComment).length;
   return <ControlledDrawer
-    title={`Rate ${m.businessName}`}
-    open={m.queueRatingOpen}
+    title={submittedReview ? "Your submitted review" : `Rate ${m.businessName}`}
+    open={m.customerAuthenticated && m.queueRatingOpen}
     busy={m.queueRatingSubmitting}
     onOpenChange={m.setQueueRatingOpen}
-    footer={<Button disabled={!m.queueRatingStars || m.queueRatingSubmitting || composingReview || reviewLength > 500} onClick={() => void m.handleSubmitQueueRating()}>Submit rating</Button>}
+    footer={submittedReview ? undefined : <Button disabled={!m.queueRatingStars || m.queueRatingSubmitting || composingReview || reviewLength > 500} onClick={() => void m.handleSubmitQueueRating()}>Submit rating</Button>}
   >
-    <div className="customer-page-stack">
+    {submittedReview ? <div className="customer-page-stack">
+      <div className="customer-rating-stars" role="img" aria-label={`${submittedReview.stars} out of 5 stars`}>
+        {[1, 2, 3, 4, 5].map(star => <IconStar key={star} data-filled={star <= submittedReview.stars} aria-hidden="true" />)}
+      </div>
+      {submittedReview.comment ? <p>{submittedReview.comment}</p> : null}
+      {submittedReview.created_at && Number.isFinite(Date.parse(submittedReview.created_at))
+        ? <p>Submitted {new Intl.DateTimeFormat(undefined, { dateStyle: "medium" }).format(new Date(submittedReview.created_at))}</p>
+        : null}
+      {submittedReview.vendor_reply ? <p><strong>Vendor reply:</strong> {submittedReview.vendor_reply}</p> : null}
+    </div> : <div className="customer-page-stack">
       <p>Share a public rating for your completed visit.</p>
       <div className="customer-ticket-rating-display" onPointerLeave={() => setHoveredRating(null)}>
         <ToggleGroup className="customer-ticket-rating-stars" aria-label="Rating" value={m.queueRatingStars ? [String(m.queueRatingStars)] : []} onValueChange={(values) => { setHoveredRating(null); const star = Number(values[0]); if (star >= 1 && star <= 5) m.setQueueRatingStars(star); }}>
@@ -202,7 +214,7 @@ function TicketRatingDrawer({ model: m }: Readonly<{ model: TicketModel }>) {
       <Field className="customer-shadcn-field"><div className="customer-review-header"><FieldLabel htmlFor="queue-review">Your review (optional)</FieldLabel><small id="queue-review-count">{reviewLength} / 500</small></div>
         <div ref={reviewContainer}><Textarea id="queue-review" className="customer-review-textarea" rows={2} value={m.queueRatingComment} aria-describedby="queue-review-count" onCompositionStart={() => setComposingReview(true)} onCompositionEnd={(e) => { setComposingReview(false); m.setQueueRatingComment(Array.from(e.currentTarget.value).slice(0, 500).join("")); }} onChange={(e) => m.setQueueRatingComment(composingReview || (e.nativeEvent as InputEvent).isComposing ? e.target.value : Array.from(e.target.value).slice(0, 500).join(""))} /></div>
       </Field>
-    </div>
+    </div>}
   </ControlledDrawer>;
 }
 export function TicketView({ model: m }: Readonly<{ model: JoinedQueuePresentationModel }>) {

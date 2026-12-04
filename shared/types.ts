@@ -649,8 +649,22 @@ export interface CustomerBookingDetail extends CustomerBookingSummary {
   customerPhone: string;
 }
 
+export interface CustomerVisitReview {
+  id: string | number;
+  stars: number;
+  comment?: string | null;
+  created_at?: string | null;
+  vendor_reply?: string | null;
+}
+
+export interface CustomerVisitReviewStatus {
+  eligible: boolean;
+  rating: CustomerVisitReview | null;
+}
+
 export interface CustomerBookingDetailResponse {
   booking: CustomerBookingDetail;
+  ratingStatus: CustomerVisitReviewStatus;
 }
 
 export interface BookingSlotRequest {
