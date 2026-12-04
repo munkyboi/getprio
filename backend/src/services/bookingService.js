@@ -493,6 +493,18 @@ function blockAllowsBookingOnWeekday(block, weekday, startMinutes, endMinutes, c
     endMinutes + (crossesMidnight ? 1440 : 0) <= minutesFromTime(block.endsAt);
 }
 
+function blockContainsLocalMinute(block, instant, timezone) {
+  const weekday = getWeekdayInTimezone(instant, timezone);
+  const minute = getLocalTimeMinutes(instant, timezone);
+  const start = minutesFromTime(block.startsAt);
+  const end = minutesFromTime(block.endsAt);
+  if (block.weekday === weekday) {
+    if (start === end) return true;
+    return start < end ? minute >= start && minute < end : minute >= start;
+  }
+  return isOvernightBlockForPreviousDay(block, weekday) && minute < end;
+}
+
 function ruleOverlapsBooking(rule, startMinutes, endMinutes) {
   if (!rule.startsAt || !rule.endsAt) {
     return true;
@@ -614,16 +626,29 @@ function exceptionContainsLocalMinute(exception, instant, timezone) {
   return (localDate === exceptionDate && minute >= start) || (localDate === followingDate && minute < end);
 }
 
-function actualMinutesMatchException({ exception, scheduledStartAt, scheduledEndAt, timezone, requireAll }) {
+function actualMinutesMatch({ scheduledStartAt, scheduledEndAt, requireAll, contains }) {
   let occupied = false;
   for (let timestamp = Math.floor(scheduledStartAt.getTime() / 60_000) * 60_000;
     timestamp < scheduledEndAt.getTime(); timestamp += 60_000) {
     occupied = true;
-    const matches = exceptionContainsLocalMinute(exception, new Date(timestamp), timezone);
+    const matches = contains(new Date(timestamp));
     if (requireAll && !matches) return false;
     if (!requireAll && matches) return true;
   }
   return requireAll && occupied;
+}
+
+function actualMinutesMatchException({ exception, scheduledStartAt, scheduledEndAt, timezone, requireAll }) {
+  return actualMinutesMatch({ scheduledStartAt, scheduledEndAt, requireAll,
+    contains: (instant) => exceptionContainsLocalMinute(exception, instant, timezone) });
+}
+
+function blockFitsBooking({ block, clockShift, scheduledStartAt, scheduledEndAt, timezone, weekday, startMinutes, endMinutes, crossesMidnight }) {
+  if (clockShift) {
+    return actualMinutesMatch({ scheduledStartAt, scheduledEndAt, requireAll: true,
+      contains: (instant) => blockContainsLocalMinute(block, instant, timezone) });
+  }
+  return blockAllowsBookingOnWeekday(block, weekday, startMinutes, endMinutes, crossesMidnight);
 }
 
 function findBlockingException({ exceptions, serviceId, clockShift, scheduledStartAt, scheduledEndAt, timezone, dateKey, endDateKey, crossesMidnight, startMinutes, endMinutes }) {
@@ -692,7 +717,8 @@ async function getBookingAvailabilityDecision({ availability, location, service,
   const weekday = getWeekdayInTimezone(scheduledStartAt, timezone);
   const matchingBlock = activeBlocks.find((block) =>
       (!block.serviceId || String(block.serviceId) === String(service._id)) &&
-      blockAllowsBookingOnWeekday(block, weekday, startMinutes, endMinutes, crossesMidnight)
+      blockFitsBooking({ block, clockShift, scheduledStartAt, scheduledEndAt, timezone, weekday,
+        startMinutes, endMinutes, crossesMidnight })
   );
 
   if (!activeBlocks.length) {

@@ -779,6 +779,48 @@ test("fall-clock timed exceptions check every occupied occurrence without blocki
   assert.equal((await availableHalfHour.listBookingSlots(request)).some((slot) => slot.startAt === "2027-11-07T06:30:00.000Z"), true);
 });
 
+test("fall-clock weekly blocks cover every occupied occurrence before slot and final admission", async () => {
+  const base = {
+    locationOverride: { timezone: "America/New_York" },
+    hours: [{ weekday: 0, opensAt: "00:00", closesAt: "04:00", isClosed: false }]
+  };
+  const shortBlock = { _id: "short", serviceId: "service-1", weekday: 0, startsAt: "01:30", endsAt: "02:00", capacity: 1, isActive: true };
+  const broadBlock = { ...shortBlock, _id: "broad", startsAt: "01:00" };
+  const short = buildBookingService({ ...base, serviceOverride: { durationMinutes: 60 }, availability: { blocks: [shortBlock], exceptions: [] } });
+  const broad = buildBookingService({ ...base, serviceOverride: { durationMinutes: 60 }, availability: { blocks: [broadBlock], exceptions: [] } });
+  const request = { tenantSlug: "demo", locationSlug: "main", serviceSlug: "consultation", date: "2027-11-07", slotIntervalMinutes: 30 };
+  const repeatedStart = "2027-11-07T05:30:00.000Z";
+  assert.equal((await short.listBookingSlots(request)).some((slot) => slot.startAt === repeatedStart), false);
+  assert.equal((await broad.listBookingSlots(request)).some((slot) => slot.startAt === repeatedStart), true);
+  assert.equal((await short.evaluateComposedBookingSlots({ ...request, items: [{ serviceSlug: "consultation" }], executionMode: "parallel" })).slots.some((slot) => slot.startAt === repeatedStart), false);
+  const schedule = {
+    tenant: { _id: "tenant-1" }, location: { _id: "location-1", timezone: "America/New_York" }, service,
+    scheduledStartAt: new Date(repeatedStart), scheduledEndAt: new Date("2027-11-07T06:30:00.000Z")
+  };
+  await assert.rejects(short.assertServiceScheduleAvailability(schedule), (error) => error.statusCode === 409);
+  await assert.doesNotReject(broad.assertServiceScheduleAvailability(schedule));
+  const halfHour = buildBookingService({ ...base, serviceOverride: { durationMinutes: 30 }, availability: { blocks: [shortBlock], exceptions: [] } });
+  const shortSlots = await halfHour.listBookingSlots(request);
+  assert.equal(shortSlots.some((slot) => slot.startAt === repeatedStart), true);
+  assert.equal(shortSlots.some((slot) => slot.startAt === "2027-11-07T06:30:00.000Z"), true);
+});
+
+test("fall-clock weekly containment retains previous-day overnight carry and full-day rules", async () => {
+  const base = { locationOverride: { timezone: "America/New_York" }, serviceOverride: { durationMinutes: 60 } };
+  const previousCarry = buildBookingService({ ...base,
+    hours: [{ weekday: 6, opensAt: "22:00", closesAt: "02:00", isClosed: false }],
+    availability: { blocks: [{ _id: "carry", serviceId: "service-1", weekday: 6, startsAt: "22:00", endsAt: "02:00", endsNextDay: true, capacity: 1, isActive: true }], exceptions: [] }
+  });
+  const fullDay = buildBookingService({ ...base,
+    hours: [{ weekday: 0, opensAt: "00:00", closesAt: "00:00", isClosed: false }],
+    availability: { blocks: [{ _id: "full-day", serviceId: "service-1", weekday: 0, startsAt: "00:00", endsAt: "00:00", endsNextDay: true, capacity: 1, isActive: true }], exceptions: [] }
+  });
+  const request = { tenantSlug: "demo", locationSlug: "main", serviceSlug: "consultation", date: "2027-11-07", slotIntervalMinutes: 30 };
+  for (const bookingService of [previousCarry, fullDay]) {
+    assert.equal((await bookingService.listBookingSlots(request)).some((slot) => slot.startAt === "2027-11-07T05:30:00.000Z"), true);
+  }
+});
+
 test("adjacent weekday windows continue through midnight, while a real midnight gap stays closed", async () => {
   const request = { tenantSlug: "demo", locationSlug: "main", serviceSlug: "consultation", date: "2026-07-06", slotIntervalMinutes: 30 };
   const base = { serviceOverride: { durationMinutes: 90 }, availability: { blocks: [], exceptions: [] } };
