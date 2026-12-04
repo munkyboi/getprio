@@ -37,3 +37,37 @@ test('preferences are scoped by user and business and storage failure is harmles
   assert.doesNotThrow(() => saveLocationPreference('u1', 'salon', 'main'));
   delete global.window;
 });
+
+test('policy and resource navigation clear a stale queue request before remounting', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const ts = require('typescript');
+  const vm = require('node:vm');
+  const source = fs.readFileSync(path.join(__dirname, '../src/pages/VendorDashboardPage.tsx'), 'utf8');
+  const { workspacePath } = require('../src/vendor/workspace.js');
+  const stale = '?workspace=operations&request=old&requestLocation=main&business=salon&location=main&filter=waiting';
+  const captured = [];
+  const ctx = { location: { search: stale, state: {} }, selectedTenantSlug: 'salon', selectedLocationSlug: 'seaside', withLocationContext, workspacePath,
+    requestLocationLeave: fn => fn(), requestServiceLeave: fn => fn(), setPolicyReviewTarget: () => {}, setServicesTab: () => {}, setLocationsTab: () => {}, setSelectedLocationSlug: () => {},
+    crypto: { randomUUID: () => 'test-key' }, withoutPolicyReviewTarget: () => ({}), navigate: (url, options) => captured.push({ url, options }) };
+  for (const [start, end, invoke] of [
+    ['  function reviewLocationQueuePolicy(', '  function renderResourceConfigurationBody(', "reviewLocationQueuePolicy('service')"],
+    ['  function openServiceResourceSettings(', '  function renderServiceDialog(', "openServiceResourceSettings('seaside','resources')"],
+    ['  function openServiceResourceSettings(', '  function renderServiceDialog(', "openServiceResourceSettings('seaside','policy')"]
+  ]) {
+    const fragment = source.slice(source.indexOf(start), source.indexOf(end));
+    assert.ok(fragment.startsWith(start), 'navigation handler found');
+    vm.runInNewContext(ts.transpile(`${fragment}\n${invoke};`), ctx);
+  }
+  for (const {url} of captured) {
+    const params = new URL(url, 'https://vendor.example').searchParams;
+    assert.equal(params.get('location'), 'seaside');
+    assert.equal(params.get('business'), 'salon');
+    assert.equal(params.get('filter'), 'waiting');
+    assert.equal(params.has('request'), false);
+    assert.equal(params.has('requestLocation'), false);
+    assert.equal(requestedLocation(params.toString(), 'salon', 'main'), 'seaside');
+  }
+  assert.equal(captured.length, 3);
+  assert.equal(captured[0].options.state.policyReviewTarget.location, 'seaside');
+});

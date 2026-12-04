@@ -6649,13 +6649,11 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
   }
   function reviewLocationQueuePolicy(serviceId: string) {
     requestLocationLeave(() => {
-      const params = new URLSearchParams(location.search);
-      params.set("business", selectedTenantSlug);
-      params.set("location", selectedLocationSlug);
+      const params = withLocationContext(location.search, selectedTenantSlug, selectedLocationSlug);
       const target = { tenant: selectedTenantSlug, location: selectedLocationSlug, serviceId, key: crypto.randomUUID() };
       setPolicyReviewTarget(target);
       setServicesTab("queue-policy");
-      navigate(workspacePath("services", "administration", `?${params.toString()}`), { state: { ...withoutPolicyReviewTarget(location.state), policyReviewTarget: target } });
+      navigate(workspacePath("services", "administration", params), { state: { ...withoutPolicyReviewTarget(location.state), policyReviewTarget: target } });
     });
   }
   function renderResourceConfigurationBody(admin: boolean) {
@@ -6835,10 +6833,10 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
 
   function openServiceResourceSettings(locationSlug:string,kind:'policy'|'resources'){
     requestServiceLeave(()=>{
-      const params=new URLSearchParams(location.search);params.set('business',selectedTenantSlug);params.set('location',locationSlug);
+      const params=withLocationContext(location.search,selectedTenantSlug,locationSlug);
       setSelectedLocationSlug(locationSlug);
       if(kind==='policy')setServicesTab('queue-policy');else setLocationsTab('resources');
-      navigate(workspacePath(kind==='policy'?'services':'tenants','administration',`?${params.toString()}`));
+      navigate(workspacePath(kind==='policy'?'services':'tenants','administration',params));
     });
   }
   function renderServiceDialog() {
