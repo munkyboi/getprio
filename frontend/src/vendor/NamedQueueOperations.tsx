@@ -14,7 +14,7 @@ import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from '.
 import { Input } from './components/ui/input';
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from './components/ui/select';
 import { RequestDurationProgress } from './RequestDurationProgress';
-import { durationInterval, requestOutcomeCounts } from './requestDuration';
+import { durationInterval, requestOutcomeCounts, sequentialRequestProgress } from './requestDuration';
 import { useRequestClock } from './requestClock';
 import { requestExpectedEnd } from './requestExpectedEnd';
 import { Button } from './components/ui/button';
@@ -75,7 +75,18 @@ function RequestActionButton({label,ticket,intent,disabled,onClick,children}:{la
  return <Tooltip><TooltipTrigger render={<Button variant="ghost" size="icon" className="request-row-action" data-intent={intent} disabled={disabled} aria-label={`${label} for ${ticket}`} onClick={onClick}/>}>{children}</TooltipTrigger><TooltipContent>{label}</TooltipContent></Tooltip>;
 }
 
- function OverallRequestProgress<P extends Plan>({plan,now,counts,timeZone}:{plan:P;now:number;counts:{completed:number;total:number};timeZone?:string}){const expected=requestExpectedEnd(plan,now,timeZone);const members=plan.allocationGroups.flatMap(group=>group.members).filter(member=>member.startedAt&&member.expectedEndAt);let percent=counts.total?counts.completed/counts.total*100:0;if(members.length){const start=Math.min(...members.map(member=>Date.parse(member.startedAt!))),end=Math.max(...members.map(member=>Date.parse(member.expectedEndAt!)));if(Number.isFinite(now)&&Number.isFinite(start)&&end>start)percent=((now-start)/(end-start))*100;}percent=Math.max(0,Math.min(100,percent));const rounded=Math.round(percent),band=percent<=25?'blue':percent<=50?'green':percent<=75?'orange':'red',visibleProgress=`${percent}%`;return <div className="request-overall-progress" data-progress-band={band}><div className="request-progress-ring" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={rounded} aria-label={`Request completion progress ${rounded}%`} style={{'--progress':visibleProgress} as CSSProperties}><span>{rounded}%</span></div>{expected?<span className="request-end-time" data-overdue={expected.overdue}><time dateTime={expected.iso} aria-label={`${expected.workOnly?'Current active work':'Current service'} expected end ${expected.label}`}>{expected.workOnly?'Current work ends ':''}{expected.label}</time><small>{expected.countdown}</small></span>:plan.state==='in_service'?<span className="request-end-time request-metadata">Timing unavailable</span>:null}</div>;}
+ function OverallRequestProgress<P extends Plan>({plan,now,counts,timeZone}:{plan:P;now:number;counts:{completed:number;total:number};timeZone?:string}){
+  const expected=requestExpectedEnd(plan,now,timeZone);
+  const members=plan.allocationGroups.flatMap(group=>group.members).filter(member=>member.startedAt&&member.expectedEndAt);
+  let percent=counts.total?counts.completed/counts.total*100:0;
+  if(members.length){const start=Math.min(...members.map(member=>Date.parse(member.startedAt!))),end=Math.max(...members.map(member=>Date.parse(member.expectedEndAt!)));if(Number.isFinite(now)&&Number.isFinite(start)&&end>start)percent=((now-start)/(end-start))*100;}
+  const sequential=plan.contractVersion===4&&plan.executionMode==='sequential';
+  const estimate=sequential?sequentialRequestProgress(plan,now):percent;
+  const unavailable=estimate===null;
+  percent=Math.max(0,Math.min(100,estimate??0));
+  const rounded=Math.round(percent),band=percent<=25?'blue':percent<=50?'green':percent<=75?'orange':'red';
+  return <div className="request-overall-progress" data-progress-band={band}><div className="request-progress-ring" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={unavailable?undefined:rounded} aria-label={unavailable?'Request completion progress unavailable':`Request completion progress ${rounded}%`} style={{'--progress':`${percent}%`} as CSSProperties}><span>{unavailable?'—':`${rounded}%`}</span></div>{expected?<span className="request-end-time" data-overdue={expected.overdue}><time dateTime={expected.iso} aria-label={`${expected.workOnly?'Current active work':'Current service'} expected end ${expected.label}`}>{expected.workOnly?'Current work ends ':''}{expected.label}</time><small>{expected.countdown}</small></span>:plan.state==='in_service'?<span className="request-end-time request-metadata">Timing unavailable</span>:null}</div>;
+ }
 function NamedRequestCard<P extends Plan>({plan,busy,onPlanAction,onChildAction,now}:Omit<Props<P>,'plans'>&{plan:P;now:number}){
  const [expanded,setExpanded]=useState<string[]>(()=>initiallyExpandedServices(plan));
  const summaries=publishedServiceSummaries(plan);
