@@ -48,7 +48,7 @@ test('bounded dependent reconciliation refreshes plan details and conflicts with
   assert.equal(reads.get('queue-counter-controls'),1);
   for(const key of keys.slice(1))assert.equal(reads.get(key),2,key);
   const source=require('node:fs').readFileSync(require('node:path').resolve(__dirname,'../src/vendor/CounterQueueControls.tsx'),'utf8');
-  assert.match(source,/refetchInterval:15000/);
+  assert.match(source,/refetchInterval:streamHealthy\?60000:15000/);
   assert.match(source,/setInterval\(reconcile,60000\)/);
  }finally{stop.forEach(fn=>fn());client.clear();}
 });

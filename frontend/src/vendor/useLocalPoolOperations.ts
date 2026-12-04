@@ -1,12 +1,24 @@
-import { queueReadRequest } from "./queueReadRequest";
+import { queueReadRequest, queueReadCoolingDown, queueReadCooldownDelay } from "./queueReadRequest";
 import { localPoolPreviewEnabled } from "./localPreviewEligibility";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect } from "react";
+import { queueStreamScope, useQueueStreamHealthy } from "./queueCounterLiveUpdates";
 import { ApiError } from "../api/client";
 import { resourceDashboardModel, type VendorResourceOperations } from "./resourceDashboardModel";
 
 export const localPoolDemoClientEnabled = localPoolPreviewEnabled;
 
 export function useLocalPoolOperations(token: string | null, tenantSlug: string, locationSlug: string, enabled: boolean) {
+  const client = useQueryClient();
+  const streamHealthy = useQueueStreamHealthy(queueStreamScope(token || "", tenantSlug, locationSlug));
+  useEffect(() => {
+    if (!enabled || !token || !tenantSlug || !locationSlug) return;
+    const refresh = () => {
+      if (!queueReadCoolingDown()) void client.invalidateQueries({queryKey: ["local-pool-operations", token, tenantSlug, locationSlug]});
+    };
+    window.addEventListener("queue-plans-updated", refresh);
+    return () => window.removeEventListener("queue-plans-updated", refresh);
+  }, [client, enabled, token, tenantSlug, locationSlug]);
   return useQuery({
     queryKey: ["local-pool-operations", token, tenantSlug, locationSlug],
     enabled: Boolean(enabled && token && tenantSlug && locationSlug),
@@ -18,6 +30,6 @@ export function useLocalPoolOperations(token: string | null, tenantSlug: string,
     retry: false,
     refetchOnWindowFocus: false,
     refetchIntervalInBackground: false,
-    refetchInterval: query => query.state.error instanceof ApiError && [404,429].includes(query.state.error.status) ? false : 10000,
+    refetchInterval: query => query.state.error instanceof ApiError && query.state.error.status === 404 ? false : queueReadCoolingDown() ? Math.max(10000, queueReadCooldownDelay() + 25) : streamHealthy ? 60000 : 15000,
   });
 }
