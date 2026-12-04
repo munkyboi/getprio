@@ -111,6 +111,10 @@ function getDeveloperPasswordChecks(value: string) {
   return developerPasswordPolicy.map((rule) => ({ ...rule, passed: rule.test(value) }));
 }
 
+function DeveloperPasswordVisibilityIcon({ reveal }: { reveal: boolean }) {
+  return reveal ? <IconEyeOff size={18} stroke={1.8} /> : <IconEye size={18} stroke={1.8} />;
+}
+
 function DeveloperPasswordPolicy({ value, id }: { value: string; id: string }) {
   const [evaluatedValue, setEvaluatedValue] = useState(value);
 
@@ -653,10 +657,10 @@ function ResetPasswordScreen({ onResetComplete }: { onResetComplete: () => void 
       <p className="developer-portal-lede">Use a new password that only you know.</p>
       <form className="developer-portal-auth-form" onSubmit={(event) => void submit(event)}>
         <div className="developer-password-field">
-          <PasswordInput label="New password" autoComplete="new-password" minLength={8} maxLength={32} value={newPassword} onChange={(event) => setNewPassword(event.currentTarget.value)} aria-describedby="developer-reset-password-policy" required visibilityToggleIcon={({ reveal }) => reveal ? <IconEyeOff size={18} stroke={1.8} /> : <IconEye size={18} stroke={1.8} />} visibilityToggleButtonProps={{ "aria-label": "Toggle new password visibility" }} />
+          <PasswordInput label="New password" autoComplete="new-password" minLength={8} maxLength={32} value={newPassword} onChange={(event) => setNewPassword(event.currentTarget.value)} aria-describedby="developer-reset-password-policy" required visibilityToggleIcon={DeveloperPasswordVisibilityIcon} visibilityToggleButtonProps={{ "aria-label": "Toggle new password visibility" }} />
           <DeveloperPasswordPolicy id="developer-reset-password-policy" value={newPassword} />
         </div>
-        <PasswordInput label="Confirm new password" autoComplete="new-password" minLength={8} maxLength={32} value={confirmPassword} onChange={(event) => setConfirmPassword(event.currentTarget.value)} required visibilityToggleIcon={({ reveal }) => reveal ? <IconEyeOff size={18} stroke={1.8} /> : <IconEye size={18} stroke={1.8} />} visibilityToggleButtonProps={{ "aria-label": "Toggle confirmation password visibility" }} />
+        <PasswordInput label="Confirm new password" autoComplete="new-password" minLength={8} maxLength={32} value={confirmPassword} onChange={(event) => setConfirmPassword(event.currentTarget.value)} required visibilityToggleIcon={DeveloperPasswordVisibilityIcon} visibilityToggleButtonProps={{ "aria-label": "Toggle confirmation password visibility" }} />
         {error && <p className="developer-portal-auth-error" role="alert">{error}</p>}
         <Button type="submit" className="developer-portal-primary" loading={busy} disabled={!token}>{busy ? "Resetting…" : "Reset password"}</Button>
       </form>
@@ -768,10 +772,13 @@ function AuthScreen({ mode, onAuthenticated }: { mode: "login" | "register"; onA
     <form className="developer-portal-auth-form" onSubmit={(event) => void submit(event)}>
       {enrolling && !challenge && <TextInput label="Name" name="name" autoComplete="name" minLength={2} maxLength={120} required />}
       {!challenge && !loginMfa && <TextInput label="Email" name="email" type="email" autoComplete="email" required />}
-      {enrolling && challenge ? <div className="developer-portal-otp-field"><div className="developer-portal-otp-label-row"><label htmlFor="developer-registration-code">Verification code</label><Button type="button" variant="light" className="developer-portal-otp-resend" disabled={busy} onClick={() => void resendCode()} leftSection={<IconRefresh size={16} aria-hidden="true" />}>{busy ? "Resending…" : "Resend code"}</Button></div><DeveloperInputOtp id="developer-registration-code" value={verificationCode} onChange={setVerificationCode} onComplete={(code) => void verifyCode(code)} disabled={busy} invalid={Boolean(error)} /></div> : enrolling ? <div className="developer-password-field"><TextInput label="Password" key="developer-registration-password" name="password" type="password" autoComplete="new-password" minLength={8} maxLength={32} value={registrationPassword} onChange={(event) => setRegistrationPassword(event.currentTarget.value)} aria-describedby="developer-registration-password-policy" required /><DeveloperPasswordPolicy id="developer-registration-password-policy" value={registrationPassword} /></div> : loginMfa ? <>
+      {enrolling && challenge && <div className="developer-portal-otp-field"><div className="developer-portal-otp-label-row"><label htmlFor="developer-registration-code">Verification code</label><Button type="button" variant="light" className="developer-portal-otp-resend" disabled={busy} onClick={() => void resendCode()} leftSection={<IconRefresh size={16} aria-hidden="true" />}>{busy ? "Resending…" : "Resend code"}</Button></div><DeveloperInputOtp id="developer-registration-code" value={verificationCode} onChange={setVerificationCode} onComplete={(code) => void verifyCode(code)} disabled={busy} invalid={Boolean(error)} /></div>}
+      {enrolling && !challenge && <div className="developer-password-field"><TextInput label="Password" key="developer-registration-password" name="password" type="password" autoComplete="new-password" minLength={8} maxLength={32} value={registrationPassword} onChange={(event) => setRegistrationPassword(event.currentTarget.value)} aria-describedby="developer-registration-password-policy" required /><DeveloperPasswordPolicy id="developer-registration-password-policy" value={registrationPassword} /></div>}
+      {!enrolling && loginMfa && <>
         <Select label="Verification method" value={loginMfaMethod} onChange={(value) => { const next = (value || "totp") as MfaLoginMethod; setLoginMfaMethod(next); setLoginMfaCode(""); setLoginRecoveryCode(""); setLoginMfaDelivery(""); }} data={loginMfaOptions.map((method) => ({ value: method, label: method === "totp" ? "Authenticator app" : method === "email" ? "Email OTP" : "Recovery code" }))} />
         {loginMfaMethod === "email" && !loginMfaDelivery ? <Button type="submit" className="developer-portal-secondary" disabled={busy} loading={busy}>Send code to my email</Button> : loginMfaMethod === "recovery" ? <TextInput label="Recovery code" value={loginRecoveryCode} onChange={(event) => setLoginRecoveryCode(event.currentTarget.value)} autoComplete="one-time-code" placeholder="ABCDE-12345" /> : <TextInput label={loginMfaMethod === "email" ? "Email OTP" : "Authenticator code"} value={loginMfaCode} onChange={(event) => setLoginMfaCode(event.currentTarget.value.replace(/\D/g, "").slice(0, 6))} inputMode="numeric" maxLength={6} autoComplete="one-time-code" placeholder="123456" />}
-      </> : <TextInput label="Password" key="developer-login-password" name="password" type="password" autoComplete="current-password" required />}
+      </>}
+      {!enrolling && !loginMfa && <TextInput label="Password" key="developer-login-password" name="password" type="password" autoComplete="current-password" required />}
       {error && <p className="developer-portal-auth-error" role="alert">{error}</p>}
       {(!loginMfa || (loginMfaMethod !== "email" || Boolean(loginMfaDelivery))) && <Button type="submit" className="developer-portal-primary" loading={busy}>{busy ? "Please wait…" : enrolling ? (challenge ? "Verify and create account" : "Send verification code") : loginMfa ? "Verify sign-in" : "Log in"}</Button>}
       {!enrolling && !loginMfa && <a className="developer-portal-auth-forgot" href="/forgot-password">Forgot your password?</a>}
@@ -925,12 +932,12 @@ function DeveloperAccountProfile({ session, embedded = false, onPasswordChanged,
           <p>Use a unique password for your Developer Portal account. Password changes invalidate active sessions on every device.</p>
           <form className="developer-account-profile-form" onSubmit={(event) => void submitPassword(event)}>
             <div className="developer-account-profile-fields">
-              <PasswordInput label="Current password" name="currentPassword" placeholder="Enter current password" autoComplete="current-password" required visibilityToggleIcon={({ reveal }) => reveal ? <IconEyeOff size={18} stroke={1.8} /> : <IconEye size={18} stroke={1.8} />} visibilityToggleButtonProps={{ "aria-label": "Toggle current password visibility" }} />
+              <PasswordInput label="Current password" name="currentPassword" placeholder="Enter current password" autoComplete="current-password" required visibilityToggleIcon={DeveloperPasswordVisibilityIcon} visibilityToggleButtonProps={{ "aria-label": "Toggle current password visibility" }} />
               <div className="developer-password-field">
-                <PasswordInput label="New password" name="newPassword" placeholder="Enter new password" autoComplete="new-password" minLength={8} maxLength={32} value={newPasswordValue} onChange={(event) => setNewPasswordValue(event.currentTarget.value)} aria-describedby="developer-account-password-policy" required visibilityToggleIcon={({ reveal }) => reveal ? <IconEyeOff size={18} stroke={1.8} /> : <IconEye size={18} stroke={1.8} />} visibilityToggleButtonProps={{ "aria-label": "Toggle new password visibility" }} />
+                <PasswordInput label="New password" name="newPassword" placeholder="Enter new password" autoComplete="new-password" minLength={8} maxLength={32} value={newPasswordValue} onChange={(event) => setNewPasswordValue(event.currentTarget.value)} aria-describedby="developer-account-password-policy" required visibilityToggleIcon={DeveloperPasswordVisibilityIcon} visibilityToggleButtonProps={{ "aria-label": "Toggle new password visibility" }} />
                 <DeveloperPasswordPolicy id="developer-account-password-policy" value={newPasswordValue} />
               </div>
-              <PasswordInput label="Confirm new password" name="confirmPassword" placeholder="Repeat new password" autoComplete="new-password" minLength={8} maxLength={32} required visibilityToggleIcon={({ reveal }) => reveal ? <IconEyeOff size={18} stroke={1.8} /> : <IconEye size={18} stroke={1.8} />} visibilityToggleButtonProps={{ "aria-label": "Toggle confirmation password visibility" }} />
+              <PasswordInput label="Confirm new password" name="confirmPassword" placeholder="Repeat new password" autoComplete="new-password" minLength={8} maxLength={32} required visibilityToggleIcon={DeveloperPasswordVisibilityIcon} visibilityToggleButtonProps={{ "aria-label": "Toggle confirmation password visibility" }} />
             </div>
             {passwordError && <p className="developer-workspace-error" role="alert">{passwordError}</p>}
             {passwordSuccess && <p className="developer-account-profile-success" role="status">{passwordSuccess}</p>}

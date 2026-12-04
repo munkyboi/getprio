@@ -6,15 +6,18 @@ const vm = require('node:vm');
 const ts = require('typescript');
 
 const page = fs.readFileSync(path.resolve(__dirname, '../src/pages/LoginPage.tsx'), 'utf8');
-const start = page.indexOf('export function readResetLink(');
-const end = page.indexOf('export function resolveVendorNextPath(', start);
-assert.ok(start >= 0 && end > start);
-const compiled = ts.transpileModule(page.slice(start, end), {
-  compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS }
-}).outputText;
-const context = { exports: {}, URL, URLSearchParams };
-vm.runInNewContext(compiled, context);
-const { readResetLink } = context.exports;
+let readResetLink;
+test.before(() => {
+  const start = page.indexOf('export function readResetLink(');
+  const end = page.indexOf('export function resolveVendorNextPath(', start);
+  assert.ok(start >= 0 && end > start);
+  const compiled = ts.transpileModule(page.slice(start, end), {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS }
+  }).outputText;
+  const context = { exports: {}, URL, URLSearchParams };
+  vm.runInNewContext(compiled, context);
+  ({ readResetLink } = context.exports);
+});
 
 test('Customer and Vendor reset links keep a safe return path while moving the token to memory', () => {
   const next = '/dashboard/queue?boardPairing=A#today';

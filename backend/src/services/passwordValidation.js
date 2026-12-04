@@ -6,7 +6,7 @@ function assertValidPassword(password) {
   const valid = value.length >= MIN_PASSWORD_LENGTH
     && value.length <= MAX_PASSWORD_LENGTH
     && /[^A-Za-z0-9]/.test(value)
-    && (value.match(/[0-9]/g) || []).length >= 2
+    && (value.match(/\d/g) || []).length >= 2
     && /[A-Z]/.test(value);
   if (!valid) {
     const error = new Error("Use a password with 1 special character, 2 numbers, 1 uppercase letter, and 8-32 characters.");

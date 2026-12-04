@@ -6,11 +6,14 @@ const vm = require('node:vm');
 const ts = require('typescript');
 
 const page = fs.readFileSync(path.resolve(__dirname, '../src/DeveloperPortalPage.tsx'), 'utf8');
-const policySource = page.match(/const developerPasswordPolicy = \[[\s\S]*?\] as const;/)?.[0];
-assert.ok(policySource, 'Developer password policy is present');
-const policy = vm.runInNewContext(
-  `${ts.transpileModule(policySource, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText}\ndeveloperPasswordPolicy;`
-);
+let policy;
+test.before(() => {
+  const policySource = page.match(/const developerPasswordPolicy = \[[\s\S]*?\] as const;/)?.[0];
+  assert.ok(policySource, 'Developer password policy is present');
+  policy = vm.runInNewContext(
+    `${ts.transpileModule(policySource, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText}\ndeveloperPasswordPolicy;`
+  );
+});
 
 test('Developer account, registration, and reset forms reject seven-character passwords', () => {
   const satisfies = value => policy.every(rule => rule.test(value));
@@ -23,14 +26,17 @@ test('Developer account, registration, and reset forms reject seven-character pa
   assert.equal(page.includes('6–32 characters'), false);
 });
 
-const resetStart = page.indexOf('export function readDeveloperResetLink(');
-const resetEnd = page.indexOf('function ResetPasswordScreen(', resetStart);
-assert.ok(resetStart >= 0 && resetEnd > resetStart);
-const resetContext = { exports: {}, URL, URLSearchParams };
-vm.runInNewContext(ts.transpileModule(page.slice(resetStart, resetEnd), {
-  compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS }
-}).outputText, resetContext);
-const { readDeveloperResetLink } = resetContext.exports;
+let readDeveloperResetLink;
+test.before(() => {
+  const resetStart = page.indexOf('export function readDeveloperResetLink(');
+  const resetEnd = page.indexOf('function ResetPasswordScreen(', resetStart);
+  assert.ok(resetStart >= 0 && resetEnd > resetStart);
+  const resetContext = { exports: {}, URL, URLSearchParams };
+  vm.runInNewContext(ts.transpileModule(page.slice(resetStart, resetEnd), {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS }
+  }).outputText, resetContext);
+  ({ readDeveloperResetLink } = resetContext.exports);
+});
 
 test('Developer reset captures fragment and legacy query tokens without retaining them in the URL', () => {
   assert.deepEqual({ ...readDeveloperResetLink('https://developers.example.test/reset-password#token=abc%2F123') }, {
