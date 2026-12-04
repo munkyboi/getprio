@@ -109,7 +109,9 @@ def main():
                 ('/root/getprio-apple-oauth-recovery.getprio-apple-oauth-tmp', 'pending.json'),
             ):
                 cleanup_apple_atomic_stage(stage, basename)
-        child = subprocess.Popen(command, pass_fds=(fd,), start_new_session=True)
+        child_env = os.environ.copy()
+        child_env['GETPRIO_RUNTIME_LOCK_FD'] = str(fd)
+        child = subprocess.Popen(command, pass_fds=(fd,), start_new_session=True, env=child_env)
         def terminate(signum, _frame):
             try:
                 os.killpg(child.pid, signum)

@@ -299,6 +299,12 @@ class RuntimeLockTests(unittest.TestCase):
         first_write = content.index('git fetch origin main', remote)
         self.assertLess(lock, remote)
         self.assertLess(identity, first_write)
+        self.assertLess(content.index('unset GETPRIO_RUNTIME_LOCK_FD', remote), content.index('pm2 restart getprio-api --update-env', remote))
+
+    def test_production_unsets_lock_metadata_before_pm2_update(self):
+        workflow = HELPER.parent.parent / '.github/workflows/deploy-digitalocean.yml'
+        content = workflow.read_text()
+        self.assertLess(content.index('unset GETPRIO_RUNTIME_LOCK_FD'), content.index('pm2 restart getprio-api --update-env'))
 
 if __name__ == '__main__':
     unittest.main()

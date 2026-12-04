@@ -126,6 +126,14 @@ test('rejects a non-Apple configured secret that differs in the actual process',
   try{await assert.rejects(io.capture(),/process environment mismatch/)}finally{fs.rmSync(root,{recursive:true,force:true})}
 });
 
+test('production runtime refuses to start without an inherited host lock',()=>{
+  const {runtime}=require('./apple-oauth-runtime-transaction.cjs');
+  const previous=process.env.GETPRIO_RUNTIME_LOCK_FD;
+  delete process.env.GETPRIO_RUNTIME_LOCK_FD;
+  try{assert.throws(()=>runtime({dotenv:{parse:parseEnv},expectedSha:'a'.repeat(40)}),/runtime lock not held/)}
+  finally{if(previous!==undefined)process.env.GETPRIO_RUNTIME_LOCK_FD=previous}
+});
+
 test('allows only a newly injected PM2_USAGE while preserving an existing or configured value',()=>{
   const {sameEnvironment}=require('./apple-oauth-runtime-transaction.cjs');
   assert.equal(sameEnvironment({SECRET:'synthetic'},{SECRET:'synthetic',PM2_USAGE:'CLI'}),true);

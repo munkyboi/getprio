@@ -188,6 +188,7 @@ jobs:
           runtime_lock_encoded="$(base64 < scripts/getprio-runtime-lock.py | tr -d '\n')"
           cat > "${runtime_payload_dir}/deploy.sh" <<'REMOTE'
           set -euo pipefail
+          unset GETPRIO_RUNTIME_LOCK_FD
 
           cd "${DO_APP_DIR}"
 

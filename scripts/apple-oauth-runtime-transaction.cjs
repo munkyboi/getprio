@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const crypto = require('node:crypto');
 const nodePath = require('node:path');
 const { promisify } = require('node:util');
-const { execFile } = require('node:child_process');
+const { execFile, spawn } = require('node:child_process');
 const exec = promisify(execFile);
 const TARGET = 'online.getprio.web';
 class JournalTransitionError extends Error {}
@@ -132,6 +132,23 @@ function durableRename(from,to,filesystem=fs) {
     try{filesystem.fsyncSync(dir)}finally{filesystem.closeSync(dir)}
   } catch(error) { throw new JournalTransitionError('journal transition durability uncertain', {cause:error}); }
 }
+function lockedCommand(file,args,opts,lockFd) {
+  return new Promise((resolve,reject)=>{
+    const child=spawn(file,args,{...opts,stdio:['ignore','pipe','pipe',lockFd]});
+    let output='',size=0,failure;
+    const timer=setTimeout(()=>{failure ||= Error('runtime command timeout');child.kill('SIGTERM')},30000);
+    for(const stream of [child.stdout,child.stderr])stream.on('data',chunk=>{size+=chunk.length;if(size>16*1024*1024){failure ||= Error('runtime command output too large');child.kill('SIGTERM')}else output+=chunk.toString()});
+    child.on('error',error=>{failure ||= error});
+    child.on('close',code=>{clearTimeout(timer);if(failure)reject(failure);else if(code===0)resolve(output);else reject(Error('runtime command failed'))});
+  });
+}
+function verifiedLockFd() {
+  const lockFd=Number(process.env.GETPRIO_RUNTIME_LOCK_FD);
+  if(!Number.isInteger(lockFd)||lockFd<3)throw Error('runtime lock not held');
+  const held=fs.fstatSync(lockFd),named=fs.lstatSync('/root/getprio-runtime-lock/writer.lock');
+  if(held.dev!==named.dev||held.ino!==named.ino)throw Error('runtime lock not held');
+  return lockFd;
+}
 function runtime(options={}) {
   const root=options.root || '/root/getprio-apple-oauth-recovery', journal=root+'/pending.json';
   const envFile=options.envFile || '/var/www/getprio/.env', dumpFile=options.dumpFile || '/root/.pm2/dump.pm2';
@@ -140,6 +157,7 @@ function runtime(options={}) {
   const expectedHome=options.expectedHome || '/root', expectedPm2Home=options.expectedPm2Home || '/root/.pm2';
   const expectedSha=options.expectedSha || process.env.EXPECTED_DEPLOY_SHA || '';
   if(!/^[0-9a-f]{40}$/.test(expectedSha))throw Error('expected deployment identity required');
+  const inheritedLockFd=options.command?null:verifiedLockFd();
   let cancelled=false;
   if(!options.noSignals)for(const signal of ['SIGTERM','SIGINT','SIGHUP'])process.on(signal,()=>{cancelled=true});
   const command=options.command || (async(file,args,opts={})=>(await exec(file,args,{encoding:'utf8',timeout:30000,maxBuffer:16*1024*1024,...opts})).stdout);
@@ -164,7 +182,11 @@ function runtime(options={}) {
     if(!st.isDirectory() || st.isSymbolicLink() || st.uid!==owner || (st.mode&0o777)!==0o700)throw Error('unsafe recovery directory');
   }
   async function restart(value,env) {
-    await command('/usr/bin/pm2',['restart','getprio-api','--update-env'],{env:{HOME:env.HOME,PATH:env.PATH,PM2_HOME:env.PM2_HOME,APPLE_CLIENT_ID:value}});
+    const args=['restart','getprio-api','--update-env'],opts={env:{HOME:env.HOME,PATH:env.PATH,PM2_HOME:env.PM2_HOME,APPLE_CLIENT_ID:value}};
+    if(options.command)await command('/usr/bin/pm2',args,opts);
+    else {
+      await lockedCommand('/usr/bin/pm2',args,opts,inheritedLockFd);
+    }
   }
   async function healthy() {
     for(let i=0;i<8;i++){
@@ -199,6 +221,7 @@ function runtime(options={}) {
 
 module.exports.runtime = runtime;
 module.exports.durableRename = durableRename;
+module.exports.lockedCommand = lockedCommand;
 
 if(require.main===module || process.argv[1]==='-') {
   if(process.getuid?.()!==0){console.error('runtime operation requires root');process.exitCode=1}
