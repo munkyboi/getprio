@@ -595,12 +595,64 @@ function blockingExceptionForBooking({ exceptions, serviceId, dateKey, endDateKe
   });
 }
 
+function bookingCrossesClockShift({ scheduledStartAt, scheduledEndAt, dateKey, endDateKey, startMinutes, endMinutes }) {
+  const wallElapsed = Date.parse(`${endDateKey}T00:00:00Z`) - Date.parse(`${dateKey}T00:00:00Z`) +
+    (endMinutes - startMinutes) * 60_000;
+  return Math.abs(wallElapsed - (scheduledEndAt.getTime() - scheduledStartAt.getTime())) >= 30_000;
+}
+
+function exceptionContainsLocalMinute(exception, instant, timezone) {
+  const exceptionDate = getAvailabilityExceptionDateKey(exception.exceptionDate);
+  if (!exceptionDate) return false;
+  const localDate = getLocalDateKey(instant, timezone);
+  if (!exception.startsAt || !exception.endsAt) return localDate === exceptionDate;
+  const start = minutesFromTime(exception.startsAt);
+  const end = minutesFromTime(exception.endsAt);
+  const minute = getLocalTimeMinutes(instant, timezone);
+  if (start < end) return localDate === exceptionDate && minute >= start && minute < end;
+  const followingDate = new Date(Date.parse(`${exceptionDate}T00:00:00Z`) + 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  return (localDate === exceptionDate && minute >= start) || (localDate === followingDate && minute < end);
+}
+
+function actualMinutesMatchException({ exception, scheduledStartAt, scheduledEndAt, timezone, requireAll }) {
+  let occupied = false;
+  for (let timestamp = Math.floor(scheduledStartAt.getTime() / 60_000) * 60_000;
+    timestamp < scheduledEndAt.getTime(); timestamp += 60_000) {
+    occupied = true;
+    const matches = exceptionContainsLocalMinute(exception, new Date(timestamp), timezone);
+    if (requireAll && !matches) return false;
+    if (!requireAll && matches) return true;
+  }
+  return requireAll && occupied;
+}
+
+function findBlockingException({ exceptions, serviceId, clockShift, scheduledStartAt, scheduledEndAt, timezone, dateKey, endDateKey, crossesMidnight, startMinutes, endMinutes }) {
+  if (!clockShift) {
+    return blockingExceptionForBooking({ exceptions, serviceId, dateKey, endDateKey, crossesMidnight, startMinutes, endMinutes });
+  }
+  return exceptions.find((exception) => !exception.isAvailable &&
+    (!exception.serviceId || String(exception.serviceId) === String(serviceId)) &&
+    actualMinutesMatchException({ exception, scheduledStartAt, scheduledEndAt, timezone, requireAll: false }));
+}
+
+function availableExceptionFitsBooking({ exception, clockShift, scheduledStartAt, scheduledEndAt, timezone, startMinutes, endMinutes, crossesMidnight }) {
+  if (!exception.startsAt) return true;
+  if (clockShift) {
+    return actualMinutesMatchException({ exception, scheduledStartAt, scheduledEndAt, timezone, requireAll: true });
+  }
+  return bookingFitsRule(exception, startMinutes, endMinutes, crossesMidnight);
+}
+
 async function getBookingAvailabilityDecision({ availability, location, service, scheduledStartAt, scheduledEndAt, client, storeHours }) {
   const timezone = location?.timezone || "Asia/Manila";
   const dateKey = getLocalDateKey(scheduledStartAt, timezone);
   const startMinutes = getLocalTimeMinutes(scheduledStartAt, timezone);
   const endMinutes = getLocalTimeMinutes(scheduledEndAt, timezone);
   const crossesMidnight = getLocalDateKey(scheduledEndAt, timezone) !== dateKey;
+  const clockShift = bookingCrossesClockShift({
+    scheduledStartAt, scheduledEndAt, dateKey, endDateKey: getLocalDateKey(scheduledEndAt, timezone),
+    startMinutes, endMinutes
+  });
   const hours = storeHours || (typeof storeLocationRepository.listHoursByLocationId === "function"
     ? await storeLocationRepository.listHoursByLocationId(location._id, { client })
     : []);
@@ -610,14 +662,11 @@ async function getBookingAvailabilityDecision({ availability, location, service,
       (!exception.serviceId || String(exception.serviceId) === String(service._id))
   );
 
-  const blockingException = blockingExceptionForBooking({
-    exceptions: availability.exceptions,
-    serviceId: service._id,
-    dateKey,
+  const blockingException = findBlockingException({
+    exceptions: availability.exceptions, serviceId: service._id, clockShift,
+    scheduledStartAt, scheduledEndAt, timezone, dateKey,
     endDateKey: getLocalDateKey(new Date(scheduledEndAt.getTime() - 1), timezone),
-    crossesMidnight,
-    startMinutes,
-    endMinutes
+    crossesMidnight, startMinutes, endMinutes
   });
   if (blockingException) {
     return {
@@ -628,7 +677,8 @@ async function getBookingAvailabilityDecision({ availability, location, service,
 
   const availableException = matchingExceptions.find((exception) =>
     exception.isAvailable &&
-      (!exception.startsAt || bookingFitsRule(exception, startMinutes, endMinutes, crossesMidnight))
+      availableExceptionFitsBooking({ exception, clockShift, scheduledStartAt, scheduledEndAt,
+        timezone, startMinutes, endMinutes, crossesMidnight })
   );
   if (availableException && fitsStoreHours) {
     return {

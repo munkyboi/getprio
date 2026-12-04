@@ -748,6 +748,37 @@ test("elapsed booking duration can use the repeated fall hour inside a short wal
   assert.deepEqual(funded.map((slot) => slot.startAt), expected);
 });
 
+test("fall-clock timed exceptions check every occupied occurrence without blocking unrelated repeated minutes", async () => {
+  const base = {
+    locationOverride: { timezone: "America/New_York" },
+    availability: { blocks: [], exceptions: [{ exceptionDate: "2027-11-07", startsAt: "01:45", endsAt: "02:00", isAvailable: false }] },
+    hours: [{ weekday: 0, opensAt: "00:00", closesAt: "04:00", isClosed: false }]
+  };
+  const hour = buildBookingService({ ...base, serviceOverride: { durationMinutes: 60 } });
+  const halfHour = buildBookingService({ ...base, serviceOverride: { durationMinutes: 30 } });
+  const request = { tenantSlug: "demo", locationSlug: "main", serviceSlug: "consultation", date: "2027-11-07", slotIntervalMinutes: 30 };
+  const hourSlots = await hour.listBookingSlots(request);
+  const shortSlots = await halfHour.listBookingSlots(request);
+  assert.equal(hourSlots.some((slot) => slot.startAt === "2027-11-07T05:30:00.000Z"), false);
+  assert.equal(shortSlots.some((slot) => slot.startAt === "2027-11-07T06:00:00.000Z"), true);
+  assert.equal(shortSlots.some((slot) => slot.startAt === "2027-11-07T06:30:00.000Z"), false);
+  const schedule = {
+    tenant: { _id: "tenant-1" }, location: { _id: "location-1", timezone: "America/New_York" }, service,
+    scheduledStartAt: new Date("2027-11-07T05:30:00.000Z"), scheduledEndAt: new Date("2027-11-07T06:30:00.000Z")
+  };
+  await assert.rejects(hour.assertServiceScheduleAvailability(schedule), (error) => error.statusCode === 409);
+
+  const availableRules = {
+    blocks: [{ _id: "later", serviceId: null, weekday: 0, startsAt: "03:00", endsAt: "04:00", capacity: 1, isActive: true }],
+    exceptions: [{ exceptionDate: "2027-11-07", startsAt: "01:30", endsAt: "02:00", isAvailable: true, capacity: 1 }]
+  };
+  const available = buildBookingService({ ...base, serviceOverride: { durationMinutes: 60 }, availability: availableRules });
+  assert.equal((await available.listBookingSlots(request)).some((slot) => slot.startAt === "2027-11-07T05:30:00.000Z"), false);
+  await assert.rejects(available.assertServiceScheduleAvailability(schedule), (error) => error.statusCode === 409);
+  const availableHalfHour = buildBookingService({ ...base, serviceOverride: { durationMinutes: 30 }, availability: availableRules });
+  assert.equal((await availableHalfHour.listBookingSlots(request)).some((slot) => slot.startAt === "2027-11-07T06:30:00.000Z"), true);
+});
+
 test("adjacent weekday windows continue through midnight, while a real midnight gap stays closed", async () => {
   const request = { tenantSlug: "demo", locationSlug: "main", serviceSlug: "consultation", date: "2026-07-06", slotIntervalMinutes: 30 };
   const base = { serviceOverride: { durationMinutes: 90 }, availability: { blocks: [], exceptions: [] } };
