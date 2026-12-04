@@ -562,12 +562,31 @@ function storeHourWindowsForDate(hours, dateKey) {
 function storeHoursAllowBooking({ hours, scheduledStartAt, scheduledEndAt, timezone = "Asia/Manila" }) {
   if (!hours.length) return false;
   if (scheduledEndAt <= scheduledStartAt) return false;
-  const dateKey = getLocalDateKey(scheduledStartAt, timezone);
-  return storeHourWindowsForDate(hours, dateKey).some((window) => {
-    const opensAt = wallClockInstants(dateKey, window.startMinutes, timezone)[0];
-    const closesAt = wallClockInstants(dateKey, window.endMinutes, timezone).at(-1);
-    return opensAt && closesAt && scheduledStartAt >= opensAt && scheduledEndAt <= closesAt;
+  const formatter = new Intl.DateTimeFormat("en-US", {
+    timeZone: timezone, weekday: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23"
   });
+  const openHours = hours.filter((hour) => !hour.isClosed && hour.opensAt && hour.closesAt).map((hour) => ({
+    weekday: Number(hour.weekday), open: minutesFromTime(hour.opensAt), close: minutesFromTime(hour.closesAt)
+  }));
+  for (let timestamp = Math.floor(scheduledStartAt.getTime() / 60_000) * 60_000;
+    timestamp < scheduledEndAt.getTime(); timestamp += 60_000) {
+    const parts = formatter.formatToParts(new Date(timestamp));
+    const weekday = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+      .indexOf(parts.find((part) => part.type === "weekday")?.value);
+    const minute = Number(parts.find((part) => part.type === "hour")?.value) * 60 +
+      Number(parts.find((part) => part.type === "minute")?.value);
+    if (!openHours.some((hour) => storeHourContainsLocalMinute(hour, weekday, minute))) return false;
+  }
+  return true;
+}
+
+function storeHourContainsLocalMinute(hour, weekday, minute) {
+  if (hour.weekday === weekday) {
+    if (hour.open < hour.close) return minute >= hour.open && minute < hour.close;
+    return minute >= hour.open;
+  }
+  return hour.weekday === (weekday + 6) % 7 && hour.close <= hour.open &&
+    hour.close > 0 && minute < hour.close;
 }
 
 async function assertAvailabilityAllowsBooking({ availability, location, service, scheduledStartAt, scheduledEndAt }) {
@@ -1223,14 +1242,12 @@ async function listBookingSlots({
   return result.slots.map(({ executionMode: _executionMode, items: _items, ...slot }) => slot);
 }
 
-function groupFundedWindowSlots({ window, dateKey, timezone, durationMinutes }) {
-  const windowEndAt = wallClockInstants(dateKey, window.endMinutes, timezone).at(-1);
-  if (!windowEndAt) return [];
+function groupFundedWindowSlots({ window, dateKey, timezone, durationMinutes, hours }) {
   const slots = [];
   for (let minute = window.startMinutes; minute < window.endMinutes; minute += 30) {
     for (const startAt of wallClockInstants(dateKey, minute, timezone)) {
       const endAt = new Date(startAt.getTime() + durationMinutes * 60 * 1000);
-      if (startAt.getTime() > Date.now() && endAt <= windowEndAt) {
+      if (startAt.getTime() > Date.now() && storeHoursAllowBooking({ hours, scheduledStartAt: startAt, scheduledEndAt: endAt, timezone })) {
         slots.push({
           startAt: startAt.toISOString(), endAt: endAt.toISOString(),
           remainingCapacity: 1, isAvailable: true
@@ -1275,7 +1292,7 @@ async function listGroupFundedCandidateSlots({ tenantSlug: tenantSlugValue, loca
   const timezone = location.timezone || "Asia/Manila";
   const slots = new Map();
   for (const window of storeHourWindowsForDate(hours, dateKey)) {
-    for (const slot of groupFundedWindowSlots({ window, dateKey, timezone, durationMinutes })) {
+    for (const slot of groupFundedWindowSlots({ window, dateKey, timezone, durationMinutes, hours })) {
       slots.set(slot.startAt, slot);
     }
   }

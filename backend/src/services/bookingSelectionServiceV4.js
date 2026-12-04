@@ -191,15 +191,23 @@ function ruleInterval(rule,date,timezone){
  return{start:time.localDateTimeToInstant({...date,hour:sh,minute:sm},timezone),end:time.localDateTimeToInstant({...localDate(date,rule.ends_next_day?1:0),hour:eh,minute:em},timezone)};
 }
 function covers(intervals,start,end){let cursor=start.getTime();for(const interval of intervals.sort((a,b)=>a.start-b.start)){if(interval.start.getTime()>cursor)break;cursor=Math.max(cursor,interval.end.getTime());if(cursor>=end.getTime())return true;}return false;}
-function coversContinuousStoreHours(hours,start,end,timezone){
- let cursor=start;
- for(let hop=0;hop<hours.length*2+2;hop++){
-   const interval=time.resolveEffectiveStoreInterval({now:cursor,timezone,hours});
-   if(!interval||interval.closesAt<=cursor)return false;
-   if(end<=interval.closesAt)return true;
-   cursor=interval.closesAt;
+function storeMinuteOpen(hour,weekday,minute){
+ if(hour.weekday===weekday){
+   if(hour.open<hour.close)return minute>=hour.open&&minute<hour.close;
+   return minute>=hour.open;
  }
- return false;
+ return hour.weekday===(weekday+6)%7&&hour.close<=hour.open&&hour.close>0&&minute<hour.close;
+}
+function coversContinuousStoreHours(hours,start,end,timezone){
+ const openHours=hours.filter(hour=>!hour.isClosed&&hour.opensAt&&hour.closesAt).map(hour=>{
+   const [sh,sm]=String(hour.opensAt).split(':').map(Number),[eh,em]=String(hour.closesAt).split(':').map(Number);
+   return{weekday:Number(hour.weekday),open:sh*60+sm,close:eh*60+em};
+ });
+ for(let timestamp=Math.floor(start.getTime()/time.MINUTE_MS)*time.MINUTE_MS;timestamp<end.getTime();timestamp+=time.MINUTE_MS){
+   const parts=time.getZonedParts(new Date(timestamp),timezone),minute=parts.hour*60+parts.minute;
+   if(!openHours.some(hour=>storeMinuteOpen(hour,parts.weekday,minute)))return false;
+ }
+ return start<end;
 }
 async function assertSchedule(client,scope,items,scheduledStartAt,{allowPast=false,executionMode='parallel'}={}){
  const intervals=future.scheduledIntervals(items,scheduledStartAt,executionMode);

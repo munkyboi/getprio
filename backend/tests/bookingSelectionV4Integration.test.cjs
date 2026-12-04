@@ -55,6 +55,27 @@ test('V4 booking schedule crosses adjacent store windows but never a split gap',
  await assert.rejects(v4.assertSchedule(client,{tenantId:'7',locationId:'8'},input,'2026-07-06T03:30:00Z'),{code:'BOOKING_DURATION_EXCEEDS_STORE_HOURS'});
  assert.equal(JSON.stringify(input),before);
 });
+test('V4 store hours honor both fall-back split gaps and spring-forward nonexistent closing times',async()=>{
+ const input=[{serviceId:'1',durationMinutes:30}];
+ let hours=[
+   {weekday:0,opensAt:'00:00:00',closesAt:'01:30:00',isClosed:false},
+   {weekday:0,opensAt:'01:45:00',closesAt:'04:00:00',isClosed:false}
+ ];
+ const client={query:async(sql)=>{
+   if(sql.includes('FROM store_locations'))return{rows:[{timezone:'America/New_York',is_active:true,observed_at:'2026-12-01T00:00:00Z'}]};
+   if(sql.includes('FROM store_hours'))return{rows:hours};
+   if(sql.includes('vendor_availability_exceptions')||sql.includes('vendor_availability_blocks'))return{rows:[]};
+   throw Error(sql);
+ }};
+ const scope={tenantId:'7',locationId:'8'};
+ await v4.assertSchedule(client,scope,input,'2027-11-07T05:00:00Z');
+ await assert.rejects(v4.assertSchedule(client,scope,input,'2027-11-07T05:15:00Z'),{code:'BOOKING_DURATION_EXCEEDS_STORE_HOURS'});
+ await assert.rejects(v4.assertSchedule(client,scope,input,'2027-11-07T06:15:00Z'),{code:'BOOKING_DURATION_EXCEEDS_STORE_HOURS'});
+ hours=[{weekday:0,opensAt:'00:00:00',closesAt:'02:30:00',isClosed:false}];
+ await v4.assertSchedule(client,scope,input,'2027-03-14T05:00:00Z');
+ await v4.assertSchedule(client,scope,input,'2027-03-14T06:30:00Z');
+ await assert.rejects(v4.assertSchedule(client,scope,input,'2027-03-14T06:45:00Z'),{code:'BOOKING_DURATION_EXCEEDS_STORE_HOURS'});
+});
 test('V4 real PostgreSQL schedule rechecks adjacent and split hours without touching a confirmed booking',{
  skip:!process.env.RESOURCE_LEDGER_TEST_DATABASE_URL
 },async()=>{
@@ -77,6 +98,15 @@ test('V4 real PostgreSQL schedule rechecks adjacent and split hours without touc
    await v4.assertSchedule(pool,{tenantId:'7',locationId:'8'},input,'2030-07-08T03:30:00Z');
    await pool.query("UPDATE store_hours SET opens_at='13:00' WHERE opens_at='12:00'");
    await assert.rejects(v4.assertSchedule(pool,{tenantId:'7',locationId:'8'},input,'2030-07-08T03:30:00Z'),{code:'BOOKING_DURATION_EXCEEDS_STORE_HOURS'});
+   await pool.query("UPDATE store_locations SET timezone='America/New_York' WHERE id=8");
+   await pool.query('DELETE FROM store_hours');
+   await pool.query("INSERT INTO store_hours(location_id,weekday,opens_at,closes_at,is_closed) VALUES(8,0,'00:00','01:30',FALSE),(8,0,'01:45','04:00',FALSE)");
+   const halfHour=[{serviceId:'1',durationMinutes:30}];
+   await v4.assertSchedule(pool,{tenantId:'7',locationId:'8'},halfHour,'2027-11-07T05:00:00Z');
+   await assert.rejects(v4.assertSchedule(pool,{tenantId:'7',locationId:'8'},halfHour,'2027-11-07T05:15:00Z'),{code:'BOOKING_DURATION_EXCEEDS_STORE_HOURS'});
+   await pool.query("UPDATE store_hours SET closes_at='02:30' WHERE opens_at='00:00'");
+   await pool.query("DELETE FROM store_hours WHERE opens_at='01:45'");
+   await v4.assertSchedule(pool,{tenantId:'7',locationId:'8'},halfHour,'2027-03-14T05:00:00Z');
    assert.deepEqual((await pool.query('SELECT status FROM bookings')).rows.map(row=>row.status),['confirmed']);
  }finally{
    await pool.end();await admin.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`);await admin.end();

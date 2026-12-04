@@ -821,6 +821,51 @@ test("fall-clock weekly containment retains previous-day overnight carry and ful
   }
 });
 
+test("fall split store hours keep both repeated closures closed in slots and final admission", async () => {
+  const bookingService = buildBookingService({
+    locationOverride: { timezone: "America/New_York" }, serviceOverride: { durationMinutes: 30 },
+    availability: { blocks: [], exceptions: [] },
+    hours: [
+      { weekday: 0, opensAt: "00:00", closesAt: "01:30", isClosed: false },
+      { weekday: 0, opensAt: "01:45", closesAt: "04:00", isClosed: false }
+    ]
+  });
+  const request = { tenantSlug: "demo", locationSlug: "main", serviceSlug: "consultation", date: "2027-11-07", slotIntervalMinutes: 15 };
+  const starts = (await bookingService.listBookingSlots(request)).map((slot) => slot.startAt);
+  assert.equal(starts.includes("2027-11-07T05:00:00.000Z"), true);
+  assert.equal(starts.includes("2027-11-07T05:15:00.000Z"), false);
+  assert.equal(starts.includes("2027-11-07T06:15:00.000Z"), false);
+  const funded = await bookingService.listGroupFundedCandidateSlots({ ...request, durationMinutes: 60 });
+  assert.equal(funded.some((slot) => slot.startAt === "2027-11-07T05:00:00.000Z"), false);
+  assert.equal(funded.some((slot) => slot.startAt === "2027-11-07T06:00:00.000Z"), false);
+  const schedule = {
+    tenant: { _id: "tenant-1" }, location: { _id: "location-1", timezone: "America/New_York" }, service,
+    scheduledStartAt: new Date("2027-11-07T05:15:00.000Z"), scheduledEndAt: new Date("2027-11-07T05:45:00.000Z")
+  };
+  await assert.rejects(bookingService.assertServiceScheduleAvailability(schedule), (error) => error.statusCode === 409);
+});
+
+test("spring nonexistent close boundary preserves earlier open slots and final admission", async () => {
+  const bookingService = buildBookingService({
+    locationOverride: { timezone: "America/New_York" }, serviceOverride: { durationMinutes: 30 },
+    availability: { blocks: [], exceptions: [] },
+    hours: [{ weekday: 0, opensAt: "00:00", closesAt: "02:30", isClosed: false }]
+  });
+  const request = { tenantSlug: "demo", locationSlug: "main", serviceSlug: "consultation", date: "2027-03-14", slotIntervalMinutes: 30 };
+  const starts = (await bookingService.listBookingSlots(request)).map((slot) => slot.startAt);
+  assert.equal(starts.includes("2027-03-14T05:00:00.000Z"), true);
+  assert.equal(starts.includes("2027-03-14T05:30:00.000Z"), true);
+  assert.equal(starts.includes("2027-03-14T06:30:00.000Z"), true);
+  const funded = await bookingService.listGroupFundedCandidateSlots({ ...request, durationMinutes: 30 });
+  assert.equal(funded.some((slot) => slot.startAt === "2027-03-14T05:00:00.000Z"), true);
+  assert.equal(funded.some((slot) => slot.startAt === "2027-03-14T06:30:00.000Z"), true);
+  const schedule = {
+    tenant: { _id: "tenant-1" }, location: { _id: "location-1", timezone: "America/New_York" }, service,
+    scheduledStartAt: new Date("2027-03-14T05:00:00.000Z"), scheduledEndAt: new Date("2027-03-14T05:30:00.000Z")
+  };
+  await assert.doesNotReject(bookingService.assertServiceScheduleAvailability(schedule));
+});
+
 test("adjacent weekday windows continue through midnight, while a real midnight gap stays closed", async () => {
   const request = { tenantSlug: "demo", locationSlug: "main", serviceSlug: "consultation", date: "2026-07-06", slotIntervalMinutes: 30 };
   const base = { serviceOverride: { durationMinutes: 90 }, availability: { blocks: [], exceptions: [] } };
