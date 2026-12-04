@@ -158,7 +158,10 @@ export default function MaintenanceBoundary({ children, renderPresentation }: { 
       const current = queryClient.getQueryData<Status>(STATUS_KEY);
       if (current && BigInt(current.revision) >= hintRevision) return;
       const wait = Math.max(lastHintRead + 5_000 - Date.now(), retryAt.current - Date.now(), 0);
-      if (wait) { if (!hintTimer) hintTimer = setTimeout(() => { hintTimer = null; processHint(); }, wait); return; }
+      if (wait) {
+        if (!hintTimer) { hintTimer = setTimeout(() => { hintTimer = null; processHint(); }, wait); }
+        return;
+      }
       lastHintRead = Date.now();
       hintReading = true;
       const requestedRevision = hintRevision;
@@ -186,7 +189,11 @@ export default function MaintenanceBoundary({ children, renderPresentation }: { 
       });
     };
     const visibility = () => {
-      if (isHidden()) { coordinator?.stop(); coordinator = null; closeStream(); clearTimer(); if (hintTimer) clearTimeout(hintTimer); hintTimer = null; }
+      if (isHidden()) {
+        coordinator?.stop(); coordinator = null; closeStream(); clearTimer();
+        if (hintTimer) { clearTimeout(hintTimer); }
+        hintTimer = null;
+      }
       else {
         startCoordination();
         if (Date.now() >= retryAt.current) void refetch.current().then(result => {
@@ -207,7 +214,11 @@ export default function MaintenanceBoundary({ children, renderPresentation }: { 
     };
     document.addEventListener('visibilitychange', visibility);
     startCoordination();
-    return () => { coordinator?.stop(); coordinator = null; closed = true; closeStream(); clearTimer(); if (hintTimer) clearTimeout(hintTimer); document.removeEventListener('visibilitychange', visibility); retryAction.current = () => {}; };
+    return () => {
+      coordinator?.stop(); coordinator = null; closed = true; closeStream(); clearTimer();
+      if (hintTimer) { clearTimeout(hintTimer); }
+      document.removeEventListener('visibilitychange', visibility); retryAction.current = () => {};
+    };
   }, [initialCheckPending, queryClient]);
   const staffPath = pathname.startsWith('/dashboard') && activeMemberships(user?.tenants || []).length > 0;
   // This only keeps the return UI reachable. The backend independently verifies
