@@ -181,30 +181,17 @@ jobs:
             printf 'PLATFORM_RELEASE_EVIDENCE_SECRET=%s\n' "${PLATFORM_RELEASE_EVIDENCE_SECRET}"
           } > "${production_env_file}"
 
-          scp \
-            -4 \
-            -o ConnectTimeout=20 \
-            -o ConnectionAttempts=3 \
-            -i ~/.ssh/digitalocean_deploy_key \
-            -P "${DO_PORT}" \
-            "${production_env_file}" \
-            "${DO_USER}@${DO_HOST}:${DO_APP_DIR}/.production.env"
-
-          ssh \
-            -4 \
-            -o ConnectTimeout=20 \
-            -o ConnectionAttempts=3 \
-            -o ServerAliveInterval=15 \
-            -o ServerAliveCountMax=2 \
-            -i ~/.ssh/digitalocean_deploy_key \
-            -p "${DO_PORT}" \
-            "${DO_USER}@${DO_HOST}" \
-            "DO_APP_DIR='${DO_APP_DIR}' DEPLOY_SHA='${DEPLOY_SHA}' DEPLOY_BRANCH='${DEPLOY_BRANCH}' bash -s" <<'REMOTE'
+          runtime_payload_dir="$(mktemp -d "${RUNNER_TEMP}/getprio-runtime-payload.XXXXXX")"
+          chmod 700 "${runtime_payload_dir}"
+          trap 'rm -f "${production_env_file}"; rm -rf -- "${runtime_payload_dir}"' EXIT
+          cp "${production_env_file}" "${runtime_payload_dir}/production.env"
+          runtime_lock_encoded="$(base64 < scripts/getprio-runtime-lock.py | tr -d '\n')"
+          cat > "${runtime_payload_dir}/deploy.sh" <<'REMOTE'
           set -euo pipefail
 
           cd "${DO_APP_DIR}"
 
-          production_patch_file="${DO_APP_DIR}/.production.env"
+          production_patch_file="${RUNTIME_STAGE}/production.env"
           production_env_file="${DO_APP_DIR}/.env"
           production_tmp_file="$(mktemp "${DO_APP_DIR}/.env.XXXXXX")"
           trap 'rm -f "${production_patch_file}" "${production_tmp_file}"' EXIT
@@ -407,6 +394,13 @@ jobs:
           pm2 restart getprio-api --update-env
           pm2 save
           REMOTE
+
+          tar -C "${runtime_payload_dir}" -cf - production.env deploy.sh | ssh \
+            -4 -o ConnectTimeout=20 -o ConnectionAttempts=3 \
+            -o ServerAliveInterval=15 -o ServerAliveCountMax=2 \
+            -i ~/.ssh/digitalocean_deploy_key -p "${DO_PORT}" \
+            "${DO_USER}@${DO_HOST}" \
+            "DO_APP_DIR='${DO_APP_DIR}' DEPLOY_SHA='${DEPLOY_SHA}' DEPLOY_BRANCH='${DEPLOY_BRANCH}' python3 -c 'exec(__import__(\"base64\").b64decode(\"${runtime_lock_encoded}\"))' --lock-file /root/getprio-runtime-lock/writer.lock --timeout 300 -- bash -c 'set -euo pipefail; [ \"\$(id -u)\" = 0 ]; umask 077; RUNTIME_STAGE=\$(mktemp -d /root/getprio-runtime-lock/stage.XXXXXX); export RUNTIME_STAGE; trap '\\''rm -rf -- \"\${RUNTIME_STAGE}\"'\\'' EXIT; tar -xf - -C \"\${RUNTIME_STAGE}\"; bash \"\${RUNTIME_STAGE}/deploy.sh\"'"
 
       - name: Authenticated Platform post-deploy smoke (report-only)
         if: steps.deploy-production.outcome == 'success'
