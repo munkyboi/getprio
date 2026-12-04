@@ -6,6 +6,7 @@ const DEFAULT_PUBLIC_BOARD_THEME = {
   heroSubtitle: "",
   logoUrl: "",
   logoFit: "contain",
+  logoBackgroundColor: "",
   backgroundImageUrl: "",
   backgroundImageFit: "cover",
   pageBackgroundImageUrl: "",
@@ -70,6 +71,14 @@ function normalizeColor(value, fallback) {
   return fallback;
 }
 
+function normalizeLogoBackgroundColor(value, fallback = "") {
+  if (value == null) return fallback;
+  if (typeof value !== "string") return fallback;
+  const text = value.trim();
+  if (text === "") return "";
+  return /^#[0-9a-f]{8}$/i.test(text) ? text.toUpperCase() : fallback;
+}
+
 function normalizeText(value, fallback, maxLength) {
   return String(value ?? fallback ?? "").trim().slice(0, maxLength);
 }
@@ -113,6 +122,7 @@ function normalizeTheme(input = {}, fallback = DEFAULT_PUBLIC_BOARD_THEME) {
     heroSubtitle: normalizeText(input.heroSubtitle, fallback.heroSubtitle, 220),
     logoUrl: normalizeUrl(input.logoUrl || fallback.logoUrl),
     logoFit: normalizeBackgroundImageFit(input.logoFit, fallback.logoFit),
+    logoBackgroundColor: normalizeLogoBackgroundColor(input.logoBackgroundColor, fallback.logoBackgroundColor),
     backgroundImageUrl: normalizeUrl(input.backgroundImageUrl || fallback.backgroundImageUrl),
     backgroundImageFit: normalizeBackgroundImageFit(input.backgroundImageFit, fallback.backgroundImageFit),
     pageBackgroundImageUrl: normalizeUrl(input.pageBackgroundImageUrl || fallback.pageBackgroundImageUrl),
@@ -139,6 +149,7 @@ function normalizeProfileMediaTheme(theme) {
   return normalizeTheme({
     logoUrl: theme?.logoUrl,
     logoFit: theme?.logoFit,
+    logoBackgroundColor: theme?.logoBackgroundColor,
     backgroundImageUrl: theme?.backgroundImageUrl,
     backgroundImageFit: theme?.backgroundImageFit
   });
@@ -261,44 +272,49 @@ async function getResolvedTheme(tenantId, locationId, options = {}) {
   return formatTheme("fallback", DEFAULT_PUBLIC_BOARD_THEME);
 }
 
-async function upsertTenantDefaultTheme({ tenantId, theme, userId }, options = {}) {
+async function upsertTenantDefaultTheme({ tenantId, theme, userId, hasLogoBackgroundColor }, options = {}) {
   const queryClient = buildQueryClient(options.client);
   const result = await queryClient.query(
     `
       INSERT INTO public_board_themes (tenant_id, location_id, theme, updated_by_user_id)
       VALUES ($1, NULL, $2::JSONB, $3)
       ON CONFLICT (tenant_id) WHERE location_id IS NULL
-      DO UPDATE SET theme = EXCLUDED.theme, updated_by_user_id = EXCLUDED.updated_by_user_id
+      DO UPDATE SET theme = CASE WHEN $4::boolean THEN EXCLUDED.theme ELSE
+        jsonb_set(EXCLUDED.theme, '{logoBackgroundColor}', COALESCE(public_board_themes.theme->'logoBackgroundColor', '""'::jsonb))
+      END, updated_by_user_id = EXCLUDED.updated_by_user_id
       RETURNING ${THEME_COLUMNS}
     `,
-    [Number(tenantId), JSON.stringify(normalizeTheme(theme)), userId ? Number(userId) : null]
+    [Number(tenantId), JSON.stringify(normalizeTheme(theme)), userId ? Number(userId) : null, hasLogoBackgroundColor]
   );
 
   return mapTheme(result.rows[0]);
 }
 
-async function upsertLocationTheme({ tenantId, locationId, theme, userId }, options = {}) {
+async function upsertLocationTheme({ tenantId, locationId, theme, userId, hasLogoBackgroundColor }, options = {}) {
   const queryClient = buildQueryClient(options.client);
   const result = await queryClient.query(
     `
       INSERT INTO public_board_themes (tenant_id, location_id, theme, updated_by_user_id)
       VALUES ($1, $2, $3::JSONB, $4)
       ON CONFLICT (location_id) WHERE location_id IS NOT NULL
-      DO UPDATE SET theme = EXCLUDED.theme, updated_by_user_id = EXCLUDED.updated_by_user_id
+      DO UPDATE SET theme = CASE WHEN $5::boolean THEN EXCLUDED.theme ELSE
+        jsonb_set(EXCLUDED.theme, '{logoBackgroundColor}', COALESCE(public_board_themes.theme->'logoBackgroundColor', '""'::jsonb))
+      END, updated_by_user_id = EXCLUDED.updated_by_user_id
       RETURNING ${THEME_COLUMNS}
     `,
     [
       Number(tenantId),
       Number(locationId),
       JSON.stringify(normalizeTheme(theme)),
-      userId ? Number(userId) : null
+      userId ? Number(userId) : null,
+      hasLogoBackgroundColor
     ]
   );
 
   return mapTheme(result.rows[0]);
 }
 
-async function applyThemeToAllLocations({ tenantId, theme, userId }, options = {}) {
+async function applyThemeToAllLocations({ tenantId, theme, userId, hasLogoBackgroundColor }, options = {}) {
   const queryClient = buildQueryClient(options.client);
   const locations = await queryClient.query(
     `SELECT id FROM store_locations WHERE tenant_id = $1`,
@@ -310,12 +326,14 @@ async function applyThemeToAllLocations({ tenantId, theme, userId }, options = {
       tenantId,
       locationId: location.id,
       theme,
-      userId
+      userId,
+      hasLogoBackgroundColor
     }, { client: queryClient });
   }
 }
 
 async function saveTheme({ tenantId, locationId, theme, applyToAllLocations, userId }) {
+  const hasLogoBackgroundColor = Object.hasOwn(theme ?? {}, "logoBackgroundColor");
   const normalizedTheme = normalizeTheme(theme);
 
   return db.withTransaction(async (client) => {
@@ -323,12 +341,14 @@ async function saveTheme({ tenantId, locationId, theme, applyToAllLocations, use
       const tenantTheme = await upsertTenantDefaultTheme({
         tenantId,
         theme: normalizedTheme,
-        userId
+        userId,
+        hasLogoBackgroundColor
       }, { client });
       await applyThemeToAllLocations({
         tenantId,
         theme: normalizedTheme,
-        userId
+        userId,
+        hasLogoBackgroundColor
       }, { client });
 
       return {
@@ -341,7 +361,8 @@ async function saveTheme({ tenantId, locationId, theme, applyToAllLocations, use
       const tenantTheme = await upsertTenantDefaultTheme({
         tenantId,
         theme: normalizedTheme,
-        userId
+        userId,
+        hasLogoBackgroundColor
       }, { client });
 
       return {
@@ -354,7 +375,8 @@ async function saveTheme({ tenantId, locationId, theme, applyToAllLocations, use
       tenantId,
       locationId,
       theme: normalizedTheme,
-      userId
+      userId,
+      hasLogoBackgroundColor
     }, { client });
 
     return {

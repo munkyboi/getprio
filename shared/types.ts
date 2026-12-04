@@ -1267,6 +1267,8 @@ export interface PublicBoardThemeSettings {
   heroSubtitle: string;
   logoUrl: string;
   logoFit: PublicBoardThemeBackgroundFit;
+  /** Optional CSS #RRGGBBAA color; empty or missing retains the existing background. */
+  logoBackgroundColor?: string;
   backgroundImageUrl: string;
   backgroundImageFit: PublicBoardThemeBackgroundFit;
   pageBackgroundImageUrl: string;
