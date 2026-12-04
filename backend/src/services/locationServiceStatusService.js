@@ -25,6 +25,34 @@ function validateChanges(changes) {
   });
 }
 
+async function resolveLocations(client, tenantId, branchIds, entries) {
+  const resolvedIds = new Set();
+  return entries.reduce(async (previous, entry) => {
+    const selected = await previous;
+    const location = await locations.findLocationByTenantAndSlug(tenantId, entry.locationSlug, { client });
+    if (!location || !location.isActive || !branchIds.includes(String(location._id))) {
+      throw Object.assign(new Error("An active location in this business is required."), { statusCode: 404 });
+    }
+    const locationId = String(location._id);
+    if (resolvedIds.has(locationId)) throw invalid("Each location may appear only once.");
+    resolvedIds.add(locationId);
+    selected.push({ ...entry, locationId });
+    return selected;
+  }, Promise.resolve([]));
+}
+
+async function applyStatuses(client, tenantId, serviceId, selected) {
+  return selected.reduce(async (previous, entry) => {
+    const results = await previous;
+    const current = await mappings.findLocationServiceByLocationAndServiceId(tenantId, entry.locationId, serviceId, { client });
+    const mapping = !current && !entry.isActive ? null : await mappings.setLocationServiceActive({
+      tenantId, locationId: entry.locationId, serviceId, isActive: entry.isActive
+    }, { client });
+    results.push({ locationSlug: entry.locationSlug, locationService: mapping });
+    return results;
+  }, Promise.resolve([]));
+}
+
 /** Internal, unmounted command. Legacy reactivation must be an explicit enable action. */
 async function setLocationServiceStatuses(tenant, serviceSlug, changes, options = {}) {
   const entries = validateChanges(changes);
@@ -38,18 +66,7 @@ async function setLocationServiceStatuses(tenant, serviceSlug, changes, options 
     }
     await admission.admit({ tenantId: tenant._id, featureKey: options.catalogMode, client, lockPolicy: true });
 
-    const selected = [];
-    const resolvedIds = new Set();
-    for (const entry of entries) {
-      const location = await locations.findLocationByTenantAndSlug(tenant._id, entry.locationSlug, { client });
-      if (!location || !location.isActive || !branchIds.includes(String(location._id))) {
-        throw Object.assign(new Error("An active location in this business is required."), { statusCode: 404 });
-      }
-      const locationId = String(location._id);
-      if (resolvedIds.has(locationId)) throw invalid("Each location may appear only once.");
-      resolvedIds.add(locationId);
-      selected.push({ ...entry, locationId });
-    }
+    const selected = await resolveLocations(client, tenant._id, branchIds, entries);
 
     const normalizeLegacy = !service.isActive && selected.some(entry => entry.isActive);
     if (normalizeLegacy && options.reactivateLegacy !== true) {
@@ -61,14 +78,7 @@ async function setLocationServiceStatuses(tenant, serviceSlug, changes, options 
       updatedService = await services.updateService(service._id, { isActive: true }, { client });
     }
 
-    const results = [];
-    for (const entry of selected) {
-      const current = await mappings.findLocationServiceByLocationAndServiceId(tenant._id, entry.locationId, service._id, { client });
-      const mapping = !current && !entry.isActive ? null : await mappings.setLocationServiceActive({
-        tenantId: tenant._id, locationId: entry.locationId, serviceId: service._id, isActive: entry.isActive
-      }, { client });
-      results.push({ locationSlug: entry.locationSlug, locationService: mapping });
-    }
+    const results = await applyStatuses(client, tenant._id, service._id, selected);
     await advanceBranchRevisions(client, String(tenant._id), normalizeLegacy ? branchIds : selected.map(entry => entry.locationId));
     return { service: updatedService, locations: results };
   });

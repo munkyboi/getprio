@@ -34,6 +34,14 @@ test("changing one location leaves other availability and configuration intact",
   assert.equal(f.state.get("11").isActive, true);
   assert.deepEqual(f.calls.at(-1), ["revisions", "1", ["10"]]);
 });
+test("batch changes are applied in request order inside the catalog transaction", async () => {
+  const f = fixture();
+  const result = await f.service.setLocationServiceStatuses(tenant, "cut", [
+    { locationSlug: "other", isActive: false }, { locationSlug: "main", isActive: false }
+  ], opts);
+  assert.deepEqual(f.calls.filter(call => call[0] === "mapping"), [["mapping", "11", false], ["mapping", "10", false]]);
+  assert.deepEqual(result.locations.map(item => item.locationSlug), ["other", "main"]);
+});
 test("legacy enable requires explicit action and preserves other locations effective inactive", async () => {
   const f = fixture({ globalActive: false });
   await assert.rejects(f.service.setLocationServiceStatuses(tenant, "cut", [{ locationSlug: "main", isActive: true }], opts), { statusCode: 409, code: "LEGACY_SERVICE_REACTIVATION_REQUIRED" });
