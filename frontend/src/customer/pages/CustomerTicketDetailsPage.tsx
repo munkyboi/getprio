@@ -38,12 +38,12 @@ function ticketAlertIntent(status: TicketStatus) {
   return "info";
 }
 
-function TicketNotices({ model: m, ticket, status, statusAnchor }: {
+function TicketNotices({ model: m, ticket, status, statusAnchor }: Readonly<{
   model: TicketModel;
   ticket: FocusTicket;
   status: TicketStatus;
   statusAnchor: RefObject<HTMLDivElement | null>;
-}) {
+}>) {
   return <>
     {ticket ? <Alert data-intent={ticketAlertIntent(status)} role="status" aria-live="polite"><IconInfoCircle /><div ref={statusAnchor} tabIndex={-1}><strong>{status.label}</strong><p>{status.message}</p></div></Alert> : null}
     {m.queueState.label !== "Open" ? <Alert data-intent="info"><IconInfoCircle /><div><strong>{m.queueState.label}</strong><p>{m.queueState.message}</p></div></Alert> : null}
@@ -67,24 +67,27 @@ function ticketRows(model: TicketModel, snapshot: TicketSnapshot, ticket: FocusT
   ];
 }
 
-function TicketQueueStatus({ snapshot, displayWait }: { snapshot: TicketSnapshot; displayWait: number | null | undefined }) {
+function TicketQueueStatus({ snapshot, displayWait }: Readonly<{ snapshot: TicketSnapshot; displayWait: number | null | undefined }>) {
   return <section className="ticket-native-status" aria-label="Current queue"><IconInfoCircle aria-hidden="true"/><div><dl><div><dt>Estimated wait</dt><dd>{displayWait != null ? `${displayWait} min` : "Unavailable"}</dd></div><div><dt>Waiting now</dt><dd>{snapshot.stats.waitingCount ?? "Unavailable"}</dd></div></dl><p>Currently serving <strong>{snapshot.current?.ticketNumber || snapshot.stats.currentTicketNumber || "--"}</strong></p></div></section>;
 }
 
-function TicketPassCard({ model: m, snapshot: s, ticket: t, status, onContact }: {
+function TicketPassCard({ model: m, snapshot: s, ticket: t, status, onContact }: Readonly<{
   model: TicketModel;
   snapshot: TicketSnapshot;
   ticket: FocusTicket;
   status: TicketStatus;
   onContact: () => void;
-}) {
+}>) {
   const skipped = t?.status === "skipped";
   const served = t?.status === "served" || skipped;
   const completed = t?.status === "served" || t?.serviceOutcome === "completed";
   const liveWait = t?.status === "pending_carry_over" || skipped ? null : t?.estimatedWaitMinutes;
   const displayWait = served ? null : liveWait;
   const rows = ticketRows(m, s, t, served, displayWait);
-  const theme = resolveVendorProfileMedia(s.publicBoardTheme?.theme, s.businessProfileTheme?.theme);
+  const theme = resolveVendorProfileMedia(
+    s?.publicBoardTheme?.theme,
+    s?.businessProfileTheme?.theme,
+  );
   return <Card className="ticket-native-pass">
     <div className="ticket-native-first">
       <div className="customer-detail-hero-wrap"><BusinessMedia theme={theme} name={m.businessName} /><div className="customer-detail-hero-actions"><Button variant="ghost" size="icon" aria-label="Contact vendor" onClick={onContact}><IconMail aria-hidden="true" /></Button><Button variant="ghost" render={<Link to={m.vendorDetailsPath} />}>View vendor</Button></div></div>
@@ -100,14 +103,14 @@ function TicketPassCard({ model: m, snapshot: s, ticket: t, status, onContact }:
   </Card>;
 }
 
-function TicketActions({ model: m, ticket: t, status, arrivalPassAvailable, refreshButton, openQr }: {
+function TicketActions({ model: m, ticket: t, status, arrivalPassAvailable, refreshButton, openQr }: Readonly<{
   model: TicketModel;
   ticket: FocusTicket;
   status: TicketStatus;
   arrivalPassAvailable: boolean;
   refreshButton: RefObject<HTMLButtonElement | null>;
   openQr: () => void;
-}) {
+}>) {
   const skipped = t?.status === "skipped";
   const served = t?.status === "served" || skipped;
   const completed = t?.status === "served" || t?.serviceOutcome === "completed";
@@ -137,11 +140,11 @@ function TicketActions({ model: m, ticket: t, status, arrivalPassAvailable, refr
   </>;
 }
 
-function TicketContactDrawer({ snapshot: s, open, onOpenChange }: {
+function TicketContactDrawer({ snapshot: s, open, onOpenChange }: Readonly<{
   snapshot: TicketSnapshot;
   open: boolean;
   onOpenChange: (open: boolean) => void;
-}) {
+}>) {
   const email = s.location?.contactEmail || s.tenant.contactEmail;
   const phone = s.location?.contactPhone || s.tenant.contactPhone;
   return <ControlledDrawer title="Contact vendor" open={open} onOpenChange={onOpenChange}>
@@ -153,7 +156,7 @@ function TicketContactDrawer({ snapshot: s, open, onOpenChange }: {
   </ControlledDrawer>;
 }
 
-function TicketCancellationDrawers({ model: m }: { model: TicketModel }) {
+function TicketCancellationDrawers({ model: m }: Readonly<{ model: TicketModel }>) {
   return <>
     <ControlledDrawer title="Cancel this ticket?" open={m.cancelConfirmOpen} busy={m.cancelSubmitting} onOpenChange={m.setCancelConfirmOpen} footer={<Button disabled={m.cancelSubmitting} onClick={() => void m.handleCancelTicket()}>Confirm cancel</Button>}>
       <div className="customer-page-stack">
@@ -168,7 +171,7 @@ function TicketCancellationDrawers({ model: m }: { model: TicketModel }) {
   </>;
 }
 
-function TicketRatingDrawer({ model: m }: { model: TicketModel }) {
+function TicketRatingDrawer({ model: m }: Readonly<{ model: TicketModel }>) {
   const [composingReview, setComposingReview] = useState(false);
   const [hoveredRating, setHoveredRating] = useState<number | null>(null);
   const reviewContainer = useRef<HTMLDivElement | null>(null);
@@ -203,7 +206,7 @@ function TicketRatingDrawer({ model: m }: { model: TicketModel }) {
     </div>
   </ControlledDrawer>;
 }
-export function TicketView({ model: m }: { model: JoinedQueuePresentationModel }) {
+export function TicketView({ model: m }: Readonly<{ model: JoinedQueuePresentationModel }>) {
   const [params] = useSearchParams();
   const back = m.customerAuthenticated
     ? customerTicketBack(params.get("from"))
@@ -238,7 +241,7 @@ export function TicketView({ model: m }: { model: JoinedQueuePresentationModel }
   return (
     <CustomerPage title="Ticket details" back={back}>
       {m.error ? <CustomerError error={m.error} retry={() => window.location.reload()} /> : null}
-      {!s ? <p role="status">Loading ticket…</p> : <>
+      {!s ? <p><output>Loading ticket…</output></p> : <>
         <TicketNotices model={m} ticket={t} status={ticketStatus} statusAnchor={statusAnchor} />
         <TicketPassCard model={m} snapshot={s} ticket={t} status={ticketStatus} onContact={() => setContact(true)} />
         <TicketActions model={m} ticket={t} status={ticketStatus} arrivalPassAvailable={arrivalPassAvailable} refreshButton={refreshButton} openQr={openQr} />
