@@ -1,6 +1,7 @@
 import { Field, FieldLabel } from "../shadcn/field";
+import { PasswordGuidance } from "../../../components/PasswordGuidance";
 import { CustomerDrawerActions } from "../vendor/ResponsiveDrawer";
-import { createContext, useContext, useState } from "react";
+import { createContext, useContext, useId, useState } from "react";
 import { usePersonalInfoCommand } from "./PersonalInfoDrawer";
 export const CustomerSecurityTask = createContext<
   "all" | "password" | "mfa" | "deletion"
@@ -25,6 +26,7 @@ export function CustomerSecurityView({
   model: CustomerSecurityPresentationModel;
 }) {
   const task = useContext(CustomerSecurityTask);
+  const passwordHelpId = useId();
   const [confirmation, setConfirmation] = useState("");
   const [confirmationError, setConfirmationError] = useState("");
   usePersonalInfoCommand(
@@ -68,7 +70,10 @@ export function CustomerSecurityView({
                 m.setPasswordForm((f) => ({ ...f, currentPassword: v }))
               }
             />
+            <PasswordGuidance id={passwordHelpId} value={m.passwordForm.newPassword} />
             <PasswordField
+              ariaDescribedBy={passwordHelpId}
+              autoComplete="new-password"
               label="New password"
               value={m.passwordForm.newPassword}
               disabled={m.changingPassword}
@@ -77,7 +82,7 @@ export function CustomerSecurityView({
                 m.setPasswordForm((f) => ({ ...f, newPassword: v }))
               }
             />
-            <PasswordField label="Confirm new password" value={confirmation} disabled={m.changingPassword} required onChange={setConfirmation} />
+            <PasswordField autoComplete="new-password" label="Confirm new password" value={confirmation} disabled={m.changingPassword} required onChange={setConfirmation} />
             <p className="customer-muted">Updating your password signs out your active sessions.</p>
             {confirmationError ? <Alert role="alert">{confirmationError}</Alert> : null}
             <CustomerDrawerActions>

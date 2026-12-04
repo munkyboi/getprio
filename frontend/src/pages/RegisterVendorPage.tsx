@@ -4,6 +4,7 @@ import { useForm, useWatch } from "react-hook-form";
 import { z } from "zod";
 import { OperationAlert, OperationButton, OperationPanel } from "../vendor/OperationsUi";
 import { ConfigurationInput, ConfigurationPhone } from "../vendor/ConfigurationUi";
+import { PasswordGuidance } from "../components/PasswordGuidance";
 import { ConfigurationPassword } from "../vendor/AccountFields";
 import { VendorAuthLayout } from "../vendor/VendorAuthLayout";
 import { useNavigate, useSearchParams } from "react-router-dom";
@@ -82,6 +83,7 @@ export default function RegisterVendorPage() {
   const username = useWatch({ control: form.control, name: "username" }) || "";
   const category = useWatch({ control: form.control, name: "category" }) || "";
   const phone = useWatch({ control: form.control, name: "phone" }) || "";
+  const password = useWatch({ control: form.control, name: "password" }) || "";
 
   useEffect(() => {
     if (!user) {
@@ -356,12 +358,17 @@ export default function RegisterVendorPage() {
                 onChange={(nextValue) => form.setValue("phone", nextValue, { shouldValidate: true })}
               />
               {!isAuthenticatedFlow ? (
+                <>
+                <PasswordGuidance id="vendor-registration-password-guidance" value={password} />
                 <ConfigurationPassword
                   label="Password"
+                  autoComplete="new-password"
+                  aria-describedby="vendor-registration-password-guidance"
                   required
                   error={form.formState.errors.password?.message}
                   {...form.register("password")}
                 />
+                </>
               ) : null}
             </div>
             <div className="queue-stack v:mt-4">

@@ -3,6 +3,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 require("tsx/cjs");
+require.extensions[".css"] = () => {};
 const React = require("react");
 global.React = React;
 const { renderToStaticMarkup } = require("react-dom/server");

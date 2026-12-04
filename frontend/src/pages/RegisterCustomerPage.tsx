@@ -6,6 +6,7 @@ import { useEffect, useState } from "react";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
+import { PasswordGuidance } from "../components/PasswordGuidance";
 import { Alert, Button, Paper, PasswordInput, Stack, Text, TextInput, Title } from "@mantine/core";
 import { Navigate, useLocation, useNavigate } from "react-router-dom";
 import type { RegisterCustomerRequest, UsernameAvailabilityResponse } from "@shared";
@@ -212,7 +213,10 @@ export default function RegisterCustomerPage({ renderPresentation, renderLoading
                 value={form.watch("phone")}
                 onChange={(nextValue) => form.setValue("phone", nextValue, { shouldValidate: true })}
               />
+              <PasswordGuidance id="customer-registration-password-guidance" value={form.watch("password") || ""} minimumEight />
               <PasswordInput
+                aria-describedby="customer-registration-password-guidance"
+                autoComplete="new-password"
                 label="Password"
                 required
                 error={form.formState.errors.password?.message}
