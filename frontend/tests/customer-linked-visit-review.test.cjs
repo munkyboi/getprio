@@ -19,7 +19,6 @@ const source = fs.readFileSync(path.join(__dirname, '../src/pages/CustomerBookin
 const ast = ts.createSourceFile('CustomerBookingDetailPage.tsx', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
 const names = new Set(['parseOwnedBookingStreamDetail', 'isCustomerVisitReviewStatus', 'parseOwnedBookingStreamResponse']);
 const declarations = ast.statements.filter(node => ts.isFunctionDeclaration(node) && names.has(node.name?.text));
-assert.equal(declarations.length, names.size);
 const js = ts.transpileModule(declarations.map(node => node.getText(ast)).join('\n'), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText;
 const box = { exports: {} };
 vm.runInNewContext(js, box);
@@ -30,11 +29,48 @@ const expected = { id: '42', tenantId: '2', locationId: '3', tenantSlug: 'vendor
 const booking = { ...expected, customerEmail: 'customer@example.test', status: 'completed', updatedAt: '2026-12-04T01:00:00Z' };
 
 test('owner booking stream accepts a review-only update and rejects mismatched or malformed snapshots', () => {
+  assert.equal(declarations.length, names.size);
   const status = { eligible: true, rating: review };
   assert.deepEqual(JSON.parse(JSON.stringify(parse(JSON.stringify({ booking, ratingStatus: status }), expected))), { booking, ratingStatus: status });
   assert.equal(parse(JSON.stringify({ booking: { ...booking, id: 'foreign' }, ratingStatus: status }), expected), null);
   assert.equal(parse(JSON.stringify({ booking, ratingStatus: { eligible: true, rating: { ...review, stars: 9 } } }), expected), null);
   assert.equal(parse(JSON.stringify({ booking }), expected), null);
+});
+
+test('successful review POST fences an older booking GET before it can reopen the form', async () => {
+  const scopeDeclaration = ast.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === 'createBookingScopeGate');
+  assert.ok(scopeDeclaration);
+  const scopeBox = { exports: {} };
+  vm.runInNewContext(ts.transpileModule(scopeDeclaration.getText(ast), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText, scopeBox);
+  const gate = scopeBox.exports.createBookingScopeGate();
+  gate.mount();
+  const pendingGetGeneration = gate.begin();
+  let resolvePost;
+  const post = new Promise(resolve => { resolvePost = resolve; });
+  let ratingStatus = { eligible: true, rating: null };
+  const busy = [];
+  let submitDeclaration;
+  const findSubmit = node => {
+    if (ts.isFunctionDeclaration(node) && node.name?.text === 'submitVendorRating') submitDeclaration = node;
+    else ts.forEachChild(node, findSubmit);
+  };
+  findSubmit(ast);
+  assert.ok(submitDeclaration);
+  const submitJs = ts.transpileModule(`${submitDeclaration.getText(ast)}\nmodule.exports = submitVendorRating;`, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText;
+  const context = {
+    module: { exports: null }, token: 'owner-token', booking, ratingStars: 4, ratingComment: 'Good visit',
+    ratingStatus, gate, isCurrent: scope => gate.sameScope(scope),
+    setBusy: value => busy.push(value), setRatingStatus: value => { ratingStatus = value; },
+    apiRequest: async () => post, notifications: { show() {} },
+  };
+  vm.runInNewContext(submitJs, context);
+  const submit = context.module.exports();
+  resolvePost({ rating: review });
+  await submit;
+  if (gate.current(pendingGetGeneration)) ratingStatus = { eligible: true, rating: null };
+  assert.equal(gate.current(pendingGetGeneration), false);
+  assert.equal(ratingStatus.rating.id, review.id);
+  assert.deepEqual(busy, [true, false]);
 });
 
 function render(component) {

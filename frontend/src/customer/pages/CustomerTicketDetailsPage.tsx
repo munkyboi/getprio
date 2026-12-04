@@ -103,6 +103,15 @@ function TicketPassCard({ model: m, snapshot: s, ticket: t, status, onContact }:
   </Card>;
 }
 
+function ticketRatingAction(model: TicketModel, outlined = false) {
+  const submitted = model.customerAuthenticated && Boolean(model.queueRatingStatus?.rating);
+  return <Button variant={outlined ? "outline" : "default"}
+    disabled={!submitted && (!model.customerAuthenticated || !model.queueRatingStatus?.eligible)}
+    onClick={() => model.setQueueRatingOpen(true)}>
+    <IconStar />{submitted ? "View submitted review" : "Rate vendor"}
+  </Button>;
+}
+
 function TicketActions({ model: m, ticket: t, status, arrivalPassAvailable, refreshButton, openQr }: Readonly<{
   model: TicketModel;
   ticket: FocusTicket;
@@ -125,17 +134,14 @@ function TicketActions({ model: m, ticket: t, status, arrivalPassAvailable, refr
   }
   let primaryAction = null;
   if (served) {
-    primaryAction = m.customerAuthenticated && m.queueRatingStatus?.rating
-      ? <Button onClick={() => m.setQueueRatingOpen(true)}><IconStar />View submitted review</Button>
-      : <Button disabled={!m.customerAuthenticated || !m.queueRatingStatus?.eligible} onClick={() => m.setQueueRatingOpen(true)}><IconStar />Rate vendor</Button>;
+    primaryAction = ticketRatingAction(m);
   } else if (m.canCancelTicket) {
     primaryAction = <Button variant="outline" onClick={() => m.setCancelConfirmOpen(true)}>Cancel ticket</Button>;
   }
   return <>
     <div className="customer-detail-refresh customer-ticket-secondary-actions"><Button ref={refreshButton} variant="outline" disabled={served} onClick={() => window.location.reload()}><IconRefresh />Refresh ticket</Button>{joinAgain}</div>
     <div className="customer-action-row">
-      {completed && !served && m.customerAuthenticated && m.queueRatingStatus?.rating ? <Button variant="outline" onClick={() => m.setQueueRatingOpen(true)}><IconStar />View submitted review</Button> : null}
-      {completed && !served && m.queueRatingStatus?.eligible && !m.queueRatingStatus.rating ? <Button variant="outline" onClick={() => m.setQueueRatingOpen(true)}><IconStar />Rate vendor</Button> : null}
+      {completed && !served && m.customerAuthenticated && (m.queueRatingStatus?.rating || m.queueRatingStatus?.eligible) ? ticketRatingAction(m, true) : null}
       {!m.customerAuthenticated ? <Button render={<Link to="/register/customer" state={m.registrationState} />}>Create customer account</Button> : null}
     </div>
     {showStickyActions ? <div className="customer-action-row customer-detail-sticky-actions customer-detail-primary-actions customer-ticket-primary-actions">{primaryAction}{showQrAction ? <Button disabled={!arrivalPassAvailable} onClick={openQr}><IconQrcode />Show QR pass</Button> : null}</div> : null}

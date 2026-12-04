@@ -340,6 +340,7 @@ function OwnedBookingDetail({renderPresentation,renderUnavailable,renderLoading}
     try {
       const data = await apiRequest<{ rating: CustomerVisitReview }>(`/account/bookings/${booking.id}/rating`, { method: "POST", token, body: { stars: ratingStars, comment: ratingComment } });
       if (!isCurrent(actionScope)) return;
+      gate.invalidate(); // A GET started before this POST must not restore the unreviewed form.
       setRatingStatus({ eligible: true, rating: data.rating });
       notifications.show({ color: "teal", title: "Rating submitted", message: "Thank you for rating this vendor." });
     } catch (ratingError) {
@@ -876,7 +877,8 @@ function OwnedBookingDetail({renderPresentation,renderUnavailable,renderLoading}
               {submittedReview.vendor_reply ? <Text><strong>Vendor reply:</strong> {submittedReview.vendor_reply}</Text> : null}
             </Stack>
           </Card>
-        ) : ratingStatus?.eligible ? (
+        ) : null}
+        {!submittedReview && ratingStatus?.eligible ? (
           <Card mb="md" p="lg">
             <Stack gap="sm"><Group justify="space-between"><Title order={3}>Rate this vendor</Title>{ratingStars ? <Group gap={6}><IconStar color="#ffd000" fill="#ffd000" size={22}/><Text fw={900}>{ratingStars}.0</Text></Group> : null}</Group><FiveStarRatingInput value={ratingStars} onChange={setRatingStars}/><Textarea label="Optional public comment" maxLength={500} value={ratingComment} onChange={(event) => setRatingComment(event.currentTarget.value)}/><Button disabled={!ratingStars} loading={busy} onClick={submitVendorRating} w="fit-content">Submit rating</Button></Stack>
           </Card>

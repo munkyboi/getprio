@@ -243,16 +243,7 @@ export interface JoinedQueuePresentationModel {
  queueRatingOpen:boolean;setQueueRatingOpen:(v:boolean)=>void;queueRatingStars:number;setQueueRatingStars:(v:number)=>void;queueRatingComment:string;setQueueRatingComment:(v:string)=>void;queueRatingSubmitting:boolean;queueRatingStatus:CustomerVisitReviewStatus|null;handleSubmitQueueRating:()=>Promise<void>;
 }
 // CUSTOMER TICKET PRESENTATION CONTRACT END
-type JoinedQueuePageProps = {renderArrivalCode?:(model:ArrivalCodePresentationModel)=>ReactNode;renderArrivalStatus?:(message:string)=>ReactNode;renderPresentation?:(model:JoinedQueuePresentationModel)=>ReactNode;renderUnavailable?:(error:string,back:string)=>ReactNode;renderPendingPayment?:(model:{error:string;pending:boolean;busy:boolean;back:string})=>ReactNode;};
-export default function JoinedQueuePage(props: JoinedQueuePageProps = {}) {
-  const { token, user } = useAuth();
-  const { tenantSlug, locationSlug } = useParams();
-  const [params] = useSearchParams();
-  const identity = JSON.stringify([tenantSlug, locationSlug, params.get("ticket"), token, user?.id]);
-  return <OwnedJoinedQueuePage key={identity} {...props} />;
-}
-
-function OwnedJoinedQueuePage({renderPresentation,renderUnavailable,renderPendingPayment,renderArrivalCode,renderArrivalStatus}: JoinedQueuePageProps) {
+export default function JoinedQueuePage({renderPresentation,renderUnavailable,renderPendingPayment,renderArrivalCode,renderArrivalStatus}:{renderArrivalCode?:(model:ArrivalCodePresentationModel)=>ReactNode;renderArrivalStatus?:(message:string)=>ReactNode;renderPresentation?:(model:JoinedQueuePresentationModel)=>ReactNode;renderUnavailable?:(error:string,back:string)=>ReactNode;renderPendingPayment?:(model:{error:string;pending:boolean;busy:boolean;back:string})=>ReactNode;}={}) {
   const { tenantSlug, locationSlug } = useParams<{ tenantSlug: string; locationSlug?: string }>();
   const location = useLocation();
   const navigate = useNavigate();
@@ -269,22 +260,32 @@ function OwnedJoinedQueuePage({renderPresentation,renderUnavailable,renderPendin
   const [cancelErrorModalOpen, setCancelErrorModalOpen] = useState(false);
   const [hoursOpened, setHoursOpened] = useState(false);
   const [contactOpen, setContactOpen] = useState(false);
-  const [queueRatingOpen, setQueueRatingOpen] = useState(false);
-  const [queueRatingStars, setQueueRatingStars] = useState(0);
-  const [queueRatingComment, setQueueRatingComment] = useState("");
-  const [queueRatingSubmitting, setQueueRatingSubmitting] = useState(false);
-  const [queueRatingEntry, setQueueRatingEntry] = useState<{ ticketId: string; status: CustomerVisitReviewStatus } | null>(null);
+  const [queueRatingOpenScope, setQueueRatingOpenScope] = useState<string | null>(null);
+  const [queueRatingStarsEntry, setQueueRatingStarsEntry] = useState<{ scope: string; value: number } | null>(null);
+  const [queueRatingCommentEntry, setQueueRatingCommentEntry] = useState<{ scope: string; value: string } | null>(null);
+  const [queueRatingSubmittingEntry, setQueueRatingSubmittingEntry] = useState<{ scope: string; value: boolean } | null>(null);
+  const [queueRatingEntry, setQueueRatingEntry] = useState<{ scope: string; status: CustomerVisitReviewStatus } | null>(null);
+  const isMobile = useMediaQuery("(max-width: 48em)");
+  const lookupCode = searchParams.get("ticket") || "";
+  const ratingTicketId = String(snapshot?.focusTicket?.id || "");
+  const ratingScope = JSON.stringify([token, user?.id, lookupCode, ratingTicketId]);
+  const ratingScopeRef = useRef(ratingScope);
+  ratingScopeRef.current = ratingScope;
   const ratingPageActive = useRef(true);
   useEffect(() => {
     ratingPageActive.current = true;
     return () => { ratingPageActive.current = false; };
   }, []);
-  const isMobile = useMediaQuery("(max-width: 48em)");
-  const lookupCode = searchParams.get("ticket") || "";
-  const ratingTicketId = String(snapshot?.focusTicket?.id || "");
-  const ratingTicketIdRef = useRef(ratingTicketId);
-  ratingTicketIdRef.current = ratingTicketId;
-  const queueRatingStatus = queueRatingEntry?.ticketId === ratingTicketId ? queueRatingEntry.status : null;
+  const isCurrentRatingScope = (scope: string) => ratingPageActive.current && ratingScopeRef.current === scope;
+  const queueRatingOpen = queueRatingOpenScope === ratingScope;
+  const setQueueRatingOpen = (open: boolean) => setQueueRatingOpenScope(open ? ratingScope : null);
+  const queueRatingStars = queueRatingStarsEntry?.scope === ratingScope ? queueRatingStarsEntry.value : 0;
+  const setQueueRatingStars = (value: number) => setQueueRatingStarsEntry({ scope: ratingScope, value });
+  const queueRatingComment = queueRatingCommentEntry?.scope === ratingScope ? queueRatingCommentEntry.value : "";
+  const setQueueRatingComment = (value: string) => setQueueRatingCommentEntry({ scope: ratingScope, value });
+  const queueRatingSubmitting = queueRatingSubmittingEntry?.scope === ratingScope && queueRatingSubmittingEntry.value === true;
+  const setQueueRatingSubmitting = (value: boolean) => setQueueRatingSubmittingEntry({ scope: ratingScope, value });
+  const queueRatingStatus = queueRatingEntry?.scope === ratingScope ? queueRatingEntry.status : null;
   const ratingVisitComplete = snapshot?.focusTicket?.status === "served" || snapshot?.focusTicket?.serviceOutcome === "completed";
   const paymentId = searchParams.get("payment");
   const paymentStatus = searchParams.get("payment_status");
@@ -428,19 +429,19 @@ function OwnedJoinedQueuePage({renderPresentation,renderUnavailable,renderPendin
     void apiRequest<CustomerVisitReviewStatus>(`/account/tickets/${encodeURIComponent(lookupCode)}/rating`, { token })
       .then((data) => {
         if (active) {
-          setQueueRatingEntry({ ticketId: ratingTicketId, status: data });
+          setQueueRatingEntry({ scope: ratingScope, status: data });
         }
       })
       .catch((error) => {
         if (active && !(error instanceof ApiError && error.status === 429)) {
-          setQueueRatingEntry({ ticketId: ratingTicketId, status: { eligible: false, rating: null } });
+          setQueueRatingEntry({ scope: ratingScope, status: { eligible: false, rating: null } });
         }
       });
 
     return () => {
       active = false;
     };
-  }, [lookupCode, ratingTicketId, ratingVisitComplete, token, userIsCustomer]);
+  }, [lookupCode, ratingScope, ratingVisitComplete, token, userIsCustomer]);
 
   useEffect(() => {
     if (missingTenant || missingLookupCode) {
@@ -781,6 +782,13 @@ function OwnedJoinedQueuePage({renderPresentation,renderUnavailable,renderPendin
     }
   }
 
+  async function reconcileQueueRatingAfterConflict(scope: string) {
+    try {
+      const current = await apiRequest<CustomerVisitReviewStatus>(`/account/tickets/${encodeURIComponent(lookupCode)}/rating`, { token });
+      if (isCurrentRatingScope(scope)) setQueueRatingEntry({ scope, status: current });
+    } catch { /* Preserve the existing form and error. */ }
+  }
+
   async function handleSubmitQueueRating() {
     if (!token || !queueRatingStars || queueRatingSubmitting) {
       return;
@@ -798,8 +806,8 @@ function OwnedJoinedQueuePage({renderPresentation,renderUnavailable,renderPendin
           body: { stars: queueRatingStars, comment: queueRatingComment }
         }
       );
-      if (!ratingPageActive.current || ratingTicketIdRef.current !== ratingTicketId) return;
-      setQueueRatingEntry({ ticketId: ratingTicketId, status: { eligible: true, rating: data.rating } });
+      if (!isCurrentRatingScope(ratingScope)) return;
+      setQueueRatingEntry({ scope: ratingScope, status: { eligible: true, rating: data.rating } });
       setQueueRatingOpen(false);
       notifications.show({
         color: "teal",
@@ -807,20 +815,17 @@ function OwnedJoinedQueuePage({renderPresentation,renderUnavailable,renderPendin
         message: "Thank you for rating this vendor."
       });
     } catch (ratingError) {
-      if (!ratingPageActive.current || ratingTicketIdRef.current !== ratingTicketId) return;
+      if (!isCurrentRatingScope(ratingScope)) return;
       notifications.show({
         color: "red",
         title: "Could not submit rating",
         message: getErrorMessage(ratingError)
       });
       if (ratingError instanceof ApiError && ratingError.status === 409) {
-        try {
-          const current = await apiRequest<CustomerVisitReviewStatus>(`/account/tickets/${encodeURIComponent(lookupCode)}/rating`, { token });
-          if (ratingPageActive.current && ratingTicketIdRef.current === ratingTicketId) setQueueRatingEntry({ ticketId: ratingTicketId, status: current });
-        } catch { /* Preserve the existing form and error. */ }
+        await reconcileQueueRatingAfterConflict(ratingScope);
       }
     } finally {
-      if (ratingPageActive.current) setQueueRatingSubmitting(false);
+      if (isCurrentRatingScope(ratingScope)) setQueueRatingSubmitting(false);
     }
   }
 
