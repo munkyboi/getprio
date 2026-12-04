@@ -1,5 +1,6 @@
 require('tsx/cjs');
 require.extensions['.css'] = () => {};
+for (const extension of ['.svg', '.png']) require.extensions[extension] = (module, filename) => { module.exports = filename; };
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const React = require('react');
@@ -28,4 +29,18 @@ test('advisory guidance does not claim unenforced requirements', () => {
   assert.match(html, /For a stronger password, consider/);
   assert.doesNotMatch(html, /At least 8 characters are required/);
   assert.match(html, /Not entered/);
+});
+
+// Presentation callbacks are invoked as ordinary functions by the controller.
+// Hooks belong in their returned component, so calling either callback is safe.
+test('Customer auth presentation callbacks return component boundaries without calling hooks', () => {
+  const { CustomerLoginFallback, CustomerRegistrationFallback } = require('../src/customer/components/CustomerFallbackPresentations.tsx');
+  const login = { resetToken: 'synthetic-only' };
+  const registration = { form: {} };
+  const loginElement = CustomerLoginFallback(login);
+  const registrationElement = CustomerRegistrationFallback(registration);
+  assert.equal(React.isValidElement(loginElement), true);
+  assert.equal(React.isValidElement(registrationElement), true);
+  assert.equal(loginElement.props.model, login);
+  assert.equal(registrationElement.props.model, registration);
 });

@@ -48,7 +48,10 @@ function CustomerSocial({ intent, disabled = false }: { intent: "login" | "regis
   const { oauthLoading, oauthProviders, startOAuth } = useAuth();
   return <div className="customer-page-stack"><div style={{ display: "flex", alignItems: "center", gap: 12, color: "var(--muted-foreground)", fontSize: 14, marginTop: 20 }}><span aria-hidden="true" style={{ flex: 1, height: 1, backgroundColor: "currentColor", opacity: 0.35 }} /><span>or continue with</span><span aria-hidden="true" style={{ flex: 1, height: 1, backgroundColor: "currentColor", opacity: 0.35 }} /></div><div style={{ display: "flex", justifyContent: "center", gap: 12 }}>{([['google', 'Google', googleIcon], ['facebook', 'Facebook', facebookIcon], ...(oauthProviders.apple ? [['apple', 'Apple', appleLightIcon] as const] : [])] as const).map(([id, label, icon]) => <Button key={id} type="button" variant="outline" aria-label={`Continue with ${label}`} title={`Continue with ${label}`} style={{ width: 48, height: 48, padding: 8 }} disabled={disabled || oauthLoading || !oauthProviders[id]} onClick={() => startOAuth(id, intent)}>{id === "apple" ? <><img src={appleLightIcon} alt="" width={32} height={32} className="dark:hidden" /><img src={appleDarkIcon} alt="" width={32} height={32} className="hidden dark:block" /></> : <img src={icon} alt="" width={32} height={32} style={id === "facebook" ? { transform: "scale(1.5)" } : undefined} />}</Button>)}</div></div>;
 }
-export function CustomerLoginFallback(m: CustomerLoginPresentationModel) {
+export function CustomerLoginFallback(model: CustomerLoginPresentationModel) {
+  return <CustomerLoginView model={model} />;
+}
+function CustomerLoginView({ model: m }: Readonly<{ model: CustomerLoginPresentationModel }>) {
   const passwordHelpId = useId();
   const busy = m.signInForm.formState.isSubmitting || m.resetRequestForm.formState.isSubmitting || m.resetConfirmForm.formState.isSubmitting || m.mfaSubmitting || m.emailMfaSending;
   return <Card className="customer-fallback-card"><CardHeader><CardTitle>{m.resetToken ? "Set a new password." : m.mfaChallengeToken ? "Verify your sign-in." : "Sign in"}</CardTitle><CardDescription>{m.resetToken ? "Choose a new password, then sign back in." : "Continue to your Customer account."}</CardDescription></CardHeader><CardContent className="customer-page-stack">
@@ -60,7 +63,10 @@ export function CustomerLoginFallback(m: CustomerLoginPresentationModel) {
     <a className="customer-auth-reset-link" href={appUrl('marketing','/register?app=customer')}>Create a customer account</a>
   </CardContent></Card>;
 }
-export function CustomerRegistrationFallback(m: CustomerRegistrationPresentationModel) {
+export function CustomerRegistrationFallback(model: CustomerRegistrationPresentationModel) {
+  return <CustomerRegistrationView model={model} />;
+}
+function CustomerRegistrationView({ model: m }: Readonly<{ model: CustomerRegistrationPresentationModel }>) {
   const {form}=m;
   const passwordHelpId = useId();
   return <Card className="customer-fallback-card"><CardHeader><CardTitle>Create your Customer account</CardTitle></CardHeader><CardContent className="customer-page-stack"><form className="customer-page-stack" onSubmit={m.handleSubmit}>
