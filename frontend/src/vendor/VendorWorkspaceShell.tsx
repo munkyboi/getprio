@@ -1,10 +1,10 @@
 import { VendorPortal } from "./portal";
-import { useRef, useState, type ReactNode, type ElementType } from "react";
+import { useEffect, useRef, useState, type ReactNode, type ElementType } from "react";
 import { NavLink } from "react-router-dom";
-import { IconMenu2, IconSun, IconMoon, IconLogout, IconExternalLink } from "@tabler/icons-react";
+import { IconMenu2, IconSun, IconMoon, IconLogout, IconExternalLink, IconLayoutSidebarLeftCollapse, IconLayoutSidebarLeftExpand, IconX } from "@tabler/icons-react";
 import { Button } from "./components/ui/button";
 import { ToggleGroup, ToggleGroupItem } from "./components/ui/toggle-group";
-import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from "./components/ui/sheet";
+import { Drawer, DrawerClose, DrawerContent, DrawerHeader, DrawerTitle, DrawerDescription } from "./components/ui/drawer";
 import { VendorPageHeader } from "./VendorPageHeader";
 import { Separator } from "./components/ui/separator";
 import { workspacePath } from "./workspace";
@@ -25,6 +25,23 @@ type Props = {
 export function VendorWorkspaceShell(props: Props) {
   const root = useRef<HTMLDivElement>(null);
   const [opened, setOpened] = useState(false);
+  const menuTrigger = useRef<HTMLButtonElement>(null);
+  const [collapsed, setCollapsed] = useState(() => {
+    try { return typeof window !== "undefined" && window.localStorage.getItem("getprio.vendor.sidebar.collapsed") === "true"; }
+    catch { return false; }
+  });
+  function toggleCollapsed() {
+    setCollapsed(current => {
+      try { window.localStorage.setItem("getprio.vendor.sidebar.collapsed", String(!current)); } catch { /* storage is optional */ }
+      return !current;
+    });
+  }
+  useEffect(() => {
+    const desktop = window.matchMedia("(min-width: 64em)");
+    const closeOnDesktop = () => { if (desktop.matches) setOpened(false); };
+    desktop.addEventListener("change", closeOnDesktop);
+    return () => desktop.removeEventListener("change", closeOnDesktop);
+  }, []);
   const {theme,setTheme} = useVendorTheme();
   const workspaceLabel = props.workspace === "operations" ? "Operations" : "Administration";
   const initials = props.name.trim().split(/\s+/).slice(0, 2).map(part => part[0]).join("").toUpperCase();
@@ -35,45 +52,48 @@ export function VendorWorkspaceShell(props: Props) {
     if (props.onBeforeNavigate && !props.onBeforeNavigate()) event.preventDefault();
     else setOpened(false);
   }
-  function navigation() {
+  function navigation(compact = false) {
     return <div className="vendor-navigation-body">
-      <div className="vendor-business-context">
+      {!compact && <div className="vendor-business-context">
         <p className="vendor-eyebrow">Business context</p>
         <div className="vendor-context">{props.context}</div>
-      </div>
-      <p className="vendor-eyebrow vendor-nav-label">{workspaceLabel}</p>
+      </div>}
+      {!compact && <p className="vendor-eyebrow vendor-nav-label">{workspaceLabel}</p>}
       <nav aria-label={`${workspaceLabel} navigation`}>
         {props.items.map(({ section, label, icon: Icon }) => <NavLink key={section}
-          to={workspacePath(section, props.workspace, props.search, props.hash)} onClick={guardNavigation}>
-          <Icon aria-hidden="true" size={18} /><span>{label}</span>
+          to={workspacePath(section, props.workspace, props.search, props.hash)} title={compact ? label : undefined} onClick={guardNavigation}>
+          <Icon aria-hidden="true" size={18} /><span className={compact ? "vendor-visually-hidden" : undefined}>{label}</span>
         </NavLink>)}
       </nav>
       <div className="vendor-navigation-account">
         <Separator />
-        {props.publicVendorUrl ? <NavLink className="vendor-public-link" to={props.publicVendorUrl} onClick={guardNavigation}><IconExternalLink aria-hidden="true" size={18} />View public page</NavLink> : null}
-        <NavLink className="vendor-account-link" to={workspacePath("account", props.workspace, props.search, props.hash)} onClick={guardNavigation}>
+        {props.publicVendorUrl ? <NavLink className="vendor-public-link" title={compact ? "View public page" : undefined} to={props.publicVendorUrl} onClick={guardNavigation}><IconExternalLink aria-hidden="true" size={18} /><span className={compact ? "vendor-visually-hidden" : undefined}>View public page</span></NavLink> : null}
+        <NavLink className="vendor-account-link" title={compact ? "Account" : undefined} to={workspacePath("account", props.workspace, props.search, props.hash)} onClick={guardNavigation}>
           <span className="vendor-avatar" aria-hidden="true">{initials}</span>
-          <span><strong>{props.name}</strong><small>{props.role} · {props.plan}</small></span>
+          <span className={compact ? "vendor-visually-hidden" : undefined}><strong>{props.name}</strong><small>{props.role} · {props.plan}</small></span>
         </NavLink>
-        <Button variant="ghost" onClick={props.onLogout}><IconLogout data-icon="inline-start" />Log out</Button>
+        <Button variant="ghost" title={compact ? "Log out" : undefined} onClick={props.onLogout}><IconLogout data-icon="inline-start" /><span className={compact ? "vendor-visually-hidden" : undefined}>Log out</span></Button>
       </div>
     </div>;
   }
-  return <VendorPortal.Provider value={root}><div ref={root} className="vendor-workspace" data-vendor-theme={theme} onChangeCapture={(event) => {
+  return <VendorPortal.Provider value={root}><div ref={root} className="vendor-workspace" data-vendor-theme={theme} data-sidebar-collapsed={collapsed} onChangeCapture={(event) => {
     const target = event.target instanceof HTMLElement ? event.target : null;
     const form = target?.closest("form");
     if (form && !target?.closest("[data-vendor-draft-ignore]")) props.onEdit?.(form);
   }}>
     <aside className="vendor-sidebar">
-      <NavLink className="vendor-brand" to="/dashboard" onClick={guardNavigation}>
+      <NavLink className="vendor-brand" aria-label="GetPrio Vendor dashboard" to="/dashboard" onClick={guardNavigation}>
         <img src={theme === "dark" ? "/logo-dark.svg" : "/logo.svg"} alt="" aria-hidden="true" />
         <span><strong>GetPrio</strong><small>Vendor dashboard</small></span>
       </NavLink>
-      {navigation()}
+      <Button className="vendor-sidebar-toggle" variant="ghost" size="icon" aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"} aria-expanded={!collapsed} onClick={toggleCollapsed}>
+        {collapsed ? <IconLayoutSidebarLeftExpand /> : <IconLayoutSidebarLeftCollapse />}
+      </Button>
+      {navigation(collapsed)}
     </aside>
     <div className="vendor-workspace-main">
       <header className="vendor-workspace-header">
-        <Button className="vendor-menu-trigger" variant="ghost" size="icon" aria-label="Open dashboard navigation" onClick={() => setOpened(true)}><IconMenu2 /></Button>
+        <Button ref={menuTrigger} className="vendor-menu-trigger" variant="ghost" size="icon" aria-label="Open dashboard navigation" aria-expanded={opened} aria-controls="vendor-mobile-navigation" onClick={() => setOpened(true)}><IconMenu2 /></Button>
         <span className="vendor-mobile-brand">GetPrio</span>
         {props.canAdmin ? <ToggleGroup className="vendor-workspace-switch" aria-label="Vendor workspace" value={[props.workspace]} multiple={false} variant="workspace" spacing={1}>
           <ToggleGroupItem value="operations" onClick={() => { if (props.workspace !== "operations") props.onWorkspace("operations"); }}>Operations</ToggleGroupItem>
@@ -95,11 +115,13 @@ export function VendorWorkspaceShell(props: Props) {
       </main>
     </div>
     {props.dialogs}
-    <Sheet open={opened} onOpenChange={setOpened}>
-      <SheetContent side="left" container={root} className="vendor-navigation-sheet">
-        <SheetHeader><SheetTitle>GetPrio navigation</SheetTitle><SheetDescription>{workspaceLabel} · {props.businessName}</SheetDescription></SheetHeader>
+    <Drawer open={opened} onOpenChange={setOpened} swipeDirection="left" showSwipeHandle>
+      <DrawerContent id="vendor-mobile-navigation" container={root} finalFocus={menuTrigger} className="vendor-navigation-drawer">
+        <DrawerHeader><DrawerTitle>GetPrio navigation</DrawerTitle><DrawerDescription>{workspaceLabel} · {props.businessName}</DrawerDescription>
+          <DrawerClose render={<Button variant="ghost" size="icon" aria-label="Close dashboard navigation" />}><IconX /></DrawerClose>
+        </DrawerHeader>
         {navigation()}
-      </SheetContent>
-    </Sheet>
+      </DrawerContent>
+    </Drawer>
   </div></VendorPortal.Provider>;
 }
