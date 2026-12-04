@@ -44,3 +44,15 @@ test('Customer auth presentation callbacks return component boundaries without c
   assert.equal(loginElement.props.model, login);
   assert.equal(registrationElement.props.model, registration);
 });
+
+test('legacy customer registration uses a registry input group and links hints and errors', () => {
+  const { LegacyRegistrationPassword } = require('../src/pages/RegisterCustomerPage.tsx');
+  const form = { watch: () => 'A12!', register: () => ({ name: 'password', onChange: () => {}, onBlur: () => {}, ref: () => {} }), formState: { errors: { password: { message: 'Use at least 8 characters.' } } } };
+  const html = renderToStaticMarkup(React.createElement(LegacyRegistrationPassword, { form }));
+  assert.match(html, /data-slot="input-group"/);
+  assert.match(html, /type="password"/);
+  assert.match(html, /autocomplete="new-password"/i);
+  assert.match(html, /aria-label="Show password"/);
+  assert.match(html, /aria-describedby="[^"]+-guidance [^"]+-error"/);
+  assert.match(html, /Use at least 8 characters/);
+});
