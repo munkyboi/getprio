@@ -41,6 +41,40 @@ export function NotificationPreview({ notification }: { notification: { title: s
     <div className="customer-notification-preview customer-notification-preview-static">{content}</div>
   );
 }
+function NotificationMenu({ userId, token }: { userId: string; token: string }) {
+  const inbox = useQuery({
+    queryKey: ["customer-inbox", userId, undefined],
+    queryFn: () =>
+      apiRequest<{ unreadCount: number; notifications: Array<{ id: string; title: string; body: string; createdAt: string; readAt: string | null; targetUrl?: string | null }> }>("/account/notifications", {
+        token: token,
+      }),
+    enabled: !!token,
+  });
+  return (
+              <DropdownMenu>
+                <DropdownMenuTrigger aria-label="Notifications" openOnHover render={<Button variant="outline" size="icon" />}>
+                  <IconBell />
+                  {typeof inbox.data?.unreadCount === "number" && inbox.data.unreadCount > 0 ? (
+                    <span className="customer-unread-count" aria-label={`${inbox.data.unreadCount} unread`}>
+                      {inbox.data.unreadCount > 99 ? "99+" : inbox.data.unreadCount}
+                    </span>
+                  ) : null}
+                </DropdownMenuTrigger>
+                <DropdownMenuContent className="customer-notification-menu" align="end">
+                  <DropdownMenuGroup>
+                    {inbox.isLoading ? <p className="customer-notification-menu-state">Loading notifications…</p> : null}
+                    {inbox.error ? <p className="customer-notification-menu-state">Notifications unavailable.</p> : null}
+                    {inbox.data?.notifications?.slice(0, 3).map((notification) => (
+                      <NotificationPreview key={notification.id} notification={notification} />
+                    ))}
+                    {inbox.data && !inbox.data.notifications?.length ? <p className="customer-notification-menu-state">No notifications yet.</p> : null}
+                  </DropdownMenuGroup>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem render={<Link to="/inbox" />} className="customer-notification-view-all">View all notifications</DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+  );
+}
 const navigation = [
   { label: "Home", path: "/dashboard", icon: IconHome },
   { label: "Explore", path: "/vendors", icon: IconSearch },
@@ -59,14 +93,6 @@ export default function CustomerShell({ children }: { children: ReactNode }) {
   const { user, token, logout } = useAuth();
   const [logoutOpen, setLogoutOpen] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
-  const inbox = useQuery({
-    queryKey: ["customer-inbox", user?.id, undefined],
-    queryFn: () =>
-      apiRequest<{ unreadCount: number; notifications: Array<{ id: string; title: string; body: string; createdAt: string; readAt: string | null; targetUrl?: string | null }> }>("/account/notifications", {
-        token: token!,
-      }),
-    enabled: !!(user && token),
-  });
   const { theme, toggleTheme } = useCustomerTheme();
   const location = useLocation();
   const joinIntent =
@@ -123,28 +149,7 @@ export default function CustomerShell({ children }: { children: ReactNode }) {
           </Button>
           {user ? (
             <>
-              <DropdownMenu>
-                <DropdownMenuTrigger aria-label="Notifications" openOnHover render={<Button variant="outline" size="icon" />}>
-                  <IconBell />
-                  {typeof inbox.data?.unreadCount === "number" && inbox.data.unreadCount > 0 ? (
-                    <span className="customer-unread-count" aria-label={`${inbox.data.unreadCount} unread`}>
-                      {inbox.data.unreadCount > 99 ? "99+" : inbox.data.unreadCount}
-                    </span>
-                  ) : null}
-                </DropdownMenuTrigger>
-                <DropdownMenuContent className="customer-notification-menu" align="end">
-                  <DropdownMenuGroup>
-                    {inbox.isLoading ? <p className="customer-notification-menu-state">Loading notifications…</p> : null}
-                    {inbox.error ? <p className="customer-notification-menu-state">Notifications unavailable.</p> : null}
-                    {inbox.data?.notifications?.slice(0, 3).map((notification) => (
-                      <NotificationPreview key={notification.id} notification={notification} />
-                    ))}
-                    {inbox.data && !inbox.data.notifications?.length ? <p className="customer-notification-menu-state">No notifications yet.</p> : null}
-                  </DropdownMenuGroup>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem render={<Link to="/inbox" />} className="customer-notification-view-all">View all notifications</DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenu>
+              <NotificationMenu userId={user.id} token={token!} />
               <DropdownMenu>
                 <DropdownMenuTrigger
                   aria-label="Account menu"

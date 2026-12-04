@@ -61,6 +61,12 @@ function inboxNotificationId(intent) {
     : `queue-intent:${String(intent.idempotency_key || intent.id).replace(/:(web_push|fcm)$/u, "")}`;
 }
 
+async function ticketWithLocation(ticket) {
+  if (ticket.locationSlug || !ticket.locationId) return ticket;
+  const location = await locationRepository.findLocationById(ticket.locationId).catch(() => null);
+  return location && location.tenantId === ticket.tenantId ? { ...ticket, locationSlug: location.slug } : ticket;
+}
+
 async function dispatchFcmIntent(intent, tenant, ticket, workerId, timeoutMs) {
   const userId = userIdFromRecipient(intent.recipient_key);
   if (!userId) {
@@ -72,8 +78,7 @@ async function dispatchFcmIntent(intent, tenant, ticket, workerId, timeoutMs) {
     return { attempted: 0, sent: 0, skipped: true };
   }
 
-  const location = ticket.locationSlug || !ticket.locationId ? null : await locationRepository.findLocationById(ticket.locationId).catch(() => null);
-  const withLocation = location && location.tenantId === ticket.tenantId ? { ...ticket, locationSlug: location.slug } : ticket;
+  const withLocation = await ticketWithLocation(ticket);
   const payload = pushNotificationService.buildCustomerQueueNotificationPayload({
     tenant, ticket: withLocation, action: customerAction(intent.template_name), notificationId: `outbox:${intent.id}`
   });

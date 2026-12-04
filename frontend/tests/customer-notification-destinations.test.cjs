@@ -12,7 +12,7 @@ test("recent notification preview does not send unlinked items to the inbox", ()
   const fs = require("node:fs");
   const shell = fs.readFileSync(require("node:path").join(__dirname, "../src/customer/CustomerShell.tsx"), "utf8");
   const start = shell.indexOf("export function NotificationPreview");
-  const preview = shell.slice(start, shell.indexOf("const navigation", start));
+  const preview = shell.slice(start, shell.indexOf("function NotificationMenu", start));
   assert.match(preview, /notificationTarget\(notification\.targetUrl\)/);
   assert.match(preview, /<Link to=\{target\.to\}/);
   assert.doesNotMatch(preview, /to="\/inbox"/);

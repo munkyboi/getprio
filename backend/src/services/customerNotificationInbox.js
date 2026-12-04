@@ -14,7 +14,7 @@ function validId(value, allowZero = false) {
 
 function safeDestination(value) {
   if (typeof value !== "string" || value.length > 512) return null;
-  if (/^\/account\/bookings\/[1-9][0-9]{0,18}$/u.test(value)) return value;
+  if (/^\/account\/bookings\/[1-9]\d{0,18}$/u.test(value)) return value;
   if (/^\/ticket\/[a-z0-9]+(?:-[a-z0-9]+)*\/[a-z0-9]+(?:-[a-z0-9]+)*\?ticket=[A-Za-z0-9]+$/u.test(value)) return value;
   return null;
 }

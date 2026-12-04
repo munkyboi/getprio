@@ -34,7 +34,7 @@ export function groupInboxNotifications<T extends { createdAt: string }>(
 }
 export function notificationTarget(targetUrl?: string | null): { to: string; label: string } | null {
   if (!targetUrl) return null;
-  if (/^\/account\/bookings\/[1-9][0-9]{0,18}$/u.test(targetUrl)) return { to: targetUrl, label: "View booking" };
+  if (/^\/account\/bookings\/[1-9]\d{0,18}$/u.test(targetUrl)) return { to: targetUrl, label: "View booking" };
   if (/^\/ticket\/[a-z0-9]+(?:-[a-z0-9]+)*\/[a-z0-9]+(?:-[a-z0-9]+)*\?ticket=[A-Za-z0-9]+$/u.test(targetUrl)) return { to: targetUrl, label: "View ticket" };
   return null;
 }
