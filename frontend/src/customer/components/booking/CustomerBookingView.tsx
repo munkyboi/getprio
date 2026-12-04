@@ -476,7 +476,6 @@ export function CustomerBookingView({
               </form>
             </CustomerDrawerBody>
             <footer className="customer-drawer-footer">
-              <CustomerDrawerClose disabled={m.submitting} render={<Button type="button" variant="outline" />}>Cancel verification</CustomerDrawerClose>
               <Button
                 type="submit"
                 form="customer-booking-verify"
@@ -484,6 +483,7 @@ export function CustomerBookingView({
               >
                 {m.submitting ? "Processing…" : "Verify and submit booking"}
               </Button>
+              <CustomerDrawerClose disabled={m.submitting} render={<Button type="button" variant="outline" />}>Cancel verification</CustomerDrawerClose>
             </footer>
           </CustomerDrawerContent>
       </CustomerDrawer>

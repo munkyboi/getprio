@@ -38,11 +38,11 @@ function JoinView({ model: m, issued }: { model: JoinQueuePresentationModel; iss
   const footer = issued ? (
     <Button onClick={() => navigate(issued.path, { replace: true, state: issued.state })}>View issued ticket</Button>
   ) : m.otp ? (
-    <><Button variant="outline" disabled={m.submitting} onClick={close}>Cancel and return</Button><Button form="customer-join-otp" type="submit" disabled={m.submitting || m.queueJoinUnavailable || m.otpCode.length !== 6}>{m.submitting ? "Verifying…" : "Verify and join queue"}</Button></>
+    <><Button form="customer-join-otp" type="submit" disabled={m.submitting || m.queueJoinUnavailable || m.otpCode.length !== 6}>{m.submitting ? "Verifying…" : "Verify and join queue"}</Button><Button variant="outline" disabled={m.submitting} onClick={close}>Cancel and return</Button></>
   ) : step === "confirm" ? (
-    <><Button variant="outline" disabled={m.submitting} onClick={close}>Cancel and return</Button><Button disabled={!snapshot || m.submitting || m.queueJoinUnavailable} onClick={() => setStep("details")}>Continue</Button></>
+    <><Button disabled={!snapshot || m.submitting || m.queueJoinUnavailable} onClick={() => setStep("details")}>Continue</Button><Button variant="outline" disabled={m.submitting} onClick={close}>Cancel and return</Button></>
   ) : (
-    <><Button variant="outline" disabled={m.submitting} onClick={close}>Cancel and return</Button><Button form="customer-join-details" type="submit" disabled={blocked}>{joinButtonLabel}</Button></>
+    <><Button form="customer-join-details" type="submit" disabled={blocked}>{joinButtonLabel}</Button><Button variant="outline" disabled={m.submitting} onClick={close}>Cancel and return</Button></>
   );
 
   return <>
