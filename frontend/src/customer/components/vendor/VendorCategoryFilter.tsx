@@ -26,7 +26,7 @@ export function VendorCategoryFilter({ options, value, onChange }: Props) {
         <ComboboxChips ref={anchor} className="customer-category-chips">
           <ComboboxValue>
             {(values: string[]) => <>
-              {values.map((category) => <ComboboxChip key={category} removeLabel={`Remove ${category}`}>{category}</ComboboxChip>)}
+              {values.map((category) => <ComboboxChip key={category} removeLabel={`Remove ${category}`}><span className="customer-category-chip-label">{category}</span></ComboboxChip>)}
               <ComboboxChipsInput id="vendor-category-search" placeholder={values.length ? "Add a category" : "All categories"} />
             </>}
           </ComboboxValue>

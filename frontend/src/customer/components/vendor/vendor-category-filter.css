@@ -1,6 +1,9 @@
-.customer-category-filter { display: grid; gap: .5rem; max-width: 100%; }
+.customer-category-filter { display: grid; gap: .5rem; min-width: 0; max-width: 100%; }
 .customer-category-filter label { font-weight: 600; }
 .customer-category-filter .customer-category-chips { min-height: 48px; width: min(100%, 32rem); background: var(--card); border-color: var(--line); }
 .customer-category-popup { background: var(--card); color: var(--foreground); border: 1px solid var(--line); max-width: calc(100vw - 2rem); }
-.customer-category-filter [data-slot="combobox-chip-remove"] { min-width: 32px; min-height: 32px; }
+.customer-category-filter [data-slot="combobox-chip"] { max-width: 100%; height: auto; white-space: normal; }
+.customer-category-chip-label { min-width: 0; overflow-wrap: anywhere; }
+.customer-category-filter [data-slot="combobox-chip-remove"] { flex: 0 0 44px; min-width: 44px; min-height: 44px; }
 .customer-category-filter [data-slot="combobox-chip-input"] { min-height: 36px; font-size: 1rem; }
+.customer-explore-filterbar + .customer-directory-status { flex-wrap: wrap; }
