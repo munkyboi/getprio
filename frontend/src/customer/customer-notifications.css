@@ -1,7 +1,11 @@
 .customer-notification-menu { width: min(24rem, calc(100vw - 2rem)); }
-.customer-notification-preview { display: flex; flex-direction: column; align-items: flex-start; gap: .25rem; white-space: normal; }
+.customer-notification-preview { display: flex; align-items: flex-start; gap: .75rem; white-space: normal; padding: .75rem; }
+.customer-notification-preview-copy { display: flex; flex-direction: column; gap: .25rem; min-width: 0; }
+.customer-notification-preview > svg { flex: 0 0 1rem; }
 .customer-notification-preview span { font-weight: normal; }
 .customer-notification-menu-state { padding: .75rem; margin: 0; }
 .customer-notification-view-all { justify-content: center; font-weight: 600; }
 .inbox-item-action { margin: .5rem 0 1rem; min-height: 44px; }
 .customer-notification-preview-static { padding: .5rem; }
+
+.customer-inbox-entry { padding: .75rem 0; border-bottom: 1px solid var(--border); }

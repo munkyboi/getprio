@@ -48,7 +48,7 @@ router.get("/image-upload-policy", asyncHandler(async (_req, res) => {
 const notificationInbox = require("../services/customerNotificationInbox");
 router.get("/notifications", asyncHandler(async (req, res) => {
   res.set("Cache-Control", "no-store");
-  res.json(await notificationInbox.list(req.user._id, req.query.cursor));
+  res.json(await notificationInbox.list(req.user._id, req.query.cursor, { limit: req.query.limit, unread: req.query.unread }));
 }));
 router.post("/notifications/:id/read", asyncHandler(async (req, res) => {
   res.json(await notificationInbox.markRead(req.user._id, req.params.id));
