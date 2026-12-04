@@ -168,6 +168,20 @@ export default async function verify(page, origin = 'http://127.0.0.1:5219', lon
   limited = false
   await page.waitForTimeout(3_100)
   await page.waitForFunction(() => window.__maintenanceStreams.some(stream => !stream.closed), undefined, { timeout: 5_000 })
+  // A read triggered by visibility must preserve Retry-After just like a manual read.
+  limited = true
+  const beforeVisible429 = getCount
+  const visible429 = page.waitForResponse(response => new URL(response.url()).pathname.endsWith('/public/maintenance') && response.status() === 429)
+  await page.evaluate(() => { window.__testVisibility = 'hidden'; document.dispatchEvent(new Event('visibilitychange')); window.__testVisibility = 'visible'; document.dispatchEvent(new Event('visibilitychange')) })
+  await visible429
+  await page.waitForTimeout(100)
+  await page.evaluate(() => { window.__testVisibility = 'hidden'; document.dispatchEvent(new Event('visibilitychange')); window.__testVisibility = 'visible'; document.dispatchEvent(new Event('visibilitychange')) })
+  await page.getByRole('button', { name: 'Check again' }).click()
+  await page.waitForTimeout(300)
+  if (getCount !== beforeVisible429 + 1) throw new Error('A visibility-triggered 429 did not preserve Retry-After')
+  limited = false
+  await page.waitForTimeout(3_100)
+  await page.waitForFunction(() => window.__maintenanceStreams.some(stream => !stream.closed), undefined, { timeout: 5_000 })
   limited = true
   slowGet = true
   const delayed429 = page.waitForRequest(request => new URL(request.url()).pathname.endsWith('/public/maintenance') && request.method() === 'GET')
