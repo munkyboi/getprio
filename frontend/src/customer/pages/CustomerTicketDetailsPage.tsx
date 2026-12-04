@@ -158,11 +158,10 @@ function TicketContactDrawer({ snapshot: s, open, onOpenChange }: Readonly<{
 
 function TicketCancellationDrawers({ model: m }: Readonly<{ model: TicketModel }>) {
   return <>
-    <ControlledDrawer title="Cancel this ticket?" open={m.cancelConfirmOpen} busy={m.cancelSubmitting} onOpenChange={m.setCancelConfirmOpen} footer={<Button disabled={m.cancelSubmitting} onClick={() => void m.handleCancelTicket()}>Confirm cancel</Button>}>
+    <ControlledDrawer title="Cancel this ticket?" open={m.cancelConfirmOpen} busy={m.cancelSubmitting} onOpenChange={m.setCancelConfirmOpen} footer={<><Button disabled={m.cancelSubmitting} onClick={() => void m.handleCancelTicket()}>Confirm cancel</Button><Button variant="outline" disabled={m.cancelSubmitting} onClick={() => m.setCancelConfirmOpen(false)}>Keep ticket</Button></>}>
       <div className="customer-page-stack">
         <Alert data-intent="warning"><IconInfoCircle />Cancelling removes your place in today’s queue. Joining again may give you a new position.</Alert>
         {m.error ? <CustomerError error={m.error} /> : null}
-        <Button variant="outline" disabled={m.cancelSubmitting} onClick={() => m.setCancelConfirmOpen(false)}>Keep ticket</Button>
       </div>
     </ControlledDrawer>
     <ControlledDrawer title="Unable to cancel ticket" open={m.cancelErrorModalOpen} onOpenChange={m.setCancelErrorModalOpen}>

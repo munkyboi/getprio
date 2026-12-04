@@ -113,12 +113,12 @@ export function CustomerSecurityView({
             ) : null}
             <div className="customer-inline-between"><h3>Authenticator app</h3><Badge data-intent={m.totpMfaEnabled ? "success" : "neutral"}>{m.totpMfaEnabled ? "Enabled" : "Not enabled"}</Badge></div>
             {!m.totpMfaEnabled && !m.mfaSecret ? (
-              <Button
+              <CustomerDrawerActions><Button
                 disabled={m.mfaBusy}
                 onClick={() => void m.startMfaEnrollment()}
               >
                 Set up authenticator
-              </Button>
+              </Button></CustomerDrawerActions>
             ) : null}
             {m.mfaSecret ? (
               <div className="customer-page-stack">
@@ -136,24 +136,24 @@ export function CustomerSecurityView({
                   autoVerifyEnabled={Boolean(m.mfaSecret)}
                   verificationKey={m.mfaSecret}
                 />
-                <Button
+                <CustomerDrawerActions><Button
                   disabled={m.mfaBusy || m.mfaCode.length !== 6}
                   onClick={() => void m.confirmMfaEnrollment()}
                 >
                   Verify and enable
-                </Button>
+                </Button></CustomerDrawerActions>
               </div>
             ) : null}
             {m.totpMfaEnabled && !m.mfaRecoveryCodes.length ? (
               <>
                 <p>Your authenticator is active.</p>
                 {!m.required ? (
-                  <Button
+                  <CustomerDrawerActions><Button
                     variant="outline"
                     onClick={() => m.setMfaRemovalOpened(true)}
                   >
                     Remove authenticator
-                  </Button>
+                  </Button></CustomerDrawerActions>
                 ) : null}
               </>
             ) : null}
@@ -181,18 +181,21 @@ export function CustomerSecurityView({
           if (!v) m.closeMfaRemoval();
         }}
         footer={
-          <Button
-            disabled={
-              m.mfaRemovalBusy ||
-              !m.mfaRemovalPassword ||
-              (!m.mfaRemovalRecoveryCode.trim() &&
-                m.mfaRemovalCode.length !== 6) ||
-              !m.mfaRemovalAcknowledged
-            }
-            onClick={() => void m.removeMfa()}
-          >
-            Remove authenticator
-          </Button>
+          <>
+            <Button
+              disabled={
+                m.mfaRemovalBusy ||
+                !m.mfaRemovalPassword ||
+                (!m.mfaRemovalRecoveryCode.trim() &&
+                  m.mfaRemovalCode.length !== 6) ||
+                !m.mfaRemovalAcknowledged
+              }
+              onClick={() => void m.removeMfa()}
+            >
+              Remove authenticator
+            </Button>
+            <Button variant="outline" disabled={m.mfaRemovalBusy} onClick={m.closeMfaRemoval}>Keep MFA</Button>
+          </>
         }
       >
         <div className="customer-page-stack">
@@ -244,13 +247,6 @@ export function CustomerSecurityView({
              />
             I understand that removing MFA reduces my account security.
           </FieldLabel>
-          <Button
-            variant="outline"
-            disabled={m.mfaRemovalBusy}
-            onClick={m.closeMfaRemoval}
-          >
-            Keep MFA
-          </Button>
         </div>
       </ControlledDrawer>
     </div>
