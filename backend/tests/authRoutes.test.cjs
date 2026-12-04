@@ -820,7 +820,7 @@ test("password reset request creates a reset token and sends email", async () =>
       issuePasswordResetToken: async (args) => {
         issuedArgs = args;
         issuedResetToken = {
-          resetUrl: "https://app.example/login?resetToken=reset-token",
+          resetUrl: "https://app.example/login#resetToken=reset-token",
           token: "reset-token",
           expiresAt: new Date("2026-06-28T00:30:00.000Z")
         };
@@ -845,6 +845,7 @@ test("password reset request creates a reset token and sends email", async () =>
     assert.ok(body.message.includes("If an account exists"));
     assert.equal(issuedResetToken.token, "reset-token");
     assert.equal(sentEmail.to, "customer@example.com");
+    assert.doesNotMatch(sentEmail.text, /Reset token:/);
     assert.equal(issuedArgs.next, undefined);
     const next = '/dashboard/queue?boardPairing=' + 'a'.repeat(32);
     const vendorRequest = await fetch(`${baseUrl}/password-reset/request`, {
@@ -1057,7 +1058,7 @@ test("register customer returns a tracked session and normalized username", asyn
         name: "Customer One",
         username: "Customer_One",
         email: "Customer@Example.com",
-        password: "secret"
+        password: "Strong!12"
       })
     });
 
@@ -1283,7 +1284,7 @@ test("register vendor returns a tracked session and tenant membership", async ()
         name: "Vendor One",
         username: "Vendor_One",
         email: "Vendor@Example.com",
-        password: "secret"
+        password: "Strong!12"
       })
     });
 

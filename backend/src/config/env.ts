@@ -185,6 +185,33 @@ export const developerSessionNoExpiryDays = Number(process.env.DEVELOPER_SESSION
 export const mfaEncryptionSecret = process.env.MFA_ENCRYPTION_SECRET || jwtSecret;
 export const mfaRecoveryPepper = process.env.MFA_RECOVERY_PEPPER || jwtSecret;
 export const developerApiKeyPepper = process.env.DEVELOPER_API_KEY_PEPPER || jwtSecret;
+export const productionLike = nodeEnv === "production" || nodeEnv === "staging";
+const placeholderSecrets = new Set(["", "change-me", "changeme", "secret", "default", "test"]);
+function isWeakProductionSecret(value: string): boolean {
+  const normalized = String(value || "").trim();
+  return normalized.length < 32 || placeholderSecrets.has(normalized.toLowerCase()) ||
+    /^change[_-]?this(?:[_-]|$)/i.test(normalized);
+}
+export function assertProductionSecrets(): void {
+  if (!productionLike) return;
+  if (isWeakProductionSecret(jwtSecret)) {
+    throw new Error("JWT_SECRET must be explicitly configured in production-like environments.");
+  }
+  const dedicated: Array<[string, string]> = [
+    ["CSRF_SECRET", csrfSecret],
+    ["MFA_ENCRYPTION_SECRET", mfaEncryptionSecret],
+    ["MFA_RECOVERY_PEPPER", mfaRecoveryPepper],
+    ["DEVELOPER_API_KEY_PEPPER", developerApiKeyPepper]
+  ];
+  const seen = new Set([jwtSecret]);
+  for (const [name, value] of dedicated) {
+    if (isWeakProductionSecret(value) || seen.has(value)) {
+      throw new Error(`${name} must be a dedicated secret in production-like environments.`);
+    }
+    seen.add(value);
+  }
+}
+assertProductionSecrets();
 export const developerApiReadRateLimitPerMinute = Number(process.env.DEVELOPER_API_READ_RATE_LIMIT_PER_MINUTE || 600);
 export const developerApiWriteRateLimitPerMinute = Number(process.env.DEVELOPER_API_WRITE_RATE_LIMIT_PER_MINUTE || 120);
 const developerWebhookConfig = resolveDeveloperWebhookConfig(process.env, nodeEnv);

@@ -4,13 +4,13 @@ const { alias, templateContent, buildTemplateEmail } = require("../src/services/
 
 test("developer password reset uses the managed Resend template contract", () => {
   const email = buildTemplateEmail({
-    resetUrl: "https://portal.getprio.online/reset-password?token=reset-token",
+    resetUrl: "https://portal.getprio.online/reset-password#token=reset-token",
     expiresAt: "2026-09-26T13:00:00.000Z"
   });
   assert.equal(email.subject, "Reset your GetPrio Developer Portal password");
   assert.equal(email.resendTemplate.id, alias);
   assert.deepEqual(email.resendTemplate.variables, {
-    ACTION_URL: "https://portal.getprio.online/reset-password?token=reset-token",
+    ACTION_URL: "https://portal.getprio.online/reset-password#token=reset-token",
     EXPIRY_TEXT: "2026-09-26T13:00:00.000Z"
   });
 });

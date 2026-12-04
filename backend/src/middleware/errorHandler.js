@@ -5,7 +5,9 @@ function errorHandler(error, req, res, _next) {
     res.setHeader('Retry-After', '60');
   }
   const statusCode = error.statusCode || 500;
-  const message = error.message || "Unexpected server error.";
+  const message = statusCode >= 500 && error.code !== 'PLATFORM_MAINTENANCE'
+    ? "Internal server error."
+    : (error.message || "Unexpected server error.");
 
   if (
     req.user
@@ -20,14 +22,14 @@ function errorHandler(error, req, res, _next) {
       action: `${String(req.method).toLowerCase()} ${String(req.route?.path || req.path || "unknown")}`,
       resourceType: "request",
       resourceId: req.context?.correlationId || "unavailable",
-      reason: req.body?.reason || message,
+      reason: req.body?.reason || error.message || message,
       outcome: statusCode >= 500 ? "failure" : "denied",
       metadata: { statusCode, errorCode: error.code || null, correlationId: req.context?.correlationId || null }
     }).catch((auditError) => console.error("[security-audit-write-failed]", auditError));
   }
 
   if (statusCode >= 500 && error.code !== 'PLATFORM_MAINTENANCE') {
-    console.error(error);
+    console.error({ correlationId: req.context?.correlationId || null, error });
   }
 
   res.status(statusCode).json({

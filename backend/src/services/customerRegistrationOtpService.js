@@ -4,6 +4,7 @@ const registrationOtpRepository = require("../repositories/customerRegistrationO
 const userRepository = require("../repositories/users");
 const notificationService = require("./notificationService");
 const sessionService = require("./sessionService");
+const { assertValidPassword: assertPasswordPolicy } = require("./passwordValidation");
 const {
   OTP_TTL_MS,
   MAX_ATTEMPTS,
@@ -20,15 +21,9 @@ const invalidCode = createInvalidCode(
 );
 
 function assertValidPassword(password) {
-  const value = String(password || "");
-  const valid = value.length >= 6
-    && value.length <= 32
-    && /[^A-Za-z0-9]/.test(value)
-    && (value.match(/[0-9]/g) || []).length >= 2
-    && /[A-Z]/.test(value);
-  if (!valid) {
-    const error = new Error("Use a password with 1 special character, 2 numbers, 1 uppercase letter, and 6-32 characters.");
-    error.statusCode = 400;
+  try {
+    assertPasswordPolicy(password);
+  } catch (error) {
     error.code = "CUSTOMER_REGISTRATION_PASSWORD_INVALID";
     throw error;
   }
