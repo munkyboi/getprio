@@ -894,7 +894,7 @@ function renderVendorDashboardMainContent({ requiresMfaEnrollment, currentSectio
   return ready ? renderCurrentSection() : <OperationQueryState loading={!queryError} error={queryError} onRetry={retry} />;
 }
 
-function VendorDashboardContextPicker({ requiresMfaEnrollment, ContextPicker, activeTenants, selectedTenantSlug, selectedLocationSlug, locationOptions, disabled, onLocationChange }: { requiresMfaEnrollment: boolean; ContextPicker: typeof QueueCounterPicker; activeTenants: Array<{ slug: string; name: string }>; selectedTenantSlug: string; selectedLocationSlug: string; locationOptions: Array<{ value: string; label: string }>; disabled: boolean; onLocationChange: (value: string | null) => void }) {
+function VendorDashboardContextPicker({ requiresMfaEnrollment, ContextPicker, activeTenants, selectedTenantSlug, selectedLocationSlug, locationOptions, disabled, onLocationChange }: Readonly<{ requiresMfaEnrollment: boolean; ContextPicker: typeof QueueCounterPicker; activeTenants: Array<{ slug: string; name: string }>; selectedTenantSlug: string; selectedLocationSlug: string; locationOptions: Array<{ value: string; label: string }>; disabled: boolean; onLocationChange: (value: string | null) => void }>) {
   if (requiresMfaEnrollment) return <QueueBadge variant="warning">MFA setup required</QueueBadge>;
   return <><div><span>Business</span><p>{activeTenants.find((tenant) => tenant.slug === selectedTenantSlug)?.name || "Your business"}</p></div><ContextPicker data={locationOptions} label="Location" value={selectedLocationSlug} disabled={disabled} onChange={onLocationChange} /></>;
 }
