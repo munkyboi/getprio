@@ -839,6 +839,31 @@ test("a next-day unavailable exception blocks a continuous overnight slot and fi
   await assert.rejects(closesBeforeMidnight.assertServiceScheduleAvailability(untilMidnight), (error) => error.statusCode === 409);
 });
 
+test("a short availability block or available exception cannot admit a booking past its midnight boundary", async () => {
+  const hours = [{ weekday: 1, opensAt: "22:00", closesAt: "02:00", isClosed: false }];
+  const shortRule = { startsAt: "22:00", endsAt: "23:30", capacity: 1 };
+  const fullRule = { _id: "full", serviceId: null, weekday: 1, startsAt: "22:00", endsAt: "02:00", endsNextDay: true, capacity: 1, isActive: true };
+  const shortBlock = buildBookingService({ hours, serviceOverride: { durationMinutes: 120 }, availability: { blocks: [
+    { ...shortRule, _id: "short", serviceId: null, weekday: 1, isActive: true }
+  ], exceptions: [] } });
+  const shortException = buildBookingService({ hours, serviceOverride: { durationMinutes: 120 }, availability: { blocks: [
+    { ...fullRule, weekday: 2 }
+  ], exceptions: [{ ...shortRule, exceptionDate: "2026-07-06", isAvailable: true }] } });
+  const fullBlock = buildBookingService({ hours, serviceOverride: { durationMinutes: 120 }, availability: { blocks: [fullRule], exceptions: [] } });
+  const request = { tenantSlug: "demo", locationSlug: "main", serviceSlug: "consultation", date: "2026-07-06", slotIntervalMinutes: 30 };
+  const startAt = "2026-07-06T14:00:00.000Z";
+  assert.equal((await fullBlock.listBookingSlots(request)).some((slot) => slot.startAt === startAt), true);
+  assert.equal((await shortBlock.listBookingSlots(request)).some((slot) => slot.startAt === startAt), false);
+  assert.equal((await shortException.listBookingSlots(request)).some((slot) => slot.startAt === startAt), false);
+  const schedule = {
+    tenant: { _id: "tenant-1" }, location: { _id: "location-1", timezone: "Asia/Manila" }, service,
+    scheduledStartAt: new Date(startAt), scheduledEndAt: new Date("2026-07-06T16:00:00.000Z")
+  };
+  await assert.doesNotReject(fullBlock.assertServiceScheduleAvailability(schedule));
+  await assert.rejects(shortBlock.assertServiceScheduleAvailability(schedule), (error) => error.statusCode === 409);
+  await assert.rejects(shortException.assertServiceScheduleAvailability(schedule), (error) => error.statusCode === 409);
+});
+
 test("unconfigured store hours do not create open fallback slots", async () => {
   const bookingService = buildBookingService({ availability: { blocks: [], exceptions: [] }, hours: [] });
   assert.deepEqual(await bookingService.listBookingSlots({ tenantSlug: "demo", locationSlug: "main", serviceSlug: "consultation", date: "2026-07-06" }), []);

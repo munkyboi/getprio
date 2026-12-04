@@ -443,20 +443,21 @@ function wallClockInstants(dateKey, minutes, timezone) {
   return [...matches.values()].sort((left, right) => left - right);
 }
 
-function bookingFitsTimeRange({ startsAt, endsAt }, startMinutes, endMinutes) {
+function bookingFitsTimeRange({ startsAt, endsAt }, startMinutes, endMinutes, crossesMidnight = false) {
   const openMinutes = minutesFromTime(startsAt);
   const closeMinutes = minutesFromTime(endsAt);
+  const bookedEndMinutes = endMinutes + (crossesMidnight ? 24 * 60 : 0);
 
   if (openMinutes === closeMinutes) {
     return true;
   }
 
   if (openMinutes < closeMinutes) {
-    return startMinutes >= openMinutes && endMinutes <= closeMinutes;
+    return startMinutes >= openMinutes && bookedEndMinutes <= closeMinutes;
   }
 
   const normalizedStart = startMinutes < openMinutes ? startMinutes + 24 * 60 : startMinutes;
-  const normalizedEnd = endMinutes < openMinutes ? endMinutes + 24 * 60 : endMinutes;
+  const normalizedEnd = bookedEndMinutes < openMinutes ? bookedEndMinutes + 24 * 60 : bookedEndMinutes;
   return normalizedStart >= openMinutes && normalizedEnd > normalizedStart && normalizedEnd <= closeMinutes + 24 * 60;
 }
 
@@ -464,14 +465,15 @@ function rangesOverlap(startA, endA, startB, endB) {
   return startA < endB && endA > startB;
 }
 
-function bookingFitsRule(rule, startMinutes, endMinutes) {
+function bookingFitsRule(rule, startMinutes, endMinutes, crossesMidnight = false) {
   return bookingFitsTimeRange(
     {
       startsAt: rule.startsAt,
       endsAt: rule.endsAt
     },
     startMinutes,
-    endMinutes
+    endMinutes,
+    crossesMidnight
   );
 }
 
@@ -479,15 +481,16 @@ function isOvernightBlockForPreviousDay(block, weekday) {
   return Boolean(block.endsNextDay) && block.weekday === (weekday + 6) % 7;
 }
 
-function blockAllowsBookingOnWeekday(block, weekday, startMinutes, endMinutes) {
+function blockAllowsBookingOnWeekday(block, weekday, startMinutes, endMinutes, crossesMidnight = false) {
   if (block.weekday === weekday) {
     if (block.endsNextDay && startMinutes < minutesFromTime(block.startsAt)) {
       return false;
     }
-    return bookingFitsRule(block, startMinutes, endMinutes);
+    return bookingFitsRule(block, startMinutes, endMinutes, crossesMidnight);
   }
 
-  return isOvernightBlockForPreviousDay(block, weekday) && endMinutes <= minutesFromTime(block.endsAt);
+  return isOvernightBlockForPreviousDay(block, weekday) &&
+    endMinutes + (crossesMidnight ? 1440 : 0) <= minutesFromTime(block.endsAt);
 }
 
 function ruleOverlapsBooking(rule, startMinutes, endMinutes) {
@@ -597,6 +600,7 @@ async function getBookingAvailabilityDecision({ availability, location, service,
   const dateKey = getLocalDateKey(scheduledStartAt, timezone);
   const startMinutes = getLocalTimeMinutes(scheduledStartAt, timezone);
   const endMinutes = getLocalTimeMinutes(scheduledEndAt, timezone);
+  const crossesMidnight = getLocalDateKey(scheduledEndAt, timezone) !== dateKey;
   const hours = storeHours || (typeof storeLocationRepository.listHoursByLocationId === "function"
     ? await storeLocationRepository.listHoursByLocationId(location._id, { client })
     : []);
@@ -611,7 +615,7 @@ async function getBookingAvailabilityDecision({ availability, location, service,
     serviceId: service._id,
     dateKey,
     endDateKey: getLocalDateKey(new Date(scheduledEndAt.getTime() - 1), timezone),
-    crossesMidnight: getLocalDateKey(scheduledEndAt, timezone) !== dateKey,
+    crossesMidnight,
     startMinutes,
     endMinutes
   });
@@ -624,7 +628,7 @@ async function getBookingAvailabilityDecision({ availability, location, service,
 
   const availableException = matchingExceptions.find((exception) =>
     exception.isAvailable &&
-      (!exception.startsAt || bookingFitsRule(exception, startMinutes, endMinutes))
+      (!exception.startsAt || bookingFitsRule(exception, startMinutes, endMinutes, crossesMidnight))
   );
   if (availableException && fitsStoreHours) {
     return {
@@ -638,7 +642,7 @@ async function getBookingAvailabilityDecision({ availability, location, service,
   const weekday = getWeekdayInTimezone(scheduledStartAt, timezone);
   const matchingBlock = activeBlocks.find((block) =>
       (!block.serviceId || String(block.serviceId) === String(service._id)) &&
-      blockAllowsBookingOnWeekday(block, weekday, startMinutes, endMinutes)
+      blockAllowsBookingOnWeekday(block, weekday, startMinutes, endMinutes, crossesMidnight)
   );
 
   if (!activeBlocks.length) {
