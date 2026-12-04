@@ -115,3 +115,24 @@ test('sidebar branch change preserves tab and respects the unsaved-changes guard
   assert.equal(initialServicesTab(context.calls[0].options.state), 'exceptions');
   assert.equal(new URLSearchParams(context.calls[0].destination.search).has('request'), false);
 });
+
+test('saving weekly availability to another branch retains its tab and clears the old request', async () => {
+  const fs = require('node:fs'), path = require('node:path'), ts = require('typescript'), vm = require('node:vm');
+  const { initialServicesTab, locationNavigationState } = require('../src/vendor/locationContext.ts');
+  const source = fs.readFileSync(path.join(__dirname, '../src/pages/VendorDashboardPage.tsx'), 'utf8');
+  const fragment = source.slice(source.indexOf('  async function handleSaveAvailabilityBlock('), source.indexOf('  async function handleSaveAvailabilityException('));
+  assert.ok(fragment.startsWith('  async function handleSaveAvailabilityBlock('));
+  const calls = [];
+  const context = { withLocationContext, locationNavigationState, selectedTenantSlug: 'salon', selectedLocationSlug: 'main', currentSection: 'services', servicesTab: 'weekly',
+    location: { pathname: '/dashboard/services', search: '?business=salon&location=main&request=old&requestLocation=main', hash: '', state: {} },
+    availabilityBlockForm: {locationSlug:'seaside'}, editingAvailabilityBlockId:null, token:'test',
+    vendorDashboardCatalog: {saveAvailabilityBlock:async()=>{}}, reloadAvailability:async()=>{}, reloadBookings:async()=>{},
+    setBusyAction:()=>{}, setError:()=>{}, setSelectedLocationSlug:()=>{}, unsavedForm:{current:{clear:()=>{}}}, setAvailabilityBlockDialogOpen:()=>{}, showSuccessNotification:()=>{},
+    getErrorMessage: error => String(error), navigate:(destination,options)=>calls.push({destination,options}) };
+  vm.runInNewContext(ts.transpile(fragment), context);
+  await context.handleSaveAvailabilityBlock({ preventDefault(){}, currentTarget:{} });
+  assert.equal(calls.length, 1);
+  assert.equal(initialServicesTab(calls[0].options.state), 'weekly');
+  assert.equal(new URLSearchParams(calls[0].destination.search).get('location'), 'seaside');
+  assert.equal(new URLSearchParams(calls[0].destination.search).has('request'), false);
+});

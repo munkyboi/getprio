@@ -2249,7 +2249,10 @@ function VendorDashboardContent() {
   const [locationsTab, setLocationsTab] = useState("locations");
   const [resourceConfigurationBusy, setResourceConfigurationBusy] = useState(false);
   const [resourceConfigurationDialogOpen, setResourceConfigurationDialogOpen] = useState(false);
-  const [servicesTab, setServicesTab] = useState<"catalog" | "weekly" | "exceptions" | "queue-policy">(() => currentSection === "services" ? (routedPolicyReviewTarget ? "queue-policy" : initialServicesTab(location.state)) : "catalog");
+  const [servicesTab, setServicesTab] = useState<"catalog" | "weekly" | "exceptions" | "queue-policy">(() => {
+    if (currentSection !== "services") return "catalog";
+    return routedPolicyReviewTarget ? "queue-policy" : initialServicesTab(location.state);
+  });
   const [policyReviewTarget, setPolicyReviewTarget] = useState<PolicyReviewTarget | null>(() => routedPolicyReviewTarget);
   useEffect(() => {
     if (selectedTenantSlug && selectedLocationSlug) setPolicyReviewTarget((current) => scopedPolicyReviewTarget(current, selectedTenantSlug, selectedLocationSlug));
@@ -4404,7 +4407,7 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
       await reloadBookings();
       if (targetLocationSlug !== selectedLocationSlug) {
         setSelectedLocationSlug(targetLocationSlug);
-        navigate({ pathname: location.pathname, search: `?${withLocationContext(location.search, selectedTenantSlug, targetLocationSlug)}`, hash: location.hash }, { replace: true });
+        navigate({ pathname: location.pathname, search: `?${withLocationContext(location.search, selectedTenantSlug, targetLocationSlug)}`, hash: location.hash }, { replace: true, state: locationNavigationState(location.state, servicesTab, currentSection === "services") });
       }
       unsavedForm.current.clear(submittedForm);
       setAvailabilityBlockDialogOpen(false);
