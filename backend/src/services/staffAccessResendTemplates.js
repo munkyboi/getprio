@@ -1,4 +1,4 @@
-const { createBrandedEmail, appUrl } = require('./emailTemplates');
+const { createBrandedEmail, surfaceEmailUrl } = require('./emailTemplates');
 
 const aliases = Object.freeze({ added: 'getprio-vendor-staff-added', changed: 'getprio-vendor-staff-access-changed', removed: 'getprio-vendor-staff-access-removed' });
 const keys = ['ACCESS_SUBJECT_HTML', 'ACCESS_SUBJECT_TEXT', 'BUSINESS_HTML', 'BUSINESS_TEXT', 'CHANGED_AT', 'PREVIOUS_ACCESS', 'UPDATED_ACCESS', 'LOCATION_SUMMARY', 'ACTION_LABEL', 'ACTION_URL'];
@@ -45,7 +45,7 @@ function buildTemplateEmail(payload, audience) {
     PREVIOUS_ACCESS: stateText(before), UPDATED_ACCESS: stateText(after),
     LOCATION_SUMMARY: getLocationSummary(before, after),
     ACTION_LABEL: after?.active || audience === 'owner' ? 'Open dashboard' : 'Open GetPrio',
-    ACTION_URL: appUrl(after?.active || audience === 'owner' ? '/dashboard' : '/login')
+    ACTION_URL: surfaceEmailUrl('vendor', after?.active || audience === 'owner' ? '/dashboard' : '/login')
   };
   for (const [key, value] of Object.entries(variables)) {
     if (typeof value !== 'string' || !value || value.length > 2000) throw new Error(`Invalid staff template variable: ${key}`);

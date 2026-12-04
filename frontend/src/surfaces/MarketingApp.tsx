@@ -11,6 +11,7 @@ import UniversalAuthPage from "../pages/UniversalAuthPage";
 import { PublicThemeProvider } from "./PublicTheme";
 import { appUrl } from "./surfaceConfig";
 import { resolveLegacyQueueJoinRedirect } from "./legacyQueueJoinRedirect";
+import { resolveLegacyEmailRedirect } from "./legacyEmailRedirect";
 // Marketing can be built as a standalone surface; keep the first-party shell
 // reset and layout rules in this entry rather than relying on the legacy app
 // entry to import them.
@@ -33,6 +34,14 @@ function LegacyQueueJoinRedirect() {
   return destination ? <output>Opening your queue…</output> : <NotFoundPage />;
 }
 
+function LegacyEmailRedirect() {
+  const destination = typeof window === "undefined" ? null : resolveLegacyEmailRedirect(
+    window.location.href, appUrl("marketing"), appUrl("customer"), appUrl("vendor")
+  );
+  useEffect(() => { if (destination) window.location.replace(destination); }, [destination]);
+  return destination ? <output>Opening GetPrio…</output> : <NotFoundPage />;
+}
+
 export default function MarketingApp() {
   return <PublicThemeProvider><PublicShell marketing><Routes>
     <Route path="/" element={<LandingPage />} />
@@ -42,6 +51,7 @@ export default function MarketingApp() {
     <Route path="/help" element={<HelpPage />} />
     <Route path="/contact" element={<ContactPage />} />
     <Route path="/join/:tenantSlug/:locationSlug?" element={<LegacyQueueJoinRedirect />} />
+    {["/vendors", "/dashboard", "/account/bookings/:bookingId", "/ticket/:tenantSlug/:locationSlug?"].map(path => <Route key={path} path={path} element={<LegacyEmailRedirect />} />)}
     <Route path="*" element={<NotFoundPage />} />
   </Routes></PublicShell></PublicThemeProvider>;
 }

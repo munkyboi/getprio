@@ -1,4 +1,5 @@
 const env = require("../config/env");
+const { origin } = require("./browserSurfaceUrls");
 
 const BRAND = Object.freeze({
   accent: "#FD8501", supportingAccent: "#EA6A1F", background: "#FFFAF4",
@@ -20,6 +21,20 @@ function safeUrl(value) {
 
 function appUrl(path = "") {
   return safeUrl(`${String(env.appBaseUrl || "https://getprio.online").replace(/\/$/, "")}${path}`);
+}
+
+function surfaceEmailUrl(surface, path = "/", config = env) {
+  const bases = {
+    customer: config.customerAppUrl || (config.nodeEnv === "production" ? "" : config.appBaseUrl || config.clientUrl),
+    vendor: config.vendorAppUrl || (config.nodeEnv === "production" ? "" : config.clientUrl || config.appBaseUrl),
+    marketing: config.marketingUrl || config.appBaseUrl || config.clientUrl
+  };
+  if (!Object.hasOwn(bases, surface) || !path.startsWith("/") || path.startsWith("//") || path.includes("\\")) return "";
+  try {
+    const base = origin(bases[surface]);
+    const destination = new URL(path, base);
+    return destination.origin === base ? destination.href : "";
+  } catch { return ""; }
 }
 
 function emailAssetUrl(path) {
@@ -107,7 +122,7 @@ function plainText(options) {
     queue?.number && `Ticket number: ${queue.number}`, queue?.status && `Current status: ${queue.status}`,
     safeUrl(actionUrl) && `${actionLabel}: ${safeUrl(actionUrl)}`,
     safeUrl(secondaryUrl) && `${secondaryLabel}: ${safeUrl(secondaryUrl)}`, footer,
-    "The GetPrio Team", `Contact support: ${appUrl("/contact")}`, appUrl(),
+    "The GetPrio Team", `Contact support: ${surfaceEmailUrl("marketing", "/contact")}`, surfaceEmailUrl("marketing"),
     `© ${new Date().getFullYear()} MNK-Labs Software Development Services`,
     safeUrl(preferencesUrl) && `Email preferences: ${safeUrl(preferencesUrl)}`,
     safeUrl(unsubscribeUrl) && `Unsubscribe: ${safeUrl(unsubscribeUrl)}`
@@ -127,7 +142,7 @@ function createBrandedEmail(input) {
     section(secondaryLabel && safeUrl(secondaryUrl) ? `<p style="margin:0;text-align:center;font-size:14px;font-weight:700;">${link(secondaryLabel, secondaryUrl)}</p>` : ""),
     section(`${footer ? `<p style="margin:0 0 24px;font-size:13px;color:${BRAND.muted};">${escapeHtml(footer)}</p>` : ""}<p style="margin:0;">See you soon,<br><strong>The GetPrio Team</strong></p>`),
     section(`<div style="border-top:1px solid ${BRAND.border};padding-top:24px;text-align:center;font-size:12px;color:${BRAND.muted};">
-      ${link("Contact support", appUrl("/contact"))} &nbsp; ${link("getprio.online", appUrl())}<br>
+      ${link("Contact support", surfaceEmailUrl("marketing", "/contact"))} &nbsp; ${link("getprio.online", surfaceEmailUrl("marketing"))}<br>
       © ${new Date().getFullYear()} MNK-Labs Software Development Services
       ${safeUrl(preferencesUrl) ? `<br>${link("Email preferences", preferencesUrl)}` : ""}
       ${safeUrl(unsubscribeUrl) ? `<br>${link("Unsubscribe", unsubscribeUrl)}` : ""}</div>`)
@@ -144,4 +159,4 @@ ${preheader ? `<div style="display:none;max-height:0;overflow:hidden;opacity:0;m
 ${body}</table><!--[if mso]></td></tr></table><![endif]--></td></tr></table></body></html>` };
 }
 
-module.exports = { BRAND, appUrl, createBrandedEmail };
+module.exports = { BRAND, appUrl, surfaceEmailUrl, createBrandedEmail };

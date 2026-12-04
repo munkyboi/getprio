@@ -1,6 +1,7 @@
 import { Button, Container, Group, Image, Stack, Text, Title } from "@mantine/core";
 import { IconArrowLeft, IconSearch } from "@tabler/icons-react";
 import { Link } from "react-router-dom";
+import { appUrl } from "../surfaces/surfaceConfig";
 
 export default function NotFoundPage() {
   return (
@@ -16,7 +17,7 @@ export default function NotFoundPage() {
             <Button component={Link} leftSection={<IconArrowLeft size={18} />} size="lg" to="/">
               Back to home
             </Button>
-            <Button component={Link} leftSection={<IconSearch size={18} />} size="lg" to="/vendors" variant="light">
+            <Button component="a" leftSection={<IconSearch size={18} />} size="lg" href={appUrl("customer", "/vendors")} variant="light">
               Browse vendors
             </Button>
           </Group>

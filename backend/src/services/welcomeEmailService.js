@@ -1,5 +1,5 @@
 const notificationService = require("./notificationService");
-const { appUrl, createBrandedEmail } = require("./emailTemplates");
+const { surfaceEmailUrl, createBrandedEmail } = require("./emailTemplates");
 
 async function sendWelcomeEmail({ user, tenant }) {
   if (!user?.email) return false;
@@ -16,7 +16,7 @@ async function sendWelcomeEmail({ user, tenant }) {
       illustration: "welcome",
       hero: true,
       actionLabel: vendor ? "Set up my workspace" : "Explore vendors",
-      actionUrl: appUrl(vendor ? "/dashboard" : "/vendors"),
+      actionUrl: surfaceEmailUrl(vendor ? "vendor" : "customer", vendor ? "/dashboard" : "/vendors"),
       footer: "Need a hand getting started? Contact our support team using the link below."
     });
     return await notificationService.sendEmail({

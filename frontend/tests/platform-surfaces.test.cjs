@@ -50,6 +50,7 @@ function routeApp(file) {
   if(id==='./PublicShell'||id.endsWith('/MaintenanceBoundary'))return {__esModule:true,default:passthrough};
   if(id==='./surfaceConfig')return {appUrl:purpose=>purpose==='marketing'?'https://getprio.online/':'https://app.getprio.online/'};
   if(id==='./legacyQueueJoinRedirect')return require(path.resolve(__dirname,'../src/surfaces/legacyQueueJoinRedirect.ts'));
+  if(id==='./legacyEmailRedirect')return require(path.resolve(__dirname,'../src/surfaces/legacyEmailRedirect.ts'));
   if(id.endsWith('/AuthContext'))return {useAuth:()=>({user:null,loading:false})};
   if(id.endsWith('/VendorAuthLayout'))return {VendorAuthLayout:passthrough};
   if(id.endsWith('/VendorStatusPages'))return {VendorMaintenance:passthrough,VendorNotFound:()=>React.createElement('p',null,'VendorNotFound')};

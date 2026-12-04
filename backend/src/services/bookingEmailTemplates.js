@@ -1,4 +1,4 @@
-const { appUrl, createBrandedEmail } = require("./emailTemplates");
+const { surfaceEmailUrl, createBrandedEmail } = require("./emailTemplates");
 
 function scheduledTime(booking) {
   if (!booking.scheduledStartAt) return "";
@@ -34,7 +34,7 @@ function bookingEmailTemplate(booking) {
       { label: "Payment status", value: String(booking.paymentStatus || "").replaceAll("_", " ") }
     ],
     // Guest booking emails must not promise access to an account-owned route.
-    actionUrl: booking.customerUserId && booking._id ? appUrl(`/account/bookings/${encodeURIComponent(booking._id)}`) : "",
+    actionUrl: booking.customerUserId && booking._id ? surfaceEmailUrl("customer", `/account/bookings/${encodeURIComponent(booking._id)}`) : "",
     actionLabel: "View booking"
   };
 }
