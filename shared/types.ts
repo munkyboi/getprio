@@ -1438,6 +1438,7 @@ export interface QueueFocusTicket {
   carryOverExpiresAt?: string | Date | null;
   currentQueueDayId?: string | null;
   linkedBookingReference?: string | null;
+  linkedBookingId?: string | null;
   bookingScheduledStartAt?: string | Date | null;
   notifyByEmail?: boolean;
   emailJourneyMode?: "not_eligible" | "metered" | "journey_exhausted" | "unmetered";

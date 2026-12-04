@@ -12,7 +12,7 @@ const { renderToStaticMarkup } = require('react-dom/server');
 const { MemoryRouter } = require('react-router-dom');
 const { TicketView } = require('../src/customer/pages/CustomerTicketDetailsPage.tsx');
 
-function render(ticket, { canJoinAgain = false, canCancelTicket = false, customerAuthenticated = true } = {}) {
+function render(ticket, { canJoinAgain = false, canCancelTicket = false, customerAuthenticated = true, linkedBookingReference = null } = {}) {
   const snapshot = {
     focusTicket: { id: 'ticket-1', ticketNumber: 'A1', customerName: 'A Customer', lookupCode: 'LOOKUP', ...ticket },
     stats: { waitingCount: 2 },
@@ -36,12 +36,32 @@ function render(ticket, { canJoinAgain = false, canCancelTicket = false, custome
     queueRatingSubmitting: false,
     queueRatingStatus: { eligible: true, rating: null },
     customerAuthenticated,
+    linkedBookingReference,
     ticketBarcode: React.createElement('span', null, 'Arrival barcode'),
     setQueueRatingOpen() {},
     setCancelConfirmOpen() {},
   };
   return renderToStaticMarkup(React.createElement(MemoryRouter, null, React.createElement(TicketView, { model })));
 }
+
+test('booking reference aligns with ticket fields and links only with an authenticated booking ID', () => {
+  const ticket = { status: 'waiting', linkedBookingId: '9007199254740993' };
+  const linked = render(ticket, { linkedBookingReference: 'BK-123' });
+  assert.match(linked, /<dl class="ticket-native-fields">[\s\S]*<dt>Booking reference<\/dt><dd><a[^>]*href="\/account\/bookings\/9007199254740993"[^>]*>BK-123<\/a><\/dd><\/div><\/dl>/);
+  const guest = render(ticket, { customerAuthenticated: false, linkedBookingReference: 'BK-123' });
+  assert.match(guest, /<dt>Booking reference<\/dt><dd>BK-123<\/dd>/);
+  assert.doesNotMatch(guest, /href="\/account\/bookings\//);
+  const legacy = render({ status: 'waiting' }, { linkedBookingReference: 'BK-123' });
+  assert.match(legacy, /<dt>Booking reference<\/dt><dd>BK-123<\/dd>/);
+  assert.doesNotMatch(legacy, /href="\/account\/bookings\//);
+});
+
+test('gray queue summary has no information icon or horizontal divider', () => {
+  const html = render({ status: 'waiting' });
+  assert.match(html, /<section class="ticket-native-status" aria-label="Current queue"><div><dl>/);
+  assert.doesNotMatch(html, /ticket-native-service/);
+  assert.match(html, /customer-ticket-secondary-actions[^>]*>.*Refresh ticket/s);
+});
 
 function actionTag(html, label) {
   const position = html.indexOf(label);

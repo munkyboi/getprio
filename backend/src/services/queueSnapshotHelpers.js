@@ -294,6 +294,7 @@ async function buildQueueSnapshot(tenant, options = {}, getTenantUsage) {
       carryOverExpiresAt: lookupTicket.carryOverExpiresAt || null,
       currentQueueDayId: lookupTicket.currentQueueDayId || null,
       linkedBookingReference: lookupTicket.linkedBookingReference || null,
+      linkedBookingId: lookupTicket.linkedBookingEstimation?.id || null,
       bookingScheduledStartAt: lookupTicket.linkedBookingEstimation?.scheduledStartAt || null,
       notifyByEmail: Boolean(lookupTicket.notifyByEmail && lookupTicket.customerEmail),
       emailJourneyMode: lookupTicket.emailJourneyMode || "not_eligible",
