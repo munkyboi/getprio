@@ -4,18 +4,19 @@ import { EntityGrid, EntityCard, EntityIconAction } from "./EntityCards";
 import { Badge } from "./components/ui/badge";
 import { Switch } from "./components/ui/switch";
 
-export function ServicesGrid({items,assignments,locations,canManage,busyAction,assignmentsReady,bookingEnabled=true,onToggle,onEdit,onRemove}:{
+export function ServicesGrid({items,assignments,locations,selectedLocationId,canManage,busyAction,assignmentsReady,bookingEnabled=true,onToggle,onEdit,onRemove}:{
   items:VendorServiceSummary[];assignments:LocationServiceSummary[];locations:StoreLocationWithHours[];
-  canManage:boolean;busyAction:string;assignmentsReady:boolean;bookingEnabled?:boolean;
+  selectedLocationId?:string;canManage:boolean;busyAction:string;assignmentsReady:boolean;bookingEnabled?:boolean;
   onToggle:(service:VendorServiceSummary,active:boolean)=>void;onEdit:(service:VendorServiceSummary)=>void;onRemove:(service:VendorServiceSummary)=>void;
 }) {
   const disabled=!canManage || Boolean(busyAction) || !assignmentsReady;
   return <EntityGrid label="Service catalog">{items.map(service=>{
     const branches=assignments.filter(item=>item.serviceId===service.id && item.isActive);
+    const active=Boolean(service.isActive && branches.some(item=>item.locationId===selectedLocationId));
     const saving=busyAction===`service-status:${service.slug}`;
     return <EntityCard key={service.id} title={service.name}
-      badges={<Badge variant={service.isActive ? "success" : "secondary"}>{service.isActive ? "Business active" : "Business inactive"}</Badge>}
-      footer={<><div className="location-toggle"><Switch aria-label={`Enable ${service.name} for the entire business`} checked={service.isActive} disabled={disabled} aria-busy={saving} onCheckedChange={active=>onToggle(service,active)}/><span role="status">{saving ? "Saving…" : service.isActive ? "Business on" : "Business off"}</span></div><div className="location-icon-actions"><EntityIconAction label={`Edit ${service.name} service`} disabled={disabled} onClick={()=>onEdit(service)}><IconEdit aria-hidden="true"/></EntityIconAction><EntityIconAction label={`Remove ${service.name} service from all locations`} disabled={disabled || !service.isActive} onClick={()=>onRemove(service)}><IconTrash aria-hidden="true"/></EntityIconAction></div></>}>
+      badges={<Badge variant={active ? "success" : "secondary"}>{active ? "Location active" : "Location inactive"}</Badge>}
+      footer={<><div className="location-toggle"><Switch aria-label={`Enable ${service.name} at the selected location`} checked={active} disabled={disabled || !selectedLocationId} aria-busy={saving} onCheckedChange={value=>onToggle(service,value)}/><span role="status">{saving ? "Saving…" : active ? "Location on" : "Location off"}</span></div><div className="location-icon-actions"><EntityIconAction label={`Edit ${service.name} service`} disabled={disabled} onClick={()=>onEdit(service)}><IconEdit aria-hidden="true"/></EntityIconAction><EntityIconAction label={`Remove ${service.name} service from all locations`} disabled={disabled || !service.isActive} onClick={()=>onRemove(service)}><IconTrash aria-hidden="true"/></EntityIconAction></div></>}>
       <p className="ops-muted">{service.description || `/${service.slug}`}</p>
       <dl className="config-catalog-summary">
         <div><dt>Duration</dt><dd>{service.durationMinutes} min{bookingEnabled ? ` ${service.allowBookingQuantity ? "per unit" : "per booking"}` : ""}</dd></div>

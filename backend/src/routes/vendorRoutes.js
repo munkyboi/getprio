@@ -731,6 +731,27 @@ router.patch("/tenant/:tenantSlug/queue/services/:serviceSlug", asyncHandler(asy
  res.json({service:require("./vendorRouteHelpers").formatVendorService(result.service),locationServices:result.locationServices});
 }));
 
+router.patch('/tenant/:tenantSlug/services/:serviceSlug/location-status',asyncHandler(async(req,res)=>{
+ const tenant=await getAuthorizedTenant(req.user,req.params.tenantSlug);
+ assertTenantPermission(req.user,tenant._id,'tenant.service.manage');
+ const {changes,catalogMode,expected}=req.body||{};
+ if(!expected) throw Object.assign(new Error('Reload service availability before saving.'),{statusCode:409,code:'SERVICE_AVAILABILITY_CONFLICT'});
+ const result=await require('../services/locationServiceStatusService').setLocationServiceStatuses(tenant,req.params.serviceSlug,changes,{actorUserId:req.user._id,catalogMode,expected,reactivateLegacy:true});
+ res.json({service:require('./vendorRouteHelpers').formatVendorService(result.service),locations:result.locations});
+}));
+
+router.patch('/tenant/:tenantSlug/services/:serviceSlug/location-managed',asyncHandler(async(req,res)=>{
+ const tenant=await getAuthorizedTenant(req.user,req.params.tenantSlug);
+ assertTenantPermission(req.user,tenant._id,'tenant.service.manage');
+ const {service,expected,catalogMode}=req.body||{};
+ if(!service||!expected||!['queue','booking'].includes(catalogMode)) throw Object.assign(new Error('Invalid service request.'),{statusCode:400});
+ const update=catalogMode==='queue'?queueServiceCatalogService.updateLocationManagedQueueService:serviceDeactivationService.updateLocationManagedVendorService;
+ const result=await update(tenant,req.params.serviceSlug,service,expected,{actorUserId:req.user._id});
+ res.json({service:require('./vendorRouteHelpers').formatVendorService(result.service),locationServices:result.locationServices});
+}));
+
+router.delete('/tenant/:tenantSlug/queue/services/:serviceSlug',asyncHandler((req,res)=>handleDeleteService({req,res,getAuthorizedTenant,assertTenantPermission,serviceDeactivationService})));
+
 router.post("/tenant/:tenantSlug/services", asyncHandler((req, res) => handleCreateService({ req, res, getAuthorizedTenant, assertTenantPermission, serviceDeactivationService })));
 
 router.patch("/tenant/:tenantSlug/services/:serviceSlug", asyncHandler((req, res) => handleUpdateService({ req, res, getAuthorizedTenant, assertTenantPermission, serviceDeactivationService })));

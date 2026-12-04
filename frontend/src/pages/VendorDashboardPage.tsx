@@ -2237,6 +2237,7 @@ function VendorDashboardContent() {
   const [checkingLocationSlug, setCheckingLocationSlug] = useState(false);
   const [paymentQrUploadFile, setPaymentQrUploadFile] = useState<File | null>(null);
   const serviceEditorScopeRef = useRef("");
+  const serviceAvailabilitySnapshotRef = useRef<vendorDashboardCatalog.ServiceAvailabilitySnapshot | undefined>(undefined);
   const serviceLeaveDraft = useRef(emptyServiceForm);
   const [serviceLeaveAction,setServiceLeaveAction] = useState<(() => void) | null>(null);
   const [serviceDialogOpen, setServiceDialogOpen] = useState(false);
@@ -4157,6 +4158,13 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
     const locationServices = (locationServicesQuery.data?.locationServices || []).filter(
       (entry) => service ? entry.serviceId === service.id : false
     );
+    serviceAvailabilitySnapshotRef.current = service ? {
+      isActive: service.isActive,
+      locations: dashboardBootstrapQuery.data.locationsResponse.locations.map((item) => ({
+        locationSlug: item.slug,
+        isActive: locationServices.find((entry) => entry.locationId === item.id)?.isActive ?? null,
+      })),
+    } : undefined;
     setEditingServiceSlug(service?.slug || "");
     setEditingServiceId(service?.id || "");
     setServiceSlugManuallyEdited(Boolean(service?.slug));
@@ -4185,7 +4193,7 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
         return {
           locationSlug: location.slug,
           capacity: existing?.capacity || 1,
-          isActive: existing?.isActive ?? (!service && location.slug === selectedLocationSlug),
+          isActive: service ? Boolean(service.isActive && existing?.isActive) : location.slug === selectedLocationSlug,
           sortOrder: existing?.sortOrder || 0,
           priceAmountCents: existing?.priceAmountCents ?? null,
           priceDisplay: existing?.priceDisplay ?? null,
@@ -4278,7 +4286,7 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
     setError("");
 
     try {
-      const response = await vendorDashboardCatalog.saveService(token, selectedTenantSlug, editingServiceSlug || null, serviceForm, !bookingSettingsAllowed);
+      const response = await vendorDashboardCatalog.saveService(token, selectedTenantSlug, editingServiceSlug || null, serviceForm, !bookingSettingsAllowed, serviceAvailabilitySnapshotRef.current);
       setEditingServiceId(response.service.id);setEditingServiceSlug(response.service.slug);
       setServiceForm(current=>({...current,slug:response.service.slug}));
       setServices(current=>current.map(item=>item.id===response.service.id ? response.service : item));
@@ -4304,34 +4312,19 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
     setError("");
 
     try {
-      const response = await vendorDashboardCatalog.saveService(token, selectedTenantSlug, service.slug, {
-        name: service.name,
-        slug: service.slug,
-        description: service.description,
-        durationMinutes: service.durationMinutes,
-        allowBookingQuantity: service.allowBookingQuantity,
-        bookingQuantityLabel: service.bookingQuantityLabel,
-        bookingQuantityMin: service.bookingQuantityMin,
-        bookingQuantityMax: service.bookingQuantityMax,
-        manualPaymentRequired: service.manualPaymentRequired,
-        bookingCapacityScope: service.bookingCapacityScope,
-        priceAmountCents: service.priceAmountCents,
-        priceDisplay: service.priceDisplay,
-        isActive,
-        sortOrder: service.sortOrder
-      }, !bookingSettingsAllowed);
+      const selected = locations.find(item => item.slug === selectedLocationSlug);
+      if (!selected || !locationServicesQuery.data || locationServicesQuery.isError) throw new Error('Location settings are not ready. Reload before changing availability.');
+      const mapping = locationServicesQuery.data.locationServices.find(item => item.serviceId === service.id && item.locationId === selected.id);
+      const expected = { isActive: service.isActive, locations: [{ locationSlug: selectedLocationSlug, isActive: mapping?.isActive ?? null }] };
+      const response = await vendorDashboardCatalog.setLocationServiceStatus(token, selectedTenantSlug, service.slug, selectedLocationSlug, isActive, expected, !bookingSettingsAllowed);
       setServices((current) =>
         current.map((item) => (item.id === response.service.id ? response.service : item))
       );
-      if (typeof queryClient !== "undefined") {
-        await queryClient.invalidateQueries({
-          queryKey: ["vendor-dashboard-services", token, selectedTenantSlug, isOwner, isAdmin]
-        });
-      }
+      await reloadServices();
       await reloadBookings();
       showSuccessNotification(
         isActive ? "Service enabled" : "Service disabled",
-        `${response.service.name} is now ${isActive ? "active" : "inactive"}.`
+        `${response.service.name} is now ${isActive ? "active" : "inactive"} at ${selected.name}.`
       );
     } catch (toggleError) {
       setError(getErrorMessage(toggleError));
@@ -6956,17 +6949,6 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
                   }
                 />
                 <ConfigurationNumber label="Service duration (minutes)" min={5} max={480} required value={serviceForm.durationMinutes} onChange={value=>setServiceForm(current=>({...current,durationMinutes:Number(value)||30}))}/>
-                <ConfigurationCheck
-                  checked={serviceForm.isActive !== false}
-                  label="Available across the business"
-                  description="Turn off to stop new requests. Existing requests stay in your records."
-                  onChange={(event) =>
-                    setServiceForm((current) => ({
-                      ...current,
-                      isActive: event.currentTarget.checked,
-                    }))
-                  }
-                />
               </ConfigurationSection>{bookingSettingsAllowed && <ConfigurationSection title="Price and payment" description="Set the base rate and how resource bookings are calculated. A location price can override this rate.">
                   <ConfigurationSelect
                     name="pricingBasis"
@@ -7647,7 +7629,7 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
       locationServicesQuery.data && !locationServicesQuery.isError,
     );
     const availabilityReady = hasReadyAvailability(availabilityQuery.data, availabilityQuery.error, catalogReady);
-    const activeServices = services.filter((service) => service.isActive).length;
+    const activeServices = services.filter((service) => service.isActive && (locationServicesQuery.data?.locationServices || []).some(item => item.serviceId === service.id && item.locationId === selectedLocation?.id && item.isActive)).length;
     const changeTab = (value: unknown) => selectServicesTab(value, servicesTab, canLeaveFeature, (next) => {
       if (next !== "queue-policy") {
         setPolicyReviewTarget(null);
@@ -7676,13 +7658,13 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
         <div className="config-page">
           <div className="ops-grid ops-grid-3">
             <OperationMetric
-              label="Active business services"
-              value={catalogReady ? activeServices : "—"}
-              detail="Shared catalog; location offerings are configured separately."
+              label="Active location services"
+              value={catalogReady && assignmentsReady && selectedLocation ? activeServices : "—"}
+              detail="Services available at the selected location."
             />
             <OperationMetric
-              label="Inactive business services"
-              value={catalogReady ? services.length - activeServices : "—"}
+              label="Inactive location services"
+              value={catalogReady && assignmentsReady && selectedLocation ? services.length - activeServices : "—"}
               detail="Existing requests and service records are retained."
             />
             <OperationMetric
