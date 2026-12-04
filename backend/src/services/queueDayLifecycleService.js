@@ -295,6 +295,7 @@ async function openQueueDay(tenant, location, options = {}) {
     );
     if (previousOpen?.businessDate === interval.businessDate) {
       if (previousOpen.intakeMode === "paused") {
+        await assertCurrentIntakeWindow(client, previousOpen, location, now);
         return resumeExistingQueueDay(client, previousOpen, interval, {
           ...options, expectedVersion: reconciledDue ? previousOpen.version : options.expectedVersion
         });
@@ -909,10 +910,11 @@ async function assertCurrentIntakeWindow(client, current, location, now) {
   const branch = (await client.query("SELECT timezone FROM store_locations WHERE id=$1", [location._id])).rows[0];
   const hours = await storeLocations.listHoursByLocationId(location._id, { client });
   const active = resolveEffectiveStoreInterval({ now: new Date(now), timezone: branch?.timezone, hours });
+  // The stored interval is this Queue Day's snapshot. A schedule edit may
+  // change the live interval's boundaries while both still contain now.
   if (!active || active.businessDate !== current.businessDate
-    || (current.effectiveOpensAt && current.effectiveClosesAt
-      && (new Date(current.effectiveOpensAt).getTime() !== active.opensAt.getTime()
-        || new Date(current.effectiveClosesAt).getTime() !== active.closesAt.getTime()))) {
+    || (current.effectiveOpensAt && now < new Date(current.effectiveOpensAt))
+    || (effectiveClose && now >= effectiveClose)) {
     throw stateError("Queue intake cannot resume outside the current effective store window.", "QUEUE_OUTSIDE_EFFECTIVE_HOURS");
   }
 }

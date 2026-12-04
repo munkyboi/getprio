@@ -939,6 +939,50 @@ test('enforced vendor Queue Day writers use location-first PostgreSQL transactio
       assert.deepEqual(await day(), paused); assert.deepEqual(await breakPreservedState(), work);
       assert.equal(await revision(), '2');
     });
+    await t.test('ordinary pause resumes after live hours lengthen or shorten within its snapshot', async () => {
+      const setup = await splitHourDay({ secondActive: true });
+      await service.reconcileQueueDayById('1'); await run('open');
+      const work = await breakPreservedState();
+      const second = (await pool.query('SELECT id FROM store_hours WHERE location_id=10 ORDER BY opens_at DESC LIMIT 1')).rows[0];
+      const hhmm = value => `${String(Math.floor(value / 60)).padStart(2, '0')}:${String(value % 60).padStart(2, '0')}`;
+      await run('pause');
+      const paused = await day();
+      await pool.query('UPDATE store_hours SET closes_at=$1 WHERE id=$2', [hhmm(setup.minutes + 90), second.id]);
+      await run('resume', { expectedVersion: paused.version });
+      assert.equal(new Date((await day()).current_closes_at).toISOString(), new Date(paused.current_closes_at).toISOString());
+      await run('pause');
+      await pool.query('UPDATE store_hours SET closes_at=$1 WHERE id=$2', [hhmm(setup.minutes + 30), second.id]);
+      await run('open');
+      assert.equal(new Date((await day()).current_closes_at).toISOString(), setup.instant(setup.minutes + 30).toISOString());
+      assert.deepEqual(await breakPreservedState(), work);
+      await run('close');
+      assert.equal((await run('reopen')).queueDay.intakeMode, 'accepting');
+    });
+    await t.test('open cannot bypass a stored future break opening after live hours are edited', async () => {
+      const setup = await splitHourDay();
+      await service.reconcileQueueDayById('1');
+      const paused = await day(); const work = await breakPreservedState();
+      const first = (await pool.query('SELECT id FROM store_hours WHERE location_id=10 ORDER BY opens_at LIMIT 1')).rows[0];
+      const newClose = setup.minutes + 1;
+      await pool.query('UPDATE store_hours SET closes_at=$1 WHERE id=$2',
+        [`${String(Math.floor(newClose / 60)).padStart(2, '0')}:${String(newClose % 60).padStart(2, '0')}`, first.id]);
+      await assert.rejects(run('open'), { code: 'QUEUE_OUTSIDE_EFFECTIVE_HOURS' });
+      assert.deepEqual(await day(), paused); assert.deepEqual(await breakPreservedState(), work);
+    });
+    await t.test('opening a manually paused day preserves its authorized extended deadline', async () => {
+      const setup = await splitHourDay({ secondActive: true });
+      await service.reconcileQueueDayById('1'); await run('open');
+      const extendedClose = setup.instant(setup.minutes + 90);
+      await pool.query('UPDATE queue_days SET current_closes_at=$1,deadline_version=deadline_version+1 WHERE id=1', [extendedClose]);
+      await run('pause');
+      const paused = await day();
+      await run('open', { expectedVersion: paused.version });
+      const resumed = await day();
+      assert.equal(resumed.intake_mode, 'accepting');
+      assert.equal(new Date(resumed.current_closes_at).toISOString(), extendedClose.toISOString());
+      assert.equal(new Date(resumed.effective_closes_at).toISOString(), setup.instant(setup.minutes + 60).toISOString());
+      assert.equal(resumed.deadline_version, paused.deadline_version + 1);
+    });
     await t.test('removed second window causes final close, never a phantom break', async () => {
       await splitHourDay();
       await pool.query('UPDATE store_hours SET is_closed=TRUE WHERE location_id=10 AND opens_at=(SELECT MAX(opens_at) FROM store_hours WHERE location_id=10)');

@@ -236,7 +236,11 @@ async function resumeAtInterval(queueDayId, data, options = {}) {
          timezone_snapshot = $2,
          effective_opens_at = $3,
          effective_closes_at = $4,
-         current_closes_at = $4,
+         current_closes_at = CASE
+           WHEN current_closes_at > effective_closes_at
+             THEN GREATEST(current_closes_at, $4::TIMESTAMPTZ)
+           ELSE $4::TIMESTAMPTZ
+         END,
          version = version + 1,
          deadline_version = deadline_version + 1,
          updated_at = NOW()
