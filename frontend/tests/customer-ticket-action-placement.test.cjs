@@ -1,0 +1,104 @@
+require('tsx/cjs');
+require.extensions['.css'] = () => {};
+for (const extension of ['.svg', '.png']) {
+  require.extensions[extension] = (module, filename) => { module.exports = filename; };
+}
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const React = require('react');
+global.React = React;
+const { renderToStaticMarkup } = require('react-dom/server');
+const { MemoryRouter } = require('react-router-dom');
+const { TicketView } = require('../src/customer/pages/CustomerTicketDetailsPage.tsx');
+
+function render(ticket, { canJoinAgain = false, canCancelTicket = false, customerAuthenticated = true } = {}) {
+  const snapshot = {
+    focusTicket: { id: 'ticket-1', ticketNumber: 'A1', customerName: 'A Customer', lookupCode: 'LOOKUP', ...ticket },
+    stats: { waitingCount: 2 },
+    tenant: { name: 'A Vendor' },
+    location: { name: 'Main location' },
+  };
+  const model = {
+    snapshot,
+    error: '',
+    businessName: 'A Vendor',
+    locationName: 'Main location',
+    backLink: '/queue',
+    vendorDetailsPath: '/vendors/a-vendor',
+    joinPath: '/join/a-vendor',
+    canJoinAgain,
+    canCancelTicket,
+    queueState: { label: 'Open', message: '' },
+    queueRatingComment: '',
+    queueRatingStars: 0,
+    queueRatingOpen: false,
+    queueRatingSubmitting: false,
+    queueRatingStatus: { eligible: true, rating: null },
+    customerAuthenticated,
+    ticketBarcode: React.createElement('span', null, 'Arrival barcode'),
+    setQueueRatingOpen() {},
+    setCancelConfirmOpen() {},
+  };
+  return renderToStaticMarkup(React.createElement(MemoryRouter, null, React.createElement(TicketView, { model })));
+}
+
+function actionTag(html, label) {
+  const position = html.indexOf(label);
+  assert.notEqual(position, -1, `${label} must render`);
+  const button = html.lastIndexOf('<button', position);
+  const anchor = html.lastIndexOf('<a', position);
+  const start = Math.max(button, anchor);
+  return html.slice(start, html.indexOf('>', start) + 1);
+}
+
+const isDisabled = tag => /\sdisabled(?:\s|=|>)/.test(tag);
+
+test('on-site and in-service tickets keep the QR action visible but unavailable after arrival', () => {
+  for (const ticket of [
+    { status: 'called', customerConfirmedAt: '2026-12-04T00:00:00Z' },
+    { status: 'called', serviceStartedAt: '2026-12-04T00:01:00Z' },
+  ]) {
+    const html = render(ticket, { canJoinAgain: true });
+    assert.equal(isDisabled(actionTag(html, 'Show QR pass')), true);
+    assert.equal((html.match(/Show QR pass/g) || []).length, 1);
+    assert.equal((html.match(/Join again/g) || []).length, 1);
+    assert.match(html, /customer-ticket-secondary-actions[^>]*>.*Refresh ticket.*Join again/s);
+    assert.doesNotMatch(html, /customer-detail-sticky-actions[^>]*>.*Join again/s);
+  }
+});
+
+test('waiting and called tickets retain the usable QR action before arrival', () => {
+  for (const status of ['waiting', 'called', 'pending_carry_over']) {
+    const html = render({ status }, { canJoinAgain: status === 'called', canCancelTicket: status === 'waiting' });
+    assert.equal(isDisabled(actionTag(html, 'Show QR pass')), false);
+    assert.equal((html.match(/Show QR pass/g) || []).length, 1);
+    assert.equal((html.match(/Join again/g) || []).length, status === 'called' ? 1 : 0);
+    if (status === 'waiting') assert.match(html, /Cancel ticket/);
+  }
+});
+
+test('guest ticket keeps account action and exactly one inline Join again', () => {
+  const html = render({ status: 'called', customerConfirmedAt: '2026-12-04T00:00:00Z' }, { canJoinAgain: true, customerAuthenticated: false });
+  assert.match(html, /Create customer account/);
+  assert.equal((html.match(/Join again/g) || []).length, 1);
+  assert.match(html, /customer-ticket-secondary-actions[^>]*>.*Refresh ticket.*Join again/s);
+  assert.equal(isDisabled(actionTag(html, 'Show QR pass')), true);
+});
+
+test('terminal Join again is centered beside Refresh and keeps eligible or disabled behavior', () => {
+  for (const status of ['served', 'skipped', 'cancelled', 'unserved']) {
+    for (const canJoinAgain of [true, false]) {
+      const html = render({ status }, { canJoinAgain });
+      const expectedJoin = canJoinAgain || status === 'served' || status === 'skipped';
+      assert.equal((html.match(/Join again/g) || []).length, expectedJoin ? 1 : 0);
+      if (expectedJoin) {
+        assert.match(html, /customer-ticket-secondary-actions[^>]*>.*Refresh ticket.*Join again/s);
+        assert.equal(isDisabled(actionTag(html, 'Join again')), !canJoinAgain);
+      }
+      assert.doesNotMatch(html, /Show QR pass/);
+      if (status === 'served') assert.match(html, /Rate vendor/);
+      if (status === 'skipped') assert.doesNotMatch(html, /customer-detail-sticky-actions/);
+    }
+  }
+});
