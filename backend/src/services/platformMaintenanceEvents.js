@@ -6,7 +6,8 @@ const CHANNEL = 'getprio_platform_maintenance_v1';
 const RECOVERY_MS = 20_000;
 const RECONNECT_MS = 2_000;
 const MAX_CONNECTIONS = 150;
-const MAX_CONNECTIONS_PER_IP = 4;
+const MAX_CONNECTIONS_PER_IP = 8;
+const REJECTION_LOG_INTERVAL_MS = 60_000;
 
 const emitter = new EventEmitter();
 emitter.setMaxListeners(MAX_CONNECTIONS);
@@ -20,6 +21,17 @@ let recoveryTimer = null;
 let current = null;
 let reading = null;
 let readAgain = false;
+const lastRejectionLog = { process: -Infinity, network: -Infinity };
+
+function logRejection(scope) {
+  const now = Date.now();
+  if (now - lastRejectionLog[scope] < REJECTION_LOG_INTERVAL_MS) return;
+  lastRejectionLog[scope] = now;
+  // Aggregate process counts only; do not log addresses or user information.
+  console.warn('[maintenance-stream-capacity]', {
+    scope, connections, processLimit: MAX_CONNECTIONS, networkLimit: MAX_CONNECTIONS_PER_IP
+  });
+}
 
 function publicShape(value) {
   return { revision: String(value.revision), enabled: value.enabled,
@@ -28,7 +40,8 @@ function publicShape(value) {
 
 function acquire(ip) {
   const key = String(ip || 'unknown');
-  if (connections >= MAX_CONNECTIONS || (connectionsByIp.get(key) || 0) >= MAX_CONNECTIONS_PER_IP) return null;
+  if (connections >= MAX_CONNECTIONS) { logRejection('process'); return null; }
+  if ((connectionsByIp.get(key) || 0) >= MAX_CONNECTIONS_PER_IP) { logRejection('network'); return null; }
   connections += 1;
   connectionsByIp.set(key, (connectionsByIp.get(key) || 0) + 1);
   let released = false;
