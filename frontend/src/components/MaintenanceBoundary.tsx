@@ -189,7 +189,10 @@ export default function MaintenanceBoundary({ children, renderPresentation }: { 
       if (isHidden()) { coordinator?.stop(); coordinator = null; closeStream(); clearTimer(); if (hintTimer) clearTimeout(hintTimer); hintTimer = null; }
       else {
         startCoordination();
-        if (Date.now() >= retryAt.current) void refetch.current();
+        if (Date.now() >= retryAt.current) void refetch.current().then(result => {
+          if (result.error instanceof ApiError && result.error.status === 429)
+            retryAt.current = Math.max(retryAt.current, result.error.retryAt || Date.now() + MAX_BACKOFF_MS);
+        });
       }
     };
     retryAction.current = () => {
