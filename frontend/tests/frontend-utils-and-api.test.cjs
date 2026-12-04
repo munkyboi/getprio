@@ -2448,7 +2448,8 @@ test("registered customers can review a served or completed queue visit without 
   ]) {
     assert.equal(vm.runInNewContext(completeCondition, { snapshot: { focusTicket: ticket } }), expected);
   }
-  assert.match(source, /const ratingScope = JSON\.stringify\(\[token, user\?\.id, lookupCode, ratingTicketId\]\);/);
+  assert.match(source, /const ratingIdentity = JSON\.stringify\(\[token, user\?\.id, lookupCode, ratingTicketId\]\);/);
+  assert.match(source, /const ratingScope = advanceRatingScope\(ratingScopeGeneration\.current, ratingIdentity\);/);
   assert.match(source, /\}, \[lookupCode, ratingScope, ratingVisitComplete, token, userIsCustomer\]\);/);
   assert.match(source, /`\/account\/tickets\/\$\{encodeURIComponent\(lookupCode\)\}\/rating`/);
   assert.match(source, /queueRatingStatus\?\.eligible/);

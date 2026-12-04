@@ -73,6 +73,69 @@ test('successful review POST fences an older booking GET before it can reopen th
   assert.deepEqual(busy, [true, false]);
 });
 
+test('ticket review submission cannot revive or overwrite state after a scope returns', async () => {
+  const queueSource = fs.readFileSync(path.join(__dirname, '../src/pages/JoinedQueuePage.tsx'), 'utf8');
+  const queueAst = ts.createSourceFile('JoinedQueuePage.tsx', queueSource, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  let advance, submit;
+  const find = node => {
+    if (ts.isFunctionDeclaration(node) && node.name?.text === 'advanceRatingScope') advance = node;
+    if (ts.isFunctionDeclaration(node) && node.name?.text === 'handleSubmitQueueRating') submit = node;
+    ts.forEachChild(node, find);
+  };
+  find(queueAst);
+  assert.ok(advance);
+  assert.ok(submit);
+  const js = ts.transpileModule(`${advance.getText(queueAst)}\nmodule.exports = { advanceRatingScope, makeSubmit: ratingScope => { ${submit.getText(queueAst)}; return handleSubmitQueueRating; } };`, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText;
+  let complete, fail;
+  let currentScope;
+  let submitting = null;
+  const writes = [];
+  const context = {
+    module: { exports: null }, token: 'cookie-session', lookupCode: 'ticket-one', queueRatingStars: 4,
+    queueRatingComment: 'Private review', queueRatingSubmitting: false,
+    setQueueRatingSubmitting: value => { submitting = value; },
+    setQueueRatingEntry: value => writes.push(value), setQueueRatingOpen: value => writes.push(value),
+    isCurrentRatingScope: scope => scope === currentScope,
+    apiRequest: () => new Promise((resolve, reject) => { complete = resolve; fail = reject; }), notifications: { show: value => writes.push(value) },
+    ApiError: class extends Error {}, getErrorMessage: String,
+  };
+  vm.runInNewContext(js, context);
+  const { advanceRatingScope, makeSubmit } = context.module.exports;
+  const generation = { identity: 'owner/ticket-one', generation: 0 };
+  currentScope = advanceRatingScope(generation, generation.identity);
+  const previousScope = currentScope;
+  const pending = makeSubmit(previousScope)();
+  assert.equal(submitting, true);
+  currentScope = advanceRatingScope(generation, 'guest/ticket-one');
+  currentScope = advanceRatingScope(generation, 'owner/ticket-one');
+  assert.notEqual(currentScope, previousScope);
+  assert.equal(previousScope === currentScope && submitting, false);
+  complete({ rating: review });
+  await pending;
+  assert.deepEqual(writes, []);
+  assert.equal(previousScope === currentScope && submitting, false);
+  const oldOwnerScope = currentScope;
+  currentScope = advanceRatingScope(generation, 'other-owner/ticket-one');
+  currentScope = advanceRatingScope(generation, 'owner/ticket-two');
+  currentScope = advanceRatingScope(generation, 'owner/ticket-one');
+  assert.notEqual(currentScope, oldOwnerScope);
+  assert.equal(advanceRatingScope(generation, 'owner/ticket-one'), currentScope);
+  const currentSubmission = makeSubmit(currentScope)();
+  complete({ rating: review });
+  await currentSubmission;
+  assert.equal(submitting, false);
+  assert.equal(writes[0].status.rating.id, review.id);
+  assert.equal(writes[1], false);
+  assert.equal(writes[2].title, 'Rating submitted');
+  writes.length = 0;
+  const pendingFailure = makeSubmit(currentScope)();
+  currentScope = advanceRatingScope(generation, 'other-owner/ticket-one');
+  currentScope = advanceRatingScope(generation, 'owner/ticket-one');
+  fail(new Error('old session failure'));
+  await pendingFailure;
+  assert.deepEqual(writes, []);
+});
+
 function render(component) {
   const original = console.error;
   console.error = (...args) => { if (!String(args[0]).includes('useLayoutEffect does nothing')) original(...args); };

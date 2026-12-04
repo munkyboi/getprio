@@ -243,6 +243,14 @@ export interface JoinedQueuePresentationModel {
  queueRatingOpen:boolean;setQueueRatingOpen:(v:boolean)=>void;queueRatingStars:number;setQueueRatingStars:(v:number)=>void;queueRatingComment:string;setQueueRatingComment:(v:string)=>void;queueRatingSubmitting:boolean;queueRatingStatus:CustomerVisitReviewStatus|null;handleSubmitQueueRating:()=>Promise<void>;
 }
 // CUSTOMER TICKET PRESENTATION CONTRACT END
+function advanceRatingScope(current: { identity: string; generation: number }, identity: string) {
+  if (current.identity !== identity) {
+    current.identity = identity;
+    current.generation += 1;
+  }
+  return JSON.stringify([identity, current.generation]);
+}
+
 export default function JoinedQueuePage({renderPresentation,renderUnavailable,renderPendingPayment,renderArrivalCode,renderArrivalStatus}:{renderArrivalCode?:(model:ArrivalCodePresentationModel)=>ReactNode;renderArrivalStatus?:(message:string)=>ReactNode;renderPresentation?:(model:JoinedQueuePresentationModel)=>ReactNode;renderUnavailable?:(error:string,back:string)=>ReactNode;renderPendingPayment?:(model:{error:string;pending:boolean;busy:boolean;back:string})=>ReactNode;}={}) {
   const { tenantSlug, locationSlug } = useParams<{ tenantSlug: string; locationSlug?: string }>();
   const location = useLocation();
@@ -268,7 +276,9 @@ export default function JoinedQueuePage({renderPresentation,renderUnavailable,re
   const isMobile = useMediaQuery("(max-width: 48em)");
   const lookupCode = searchParams.get("ticket") || "";
   const ratingTicketId = String(snapshot?.focusTicket?.id || "");
-  const ratingScope = JSON.stringify([token, user?.id, lookupCode, ratingTicketId]);
+  const ratingIdentity = JSON.stringify([token, user?.id, lookupCode, ratingTicketId]);
+  const ratingScopeGeneration = useRef({ identity: ratingIdentity, generation: 0 });
+  const ratingScope = advanceRatingScope(ratingScopeGeneration.current, ratingIdentity);
   const ratingScopeRef = useRef(ratingScope);
   ratingScopeRef.current = ratingScope;
   const ratingPageActive = useRef(true);
