@@ -188,7 +188,7 @@ export default function CustomerExplorePage() {
     const requestParams = buildVendorFilterParams(new URLSearchParams(), query, categories);
     const requestQuery = requestParams.toString();
     apiRequest<PublicVendorListResponse>(
-      `/public/vendors${requestQuery ? `?${requestQuery}` : ""}`,
+      `/public/vendors${requestQuery ? "?" + requestQuery : ""}`,
       { signal: controller.signal },
     )
       .then((data) => {
@@ -256,7 +256,7 @@ export default function CustomerExplorePage() {
       </form>
       <div className="customer-explore-filterbar">
         <VendorCategoryFilter options={availableCategories} value={categories} onChange={selectCategories} />
-        {catalog.isError ? <p role="status">Some categories could not be loaded. <Button variant="link" onClick={() => void catalog.refetch()}>Retry categories</Button></p> : null}
+        {catalog.isError ? <output>Some categories could not be loaded. <Button variant="link" onClick={() => void catalog.refetch()}>Retry categories</Button></output> : null}
       </div>
       <div className="customer-directory-status">
         <Badge variant="outline">Vendor directory</Badge>
