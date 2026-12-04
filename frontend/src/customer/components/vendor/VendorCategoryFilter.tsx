@@ -33,7 +33,7 @@ export function VendorCategoryFilter({ options, value, onChange }: Props) {
         </ComboboxChips>
         <ComboboxContent anchor={anchor} className="customer-category-popup">
           <ComboboxEmpty>No categories found.</ComboboxEmpty>
-          <ComboboxList>{(item: string) => <ComboboxItem key={item} value={item}>{item}</ComboboxItem>}</ComboboxList>
+          <ComboboxList>{(item: string) => <ComboboxItem key={item} value={item}><span className="customer-category-option-label">{item}</span></ComboboxItem>}</ComboboxList>
         </ComboboxContent>
       </Combobox>
       {limitMessage ? <p role="status">{limitMessage}</p> : null}
