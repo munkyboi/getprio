@@ -191,6 +191,16 @@ function ruleInterval(rule,date,timezone){
  return{start:time.localDateTimeToInstant({...date,hour:sh,minute:sm},timezone),end:time.localDateTimeToInstant({...localDate(date,rule.ends_next_day?1:0),hour:eh,minute:em},timezone)};
 }
 function covers(intervals,start,end){let cursor=start.getTime();for(const interval of intervals.sort((a,b)=>a.start-b.start)){if(interval.start.getTime()>cursor)break;cursor=Math.max(cursor,interval.end.getTime());if(cursor>=end.getTime())return true;}return false;}
+function coversContinuousStoreHours(hours,start,end,timezone){
+ let cursor=start;
+ for(let hop=0;hop<hours.length*2+2;hop++){
+   const interval=time.resolveEffectiveStoreInterval({now:cursor,timezone,hours});
+   if(!interval||interval.closesAt<=cursor)return false;
+   if(end<=interval.closesAt)return true;
+   cursor=interval.closesAt;
+ }
+ return false;
+}
 async function assertSchedule(client,scope,items,scheduledStartAt,{allowPast=false,executionMode='parallel'}={}){
  const intervals=future.scheduledIntervals(items,scheduledStartAt,executionMode);
  const intervalById=new Map(intervals.map(interval=>[interval.selectionId,interval]));
@@ -200,8 +210,8 @@ async function assertSchedule(client,scope,items,scheduledStartAt,{allowPast=fal
  for(const item of items){
    const {startsAt:itemStart,endsAt:itemEnd}=intervalById.get(item.selectionId);
    if(!allowPast&&itemStart<=new Date(location.observed_at))fail('INVALID_BOOKING_START','Choose a future booking time.',400);
-   const end=itemEnd,interval=time.resolveEffectiveStoreInterval({now:itemStart,timezone:location.timezone,hours});
-   if(!interval||end>interval.closesAt)fail('BOOKING_DURATION_EXCEEDS_STORE_HOURS','Choose a time and duration that finish before closing.');
+   const end=itemEnd;
+   if(!coversContinuousStoreHours(hours,itemStart,end,location.timezone))fail('BOOKING_DURATION_EXCEEDS_STORE_HOURS','Choose a time and duration that finish before closing.');
    const dates=[localDate(time.getZonedParts(itemStart,location.timezone),-1),localDate(time.getZonedParts(itemStart,location.timezone)),localDate(time.getZonedParts(end,location.timezone))];
    const uniqueDates=[...new Map(dates.map(date=>[time.formatBusinessDate(date),date])).values()];
    const exceptions=(await client.query(`SELECT exception_date::text,starts_at::text,ends_at::text,is_available FROM vendor_availability_exceptions
