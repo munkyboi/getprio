@@ -66,6 +66,40 @@ class RuntimeLockTests(unittest.TestCase):
         self.assertNotEqual(self.invoke(sys.executable, '-c', 'pass').returncode, 0)
         self.assertFalse((self.base / 'target').exists())
 
+    def test_crash_staging_removed_only_after_previous_holder_exits(self):
+        self.hold()
+        stage = self.lock.parent / 'stage.ABC123'
+        stage.mkdir(mode=0o700)
+        secret = stage / 'production.env'
+        secret.write_text('synthetic')
+        secret.chmod(0o600)
+        self.assertNotEqual(self.invoke(sys.executable, '-c', 'pass').returncode, 0)
+        self.assertTrue(secret.exists())
+        self.holder.kill()
+        self.holder.wait()
+        os.kill(self.child, signal.SIGKILL)
+        self.child = None
+        self.assertEqual(self.invoke(sys.executable, '-c', 'pass', timeout=3).returncode, 0)
+        self.assertFalse(stage.exists())
+
+    def test_unexpected_stage_contents_fail_closed(self):
+        self.lock.parent.mkdir(mode=0o700)
+        stage = self.lock.parent / 'stage.ABC123'
+        stage.mkdir(mode=0o700)
+        unknown = stage / 'unexpected'
+        unknown.write_text('preserve')
+        self.assertNotEqual(self.invoke(sys.executable, '-c', 'pass').returncode, 0)
+        self.assertTrue(unknown.exists())
+
+    def test_stage_symlink_is_never_followed(self):
+        self.lock.parent.mkdir(mode=0o700)
+        target = self.base / 'outside'
+        target.mkdir()
+        (target / 'production.env').write_text('preserve')
+        (self.lock.parent / 'stage.ABC123').symlink_to(target)
+        self.assertNotEqual(self.invoke(sys.executable, '-c', 'pass').returncode, 0)
+        self.assertTrue((target / 'production.env').exists())
+
     def test_exit_status_and_inode_persist(self):
         result = self.invoke(sys.executable, '-c', 'raise SystemExit(23)')
         self.assertEqual(result.returncode, 23)
@@ -134,6 +168,16 @@ class RuntimeLockTests(unittest.TestCase):
         result = subprocess.run(['bash', '-c', command], env=env, capture_output=True, text=True, timeout=10)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual((self.base / 'result').read_text(), 'pass')
+
+    def test_sandbox_workflow_uses_same_lock_before_remote_work(self):
+        workflow = HELPER.parent.parent / '.github/workflows/deploy-sandbox-digitalocean.yml'
+        content = workflow.read_text()
+        lock = content.index('--lock-file /root/getprio-runtime-lock/writer.lock')
+        remote = content.index("<<'REMOTE'", lock)
+        identity = content.index('pm2 jlist | node -e', remote)
+        first_write = content.index('git fetch origin main', remote)
+        self.assertLess(lock, remote)
+        self.assertLess(identity, first_write)
 
 if __name__ == '__main__':
     unittest.main()
