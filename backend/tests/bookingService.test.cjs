@@ -2068,6 +2068,45 @@ test("vendor reschedule clears linked ticket and check-in state", async () => {
   assert.equal(updates[0].checkedInByUserId, null);
 });
 
+test("existing legacy booking cannot be rescheduled to a disabled location service", async () => {
+  const updates = [];
+  const booking = buildVendorBooking({ status: "confirmed", checkedInAt: null, queueTicketId: null });
+  const bookingService = buildBookingService({
+    findBookingById: async () => booking,
+    locationServiceOverride: { isActive: false },
+    updateBooking: async (_id, changes) => { updates.push(changes); return { ...booking, ...changes }; }
+  });
+  await assert.rejects(bookingService.rescheduleVendorBooking({ tenant, user: { _id: "vendor-1" }, bookingId: booking._id, scheduledStartAt: "2026-07-06T03:00:00.000Z" }), /not available at this location/i);
+  assert.equal(updates.length, 0);
+});
+
+test("existing legacy booking can be cancelled when its location service is disabled", async () => {
+  const changes = [];
+  const booking = buildVendorBooking({ customerUserId: "customer-1", status: "confirmed", checkedInAt: null, queueTicketId: null });
+  const bookingService = buildBookingService({
+    findBookingById: async () => booking,
+    locationServiceOverride: { isActive: false },
+    updateBooking: async (_id, data) => { changes.push(data); return { ...booking, ...data }; }
+  });
+  await bookingService.cancelCustomerBooking({ user: { _id: "customer-1" }, bookingId: booking._id });
+  assert.equal(changes[0].status, "canceled");
+});
+
+test("existing legacy booking can check in when its location service is disabled", async () => {
+  const previousDateNow = Date.now;
+  Date.now = () => Date.parse("2026-07-06T01:05:00.000Z");
+  try {
+    const booking = buildVendorBooking();
+    const bookingService = buildBookingService({
+      findBookingById: async () => booking,
+      locationServiceOverride: { isActive: false },
+      updateBooking: async (_id, data) => ({ ...booking, ...data })
+    });
+    const result = await bookingService.checkInVendorBooking({ tenant, location, bookingId: booking._id, user: { _id: "vendor-1" }, overrideWindow: true, overrideReason: "test" });
+    assert.equal(result.booking.queueTicketId, "ticket-1");
+  } finally { Date.now = previousDateNow; }
+});
+
 test("vendor reschedule slots exclude the current booking from capacity", async () => {
   const capacityChecks = [];
   const bookingService = buildBookingService({

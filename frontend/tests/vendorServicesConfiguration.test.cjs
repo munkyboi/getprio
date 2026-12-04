@@ -59,72 +59,32 @@ test("whole-day exception blocks every service while partial exceptions preserve
   );
 });
 
-test("service status mutation retains saved unit bounds and service settings in the scoped catalog request", async () => {
-  const fs = require("node:fs"),
-    vm = require("node:vm"),
-    ts = require("typescript");
-  const source = fs.readFileSync(
-    require("node:path").join(
-      __dirname,
-      "../src/pages/VendorDashboardPage.tsx",
-    ),
-    "utf8",
-  );
-  const start = source.indexOf("  async function handleToggleServiceActive("),
-    end = source.indexOf("  async function handleDeleteService", start);
-  const service = {
-    id: "court-id",
-    slug: "court",
-    name: "Court",
-    durationMinutes: 60,
-    allowBookingQuantity: true,
-    bookingQuantityLabel: "Hours",
-    bookingQuantityMin: 2,
-    bookingQuantityMax: 5,
-    manualPaymentRequired: true,
-    bookingCapacityScope: "location",
-    priceAmountCents: 50000,
-    priceDisplay: "PHP 500/hour",
-    sortOrder: 3,
-  };
-  const calls = [];
+test("service status updates only the selected location with an availability snapshot", async () => {
+  const fs = require("node:fs"), vm = require("node:vm"), ts = require("typescript");
+  const source = fs.readFileSync(require("node:path").join(__dirname, "../src/pages/VendorDashboardPage.tsx"), "utf8");
+  const start = source.indexOf("  async function handleToggleServiceActive("), end = source.indexOf("  async function handleDeleteService", start);
+  const service = { id: "court-id", slug: "court", name: "Court", isActive: true, bookingQuantityMax: 5, priceAmountCents: 50000 };
+  const calls = [], errors = [];
   const context = {
-    bookingSettingsAllowed: true,
-    token: "fixture",
-    selectedTenantSlug: "sports",
-    setBusyAction() {},
-    setError() {},
-    setServices() {},
-    reloadBookings: async () => {},
-    showSuccessNotification() {},
-    vendorDashboardCatalog: {
-      saveService: async (...args) => {
-        calls.push(args);
-        return { service: { ...service, isActive: false } };
-      },
-    },
+    bookingSettingsAllowed: true, token: "fixture", selectedTenantSlug: "sports", selectedLocationSlug: "main",
+    locations: [{ id: "main-id", slug: "main", name: "Main" }],
+    locationServicesQuery: { data: { locationServices: [{ serviceId: "court-id", locationId: "main-id", isActive: true }] }, isError: false },
+    setBusyAction() {}, setError(error) { if (error) errors.push(error); }, setServices() {},
+    reloadServices: async () => {}, reloadBookings: async () => {}, showSuccessNotification() {}, getErrorMessage: e => e.message,
+    vendorDashboardCatalog: { setLocationServiceStatus: async (...args) => { calls.push(args); return { service }; } },
   };
-  const fn = vm.runInNewContext(
-    ts.transpileModule(
-      source.slice(start, end) + "\nhandleToggleServiceActive;",
-      { compilerOptions: { target: ts.ScriptTarget.ES2022 } },
-    ).outputText,
-    context,
-  );
+  const fn = vm.runInNewContext(ts.transpileModule(source.slice(start, end) + "\nhandleToggleServiceActive;", { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText, context);
   await fn(service, false);
-  assert.deepEqual(calls[0].slice(0, 3), ["fixture", "sports", "court"]);
-  const body = calls[0][3];
-  for (const key of [
-    "bookingQuantityLabel",
-    "durationMinutes",
-    "priceAmountCents",
-    "manualPaymentRequired",
-    "bookingCapacityScope",
-  ])
-    assert.equal(body[key], service[key]);
-  assert.equal(body.isActive, false);
-  assert.equal(calls[0].length,5,"service updates use the catalog client contract");
-  context.bookingSettingsAllowed=false;await fn(service,false);assert.equal(calls[1].length,5,"service updates keep the same catalog path");
+  assert.deepEqual(calls[0].slice(0, 5), ["fixture", "sports", "court", "main", false]);
+  assert.equal(JSON.stringify(calls[0][5]), JSON.stringify({ isActive: true, locations: [{ locationSlug: "main", isActive: true }] }));
+  assert.equal(calls[0][6], false);
+  context.bookingSettingsAllowed = false;
+  await fn(service, false);
+  assert.equal(calls[1][6], true, "Free uses queue admission");
+  context.locationServicesQuery.isError = true;
+  await fn(service, false);
+  assert.equal(calls.length, 2, "unavailable assignments cannot issue a status write");
+  assert.equal(errors.length, 1);
 });
 
 test("opening and saving an existing service-specific date-only block preserves its service scope", () => {
