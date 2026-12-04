@@ -177,6 +177,86 @@ async function setIntakeMode(queueDayId, intakeMode, expectedVersion, options = 
   return mapQueueDay(result.rows[0]);
 }
 
+async function transitionToBreak(queueDayId, data, options = {}) {
+  const result = await queryClient(options.client).query(
+    `UPDATE queue_days
+     SET intake_mode = 'paused',
+         timezone_snapshot = $2,
+         effective_opens_at = $3,
+         effective_closes_at = $4,
+         current_closes_at = $4,
+         version = version + 1,
+         deadline_version = deadline_version + 1,
+         last_reconciliation_error = NULL,
+         last_reconciled_at = NOW(),
+         reconciliation_attempt_count = reconciliation_attempt_count + 1,
+         updated_at = NOW()
+     WHERE id = $1
+       AND state = 'open'
+       AND current_closes_at <= clock_timestamp()
+       AND ($5::INTEGER IS NULL OR version = $5)
+     RETURNING ${QUEUE_DAY_COLUMNS}`,
+    [Number(queueDayId), data.timezone, data.effectiveOpensAt, data.effectiveClosesAt,
+      data.expectedVersion == null ? null : Number(data.expectedVersion)]
+  );
+  return mapQueueDay(result.rows[0]);
+}
+
+async function advanceContinuousInterval(queueDayId, data, options = {}) {
+  const result = await queryClient(options.client).query(
+    `UPDATE queue_days
+     SET timezone_snapshot = $2,
+         effective_opens_at = $3,
+         effective_closes_at = $4,
+         current_closes_at = $4,
+         version = version + 1,
+         deadline_version = deadline_version + 1,
+         last_reconciliation_error = NULL,
+         last_reconciled_at = NOW(),
+         reconciliation_attempt_count = reconciliation_attempt_count + 1,
+         updated_at = NOW()
+     WHERE id = $1
+       AND state = 'open'
+       AND intake_mode = 'accepting'
+       AND current_closes_at <= clock_timestamp()
+       AND ($3::TIMESTAMPTZ <= current_closes_at OR $6::BOOLEAN = TRUE)
+       AND $4::TIMESTAMPTZ > clock_timestamp()
+       AND ($5::INTEGER IS NULL OR version = $5)
+     RETURNING ${QUEUE_DAY_COLUMNS}`,
+    [Number(queueDayId), data.timezone, data.effectiveOpensAt, data.effectiveClosesAt,
+      data.expectedVersion == null ? null : Number(data.expectedVersion), data.continuousFromAfter === true]
+  );
+  return mapQueueDay(result.rows[0]);
+}
+
+async function resumeAtInterval(queueDayId, data, options = {}) {
+  const result = await queryClient(options.client).query(
+    `UPDATE queue_days
+     SET intake_mode = 'accepting',
+         timezone_snapshot = $2,
+         effective_opens_at = $3,
+         effective_closes_at = $4,
+         current_closes_at = CASE
+           WHEN current_closes_at > effective_closes_at
+             THEN GREATEST(current_closes_at, $4::TIMESTAMPTZ)
+           ELSE $4::TIMESTAMPTZ
+         END,
+         version = version + 1,
+         deadline_version = deadline_version + 1,
+         updated_at = NOW()
+     WHERE id = $1
+       AND state = 'open'
+       AND intake_mode = 'paused'
+       AND $3::TIMESTAMPTZ <= clock_timestamp()
+       AND $4::TIMESTAMPTZ > clock_timestamp()
+       AND ($5::INTEGER IS NULL OR version = $5)
+     RETURNING ${QUEUE_DAY_COLUMNS}`,
+    [Number(queueDayId), data.timezone, data.effectiveOpensAt, data.effectiveClosesAt,
+      data.expectedVersion == null ? null : Number(data.expectedVersion)]
+  );
+  return mapQueueDay(result.rows[0]);
+}
+
 async function extendDeadline(queueDayId, data, options = {}) {
   const result = await queryClient(options.client).query(
     `UPDATE queue_days
@@ -244,6 +324,7 @@ async function reopen(queueDayId, data, options = {}) {
      WHERE id = $1
        AND state = 'closed'
        AND close_source = 'manual'
+       AND (effective_opens_at IS NULL OR effective_opens_at <= clock_timestamp())
        AND current_closes_at > clock_timestamp()
        AND ($4::INTEGER IS NULL OR version = $4)
      RETURNING ${QUEUE_DAY_COLUMNS}`,
@@ -390,5 +471,8 @@ module.exports = {
   reopen,
   recordReconciliationError,
   setIntakeMode,
+  advanceContinuousInterval,
+  transitionToBreak,
+  resumeAtInterval,
   transitionOpen
 };

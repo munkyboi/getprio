@@ -213,6 +213,7 @@ import { getWeeklyAvailabilityDefaults } from "../utils/availability";
 import { isBrowserPushSupported, subscribeToBrowserPush } from "../utils/pushNotifications";
 import {
   getQueueDaySyncNotice,
+  isQueueDayOperatorExtended,
   getTicketStateSummary,
   resolveQueueDayState,
   selectFreshestQueueSnapshot
@@ -2694,6 +2695,7 @@ function VendorDashboardContent() {
       id: queueDay.id ? String(queueDay.id) : null,
       state: queueDay.state || null,
       deadlineVersion: queueDay.deadlineVersion ?? null,
+      operatorExtended: isQueueDayOperatorExtended(queueDay),
       reconciliationError: queueDay.reconciliationError || null
     };
     const previous = previousQueueDayRef.current;

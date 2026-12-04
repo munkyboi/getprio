@@ -9,6 +9,7 @@ const {
   getQueueStateSummary,
   getTicketStateSummary,
   getQueueDaySyncNotice,
+  isQueueDayOperatorExtended,
   isQueueAcceptingJoins,
   resolveQueueDayState,
   selectFreshestQueueSnapshot
@@ -93,9 +94,10 @@ test("queue deadline synchronization distinguishes the acting session from anoth
     id: "10",
     state: "open",
     deadlineVersion: 2,
+    operatorExtended: false,
     reconciliationError: null
   };
-  const extended = { ...previous, deadlineVersion: 3 };
+  const extended = { ...previous, deadlineVersion: 3, operatorExtended: true };
 
   assert.equal(
     getQueueDaySyncNotice(previous, extended, {
@@ -117,6 +119,13 @@ test("queue deadline synchronization distinguishes the acting session from anoth
   );
   assert.equal(getQueueDaySyncNotice(previous, extended, null, true), "defer");
   assert.equal(getQueueDaySyncNotice(previous, extended, null), "deadline_updated");
+  assert.equal(getQueueDaySyncNotice(previous, { ...extended, operatorExtended: false }, null), null);
+  assert.equal(isQueueDayOperatorExtended({
+    currentClosesAt: "2026-07-31T12:00:00.000Z", effectiveClosesAt: "2026-07-31T12:00:00.000Z"
+  }), false);
+  assert.equal(isQueueDayOperatorExtended({
+    currentClosesAt: "2026-07-31T12:30:00.000Z", effectiveClosesAt: "2026-07-31T12:00:00.000Z"
+  }), true);
 });
 
 test("vendor queue lifecycle UI exposes warning, extension, and close controls", () => {

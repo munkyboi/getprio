@@ -128,6 +128,42 @@ test("reopening clears prior closure metadata before a later re-close", async ()
   assert.match(query.sql, /closure_note = NULL/);
   assert.match(query.sql, /close_source = 'manual'/);
   assert.match(query.sql, /current_closes_at > clock_timestamp\(\)/);
+  assert.match(query.sql, /effective_opens_at <= clock_timestamp\(\)/);
+});
+
+test("split-hours break transition pauses intake without terminal closure", async () => {
+  let query;
+  const client = { async query(sql, values) { query = { sql, values }; return { rows: [] }; } };
+  const repository = loadRepository(client);
+  await repository.transitionToBreak(7, {
+    timezone: "Asia/Manila",
+    effectiveOpensAt: new Date("2026-07-31T07:00:00.000Z"),
+    effectiveClosesAt: new Date("2026-07-31T12:00:00.000Z"),
+    expectedVersion: 3
+  }, { client });
+  assert.match(query.sql, /intake_mode = 'paused'/);
+  assert.match(query.sql, /current_closes_at = \$4/);
+  assert.match(query.sql, /last_reconciliation_error = NULL/);
+  assert.match(query.sql, /last_reconciled_at = NOW\(\)/);
+  assert.match(query.sql, /state = 'open'/);
+  assert.doesNotMatch(query.sql, /state = 'closed'/);
+  assert.equal(query.values[4], 3);
+});
+
+test("split-hours resume requires an active next window and accepting intake", async () => {
+  let query;
+  const client = { async query(sql, values) { query = { sql, values }; return { rows: [] }; } };
+  const repository = loadRepository(client);
+  await repository.resumeAtInterval(7, {
+    timezone: "Asia/Manila",
+    effectiveOpensAt: new Date("2026-07-31T07:00:00.000Z"),
+    effectiveClosesAt: new Date("2026-07-31T12:00:00.000Z"),
+    expectedVersion: 4
+  }, { client });
+  assert.match(query.sql, /intake_mode = 'accepting'/);
+  assert.match(query.sql, /intake_mode = 'paused'/);
+  assert.match(query.sql, /\$3::TIMESTAMPTZ <= clock_timestamp\(\)/);
+  assert.equal(query.values[4], 4);
 });
 
 test("daily sequence allocation is serialized on the open accepting Queue Day", async () => {

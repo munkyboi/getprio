@@ -143,39 +143,45 @@ async function resolveQueueDayForSnapshot(tenant, location) {
   return resolution;
 }
 
+async function assertEnforcedQueueDayOpen(tenant, location, options) {
+  const queueDay = await queueDayLifecycleService.getAuthoritativeQueueDay(
+    tenant._id,
+    location._id,
+    { client: options.client, state: "open", forUpdate: Boolean(options.client) }
+  );
+  const now = options.client
+    ? (await options.client.query("SELECT clock_timestamp() AS now")).rows[0].now
+    : new Date();
+  if (queueDay && new Date(queueDay.currentClosesAt) > now) return queueDay;
+  let reconciliation;
+  if (queueDay && options.client) {
+    reconciliation = await queueDayLifecycleService.reconcileDueQueueDayWithClient(
+      options.client, tenant, location, queueDay, now
+    );
+  } else if (queueDay) {
+    reconciliation = await queueDayLifecycleService.closeQueueDay(tenant, location, {
+      source: "request_reconciliation",
+      reason: "effective_hours_ended"
+    });
+  }
+  if (reconciliation?.continuous) {
+    if (options.client) {
+      await options.client.query("UPDATE resource_ledger_scopes SET revision=revision+1 WHERE tenant_id=$1 AND location_id=$2",
+        [tenant._id, location._id]);
+    }
+    return reconciliation.queueDay;
+  }
+  throw Object.assign(new Error(queueDay
+    ? "The Queue Day deadline has passed."
+    : "The queue has not been opened by staff."), {
+    statusCode: 409,
+    code: queueDay ? "QUEUE_DAY_OVERDUE" : "QUEUE_DAY_UNOPENED"
+  });
+}
+
 async function assertQueueDayOpen(tenant, location, options = {}) {
   if (location?.queueLifecycleMode === "enforced") {
-    const queueDay = await queueDayLifecycleService.getAuthoritativeQueueDay(
-      tenant._id,
-      location._id,
-      { client: options.client, state: "open", forUpdate: Boolean(options.client) }
-    );
-    const now = options.client
-      ? (await options.client.query("SELECT clock_timestamp() AS now")).rows[0].now
-      : new Date();
-    if (queueDay && new Date(queueDay.currentClosesAt) > now) {
-      return queueDay;
-    }
-    if (queueDay && options.client) {
-      await queueDayLifecycleService.closeLockedQueueDay(
-        options.client,
-        tenant,
-        location,
-        queueDay,
-        { source: "request_reconciliation", reason: "effective_hours_ended" }
-      );
-    } else if (queueDay) {
-      await queueDayLifecycleService.closeQueueDay(tenant, location, {
-        source: "request_reconciliation",
-        reason: "effective_hours_ended"
-      });
-    }
-    throw Object.assign(new Error(queueDay
-      ? "The Queue Day deadline has passed."
-      : "The queue has not been opened by staff."), {
-      statusCode: 409,
-      code: queueDay ? "QUEUE_DAY_OVERDUE" : "QUEUE_DAY_UNOPENED"
-    });
+    return assertEnforcedQueueDayOpen(tenant, location, options);
   }
   const queueDateKey = options.queueDateKey || getDateKey();
   const activeClosure = await queueDayClosureRepository.findActiveClosure(
@@ -593,12 +599,11 @@ async function createTicketForTenantInTransaction(client, {
 
 async function reconcileOverdueVendorQueue(client, tenant, location, queueDateKey) {
   try {
-    await assertQueueDayOpen(tenant, location, { client, queueDateKey });
-    return null;
+    return { queueDay: await assertQueueDayOpen(tenant, location, { client, queueDateKey }) };
   } catch (error) {
     if (error.code !== "QUEUE_DAY_OVERDUE") throw error;
     await client.query("UPDATE resource_ledger_scopes SET revision=revision+1 WHERE tenant_id=$1 AND location_id=$2", [tenant._id, location._id]);
-    return error;
+    return { overdueError: error };
   }
 }
 
@@ -611,10 +616,19 @@ async function executeOpenVendorQueueAction(client, tenant, scope, callback, led
     if (error.code !== "QUEUE_DAY_OVERDUE") throw error;
     // Discard the requested action before committing lifecycle reconciliation.
     await client.query("ROLLBACK TO SAVEPOINT vendor_queue_action");
-    await client.query("RELEASE SAVEPOINT vendor_queue_action");
-    const overdueError = await reconcileOverdueVendorQueue(client, tenant, scope.location, scope.requestedDateKey);
-    if (!overdueError) throw error;
-    return { overdueError };
+    const reconciliation = await reconcileOverdueVendorQueue(client, tenant, scope.location, scope.requestedDateKey);
+    if (reconciliation.overdueError) {
+      await client.query("RELEASE SAVEPOINT vendor_queue_action");
+      return reconciliation;
+    }
+    if (!reconciliation.queueDay || reconciliation.queueDay.version === scope.queueDay?.version) {
+      throw error;
+    }
+    // The action was rolled back before the continuous interval advanced. Retry
+    // it once inside the same transaction, with the authoritative Queue Day.
+    scope.queueDay = reconciliation.queueDay;
+    scope.dateKey = String(reconciliation.queueDay.businessDate).replaceAll("-", "");
+    outcome = await callback(client, scope, ledger);
   }
   await client.query("RELEASE SAVEPOINT vendor_queue_action");
   return { outcome };
@@ -673,7 +687,7 @@ async function withOpenCustomerQueueIssuance(tenant, location, userId, callback)
     }
     const dateKey = queueDay?.businessDate ? String(queueDay.businessDate).replaceAll("-", "") : requestedDateKey;
     const action = await executeOpenVendorQueueAction(client, current.tenant, {
-      ...current, dateKey, admissionTime, requestedDateKey
+      ...current, queueDay, dateKey, admissionTime, requestedDateKey
     }, callback);
     if (action.overdueError) {
       overdueError = action.overdueError;
@@ -771,8 +785,8 @@ async function updateCurrentTicketStatus(tenant, status, options = {}) {
       activeQueueDay = await assertQueueDayOpen(tenant, location, { client, queueDateKey: options.queueDateKey });
     } catch (error) {
       if (error.code !== "QUEUE_DAY_OVERDUE") throw error;
-      // Reconciliation has closed the overdue day. Commit its outcomes/outbox
-      // before rejecting the requested legacy action; no ticket action follows.
+      // Commit the reconciled break or closure before rejecting the requested
+      // legacy action; no ticket action follows.
       overdueError = error;
       await client.query("UPDATE resource_ledger_scopes SET revision=revision+1 WHERE tenant_id=$1 AND location_id=$2", [tenant._id, location._id]);
       return null;
@@ -1690,5 +1704,9 @@ module.exports = {
   restoreSkippedTicket,
   publishSnapshot,
   maybeNotifyUpcomingTickets,
-  maybeAutoPauseQueueDay
+  maybeAutoPauseQueueDay,
+  internalQueueDayTransactions: {
+    withOpenVendorQueueTransaction,
+    withOpenCustomerQueueIssuance
+  }
 };

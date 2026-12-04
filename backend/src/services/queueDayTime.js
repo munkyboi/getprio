@@ -156,6 +156,38 @@ function resolveEffectiveStoreInterval({ now = new Date(), timezone, hours }) {
   return null;
 }
 
+function resolveNextEffectiveStoreInterval({ now = new Date(), after = now, coveredThrough = after, businessDate, timezone, hours }) {
+  const timeZone = normalizeTimeZone(timezone);
+  if (!isValidTimeZone(timeZone)) {
+    const error = new Error("The location timezone is invalid.");
+    error.code = "QUEUE_OUTSIDE_EFFECTIVE_HOURS";
+    error.statusCode = 409;
+    throw error;
+  }
+  const current = getZonedParts(now, timeZone);
+  const day = businessDate ? new Date(`${businessDate}T12:00:00.000Z`) : null;
+  if (day && (Number.isNaN(day.getTime()) || day.toISOString().slice(0, 10) !== businessDate)) return null;
+  const localDate = day ? {
+    year: day.getUTCFullYear(), month: day.getUTCMonth() + 1,
+    day: day.getUTCDate(), weekday: day.getUTCDay()
+  } : { year: current.year, month: current.month, day: current.day, weekday: current.weekday };
+  const intervals = (hours || [])
+    .filter((entry) => Number(entry.weekday) === localDate.weekday)
+    .map((entry) => buildInterval(localDate, entry, timeZone))
+    .filter((interval) => interval && interval.opensAt >= after)
+    .sort((left, right) => left.opensAt - right.opensAt);
+  const next = intervals.find((interval) => interval.closesAt > now);
+  if (!next) return null;
+  // A delayed reconciliation may skip several already-ended windows. Retain
+  // their coverage so an unbroken chain is not mistaken for a store break.
+  let coveredUntil = Math.max(new Date(after).getTime(), new Date(coveredThrough).getTime());
+  for (const interval of intervals) {
+    if (interval.opensAt > next.opensAt || interval.opensAt.getTime() > coveredUntil) break;
+    coveredUntil = Math.max(coveredUntil, interval.closesAt.getTime());
+  }
+  return { ...next, continuousFromAfter: coveredUntil >= next.opensAt.getTime() };
+}
+
 function getWarningPhase(queueDay, now = new Date()) {
   if (!queueDay || queueDay.state !== "open" || !queueDay.currentClosesAt) {
     return null;
@@ -168,7 +200,8 @@ function getWarningPhase(queueDay, now = new Date()) {
   if (remainingMs <= 15 * MINUTE_MS) {
     return "warning";
   }
-  return Number(queueDay.deadlineVersion || 1) > 1 ? "extended" : "normal";
+  const effectiveClose = new Date(queueDay.effectiveClosesAt).getTime();
+  return Number.isFinite(effectiveClose) && closesAt.getTime() > effectiveClose ? "extended" : "normal";
 }
 
 module.exports = {
@@ -178,5 +211,6 @@ module.exports = {
   getWarningPhase,
   getZonedParts,
   localDateTimeToInstant,
-  resolveEffectiveStoreInterval
+  resolveEffectiveStoreInterval,
+  resolveNextEffectiveStoreInterval
 };
