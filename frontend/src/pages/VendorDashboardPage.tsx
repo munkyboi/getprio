@@ -20,6 +20,7 @@ import { ServiceCatalog } from "../vendor/ServiceCatalog";
 import { CountersGrid } from "../vendor/CountersGrid";
 import { IconArrowLeft } from "@tabler/icons-react";
 import { locationEditorPath, resolveLocationEditor } from "../vendor/locationEditorRoute";
+import { normalizeLogoBackgroundColor, logoColorParts, logoColorWithOpacity, logoColorWithRgb } from "../vendor/logoBackgroundColor";
 import { validateLocationEditor } from "../vendor/locationEditorValidation";
 import { useLocationPageBackGuard } from "../vendor/useLocationPageBackGuard";
 import { TaskPage } from "../vendor/TaskPage";
@@ -4903,13 +4904,18 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
     event.preventDefault();
     const submittedForm = event.currentTarget;
     if (!canManageContactSettings || busyAction || profileThemeLoading || profileThemeError) return;
+    const logoBackgroundColor = normalizeLogoBackgroundColor(businessProfileTheme.logoBackgroundColor || "");
+    if (logoBackgroundColor === null) {
+      setError("Enter a valid logo background color in #RRGGBBAA format.");
+      return;
+    }
     const success = await runAction("settings", () => vendorDashboardOperations.updateSettings(token, selectedTenantSlug, settings));
     if (!success) {
       return;
     }
 
     savedSettings.current = { ...settings };
-    const themeSaved = await handleSaveBusinessProfileTheme();
+    const themeSaved = await handleSaveBusinessProfileTheme(logoBackgroundColor);
     if (themeSaved) {
       unsavedForm.current.clear(submittedForm);
       showSuccessNotification("Business profile saved", "Your business details and default images were updated.");
@@ -4992,14 +4998,14 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
     }
   }
 
-  async function handleSaveBusinessProfileTheme() {
+  async function handleSaveBusinessProfileTheme(logoBackgroundColor: string) {
     if (!token) return false;
 
     setError("");
     setBusyAction("business-profile-theme-save");
     try {
       const data = await vendorDashboardOperations.saveTheme(token, selectedTenantSlug, "", {
-        theme: businessProfileTheme,
+        theme: { ...businessProfileTheme, logoBackgroundColor },
         applyToAllLocations: false
       });
       const savedTheme = mergeTheme(data.theme);
@@ -9228,9 +9234,13 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
     const previewLocation = selectedLocation
       ? [selectedLocation.name, selectedLocation.city, selectedLocation.province].filter(Boolean).join(", ")
       : "Main location";
+    const logoBackgroundColor = normalizeLogoBackgroundColor(businessProfileTheme.logoBackgroundColor || "");
     const previewStyle = {
       "--vendor-theme-card-bg": businessProfileTheme.cardBackgroundColor,
       "--vendor-theme-logo-fit": businessProfileTheme.logoFit,
+      ...(businessProfileTheme.logoUrl && logoBackgroundColor
+        ? { "--vendor-theme-logo-custom-bg": logoBackgroundColor }
+        : {}),
       backgroundSize: businessProfileTheme.backgroundImageFit,
       "--vendor-theme-logo-frame-padding": businessProfileTheme.logoFit === "cover" ? "0px" : undefined,
       ...(businessProfileTheme.backgroundImageUrl
@@ -9442,6 +9452,34 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
                           <ConfigurationInput name="defaultLogoUrl" label="Logo URL" disabled={profileDisabled} value={businessProfileTheme.logoUrl} onChange={(event) => setBusinessProfileThemeField("logoUrl", event.currentTarget.value)} />
                           <ConfigurationSelect name="defaultLogoFit" label="Logo fit" description="Contain shows the full logo; cover fills the frame." data={[{ value: "contain", label: "Contain" }, { value: "cover", label: "Cover" }]} disabled={profileDisabled} value={businessProfileTheme.logoFit} onChange={(value) => setBusinessProfileThemeField("logoFit", value === "cover" ? "cover" : "contain")} />
                         </div>
+                        <ConfigurationInput
+                          name="defaultLogoBackgroundColor"
+                          label="Logo background color"
+                          description="Use #RRGGBBAA, including opacity, or leave empty for the default background."
+                          error={normalizeLogoBackgroundColor(businessProfileTheme.logoBackgroundColor || "") === null ? "Enter a color in #RRGGBBAA format." : undefined}
+                          disabled={profileDisabled}
+                          value={businessProfileTheme.logoBackgroundColor || ""}
+                          onChange={(event) => { markSettingsForm(); setBusinessProfileThemeField("logoBackgroundColor", event.currentTarget.value); }}
+                          placeholder="#FFFFFFFF"
+                        />
+                        <div className="profile-media-inline-fields">
+                          <ConfigurationInput
+                            label="Choose logo background color"
+                            type="color"
+                            disabled={profileDisabled}
+                            value={logoColorParts(businessProfileTheme.logoBackgroundColor || "").rgb}
+                            onChange={(event) => { markSettingsForm(); setBusinessProfileThemeField("logoBackgroundColor", logoColorWithRgb(businessProfileTheme.logoBackgroundColor || "", event.currentTarget.value)); }}
+                          />
+                          <ConfigurationNumber
+                            label="Logo background opacity (%)"
+                            min={0}
+                            max={100}
+                            disabled={profileDisabled}
+                            value={logoColorParts(businessProfileTheme.logoBackgroundColor || "").opacity}
+                            onChange={(value) => { if (value !== "" && Number.isFinite(value)) { markSettingsForm(); setBusinessProfileThemeField("logoBackgroundColor", logoColorWithOpacity(businessProfileTheme.logoBackgroundColor || "", value)); } }}
+                          />
+                        </div>
+                        <QueueButton type="button" variant="outline" disabled={profileDisabled || settingsBusy} onClick={() => { markSettingsForm(); setBusinessProfileThemeField("logoBackgroundColor", ""); }}>Use default background</QueueButton>
                       </FieldGroup>
                       {renderBusinessProfilePreview()}
                     </div>
