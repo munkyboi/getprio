@@ -26,7 +26,7 @@ import {
 import { BusinessMedia } from "../components/details/BusinessMedia";
 import { resolveVendorProfileMedia } from "../../utils/vendorTheme";
 import { ControlledDrawer } from "../components/details/ControlledDrawer";
-function TicketView({ model: m }: { model: JoinedQueuePresentationModel }) {
+export function TicketView({ model: m }: { model: JoinedQueuePresentationModel }) {
   const [params] = useSearchParams();
   const back = m.customerAuthenticated
     ? customerTicketBack(params.get("from"))
@@ -76,6 +76,9 @@ function TicketView({ model: m }: { model: JoinedQueuePresentationModel }) {
   const confirmed = ticketStatus.key === "confirmed";
   const skipped = t?.status === "skipped";
   const served = t?.status === "served" || skipped;
+  const showJoinAgain = m.canJoinAgain || confirmed || served;
+  const showQrAction = Boolean(t && !served && ["waiting", "called", "pending_carry_over"].includes(t.status));
+  const showStickyActions = (served && !skipped) || m.canCancelTicket || showQrAction;
   const reviewLength = Array.from(m.queueRatingComment).length;
   const liveWait = t?.status === "pending_carry_over" || t?.status === "skipped" ? null : t?.estimatedWaitMinutes;
   const displayWait = served ? null : liveWait;
@@ -140,19 +143,18 @@ function TicketView({ model: m }: { model: JoinedQueuePresentationModel }) {
               {!completed && !skipped ? <section className="ticket-native-status" aria-label="Current queue"><IconInfoCircle aria-hidden="true"/><div><dl><div><dt>Estimated wait</dt><dd>{displayWait != null ? `${displayWait} min`:"Unavailable"}</dd></div><div><dt>Waiting now</dt><dd>{s.stats.waitingCount??"Unavailable"}</dd></div></dl><p>Currently serving <strong>{s.current?.ticketNumber||s.stats.currentTicketNumber||"--"}</strong></p></div></section> : null}
             </section>
           </Card>
-          <div className="customer-detail-refresh"><Button ref={refreshButton} variant="outline" disabled={served} onClick={() => window.location.reload()}><IconRefresh />Refresh ticket</Button></div>
+          <div className="customer-detail-refresh customer-ticket-secondary-actions">
+            <Button ref={refreshButton} variant="outline" disabled={served} onClick={() => window.location.reload()}><IconRefresh />Refresh ticket</Button>
+            {showJoinAgain ? m.canJoinAgain ? <Button variant="outline" render={<Link to={m.joinPath} />}>Join again</Button> : <Button variant="outline" disabled>Join again</Button> : null}
+          </div>
           <div className="customer-action-row">
-            {m.canJoinAgain && !confirmed && !served ? <Button variant="outline" render={<Link to={m.joinPath} />}>Join again</Button> : null}
             {completed && !served && m.queueRatingStatus?.eligible && !m.queueRatingStatus.rating ? <Button variant="outline" onClick={() => m.setQueueRatingOpen(true)}><IconStar />Rate vendor</Button> : null}
             {m.queueRatingStatus?.rating ? <p>Rating submitted</p> : null}
             {!m.customerAuthenticated ? <Button render={<Link to="/register/customer" state={m.registrationState} />}>Create customer account</Button> : null}
           </div>
-          {(served || m.canCancelTicket || (t && ["waiting", "called", "skipped", "pending_carry_over"].includes(t.status))) ? <div className="customer-action-row customer-detail-sticky-actions customer-detail-primary-actions customer-ticket-primary-actions">
-            {skipped ? (m.canJoinAgain ? <Button variant="outline" render={<Link to={m.joinPath} />}>Join again</Button> : <Button variant="outline" disabled>Join again</Button>) : served ? <>
-              {m.canJoinAgain ? <Button variant="outline" render={<Link to={m.joinPath} />}>Join again</Button> : <Button variant="outline" disabled>Join again</Button>}
-              <Button disabled={!m.customerAuthenticated || !m.queueRatingStatus?.eligible || Boolean(m.queueRatingStatus.rating)} onClick={() => m.setQueueRatingOpen(true)}><IconStar />Rate vendor</Button>
-            </> : m.canCancelTicket ? <Button variant="outline" onClick={() => m.setCancelConfirmOpen(true)}>Cancel ticket</Button> : null}
-            {served ? null : confirmed ? (m.canJoinAgain ? <Button variant="outline" render={<Link to={m.joinPath} />}>Join again</Button> : <Button variant="outline" disabled>Join again</Button>) : t && ["waiting", "called", "pending_carry_over"].includes(t.status) ? <Button disabled={!arrivalPassAvailable} onClick={openQr}><IconQrcode />Show QR pass</Button> : null}
+          {showStickyActions ? <div className="customer-action-row customer-detail-sticky-actions customer-detail-primary-actions customer-ticket-primary-actions">
+            {served ? <Button disabled={!m.customerAuthenticated || !m.queueRatingStatus?.eligible || Boolean(m.queueRatingStatus.rating)} onClick={() => m.setQueueRatingOpen(true)}><IconStar />Rate vendor</Button> : m.canCancelTicket ? <Button variant="outline" onClick={() => m.setCancelConfirmOpen(true)}>Cancel ticket</Button> : null}
+            {showQrAction ? <Button disabled={!arrivalPassAvailable} onClick={openQr}><IconQrcode />Show QR pass</Button> : null}
           </div> : null}
           <CustomerDialog
             title="Your arrival pass"
