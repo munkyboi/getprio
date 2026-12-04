@@ -1,7 +1,7 @@
 const db = require("../config/db");
 
-async function createVendorReview({ bookingId, ticketId, tenantId, customerUserId, stars, comment }) {
-  const { rows } = await db.pool.query(
+async function createVendorReview({ bookingId, ticketId, tenantId, customerUserId, stars, comment }, options = {}) {
+  const { rows } = await (options.client || db.pool).query(
     `INSERT INTO vendor_reviews (booking_id, ticket_id, tenant_id, customer_user_id, stars, comment)
      VALUES ($1,$2,$3,$4,$5,$6) RETURNING *`,
     [
@@ -16,6 +16,28 @@ async function createVendorReview({ bookingId, ticketId, tenantId, customerUserI
   return rows[0];
 }
 
+async function findLinkedBookingsForTicket(ticketId, options = {}) {
+  const { rows } = await (options.client || db.pool).query(
+    `SELECT id, tenant_id, location_id, customer_user_id, queue_ticket_id
+     FROM bookings WHERE queue_ticket_id = $1 ORDER BY id LIMIT 2`,
+    [Number(ticketId)]
+  );
+  return rows;
+}
+
+async function findVendorReviewForVisit({ bookingId, ticketId, tenantId, customerUserId }, options = {}) {
+  const values = [Number(tenantId), bookingId ? Number(bookingId) : null, ticketId ? Number(ticketId) : null];
+  const ownerFilter = customerUserId ? "AND customer_user_id = $4" : "";
+  if (customerUserId) values.push(Number(customerUserId));
+  const { rows } = await (options.client || db.pool).query(
+    `SELECT * FROM vendor_reviews WHERE tenant_id = $1
+       AND (booking_id = $2 OR ticket_id = $3) ${ownerFilter}
+     ORDER BY created_at, id LIMIT 1`,
+    values
+  );
+  return rows[0] || null;
+}
+
 async function findVendorReviewByTicketId(ticketId, customerUserId) {
   const { rows } = await db.pool.query(
     `SELECT * FROM vendor_reviews
@@ -26,8 +48,43 @@ async function findVendorReviewByTicketId(ticketId, customerUserId) {
   return rows[0] || null;
 }
 
+// Preserve every historical row for moderation and disputes. Public views pick
+// the first submitted review only when a booking/ticket link is unambiguous and
+// agrees on tenant, branch and account. Rank before visibility/moderation so
+// hiding one review cannot reveal a second review for the same visit.
+const CANONICAL_REVIEWS_CTE = `WITH review_links AS (
+  SELECT reviews.*,
+    CASE WHEN link.link_count = 1
+      AND linked_booking.tenant_id = reviews.tenant_id
+      AND linked_booking.customer_user_id = reviews.customer_user_id
+      AND visit_ticket.tenant_id = reviews.tenant_id
+      AND visit_ticket.location_id = linked_booking.location_id
+      AND visit_ticket.user_id = reviews.customer_user_id
+      AND (reviews.booking_id IS NULL OR reviews.booking_id = linked_booking.id)
+      THEN visit_ticket.id ELSE NULL END AS visit_ticket_id
+  FROM vendor_reviews reviews
+  LEFT JOIN bookings source_booking ON source_booking.id = reviews.booking_id
+  LEFT JOIN tickets visit_ticket ON visit_ticket.id = COALESCE(source_booking.queue_ticket_id, reviews.ticket_id)
+  LEFT JOIN LATERAL (
+    SELECT COUNT(*) AS link_count, MIN(id) AS booking_id
+    FROM bookings WHERE queue_ticket_id = visit_ticket.id
+  ) link ON TRUE
+  LEFT JOIN bookings linked_booking ON linked_booking.id = link.booking_id
+  WHERE reviews.tenant_id = $1
+), ranked_reviews AS (
+  SELECT review_links.*,
+    ROW_NUMBER() OVER (
+      PARTITION BY customer_user_id,
+        CASE WHEN visit_ticket_id IS NULL THEN 'review:' || id::text ELSE 'ticket:' || visit_ticket_id::text END
+      ORDER BY created_at, id
+    ) AS visit_rank
+  FROM review_links
+)`;
+
 async function getVendorAggregate(tenantId) {
-  const { rows } = await db.pool.query("SELECT COALESCE(ROUND(AVG(stars)::numeric, 1), 0)::float AS average, count(*)::int AS count FROM vendor_reviews WHERE tenant_id = $1 AND moderation_status = 'active'", [Number(tenantId)]);
+  const { rows } = await db.pool.query(`${CANONICAL_REVIEWS_CTE}
+    SELECT COALESCE(ROUND(AVG(stars)::numeric, 1), 0)::float AS average, count(*)::int AS count
+    FROM ranked_reviews WHERE visit_rank = 1 AND moderation_status = 'active'`, [Number(tenantId)]);
   return rows[0];
 }
 
@@ -39,16 +96,19 @@ function maskCustomerName(name) {
 }
 async function listPublicVendorReviews(tenantId, limit = 20, offset = 0) {
   const { rows } = await db.pool.query(
-    `SELECT reviews.id, reviews.stars, reviews.comment, reviews.vendor_reply, reviews.created_at,
+    `${CANONICAL_REVIEWS_CTE}
+     SELECT reviews.id, reviews.stars, reviews.comment, reviews.vendor_reply, reviews.created_at,
       COALESCE(NULLIF(users.display_name, ''), users.name) AS customer_display_name
-     FROM vendor_reviews reviews JOIN users ON users.id = reviews.customer_user_id
-     WHERE reviews.tenant_id = $1 AND reviews.moderation_status = 'active' AND reviews.public_visible = TRUE
+     FROM ranked_reviews reviews JOIN users ON users.id = reviews.customer_user_id
+     WHERE reviews.visit_rank = 1 AND reviews.moderation_status = 'active' AND reviews.public_visible = TRUE
      ORDER BY reviews.created_at DESC, reviews.id DESC LIMIT $2 OFFSET $3`, [Number(tenantId), Number(limit), Number(offset)]
   );
   return rows.map(row => ({ ...row, customer_display_name: maskCustomerName(row.customer_display_name) }));
 }
 async function countPublicVendorReviews(tenantId) {
-  const { rows } = await db.pool.query("SELECT count(*)::int AS count FROM vendor_reviews WHERE tenant_id = $1 AND moderation_status = 'active' AND public_visible = TRUE", [Number(tenantId)]);
+  const { rows } = await db.pool.query(`${CANONICAL_REVIEWS_CTE}
+    SELECT count(*)::int AS count FROM ranked_reviews
+    WHERE visit_rank = 1 AND moderation_status = 'active' AND public_visible = TRUE`, [Number(tenantId)]);
   return rows[0].count;
 }
 async function listVendorReviews(tenantId, limit, offset) {
@@ -131,4 +191,4 @@ async function createDispute({ ratingType, ratingId, reporterUserId, reason }) {
   });
 }
 
-module.exports = { maskCustomerName, countPublicVendorReviews, listVendorReviews, setReviewVisibility, createDispute, createVendorReview, findTrustRatingById, findVendorReviewById, findVendorReviewByTicketId, getVendorAggregate, listDisputes, listPublicVendorReviews, replyToVendorReview, resolveDispute, reviseVendorReview };
+module.exports = { maskCustomerName, countPublicVendorReviews, listVendorReviews, setReviewVisibility, createDispute, createVendorReview, findLinkedBookingsForTicket, findVendorReviewForVisit, findTrustRatingById, findVendorReviewById, findVendorReviewByTicketId, getVendorAggregate, listDisputes, listPublicVendorReviews, replyToVendorReview, resolveDispute, reviseVendorReview };

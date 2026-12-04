@@ -5,13 +5,15 @@ const path = require("node:path");
 
 function load(mocks) {
   const target = require.resolve("../src/services/ratingService.js"); const originals = new Map();
-  for (const [request, exports] of Object.entries(mocks)) { const resolved = require.resolve(request, { paths: [path.dirname(target)] }); originals.set(resolved, require.cache[resolved]); require.cache[resolved] = { id: resolved, filename: resolved, loaded: true, exports }; }
+  const dependencies = { "../config/db": { withTransaction: async (callback) => callback({}) }, ...mocks };
+  for (const [request, exports] of Object.entries(dependencies)) { const resolved = require.resolve(request, { paths: [path.dirname(target)] }); originals.set(resolved, require.cache[resolved]); require.cache[resolved] = { id: resolved, filename: resolved, loaded: true, exports }; }
   try { delete require.cache[target]; return require(target); } finally { delete require.cache[target]; for (const [resolved, original] of originals) { if (original) require.cache[resolved] = original; else delete require.cache[resolved]; } }
 }
 
 test("customer can leave one five-star vendor review only after completed service", async () => {
   const created = [];
-  const service = load({ "../repositories/bookings": { findBookingById: async () => ({ _id: "4", tenantId: "2", customerUserId: "7", status: "completed" }) }, "../repositories/organizerCampaigns": {}, "../repositories/ratings": { createVendorReview: async (data) => { created.push(data); return data; } }, "./contentModeration": { assertPublicTextFieldsAllowed: () => {} } });
+  const booking = { _id: "4", tenantId: "2", customerUserId: "7", status: "completed", queueTicketId: null };
+  const service = load({ "../repositories/bookings": { findBookingById: async () => booking, findBookingByIdForUpdate: async () => booking }, "../repositories/organizerCampaigns": {}, "../repositories/ratings": { findVendorReviewForVisit: async () => null, createVendorReview: async (data) => { created.push(data); return data; } }, "./contentModeration": { assertPublicTextFieldsAllowed: () => {} } });
   const rating = await service.rateVendor({ user: { _id: "7" }, bookingId: "4", body: { stars: 5, comment: "Excellent service" } });
   assert.equal(rating.stars, 5); assert.equal(created[0].tenantId, "2");
 });
@@ -21,6 +23,7 @@ test("registered customer can rate a served queue ticket exactly once", async ()
   const ticket = {
     _id: "14",
     tenantId: "2",
+    locationId: "3",
     userId: "7",
     status: "served"
   };
@@ -28,14 +31,16 @@ test("registered customer can rate a served queue ticket exactly once", async ()
     "../repositories/bookings": {},
     "../repositories/organizerCampaigns": {},
     "../repositories/tickets": {
-      findTicketByLookupCode: async () => ticket
+      findTicketByLookupCode: async () => ticket,
+      findTicketByIdForUpdate: async () => ticket
     },
     "../repositories/ratings": {
       createVendorReview: async (data) => {
         created.push(data);
         return { id: "21", ...data };
       },
-      findVendorReviewByTicketId: async () => null
+      findLinkedBookingsForTicket: async () => [],
+      findVendorReviewForVisit: async () => null
     },
     "./contentModeration": { assertPublicTextFieldsAllowed: () => {} }
   });
@@ -128,8 +133,8 @@ test("vendor review authors can still appeal while unrelated users cannot", asyn
 test("reviews enforce the 500 character limit on creation and revision", async () => {
   const service = load({
     "../repositories/bookings": {}, "../repositories/organizerCampaigns": {},
-    "../repositories/tickets": { findTicketByLookupCode: async () => ({ _id: '1', tenantId: '2', userId: '7', status: 'served' }) },
-    "../repositories/ratings": { createVendorReview: async data => data, reviseVendorReview: async data => data },
+    "../repositories/tickets": { findTicketByLookupCode: async () => ({ _id: '1', tenantId: '2', userId: '7', status: 'served' }), findTicketByIdForUpdate: async () => ({ _id: '1', tenantId: '2', userId: '7', status: 'served' }) },
+    "../repositories/ratings": { findLinkedBookingsForTicket: async () => [], findVendorReviewForVisit: async () => null, createVendorReview: async data => data, reviseVendorReview: async data => data },
     "./contentModeration": { assertPublicTextFieldsAllowed: () => {} }
   });
   for (const length of [0, 500]) {
