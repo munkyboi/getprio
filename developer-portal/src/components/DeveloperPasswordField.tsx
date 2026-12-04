@@ -16,10 +16,11 @@ export function DeveloperPasswordField({ label, id, ...props }: Readonly<Props>)
   const inputId = id || generatedId;
   const [visible, setVisible] = useState(false);
   return <div className="developer-password-control">
-    <label htmlFor={inputId}>{label}</label>
-    <InputGroup>
+    <label id={`${inputId}-label`} htmlFor={inputId}>{label}</label>
+    <InputGroup aria-labelledby={`${inputId}-label`}>
       <InputGroupInput {...props} id={inputId} type={visible ? "text" : "password"} />
       <InputGroupAddon align="inline-end">
+        <label className="developer-password-addon-focus" htmlFor={inputId} aria-hidden="true" />
         <InputGroupButton type="button" aria-label={`${visible ? "Hide" : "Show"} ${label.toLowerCase()}`} aria-pressed={visible} onClick={() => setVisible((previous) => !previous)}>
           {visible ? <IconEyeOff size={18} aria-hidden="true" /> : <IconEye size={18} aria-hidden="true" />}
         </InputGroupButton>
