@@ -16,14 +16,21 @@ export function durationLabel(milliseconds:number){const seconds=Math.floor(mill
 
 /** Planned work estimate, not a promise that later resources will be available. */
 export function sequentialRequestProgress(plan:QueuePublishedSelectionPlanV3|QueuePublishedSelectionPlanV4,now:number):number|null{
- if(plan.contractVersion!==4||plan.executionMode!=='sequential'||!Number.isFinite(now)||!plan.serviceSelections.length)return null;
+ if(plan.contractVersion!==4||plan.executionMode!=='sequential'||!plan.sequentialGrouping||!Number.isFinite(now)||!plan.serviceSelections.length)return null;
  let total=0,done=0,phase:'completed'|'active'|'waiting'='completed';
- for(const service of plan.serviceSelections){
-  if(!service.resources.length)return null;
-  const durations=service.resources.map(resource=>resource.durationMinutes);
+ if(plan.serviceSelections.some(service=>!service.resources.length))return null;
+ const groups=plan.serviceSelections.flatMap(service=>plan.sequentialGrouping==='service'?[service.resources]:service.resources.map(resource=>[resource]));
+ for(const resources of groups){
+  const durations=resources.map(resource=>resource.durationMinutes);
   if(durations.some(duration=>!Number.isFinite(duration)||duration<=0))return null;
   const planned=Math.max(...durations)*60000;total+=planned;
-  const executions=service.resources.map(resource=>resource.execution);
+  const executions=resources.map(resource=>resource.execution);
+  for(const resource of resources)for(const extra of resource.extras){
+   const members=namedExtraExecutions(extra);
+   if(!members.length||members.some(member=>member.execution&&(!member.execution.isCurrent||['interrupted','skipped','superseded'].includes(member.execution.state))))return null;
+   if(resource.execution&&['in_service','completed'].includes(resource.execution.state)&&members.some(member=>!member.execution||!['in_service','completed'].includes(member.execution.state)))return null;
+   if(resource.execution?.state==='completed'&&members.some(member=>member.execution?.state!=='completed'))return null;
+  }
   if(executions.every(child=>child?.isCurrent&&child.state==='completed')){if(phase!=='completed')return null;done+=planned;continue;}
   if(executions.every(child=>!child||child.isCurrent&&['pending','waiting','protected'].includes(child.state))){phase='waiting';continue;}
   if(phase!=='completed')return null;
@@ -33,6 +40,7 @@ export function sequentialRequestProgress(plan:QueuePublishedSelectionPlanV3|Que
   if(executions.some(child=>!child!.allocationMemberIds.length||childIntervals(plan,child).length!==new Set(child!.allocationMemberIds).size)||!members.length)return null;
   const starts=members.map(member=>Date.parse(member.startedAt));
   if(starts.some(start=>!Number.isFinite(start)||start>now))return null;
+  if(resources.length>1&&new Set(starts).size!==1)return null;
   done+=Math.min(planned,Math.max(0,now-Math.min(...starts)));
  }
  const value=Math.min(100,Math.max(0,done/total*100));

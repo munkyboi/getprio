@@ -151,6 +151,8 @@ export interface QueuePublishedSelectionPlanV4
   > {
   contractVersion: 4;
   executionMode: "parallel" | "sequential";
+  /** Server-owned execution grouping; absent from older servers. */
+  sequentialGrouping?: "service" | "resource" | null;
   policyModel: "explicit_service_configuration";
   serviceSelections: QueueServiceSelectionV4[];
 }
