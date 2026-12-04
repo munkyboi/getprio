@@ -103,7 +103,6 @@ export default function CustomerNotificationsPage() {
       }),
     onSuccess: () => {
       setPages([]);
-      setLoaded([]);
       return client.invalidateQueries({ queryKey: ["customer-inbox", user?.id] });
     },
   });
@@ -166,7 +165,6 @@ export default function CustomerNotificationsPage() {
           variant="ghost"
           onClick={() => {
             setPages([]);
-            setLoaded([]);
             void client.invalidateQueries({ queryKey: ["customer-inbox", user?.id] });
           }}
         >
