@@ -5,6 +5,7 @@ const { randomBytes } = require("node:crypto");
 const { loadModuleWithMocks } = require("./helpers/loadModuleWithMocks.cjs");
 const ledger = require("../src/repositories/resourceLedger");
 const mappingRepo = require("../src/repositories/locationServices");
+const locationRepo = require("../src/repositories/storeLocations");
 
 const databaseUrl = process.env.RESOURCE_LEDGER_TEST_DATABASE_URL;
 test("status command is atomic, tenant-scoped and preserves mapping configuration", { skip: !databaseUrl }, async () => {
@@ -15,7 +16,14 @@ test("status command is atomic, tenant-scoped and preserves mapping configuratio
   try {
     await pool.query(`
       CREATE TABLE tenants (id bigint PRIMARY KEY);
-      CREATE TABLE store_locations (id bigint PRIMARY KEY, tenant_id bigint NOT NULL REFERENCES tenants(id), slug text NOT NULL, is_active boolean NOT NULL DEFAULT true);
+      CREATE TABLE store_locations (
+        id bigint PRIMARY KEY, tenant_id bigint NOT NULL REFERENCES tenants(id), slug text NOT NULL, is_active boolean NOT NULL DEFAULT true,
+        queue_join_id text, queue_board_id text, queue_board_public boolean, name text, image_url text,
+        address_line1 text, address_line2 text, city text, province text, postal_code text, country text,
+        contact_email text, contact_phone text, timezone text, payment_method_label text, payment_bank_name text,
+        payment_account_display_name text, payment_account_identifier_display text, payment_qr_image_url text, payment_qr_active boolean,
+        queue_lifecycle_mode text, queue_type text, customer_self_check_in_enabled boolean, service_timing_enabled boolean,
+        is_primary boolean, created_at timestamptz DEFAULT now(), updated_at timestamptz DEFAULT now());
       CREATE TABLE vendor_services (id bigint PRIMARY KEY, tenant_id bigint NOT NULL REFERENCES tenants(id), slug text NOT NULL, is_active boolean NOT NULL);
       CREATE TABLE location_services (
         id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, tenant_id bigint NOT NULL REFERENCES tenants(id), location_id bigint NOT NULL REFERENCES store_locations(id), service_id bigint NOT NULL REFERENCES vendor_services(id),
@@ -46,14 +54,15 @@ test("status command is atomic, tenant-scoped and preserves mapping configuratio
       "./entitlementAdmissionService": { admit: async () => ({ allowed: true }) },
       "./entitlementResolver": { resolveTenantPolicy: async () => ({}), assertFeature: () => {} },
       "../repositories/vendorServices": serviceRepo,
-      "../repositories/storeLocations": { findLocationByTenantAndSlug: async (tenant, slug, { client }) => {
-        const result = await client.query("SELECT id::text,is_active FROM store_locations WHERE tenant_id=$1 AND slug=$2", [tenant, slug]);
-        return result.rows[0] && { _id: result.rows[0].id, isActive: result.rows[0].is_active };
-      } },
+      "../repositories/storeLocations": locationRepo,
       "../repositories/locationServices": mappingRepo,
       "../repositories/resourceLedger": ledger
     });
     const run = (changes, extra = {}) => command.setLocationServiceStatuses({ _id: "1" }, "cut", changes, { actorUserId: "5", catalogMode: "booking", ...extra });
+    await assert.rejects(run([{ locationSlug: "main", isActive: true }, { locationSlug: "MAIN", isActive: false }], { reactivateLegacy: true }), { statusCode: 400, code: "LOCATION_SERVICE_STATUS_INVALID" });
+    assert.equal((await pool.query("SELECT is_active FROM vendor_services WHERE id=2")).rows[0].is_active, false, "duplicate resolved locations must fail before legacy normalization");
+    assert.equal((await pool.query("SELECT bool_and(is_active) AS active FROM location_services WHERE service_id=2")).rows[0].active, true);
+    assert.equal((await pool.query("SELECT count(*)::int AS count FROM resource_ledger_scopes")).rows[0].count, 0, "rejected changes must not advance revisions");
     await assert.rejects(run([{ locationSlug: "main", isActive: true }]), { code: "LEGACY_SERVICE_REACTIVATION_REQUIRED" });
     await assert.rejects(run([{ locationSlug: "main", isActive: true }, { locationSlug: "foreign", isActive: true }], { reactivateLegacy: true }), { statusCode: 404 });
     let rows = (await pool.query("SELECT is_active FROM vendor_services WHERE id=2")).rows;

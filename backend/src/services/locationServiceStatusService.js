@@ -39,12 +39,16 @@ async function setLocationServiceStatuses(tenant, serviceSlug, changes, options 
     await admission.admit({ tenantId: tenant._id, featureKey: options.catalogMode, client, lockPolicy: true });
 
     const selected = [];
+    const resolvedIds = new Set();
     for (const entry of entries) {
       const location = await locations.findLocationByTenantAndSlug(tenant._id, entry.locationSlug, { client });
       if (!location || !location.isActive || !branchIds.includes(String(location._id))) {
         throw Object.assign(new Error("An active location in this business is required."), { statusCode: 404 });
       }
-      selected.push({ ...entry, locationId: String(location._id) });
+      const locationId = String(location._id);
+      if (resolvedIds.has(locationId)) throw invalid("Each location may appear only once.");
+      resolvedIds.add(locationId);
+      selected.push({ ...entry, locationId });
     }
 
     const normalizeLegacy = !service.isActive && selected.some(entry => entry.isActive);
