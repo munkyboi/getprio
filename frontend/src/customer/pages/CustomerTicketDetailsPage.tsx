@@ -68,7 +68,7 @@ function ticketRows(model: TicketModel, snapshot: TicketSnapshot, ticket: FocusT
 }
 
 function TicketQueueStatus({ snapshot, displayWait }: Readonly<{ snapshot: TicketSnapshot; displayWait: number | null | undefined }>) {
-  return <section className="ticket-native-status" aria-label="Current queue"><IconInfoCircle aria-hidden="true"/><div><dl><div><dt>Estimated wait</dt><dd>{displayWait != null ? `${displayWait} min` : "Unavailable"}</dd></div><div><dt>Waiting now</dt><dd>{snapshot.stats.waitingCount ?? "Unavailable"}</dd></div></dl><p>Currently serving <strong>{snapshot.current?.ticketNumber || snapshot.stats.currentTicketNumber || "--"}</strong></p></div></section>;
+  return <section className="ticket-native-status" aria-label="Current queue"><div><dl><div><dt>Estimated wait</dt><dd>{displayWait != null ? `${displayWait} min` : "Unavailable"}</dd></div><div><dt>Waiting now</dt><dd>{snapshot.stats.waitingCount ?? "Unavailable"}</dd></div></dl><p>Currently serving <strong>{snapshot.current?.ticketNumber || snapshot.stats.currentTicketNumber || "--"}</strong></p></div></section>;
 }
 
 function TicketPassCard({ model: m, snapshot: s, ticket: t, status, onContact }: Readonly<{
@@ -96,8 +96,8 @@ function TicketPassCard({ model: m, snapshot: s, ticket: t, status, onContact }:
       <CardContent data-slot="card-content"><div className="ticket-native-person"><div><span>Ticket number</span><strong className="ticket-number">{t?.ticketNumber || "Not available"}</strong></div><Separator orientation="vertical" data-slot="separator"/><div><span>Customer</span><strong>{t?.customerDisplayName || t?.customerName || "Not available"}</strong></div></div></CardContent>
     </div>
     <div className="booking-detail-seam ticket-native-seam" aria-hidden="true"/>
-    <section className="ticket-native-body"><dl className="ticket-native-fields">{rows.map(([label,value]) => <div key={label}><dt>{label}</dt><dd className={served && (label === "Position" || label === "Queue length") ? "customer-ticket-muted-value" : undefined}>{value}</dd></div>)}</dl>
-      {m.linkedBookingReference ? <p className="ticket-native-service"><span>Booking reference</span><strong>{m.linkedBookingReference}</strong></p> : null}
+    <section className="ticket-native-body"><dl className="ticket-native-fields">{rows.map(([label,value]) => <div key={label}><dt>{label}</dt><dd className={served && (label === "Position" || label === "Queue length") ? "customer-ticket-muted-value" : undefined}>{value}</dd></div>)}
+      {m.linkedBookingReference ? <div><dt>Booking reference</dt><dd>{m.customerAuthenticated && t?.linkedBookingId ? <Link to={`/account/bookings/${encodeURIComponent(t.linkedBookingId)}`}>{m.linkedBookingReference}</Link> : m.linkedBookingReference}</dd></div> : null}</dl>
       {!completed && !skipped ? <TicketQueueStatus snapshot={s} displayWait={displayWait} /> : null}
     </section>
   </Card>;

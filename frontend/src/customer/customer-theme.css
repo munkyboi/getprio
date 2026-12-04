@@ -3726,20 +3726,17 @@ html[data-customer-theme="dark"] .customer-empty-light {
 .customer-mobile-web .ticket-native-fields>div{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;padding-block:7px;align-items:start}
 .customer-mobile-web .ticket-native-fields dt{color:var(--muted-foreground);font-size:14px}
 .customer-mobile-web .ticket-native-fields dd{margin:0;font-size:14px;font-weight:600;text-align:left;overflow-wrap:anywhere}
-.customer-mobile-web .ticket-native-service{display:flex;justify-content:space-between;gap:16px;font-size:14px;padding-block:8px;margin:0}
-.customer-mobile-web .ticket-native-service span{color:var(--muted-foreground)}
-.customer-mobile-web .ticket-native-service strong{text-align:right;font-weight:600;overflow-wrap:anywhere;max-width:60%}
+.customer-mobile-web .ticket-native-fields dd a{color:var(--primary);text-decoration:underline;text-underline-offset:2px}
 .customer-mobile-web .ticket-native-lifecycle{margin-top:16px;display:flex;flex-direction:column;gap:16px}
 .customer-mobile-web .ticket-native-lifecycle h3{font:700 18px/1.35 var(--font-display);margin:0}
 .customer-mobile-web .ticket-native-lifecycle ol{list-style:none;padding:0;margin:0;display:flex;flex-direction:column;gap:12px}
 .customer-mobile-web .ticket-native-lifecycle li{display:flex;gap:12px;align-items:center}
 .customer-mobile-web .ticket-native-lifecycle li>svg{width:20px;height:20px;flex-shrink:0;color:var(--muted-foreground)}
 .customer-mobile-web .ticket-native-lifecycle li:first-child>svg,.customer-mobile-web .ticket-native-lifecycle li[data-complete=true]>svg{color:var(--success)}
-.customer-mobile-web .ticket-native-status{display:flex;gap:12px;padding:18px;background:var(--secondary);border-radius:18px}
-.customer-mobile-web .ticket-native-status>svg{width:20px;height:20px;flex:0 0 20px}
+.customer-mobile-web .ticket-native-status{display:flex;gap:12px;margin-top:16px;padding:18px;background:var(--secondary);border-radius:18px}
 .customer-mobile-web .ticket-native-status>div{min-width:0;flex:1;display:flex;flex-direction:column;gap:12px}
 .customer-mobile-web .ticket-native-status p{margin:0;font-size:14px;line-height:1.5}
-.customer-mobile-web .ticket-native-status dl{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;margin:4px 0 0;padding-top:12px;border-top:1px solid var(--border)}
+.customer-mobile-web .ticket-native-status dl{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;margin:0}
 .customer-mobile-web .ticket-native-status dl>div+div{border-left:1px solid var(--border);padding-left:16px}
 .customer-mobile-web .ticket-native-status dt{font-size:12px;color:var(--muted-foreground)}
 .customer-mobile-web .ticket-native-status dd{font-size:16px;font-weight:700;margin:4px 0 0;overflow-wrap:anywhere}
