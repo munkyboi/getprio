@@ -41,7 +41,7 @@ export function NotificationPreview({ notification }: { notification: { title: s
     <div className="customer-notification-preview customer-notification-preview-static">{content}</div>
   );
 }
-function NotificationMenu({ userId, token }: { userId: string; token: string }) {
+function NotificationMenu({ userId, token }: Readonly<{ userId: string; token: string }>) {
   const inbox = useQuery({
     queryKey: ["customer-inbox", userId, undefined],
     queryFn: () =>
