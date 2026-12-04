@@ -17,7 +17,7 @@ export function resolveLegacyEmailRedirect(currentHref: string, marketingOrigin:
     if (customer.origin === current.origin) return null;
     if (path === "/vendors") return new URL("/vendors", customer.origin).href;
     if (/^\/account\/bookings\/[a-z0-9_-]+\/?$/i.test(path)) return new URL(path, customer.origin).href;
-    if (/^\/ticket\/[a-z0-9]+(?:-[a-z0-9]+)*(?:\/[a-z0-9]+(?:-[a-z0-9]+)*)?\/?$/i.test(path)) {
+    if (/^\/ticket\/[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\/[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)?\/?$/i.test(path)) {
       const codes = current.searchParams.getAll("ticket");
       if (codes.length !== 1 || !codes[0] || codes[0].length > 128 || /[\u0000-\u001f\u007f]/.test(codes[0])) return null;
       const destination = new URL(path, customer.origin);
