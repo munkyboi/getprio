@@ -96,7 +96,7 @@ test('explicit dialog discard clears its form before the exit animation unmounts
 test('shell link guard leaves modified, new-tab and current-view clicks untouched', () => {
   const fs = require('node:fs'); const vm = require('node:vm'); const ts = require('typescript');
   const source = fs.readFileSync(require('node:path').join(__dirname, '../src/vendor/VendorWorkspaceShell.tsx'), 'utf8');
-  const start = source.indexOf('  function guardNavigation('), end = source.indexOf('  function navigation()', start);
+  const start = source.indexOf('  function guardNavigation('), end = source.indexOf('  function navigation(', start);
   let guards = 0, closed = 0, prevented = 0; let allow = true;
   const script = ts.transpileModule(source.slice(start, end) + '\nguardNavigation;', {compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText;
   const guard = vm.runInNewContext(script, {props:{onBeforeNavigate:()=>{guards++;return allow;}},setOpened:()=>closed++,window:{location:{pathname:'/dashboard/settings',search:'',hash:''}}});
