@@ -64,7 +64,7 @@ async function bookedConflict(client,scope,draft){
    const executionMode=record.snapshot.executionMode||'parallel';
    if(new Date(record.snapshot.scheduledStartAt).getTime()!==new Date(booking.scheduledStartAt).getTime())throw Object.assign(new Error('The booking schedule needs staff review.'),{code:'BOOKING_RESERVATION_INCONSISTENT'});
    if(!bookingArrivalReady(booking,now))throw Object.assign(new Error('This booking can be called after the customer checks in within the arrival window.'),{code:'BOOKING_NOT_STARTED'});
-   await v4.assertFrozenResources(client,booking,record.snapshot);
+   await v4.assertFrozenResources(client,booking,record.snapshot,{allowInactiveLocationService:['confirmed','rescheduled'].includes(booking.status)});
    await v4.assertSchedule(client,scope,record.snapshot.captured.items,record.snapshot.scheduledStartAt,{allowPast:true,executionMode});
    await v4.assertSchedule(client,scope,record.snapshot.captured.items,now.toISOString(),{allowPast:true,executionMode});
    const intervals=future.scheduledIntervals(record.snapshot.captured.items,now.toISOString(),executionMode);

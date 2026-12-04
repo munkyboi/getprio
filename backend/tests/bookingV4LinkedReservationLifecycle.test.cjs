@@ -102,6 +102,40 @@ test('linked V4 booking reuses a named member in a later service and releases ea
         await assert.rejects(bookingSelections.assertLinkedAdmission(early,{tenantId:'1',locationId:'10'},'301',{required:true}),{code:'BOOKING_RESERVATION_INCONSISTENT'});
         await early.query('UPDATE bookings SET scheduled_start_at=$1 WHERE id=401',[started]);
         await early.query('UPDATE location_services SET is_active=false WHERE location_id=10 AND service_id=101');
+        const conflictProjection=require('../src/services/queueResourceConflictProjection');
+        const waitingDraft={id:draftId,revision:'1',published_ticket_id:'301'};
+        assert.equal(await conflictProjection.readWaitingConflict(early,{tenantId:'1',locationId:'10'},waitingDraft,serviceSelections,{contractVersion:4}),null,'disabled offering does not hide an arrived confirmed booking from dispatch');
+        const controls=require('./helpers/loadModuleWithMocks.cjs').loadModuleWithMocks(require.resolve('../src/services/queueCounterControlsService'),{
+          '../repositories/tickets':{listReadyWaitingTickets:async()=>[{_id:'301',ticketNumber:'Q-301',status:'waiting',joinChannel:'vendor'}]},
+          '../repositories/queuePlanProjection':{read:async()=>({id:draftId,contractVersion:4,state:'waiting',serviceSelections,allowedActions:['call'],resourceWait:null,serviceHoursEligibility:{status:'not_enforced'}})},
+          './queueServiceHoursService':{readWindow:async()=>({})}
+        });
+        const eligible=await controls.findNextEligible(early,{tenantId:'1',locationId:'10'},{queueOpen:true,counter:{id:'1',is_active:true},dateKey:'20261202',window:{}});
+        assert.equal(eligible?.ticketId,'301','actual next-eligible selection includes the arrived booking');
+        await early.query('SAVEPOINT call_from_waiting');
+        await early.query("UPDATE tickets SET status='waiting' WHERE id=301");
+        await early.query("UPDATE queue_stage_attempts SET state='waiting' WHERE id=$1",[stageAttemptId]);
+        const planRow=(await early.query('SELECT revision::text,ticket_revision::text FROM ticket_service_plans WHERE ticket_id=301')).rows[0];
+        const stageRow=(await early.query('SELECT revision::text FROM queue_stage_attempts WHERE id=$1',[stageAttemptId])).rows[0];
+        const readTicket=async()=>{const row=(await early.query('SELECT * FROM tickets WHERE id=301')).rows[0];return {_id:'301',tenantId:'1',locationId:'10',status:row.status,dateKey:row.date_key,joinChannel:row.join_channel};};
+        const command=require('./helpers/loadModuleWithMocks.cjs').loadModuleWithMocks(require.resolve('../src/services/queuePlanCommandService'),{
+          '../config/db':{pool},'../repositories/queuePlanDrafts':{find:async()=>({...waitingDraft,state:'published'})},
+          '../repositories/queuePlanProjection':{read:async()=>({id:draftId,planRevision:'1'})},
+          '../repositories/queueGroupedLedger':{expireUnstarted:async()=>false},
+          '../repositories/tickets':{findTicketByIdForUpdate:readTicket},
+          './vendorQueueTransactionService':{withVendorQueueTransaction:async(_options,fn)=>fn(early,{}, {tenantMemberships:[{role:'admin'}]})},
+          './queueService':{assertQueueDayOpen:async()=>({businessDate:'2026-12-02'})},
+          './queueServiceHoursService':{assertRemainingPlanFits:async()=>{}},
+          './counterDispatchService':{claimNext:async()=>{await early.query("UPDATE tickets SET status='called' WHERE id=301");return readTicket();}},
+          '../repositories/queueEvents':{createQueueEvent:async()=>({})},'./developerWebhookService':{enqueueQueueEvent:async()=>{}},'./queueEvents':{publish:()=>{}}
+        });
+        const counterModule=require.resolve('../src/services/queueCounterControlsService'),savedCounter=require.cache[counterModule];
+        require.cache[counterModule]={id:counterModule,filename:counterModule,loaded:true,exports:controls};
+        try {
+          await command.execute({tenant:{_id:'1',slug:'test-tenant'},location:{_id:'10'},actorUserId:'1'},{draftId,action:'call',operationKey:'disabled-offering-call',serviceCounter:{_id:'1'},body:{expectedTicketRevision:planRow.ticket_revision,expectedPlanRevision:planRow.revision,currentStageId:stageId,expectedStageRevision:stageRow.revision,counterSlug:'one',expectedCounterId:'1',dispatchMode:'nextEligible'}});
+          assert.equal((await early.query('SELECT status FROM tickets WHERE id=301')).rows[0].status,'called');
+        } finally {if(savedCounter)require.cache[counterModule]=savedCounter;else delete require.cache[counterModule];}
+        await early.query('ROLLBACK TO SAVEPOINT call_from_waiting');
         await bookingSelections.assertLinkedAdmission(early,{tenantId:'1',locationId:'10'},'301',{required:true});
         await bookingSelections.assertCurrentProtection(early,linked);
         await assert.rejects(bookingSelections.assertCurrentProtection(early,{...linked,status:'pending'}),{code:'BOOKING_RESOURCE_NEEDS_REVIEW'});
@@ -109,11 +143,13 @@ test('linked V4 booking reuses a named member in a later service and releases ea
         await assert.rejects(bookingSelections.reschedule(early,linked,new Date(started.getTime()+3600000).toISOString(),'1'),{code:'BOOKING_RESOURCE_NEEDS_REVIEW'});
         assert.equal((await early.query('SELECT selection_revision::text FROM bookings WHERE id=401')).rows[0].selection_revision,'1');
         await early.query('UPDATE resource_pool_members SET is_active=false WHERE id=$1',[memberA]);
+        assert.equal((await conflictProjection.readWaitingConflict(early,{tenantId:'1',locationId:'10'},waitingDraft,serviceSelections,{contractVersion:4})).code,'BOOKING_RESOURCE_NEEDS_REVIEW');
         await assert.rejects(bookingSelections.assertLinkedAdmission(early,{tenantId:'1',locationId:'10'},'301',{required:true}),{code:'BOOKING_RESOURCE_NEEDS_REVIEW'});
         await early.query('UPDATE resource_pool_members SET is_active=true WHERE id=$1',[memberA]);
         await early.query('SAVEPOINT missing_offering');
         await early.query('DELETE FROM location_services WHERE location_id=10 AND service_id=101');
         await assert.rejects(bookingSelections.assertCurrentProtection(early,linked),{code:'BOOKING_RESOURCE_NEEDS_REVIEW'});
+        assert.equal((await conflictProjection.readWaitingConflict(early,{tenantId:'1',locationId:'10'},waitingDraft,serviceSelections,{contractVersion:4})).code,'BOOKING_RESOURCE_NEEDS_REVIEW');
         await early.query('ROLLBACK TO SAVEPOINT missing_offering');
         await early.query('SAVEPOINT cancel_disabled_offering');
         await bookingSelections.cancel(early,linked,'test_cancellation');
