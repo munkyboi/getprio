@@ -4,7 +4,8 @@ import {getQueueType,saveQueueType} from "../api/queueTypes";
 import { appUrl } from "../surfaces/surfaceConfig";
 import {apiRequest} from "../api/client";
 import { ResourceReadStatus } from '../vendor/ResourceReadStatus';
-import { clearQueueReview, initialQueueLocation } from '../vendor/queueReviewRoute';
+import { initialQueueLocation } from '../vendor/queueReviewRoute';
+import { initialContextTab, initialServicesTab, locationNavigationState, readLocationPreference, requestedLocation, saveLocationPreference, selectedContextTab, withLocationContext } from '../vendor/locationContext';
 import { SkippedQueueRequests } from "../vendor/SkippedQueueRequests";
 import { CounterQueueControls } from "../vendor/CounterQueueControls";
 import { queueReadCoolingDown, withQueueReadCooldown } from "../vendor/queueReadRequest";
@@ -87,7 +88,7 @@ import { ScrollArea } from "../vendor/components/ui/scroll-area";
 import { createDirtyForms } from "../vendor/dirtyForms";
 import { VendorNavigationGuard } from "../vendor/navigationGuard";
 import { VendorWorkspaceShell } from "../vendor/VendorWorkspaceShell";
-import { sectionWorkspace, workspaceItems, workspacePath, preferenceKey, activeMemberships, rememberedTenantWorkspace, savePreference } from "../vendor/workspace";
+import { sectionWorkspace, workspaceItems, workspacePath, preferenceKey, activeMemberships, savePreference } from "../vendor/workspace";
 import { quantityInputChanges } from "../utils/durationUnits";
 import DurationUnitControls from "../components/DurationUnitControls";
 import { queueBoardReturnPath } from "../utils/queueBoardReturnPath";
@@ -300,25 +301,16 @@ function navigateVendorWorkspace({ canSwitchWorkspace, canLeaveFeature, next, vi
   navigate(workspacePath(destination, next, search, hash));
 }
 
-function handleVendorTenantChange({ value, current, canLeaveFeature, target, reset, userId, currentSection, navigate, search, hash, setSelectedTenantSlug }: {
-  value: string | null; current: string; canLeaveFeature: () => boolean; target: { slug: string } | undefined; reset: () => void; userId: string; currentSection: DashboardSection; navigate: ReturnType<typeof useNavigate>; search: string; hash: string; setSelectedTenantSlug: (value: string) => void;
-}) {
-  if (!value || value === current || !canLeaveFeature()) return;
-  reset();
-  if (!target) return;
-  const nextWorkspace = rememberedTenantWorkspace(userId, target);
-  setSelectedTenantSlug(value);
-  navigate(workspacePath(currentSection === "account" ? "account" : nextWorkspace === "administration" ? "settings" : "overview", nextWorkspace, clearQueueReview(search), hash));
-}
-
-function handleVendorLocationChange({ value, current, canLeaveFeature, reset, setSelectedLocationSlug, locationSlug, navigate, pathname, search, hash }: {
-  value: string | null; current: string; canLeaveFeature: () => boolean; reset: () => void; setSelectedLocationSlug: (value: string) => void; locationSlug?: string; navigate: ReturnType<typeof useNavigate>; pathname: string; search: string; hash: string;
+function handleVendorLocationChange({ value, current, canLeaveFeature, reset, setSelectedLocationSlug, locationSlug, navigate, pathname, search, hash, tenant, routeState, servicesTab, isServices, contextTab }: {
+  value: string | null; current: string; canLeaveFeature: () => boolean; reset: () => void; setSelectedLocationSlug: (value: string) => void; locationSlug?: string; navigate: ReturnType<typeof useNavigate>; pathname: string; search: string; hash: string; tenant: string; routeState: unknown; servicesTab: "catalog" | "weekly" | "exceptions" | "queue-policy"; isServices: boolean; contextTab: { section: string; tab: string };
 }) {
   if (!value || value === current || !canLeaveFeature()) return;
   reset();
   setSelectedLocationSlug(value);
-  if (locationSlug) navigate(workspacePath("tenants", "administration", clearQueueReview(search)));
-  else navigate({ pathname, search: clearQueueReview(search), hash }, { replace: true });
+  const nextSearch = withLocationContext(search, tenant, value);
+  const state = locationNavigationState(routeState, servicesTab, isServices, contextTab);
+  if (locationSlug) navigate(workspacePath("tenants", "administration", nextSearch), { state });
+  else navigate({ pathname, search: `?${nextSearch}`, hash }, { replace: true, state });
 }
 
 function requestVendorEditorLeave({ hasEdits, saveDraft, setLeaveAction, proceed, canLeaveFeature }: { hasEdits: boolean; saveDraft: () => void; setLeaveAction: (action: () => void) => void; proceed: () => void; canLeaveFeature: (discardApproved?: boolean) => boolean }) {
@@ -903,9 +895,9 @@ function renderVendorDashboardMainContent({ requiresMfaEnrollment, currentSectio
   return ready ? renderCurrentSection() : <OperationQueryState loading={!queryError} error={queryError} onRetry={retry} />;
 }
 
-function VendorDashboardContextPicker({ requiresMfaEnrollment, ContextPicker, activeTenants, selectedTenantSlug, selectedLocationSlug, locationOptions, disabled, onTenantChange, onLocationChange }: { requiresMfaEnrollment: boolean; ContextPicker: typeof QueueCounterPicker; activeTenants: Array<{ slug: string; name: string }>; selectedTenantSlug: string; selectedLocationSlug: string; locationOptions: Array<{ value: string; label: string }>; disabled: boolean; onTenantChange: (value: string | null) => void; onLocationChange: (value: string | null) => void }) {
+function VendorDashboardContextPicker({ requiresMfaEnrollment, ContextPicker, activeTenants, selectedTenantSlug, selectedLocationSlug, locationOptions, disabled, onLocationChange }: Readonly<{ requiresMfaEnrollment: boolean; ContextPicker: typeof QueueCounterPicker; activeTenants: Array<{ slug: string; name: string }>; selectedTenantSlug: string; selectedLocationSlug: string; locationOptions: Array<{ value: string; label: string }>; disabled: boolean; onLocationChange: (value: string | null) => void }>) {
   if (requiresMfaEnrollment) return <QueueBadge variant="warning">MFA setup required</QueueBadge>;
-  return <><ContextPicker label="Business" data={activeTenants.map((tenant) => ({ value: tenant.slug, label: tenant.name }))} value={selectedTenantSlug} disabled={disabled} onChange={onTenantChange} /><ContextPicker data={locationOptions} label="Location" value={selectedLocationSlug} disabled={disabled} onChange={onLocationChange} /></>;
+  return <><div><span>Business</span><p>{activeTenants.find((tenant) => tenant.slug === selectedTenantSlug)?.name || "Your business"}</p></div><ContextPicker data={locationOptions} label="Location" value={selectedLocationSlug} disabled={disabled} onChange={onLocationChange} /></>;
 }
 
 function VendorDashboardLocationConfirmation({ opened, draft, setDraft, setAction, action, canLeaveFeature }: { opened: boolean; draft: typeof emptyLocationForm; setDraft: (draft: typeof emptyLocationForm) => void; setAction: (action: (() => void) | null) => void; action: (() => void) | null; canLeaveFeature: (discardApproved?: boolean) => boolean }) {
@@ -2254,10 +2246,13 @@ function VendorDashboardContent() {
   const [serviceSlugMessage, setServiceSlugMessage] = useState("");
   const [serviceSlugAvailable, setServiceSlugAvailable] = useState(false);
   const [checkingServiceSlug, setCheckingServiceSlug] = useState(false);
-  const [locationsTab, setLocationsTab] = useState("locations");
+  const [locationsTab, setLocationsTab] = useState(() => currentSection === "tenants" ? initialContextTab(location.state, "tenants", "locations") : "locations");
   const [resourceConfigurationBusy, setResourceConfigurationBusy] = useState(false);
   const [resourceConfigurationDialogOpen, setResourceConfigurationDialogOpen] = useState(false);
-  const [servicesTab, setServicesTab] = useState<"catalog" | "weekly" | "exceptions" | "queue-policy">(() => routedPolicyReviewTarget && currentSection === "services" ? "queue-policy" : "catalog");
+  const [servicesTab, setServicesTab] = useState<"catalog" | "weekly" | "exceptions" | "queue-policy">(() => {
+    if (currentSection !== "services") return "catalog";
+    return routedPolicyReviewTarget ? "queue-policy" : initialServicesTab(location.state);
+  });
   const [policyReviewTarget, setPolicyReviewTarget] = useState<PolicyReviewTarget | null>(() => routedPolicyReviewTarget);
   useEffect(() => {
     if (selectedTenantSlug && selectedLocationSlug) setPolicyReviewTarget((current) => scopedPolicyReviewTarget(current, selectedTenantSlug, selectedLocationSlug));
@@ -2279,8 +2274,8 @@ function VendorDashboardContent() {
   const [profileThemeError, setProfileThemeError] = useState<unknown>(null);
   const [profileThemeRetry, setProfileThemeRetry] = useState(0);
   const [boardSettingsBusy, setBoardSettingsBusy] = useState(false);
-  const [accountTab, setAccountTab] = useState<AccountTab>("subscription");
-  const [settingsTab, setSettingsTab] = useState<SettingsTab>("contact");
+  const [accountTab, setAccountTab] = useState<AccountTab>(() => (currentSection === "account" ? initialContextTab(location.state, "account", "subscription") : "subscription") as AccountTab);
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>(() => (currentSection === "settings" ? initialContextTab(location.state, "settings", "contact") : "contact") as SettingsTab);
   const [accountProfileForm, setAccountProfileForm] = useState({
     name: user?.name || "",
     displayName: user?.displayName || ""
@@ -2461,9 +2456,10 @@ function VendorDashboardContent() {
   const canAdminBookings = isOwner || isAdmin;
   const canOperateBookingQueue = Boolean(selectedTenantRole);
   const confirmBusy = Boolean(confirmAction && busyAction);
-  const locationQuery = selectedLocationSlug
-    ? `?location=${encodeURIComponent(selectedLocationSlug)}`
-    : "";
+  const preferredLocation = readLocationPreference(user?.id || "", selectedTenantSlug);
+  const bootstrapLocation = selectedLocationSlug || requestedLocation(location.search, selectedTenantSlug, preferredLocation);
+  const bootstrapLocationQuery = bootstrapLocation ? `?location=${encodeURIComponent(bootstrapLocation)}` : "";
+  const locationQuery = selectedLocationSlug ? `?location=${encodeURIComponent(selectedLocationSlug)}` : "";
   const dashboardErrorMessage = [
     error,
     bookingDetailError,
@@ -2498,7 +2494,7 @@ function VendorDashboardContent() {
   }, [dashboardErrorMessage, notifications]);
 
   const { dashboardBootstrapQuery, billingOverviewQuery, periodUsageQuery, effectiveEntitlementsQuery, activeSubscription, currentPlan, effectiveEntitlements, tenantPlan, bookingSettingsAllowed } = useVendorAccessQueries({
-    token, selectedTenantSlug, selectedLocationSlug, locationQuery, isOwner, isAdmin, requiresMfaEnrollment, selectedTenantRole, currentSection, accountTab, user,
+    token, selectedTenantSlug, selectedLocationSlug, locationQuery: bootstrapLocationQuery, isOwner, isAdmin, requiresMfaEnrollment, selectedTenantRole, currentSection, accountTab, user,
   });
   const { queueTypeQuery, queueTypeConfiguration, queueTypeBusy, setQueueTypeBusy, setQueueSetupRead, intakeMode, resourceBlockReason } = useVendorQueueConfiguration({
     token, selectedTenantSlug, selectedLocationSlug, requiresMfaEnrollment, effectiveEntitlementsQuery, tenantPlan,
@@ -2524,7 +2520,7 @@ function VendorDashboardContent() {
       }
       return withQueueReadCooldown(()=>vendorDashboardQueue.getQueueSnapshot(token, selectedTenantSlug, locationQuery));
     },
-    enabled: shouldEnableVendorDashboardBootstrap(token, selectedTenantSlug, requiresMfaEnrollment),
+    enabled: Boolean(selectedLocationSlug) && shouldEnableVendorDashboardBootstrap(token, selectedTenantSlug, requiresMfaEnrollment),
     retry: false,
     refetchInterval: 30_000
   });
@@ -2647,14 +2643,21 @@ function VendorDashboardContent() {
     setActiveLocationLimit(locationsResponse.activeLocationLimit);
     setPlatformDefaultTimezone(locationsResponse.defaultTimezone);
     if (!selectedLocationSlug || !locationsResponse.locations.some((item) => item.slug === selectedLocationSlug)) {
-      setSelectedLocationSlug(policyReviewLocation(routedPolicyReviewTarget, selectedTenantSlug, locationsResponse.locations, initialQueueLocation(locationsResponse.locations, window.location.search)));
+      setSelectedLocationSlug(policyReviewLocation(routedPolicyReviewTarget, selectedTenantSlug, locationsResponse.locations, initialQueueLocation(locationsResponse.locations, bootstrapLocationQuery, preferredLocation)));
     }
     setSnapshot((current) => selectFreshestQueueSnapshot(current, snapshotResponse));
     const incomingSettings = tenantSettingsFromSnapshot(snapshotResponse.tenant);
     savedSettings.current = incomingSettings;
     if (!unsavedForm.current.hasEdits()) setSettings(incomingSettings);
     setVendorNotificationSettings(notificationSettings);
-  }, [dashboardBootstrapQuery.data, selectedLocationSlug, routedPolicyReviewTarget, selectedTenantSlug]);
+  }, [dashboardBootstrapQuery.data, selectedLocationSlug, routedPolicyReviewTarget, selectedTenantSlug, bootstrapLocationQuery, preferredLocation]);
+
+  useEffect(() => {
+    const bootstrap = dashboardBootstrapQuery.data;
+    if (bootstrap?.snapshotResponse.tenant.slug === selectedTenantSlug && bootstrap.locationsResponse.locations.some((item) => item.slug === selectedLocationSlug)) {
+      saveLocationPreference(user?.id || "", selectedTenantSlug, selectedLocationSlug);
+    }
+  }, [dashboardBootstrapQuery.data, selectedLocationSlug, selectedTenantSlug, user?.id]);
 
   useEffect(() => {
     if (!token || !selectedTenantSlug || !canManageContactSettings) {
@@ -4404,6 +4407,7 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
       await reloadBookings();
       if (targetLocationSlug !== selectedLocationSlug) {
         setSelectedLocationSlug(targetLocationSlug);
+        navigate({ pathname: location.pathname, search: `?${withLocationContext(location.search, selectedTenantSlug, targetLocationSlug)}`, hash: location.hash }, { replace: true, state: locationNavigationState(location.state, servicesTab, currentSection === "services") });
       }
       unsavedForm.current.clear(submittedForm);
       setAvailabilityBlockDialogOpen(false);
@@ -6615,7 +6619,9 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
       unsavedForm.current.discardId("vendor-location-editor");
       setLocationDialogOpen(false);
       setPaymentQrUploadFile(null);
-      if (locationSlug) navigate(workspacePath("tenants","administration",location.search));
+      const nextLocationSearch = withLocationContext(location.search, selectedTenantSlug, hoursResponse.location.slug);
+      if (locationSlug) navigate(workspacePath("tenants","administration",nextLocationSearch));
+      else navigate({ pathname: location.pathname, search: `?${nextLocationSearch}`, hash: location.hash }, { replace: true });
       showSuccessNotification(
         editingLocationSlug ? "Location updated" : "Location created",
         `${hoursResponse.location.name} is ready in your vendor dashboard.`
@@ -6643,16 +6649,15 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
     setAvailabilityExceptions([]);
     setAvailabilitySummary(null);
     setSelectedLocationSlug(slug);
+    navigate({ pathname: location.pathname, search: `?${withLocationContext(location.search, selectedTenantSlug, slug)}`, hash: location.hash }, { replace: true, state: locationNavigationState(location.state, servicesTab, currentSection === "services") });
   }
   function reviewLocationQueuePolicy(serviceId: string) {
     requestLocationLeave(() => {
-      const params = new URLSearchParams(location.search);
-      params.set("business", selectedTenantSlug);
-      params.set("location", selectedLocationSlug);
+      const params = withLocationContext(location.search, selectedTenantSlug, selectedLocationSlug);
       const target = { tenant: selectedTenantSlug, location: selectedLocationSlug, serviceId, key: crypto.randomUUID() };
       setPolicyReviewTarget(target);
       setServicesTab("queue-policy");
-      navigate(workspacePath("services", "administration", `?${params.toString()}`), { state: { ...withoutPolicyReviewTarget(location.state), policyReviewTarget: target } });
+      navigate(workspacePath("services", "administration", params), { state: { ...withoutPolicyReviewTarget(location.state), policyReviewTarget: target } });
     });
   }
   function renderResourceConfigurationBody(admin: boolean) {
@@ -6832,10 +6837,10 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
 
   function openServiceResourceSettings(locationSlug:string,kind:'policy'|'resources'){
     requestServiceLeave(()=>{
-      const params=new URLSearchParams(location.search);params.set('business',selectedTenantSlug);params.set('location',locationSlug);
+      const params=withLocationContext(location.search,selectedTenantSlug,locationSlug);
       setSelectedLocationSlug(locationSlug);
       if(kind==='policy')setServicesTab('queue-policy');else setLocationsTab('resources');
-      navigate(workspacePath(kind==='policy'?'services':'tenants','administration',`?${params.toString()}`));
+      navigate(workspacePath(kind==='policy'?'services':'tenants','administration',params), { state: kind === 'policy' ? locationNavigationState(location.state, 'queue-policy', true) : locationNavigationState(location.state, 'catalog', false, { section: 'tenants', tab: 'resources' }) });
     });
   }
   function renderServiceDialog() {
@@ -10608,8 +10613,7 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
         selectedLocationSlug={selectedLocationSlug}
         locationOptions={locationOptions}
         disabled={Boolean(busyAction) || boardScannerBusy || boardSettingsBusy || savingNotificationSettings || requestingBrowserPermission || accountPanelBusy || accountProfileBusy || passwordBusy || mfaBusy}
-        onTenantChange={(value) => handleVendorTenantChange({ value, current: selectedTenantSlug, canLeaveFeature, target: activeTenants.find((tenant) => tenant.slug === value), reset: () => { setSnapshot(null); setLocations([]); setSelectedLocationSlug(""); setSelectedCounterSlug(""); setServices([]); setStaff([]); setServiceCounters([]); setVendorBookings([]); setClients(null); setHistory(null); setBilling(null); setLocationDialogOpen(false); setServiceDialogOpen(false); setAvailabilityBlockDialogOpen(false); setAvailabilityExceptionDialogOpen(false); setCounterDialogOpen(false); setStaffDialogOpen(false); setRescheduleDialogOpen(false); setTicketScannerOpen(false); setScannerTarget(null); setBookingDetailOpen(false); setBookingDetailBooking(null); setBookingDetailModalId(null); setAvailabilityBlocks([]); setAvailabilityExceptions([]); setAvailabilitySummary(null); setBusinessProfileTheme(defaultPublicBoardTheme); setPlanDialogOpen(false); setConfirmAction(null); setWalkInDialogOpen(false); }, userId: user.id, currentSection, navigate, search: location.search, hash: location.hash, setSelectedTenantSlug })}
-        onLocationChange={(value) => handleVendorLocationChange({ value, current: selectedLocationSlug, canLeaveFeature, reset: () => { setSnapshot(null); setServiceCounters([]); setVendorBookings([]); setBookingPagination(null); setClients(null); setHistory(null); setBookingDetailOpen(false); setBookingDetailBooking(null); setBookingDetailModalId(null); setAvailabilityBlocks([]); setAvailabilityExceptions([]); setAvailabilitySummary(null); setSelectedCounterSlug(""); }, setSelectedLocationSlug, locationSlug, navigate, pathname: location.pathname, search: location.search, hash: location.hash })}
+        onLocationChange={(value) => handleVendorLocationChange({ value, current: selectedLocationSlug, canLeaveFeature, reset: () => { setSnapshot(null); setServiceCounters([]); setVendorBookings([]); setBookingPagination(null); setClients(null); setHistory(null); setBookingDetailOpen(false); setBookingDetailBooking(null); setBookingDetailModalId(null); setAvailabilityBlocks([]); setAvailabilityExceptions([]); setAvailabilitySummary(null); setSelectedCounterSlug(""); }, setSelectedLocationSlug, locationSlug, navigate, pathname: location.pathname, search: location.search, hash: location.hash, tenant: selectedTenantSlug, routeState: location.state, servicesTab, isServices: currentSection === "services", contextTab: { section: currentSection, tab: selectedContextTab(currentSection, locationsTab, settingsTab, accountTab) } })}
       />}
       dialogs={<>
       {renderPlanDialog()}

@@ -89,6 +89,6 @@ test('dashboard policy jump is inside the existing location leave guard', () => 
   assert.match(handler[1], /navigate\(workspacePath\("services", "administration"/);
   assert.match(handler[1], /state: \{ \.\.\.withoutPolicyReviewTarget\(location\.state\), policyReviewTarget: target \}/);
   assert.ok(handler[1].indexOf('setPolicyReviewTarget') < handler[1].indexOf('navigate'));
-  assert.match(page, /useState<"catalog" \| "weekly" \| "exceptions" \| "queue-policy">\(\(\) => routedPolicyReviewTarget && currentSection === "services" \? "queue-policy" : "catalog"\)/);
+  assert.match(page, /if \(currentSection !== "services"\) return "catalog";\s*return routedPolicyReviewTarget \? "queue-policy" : initialServicesTab\(location\.state\)/);
   assert.match(page, /setSelectedLocationSlug\(policyReviewLocation\(routedPolicyReviewTarget, selectedTenantSlug, locationsResponse\.locations/);
 });
