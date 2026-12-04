@@ -178,11 +178,37 @@ async function upsertQueueLocationService(data, options = {}) {
   return mapLocationService(result.rows[0]);
 }
 
+/** Change only availability, leaving all booking and pricing settings intact. */
+async function setLocationServiceActive(data, options = {}) {
+  const result = await buildQueryClient(options.client).query(
+    `INSERT INTO location_services (tenant_id, location_id, service_id, is_active)
+     VALUES ($1, $2, $3, $4)
+     ON CONFLICT (location_id, service_id) DO UPDATE SET
+       is_active = EXCLUDED.is_active, updated_at = NOW()
+     WHERE location_services.tenant_id = EXCLUDED.tenant_id
+     RETURNING ${LOCATION_SERVICE_COLUMNS}`,
+    [data.tenantId, data.locationId, data.serviceId, data.isActive]
+  );
+  if (!result.rows[0]) throw Object.assign(new Error("Location service scope mismatch."), { statusCode: 403 });
+  return mapLocationService(result.rows[0]);
+}
+
+/** Preserve the effective inactive state of legacy globally disabled services. */
+async function disableServiceMappings(tenantId, serviceId, options = {}) {
+  await buildQueryClient(options.client).query(
+    `UPDATE location_services SET is_active = FALSE, updated_at = NOW()
+     WHERE tenant_id = $1 AND service_id = $2 AND is_active = TRUE`,
+    [tenantId, serviceId]
+  );
+}
+
 module.exports = {
   mapLocationService,
   listLocationServicesByTenantId,
   listLocationServicesByLocationId,
   findLocationServiceByLocationAndServiceId,
   upsertLocationService,
-  upsertQueueLocationService
+  upsertQueueLocationService,
+  setLocationServiceActive,
+  disableServiceMappings
 };
