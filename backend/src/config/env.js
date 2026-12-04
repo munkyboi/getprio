@@ -188,6 +188,13 @@ function assertProductionSecrets() {
     ["MFA_RECOVERY_PEPPER", mfaRecoveryPepper],
     ["DEVELOPER_API_KEY_PEPPER", developerApiKeyPepper]
   ];
+  if (process.env.LEGACY_SHARED_SECRET_COMPATIBILITY === "true") {
+    if (dedicated.some(([name]) => Boolean(process.env[name]))) {
+      throw new Error("Legacy shared-secret compatibility requires all dedicated secret settings to be absent.");
+    }
+    process.emitWarning("Legacy shared-secret compatibility is enabled; migrate existing encrypted data and credentials before disabling it.");
+    return;
+  }
   const seen = new Set([jwtSecret]);
   for (const [name, value] of dedicated) {
     if (isWeakProductionSecret(value) || seen.has(value)) {
