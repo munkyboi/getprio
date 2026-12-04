@@ -115,7 +115,7 @@ async function rateQueueTicket({ user, lookupCode, body }) {
   try {
     return await db.withTransaction(async (client) => {
       const current = await ticketRepository.findTicketByIdForUpdate(ticket._id, { client });
-      if (!current || !current.userId || String(current.userId) !== String(user._id)) throw error("Queue ticket not found.", 404);
+      if (!current?.userId || String(current.userId) !== String(user._id)) throw error("Queue ticket not found.", 404);
       if (current.status !== "served") throw error("The queue service must be completed before rating the vendor.", 409);
       const linked = await findVerifiedBookingForTicket(current, user._id, { client, lock: true });
       if (linked.ambiguous) throw error("This queue visit needs review by support.", 409);
