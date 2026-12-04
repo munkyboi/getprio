@@ -17,7 +17,7 @@ import {
   Star as IconStar,
 } from "lucide-react";
 import { useAuth } from "../../context/AuthContext";
-import { resolveVendorProfileMedia } from "../../utils/vendorTheme";
+import { getVendorLogoBackgroundColor, resolveVendorProfileMedia } from "../../utils/vendorTheme";
 import { getErrorMessage } from "../../utils/errors";
 import {
   getQueueStateSummary,
@@ -322,7 +322,7 @@ export default function CustomerVendorDetailsPage() {
             </a>
           ) : null}
         </div>
-        <div className="customer-vendor-logo" data-logo-fit={logo === media?.logoUrl && failedLogo !== logo && media?.logoFit === "cover" ? "cover" : "contain"}>
+        <div className="customer-vendor-logo" data-logo-fit={logo === media?.logoUrl && failedLogo !== logo && media?.logoFit === "cover" ? "cover" : "contain"} style={logo === media?.logoUrl && failedLogo !== logo ? { backgroundColor: getVendorLogoBackgroundColor(media) } : undefined}>
           <img
             src={failedLogo === logo ? fallbackLogo : logo}
             alt={`${vendor.name} logo`}

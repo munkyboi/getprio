@@ -33,7 +33,7 @@ import { buildJoinPath, buildJoinedQueuePathWithTicket } from "../queuePaths";
 import ContactForm from "../components/ContactForm";
 import FiveStarRatingInput from "../components/FiveStarRatingInput";
 import { clearJoinedQueueAccess, getJoinedQueueAccess } from "../utils/joinedQueueAccess";
-import { resolveVendorProfileMedia } from "../utils/vendorTheme";
+import { getVendorLogoBackgroundColor, resolveVendorProfileMedia } from "../utils/vendorTheme";
 import { getErrorMessage } from "../utils/errors";
 import {
   getCustomerTicketStateSummary,
@@ -298,6 +298,7 @@ export default function JoinedQueuePage({renderPresentation,renderUnavailable,re
     snapshot?.publicBoardTheme.theme,
     snapshot?.businessProfileTheme?.theme
   );
+  const logoBackgroundColor = getVendorLogoBackgroundColor(theme);
   const cardStyle: CSSProperties = theme
     ? {
         backgroundColor: hexToRgba(theme.cardBackgroundColor, theme.cardAlpha),
@@ -330,6 +331,10 @@ export default function JoinedQueuePage({renderPresentation,renderUnavailable,re
         "--vendor-theme-pill-muted-text": theme.pageBackgroundColor,
         "--vendor-theme-button-border-width": theme.presetId === "sports" ? "0px" : "1px",
         "--vendor-theme-logo-bg": theme.cardBackgroundColor,
+        "--vendor-theme-logo-fit": theme.logoFit,
+        ...(logoBackgroundColor
+          ? { "--vendor-theme-logo-custom-bg": logoBackgroundColor }
+          : {}),
         ...(theme.pageBackgroundImageUrl
           ? {
               "--vendor-theme-page-image": `url(${theme.pageBackgroundImageUrl})`,

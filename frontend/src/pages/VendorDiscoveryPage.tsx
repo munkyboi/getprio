@@ -17,7 +17,7 @@ import { Link, useSearchParams } from "react-router-dom";
 import type { PublicVendorListResponse, PublicVendorProfile } from "@shared";
 import { apiRequest } from "../api/client";
 import { getErrorMessage } from "../utils/errors";
-import { resolveVendorProfileMedia } from "../utils/vendorTheme";
+import { getVendorLogoBackgroundColor, resolveVendorProfileMedia } from "../utils/vendorTheme";
 import RichCampaignDescription from "../components/RichCampaignDescription";
 
 function getLocationLabel(vendor: PublicVendorProfile) {
@@ -46,11 +46,15 @@ function getVendorMediaStyle(vendor: PublicVendorProfile): CSSProperties | undef
   if (!theme) {
     return undefined;
   }
+  const logoBackgroundColor = getVendorLogoBackgroundColor(theme);
 
   return {
     "--vendor-theme-card-bg": theme.cardBackgroundColor,
-    "--vendor-theme-logo-fit": "cover",
-    "--vendor-theme-logo-frame-padding": "0px",
+    "--vendor-theme-logo-fit": theme.logoFit,
+    "--vendor-theme-logo-frame-padding": theme.logoFit === "cover" ? "0px" : "0.6rem",
+    ...(logoBackgroundColor
+      ? { "--vendor-theme-logo-custom-bg": logoBackgroundColor }
+      : {}),
     ...(theme.backgroundImageUrl
       ? {
           backgroundImage: `linear-gradient(rgba(255,255,255,0.2), rgba(255,255,255,0.2)), url(${theme.backgroundImageUrl})`
@@ -198,7 +202,6 @@ export default function VendorDiscoveryPage() {
                         <img
                           alt={`${vendor.name} logo`}
                           src={theme.logoUrl}
-                          style={{ objectFit: "cover" }}
                         />
                       </div>
                     ) : vendor.imageUrl ? (

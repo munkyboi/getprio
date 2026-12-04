@@ -58,7 +58,7 @@ import { getErrorMessage } from "../utils/errors";
 import { formatPhilippineMobileNumber } from "../utils/phones";
 import { formatRatingCount } from "../utils/ratings";
 import { getQueueStateSummary } from "../utils/queueStatus";
-import { resolveVendorProfileMedia } from "../utils/vendorTheme";
+import { getVendorLogoBackgroundColor, resolveVendorProfileMedia } from "../utils/vendorTheme";
 import RichCampaignDescription from "../components/RichCampaignDescription";
 
 const WEEKDAY_LABELS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
@@ -473,6 +473,7 @@ export default function VendorProfilePage() {
     vendor?.publicBoardTheme?.theme,
     vendor?.businessProfileTheme?.theme
   );
+  const logoBackgroundColor = getVendorLogoBackgroundColor(theme);
   const themeStyle: CSSProperties | undefined = theme
     ? {
         "--vendor-theme-page-bg": theme.pageBackgroundColor,
@@ -493,6 +494,10 @@ export default function VendorProfilePage() {
         "--vendor-theme-pill-muted-text": theme.pageBackgroundColor,
         "--vendor-theme-button-border-width": theme.presetId === "sports" ? "0px" : "1px",
         "--vendor-theme-logo-bg": theme.cardBackgroundColor,
+        "--vendor-theme-logo-fit": theme.logoFit,
+        ...(logoBackgroundColor
+          ? { "--vendor-theme-logo-custom-bg": logoBackgroundColor }
+          : {}),
         ...(theme.pageBackgroundImageUrl
           ? {
               "--vendor-theme-page-image": `url(${theme.pageBackgroundImageUrl})`,

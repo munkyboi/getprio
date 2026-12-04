@@ -15,7 +15,7 @@ import {
 import type { PublicVendorListResponse, PublicVendorProfile } from "@shared";
 import { apiRequest } from "../../api/client";
 import { getErrorMessage } from "../../utils/errors";
-import { resolveVendorProfileMedia } from "../../utils/vendorTheme";
+import { getVendorLogoBackgroundColor, resolveVendorProfileMedia } from "../../utils/vendorTheme";
 import {
   Alert,
   AlertDescription,
@@ -65,6 +65,7 @@ function VendorCard({ vendor }: { vendor: PublicVendorProfile }) {
   const cover = media?.backgroundImageUrl || "";
   const logo = media?.logoUrl || vendor.imageUrl || "/logo.svg";
   const [failedCover, setFailedCover] = useState(false);
+  const [failedLogo, setFailedLogo] = useState("");
   const location = [
     vendor.location.name,
     vendor.location.city,
@@ -93,11 +94,12 @@ function VendorCard({ vendor }: { vendor: PublicVendorProfile }) {
         </div>
         <CardHeader>
           <div className="customer-directory-identity">
-            <Avatar>
+            <Avatar style={logo === media?.logoUrl && failedLogo !== logo ? { backgroundColor: getVendorLogoBackgroundColor(media) } : undefined}>
               <AvatarImage
                 src={logo}
                 alt=""
                 data-default-image={logo === "/logo.svg" || undefined}
+                onError={() => setFailedLogo(logo)}
               />
               <AvatarFallback>
                 <img src="/logo.svg" alt="" />
