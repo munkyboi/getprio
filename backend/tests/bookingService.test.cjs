@@ -765,6 +765,30 @@ test("adjacent weekday windows continue through midnight, while a real midnight 
     (error) => error.statusCode === 409);
 });
 
+test("overnight hours continue into an adjacent next-day window but stop at a later gap", async () => {
+  const base = { serviceOverride: { durationMinutes: 180 }, availability: { blocks: [], exceptions: [] } };
+  const overnight = { weekday: 1, opensAt: "22:00", closesAt: "02:00", isClosed: false };
+  const adjacent = buildBookingService({ ...base, hours: [overnight,
+    { weekday: 2, opensAt: "02:00", closesAt: "04:00", isClosed: false }
+  ] });
+  const gap = buildBookingService({ ...base, hours: [overnight,
+    { weekday: 2, opensAt: "02:30", closesAt: "04:00", isClosed: false }
+  ] });
+  const request = { tenantSlug: "demo", locationSlug: "main", date: "2026-07-06", slotIntervalMinutes: 30 };
+  const seam = "2026-07-06T15:30:00.000Z";
+  assert.equal((await adjacent.listBookingSlots({ ...request, serviceSlug: "consultation" })).some((slot) => slot.startAt === seam), true);
+  assert.equal((await gap.listBookingSlots({ ...request, serviceSlug: "consultation" })).some((slot) => slot.startAt === seam), false);
+  assert.equal((await adjacent.evaluateComposedBookingSlots({ ...request, items: [{ serviceSlug: "consultation" }], executionMode: "parallel" })).slots.some((slot) => slot.startAt === seam), true);
+  assert.equal((await gap.evaluateComposedBookingSlots({ ...request, items: [{ serviceSlug: "consultation" }], executionMode: "parallel" })).slots.some((slot) => slot.startAt === seam), false);
+  const funded = await adjacent.listGroupFundedCandidateSlots({ ...request, durationMinutes: 180 });
+  assert.equal(funded.filter((slot) => slot.startAt === seam).length, 1);
+  const scheduledStartAt = new Date(seam);
+  const scheduledEndAt = new Date(scheduledStartAt.getTime() + 180 * 60 * 1000);
+  const schedule = { tenant: { _id: "tenant-1" }, location: { _id: "location-1", timezone: "Asia/Manila" }, service, scheduledStartAt, scheduledEndAt };
+  await assert.doesNotReject(adjacent.assertServiceScheduleAvailability(schedule));
+  await assert.rejects(gap.assertServiceScheduleAvailability(schedule), (error) => error.statusCode === 409);
+});
+
 test("unconfigured store hours do not create open fallback slots", async () => {
   const bookingService = buildBookingService({ availability: { blocks: [], exceptions: [] }, hours: [] });
   assert.deepEqual(await bookingService.listBookingSlots({ tenantSlug: "demo", locationSlug: "main", serviceSlug: "consultation", date: "2026-07-06" }), []);

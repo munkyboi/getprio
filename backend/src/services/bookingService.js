@@ -512,6 +512,21 @@ function storeHourWindowsForWeekday(hour, weekday) {
   return windows;
 }
 
+function extendLastWindowIntoNextDay(hours, dateKey, merged) {
+  const last = merged.at(-1);
+  if (!last || last.endMinutes < 1440) return;
+  const nextDate = new Date(`${dateKey}T00:00:00Z`);
+  nextDate.setUTCDate(nextDate.getUTCDate() + 1);
+  const nextWeekday = getWeekdayForDateKey(nextDate.toISOString().slice(0, 10));
+  const nextWindows = hours.flatMap((hour) => storeHourWindowsForWeekday(hour, nextWeekday))
+    .sort((left, right) => left.startMinutes - right.startMinutes);
+  for (const window of nextWindows) {
+    const shiftedStart = window.startMinutes + 1440;
+    if (shiftedStart > last.endMinutes) break;
+    last.endMinutes = Math.max(last.endMinutes, window.endMinutes + 1440);
+  }
+}
+
 function storeHourWindowsForDate(hours, dateKey) {
   const weekday = getWeekdayForDateKey(dateKey);
   const windows = hours.flatMap((hour) => storeHourWindowsForWeekday(hour, weekday));
@@ -525,19 +540,7 @@ function storeHourWindowsForDate(hours, dateKey) {
       merged.push({ ...window });
     }
   }
-  const nextDate = new Date(`${dateKey}T00:00:00Z`);
-  nextDate.setUTCDate(nextDate.getUTCDate() + 1);
-  const nextWeekday = getWeekdayForDateKey(nextDate.toISOString().slice(0, 10));
-  const nextWindows = hours.flatMap((hour) => storeHourWindowsForWeekday(hour, nextWeekday))
-    .sort((left, right) => left.startMinutes - right.startMinutes);
-  let leadingEnd = 0;
-  for (const window of nextWindows) {
-    if (window.startMinutes > leadingEnd) break;
-    leadingEnd = Math.max(leadingEnd, window.endMinutes);
-  }
-  if (leadingEnd && merged.at(-1)?.endMinutes === 1440) {
-    merged.at(-1).endMinutes += leadingEnd;
-  }
+  extendLastWindowIntoNextDay(hours, dateKey, merged);
   return merged;
 }
 
