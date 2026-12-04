@@ -4,8 +4,13 @@
 .customer-category-popup { background: var(--card); color: var(--foreground); border: 1px solid var(--line); max-width: calc(100vw - 2rem); }
 .customer-category-popup [data-slot="combobox-item"] { min-width: 44px; min-height: 44px; }
 .customer-category-option-label { min-width: 0; overflow-wrap: anywhere; }
-.customer-category-filter [data-slot="combobox-chip"] { max-width: 100%; height: auto; white-space: normal; }
+.customer-category-filter [data-slot="combobox-chip"] { position: relative; display: inline-flex; align-items: center; max-width: 100%; min-height: 44px; height: auto; padding: 0 0 0 .5rem; background: transparent; white-space: normal; }
+.customer-category-filter [data-slot="combobox-chip"]::before { content: ""; position: absolute; inset: 8px 0; z-index: 0; border-radius: .375rem; background: var(--customer-soft); pointer-events: none; }
 .customer-category-chip-label { min-width: 0; overflow-wrap: anywhere; }
-.customer-category-filter [data-slot="combobox-chip-remove"] { flex: 0 0 44px; min-width: 44px; min-height: 44px; }
-.customer-category-filter [data-slot="combobox-chip-input"] { min-height: 36px; font-size: 1rem; }
+.customer-category-chip-label, .customer-category-filter [data-slot="combobox-chip-remove"] { position: relative; z-index: 1; }
+.customer-category-filter [data-slot="combobox-chip-remove"] { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 44px; width: 44px; height: 44px; min-width: 44px; min-height: 44px; padding: 0; border: 0; border-radius: .375rem; background: transparent; color: inherit; cursor: pointer; }
+.customer-category-filter [data-slot="combobox-chip-remove"] svg { width: 14px; height: 14px; }
+.customer-category-filter [data-slot="combobox-chip-remove"]:focus-visible { outline: 2px solid var(--text); outline-offset: -4px; }
+.customer-category-filter [data-slot="combobox-chip-input"] { flex: 1 1 8rem; min-width: 0; min-height: 44px; width: auto; padding: 0 .5rem; border: 0; outline: 0; background: transparent; color: inherit; font: inherit; font-size: 1rem; box-shadow: none; }
+.customer-category-filter .customer-category-chips:focus-within { outline: 2px solid var(--text); outline-offset: 2px; }
 .customer-explore-filterbar + .customer-directory-status { flex-wrap: wrap; }
