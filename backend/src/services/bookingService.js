@@ -481,21 +481,23 @@ function ruleOverlapsBooking(rule, startMinutes, endMinutes) {
   return rangesOverlap(startMinutes, endMinutes, minutesFromTime(rule.startsAt), minutesFromTime(rule.endsAt));
 }
 
+function storeHourWindowsForWeekday(hour, weekday) {
+  if (hour.isClosed || !hour.opensAt || !hour.closesAt) return [];
+  const open = minutesFromTime(hour.opensAt);
+  const close = minutesFromTime(hour.closesAt);
+  const windows = [];
+  if (Number(hour.weekday) === weekday) {
+    windows.push({ startMinutes: open, endMinutes: close <= open ? close + 1440 : close });
+  }
+  if (Number(hour.weekday) === (weekday + 6) % 7 && close <= open && close > 0) {
+    windows.push({ startMinutes: 0, endMinutes: close });
+  }
+  return windows;
+}
+
 function storeHourWindowsForDate(hours, dateKey) {
   const weekday = getWeekdayForDateKey(dateKey);
-  const previousWeekday = (weekday + 6) % 7;
-  const windows = [];
-  for (const hour of hours) {
-    if (hour.isClosed || !hour.opensAt || !hour.closesAt) continue;
-    const open = minutesFromTime(hour.opensAt);
-    const close = minutesFromTime(hour.closesAt);
-    if (Number(hour.weekday) === weekday) {
-      windows.push({ startMinutes: open, endMinutes: close <= open ? close + 1440 : close });
-    }
-    if (Number(hour.weekday) === previousWeekday && close <= open && close > 0) {
-      windows.push({ startMinutes: 0, endMinutes: close });
-    }
-  }
+  const windows = hours.flatMap((hour) => storeHourWindowsForWeekday(hour, weekday));
   windows.sort((left, right) => left.startMinutes - right.startMinutes || left.endMinutes - right.endMinutes);
   const merged = [];
   for (const window of windows) {
@@ -1092,6 +1094,24 @@ async function listBookingSlots({
   return result.slots.map(({ executionMode: _executionMode, items: _items, ...slot }) => slot);
 }
 
+function groupFundedWindowSlots({ window, dateKey, timezone, durationMinutes }) {
+  const windowEndAt = dateKeyAndMinutesToDate(dateKey, window.endMinutes, timezone);
+  if (!windowEndAt) return [];
+  const slots = [];
+  for (let minute = window.startMinutes; minute < window.endMinutes; minute += 30) {
+    const startAt = dateKeyAndMinutesToDate(dateKey, minute, timezone);
+    if (!startAt) continue;
+    const endAt = new Date(startAt.getTime() + durationMinutes * 60 * 1000);
+    if (startAt.getTime() > Date.now() && endAt <= windowEndAt) {
+      slots.push({
+        startAt: startAt.toISOString(), endAt: endAt.toISOString(),
+        remainingCapacity: 1, isAvailable: true
+      });
+    }
+  }
+  return slots;
+}
+
 async function listGroupFundedCandidateSlots({ tenantSlug: tenantSlugValue, locationSlug: locationSlugValue, date, durationMinutes: durationMinutesValue }) {
   const tenantSlug = String(tenantSlugValue || "").trim().toLowerCase();
   const locationSlug = String(locationSlugValue || "").trim().toLowerCase();
@@ -1126,20 +1146,8 @@ async function listGroupFundedCandidateSlots({ tenantSlug: tenantSlugValue, loca
   const timezone = location.timezone || "Asia/Manila";
   const slots = new Map();
   for (const window of storeHourWindowsForDate(hours, dateKey)) {
-    const windowEndAt = dateKeyAndMinutesToDate(dateKey, window.endMinutes, timezone);
-    if (!windowEndAt) continue;
-    for (let minute = window.startMinutes; minute < window.endMinutes; minute += 30) {
-      const startAt = dateKeyAndMinutesToDate(dateKey, minute, timezone);
-      if (!startAt) continue;
-      const endAt = new Date(startAt.getTime() + durationMinutes * 60 * 1000);
-      if (startAt.getTime() > Date.now() && endAt <= windowEndAt) {
-        slots.set(startAt.toISOString(), {
-          startAt: startAt.toISOString(),
-          endAt: endAt.toISOString(),
-          remainingCapacity: 1,
-          isAvailable: true
-        });
-      }
+    for (const slot of groupFundedWindowSlots({ window, dateKey, timezone, durationMinutes })) {
+      slots.set(slot.startAt, slot);
     }
   }
   return [...slots.values()].sort((left, right) => left.startAt.localeCompare(right.startAt));

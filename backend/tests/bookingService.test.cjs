@@ -607,35 +607,35 @@ test("booking slots fall back to store hours when no booking availability exists
   ]);
 });
 
-test("booking slots reject split-hour gaps despite a broad weekly block", async () => {
-  const bookingService = buildBookingService({
+function splitMondayHours() {
+  return [
+    { weekday: 1, opensAt: "09:00", closesAt: "12:00", isClosed: false },
+    { weekday: 1, opensAt: "13:00", closesAt: "17:00", isClosed: false }
+  ];
+}
+
+for (const { title, availability } of [
+  {
+    title: "booking slots reject split-hour gaps despite a broad weekly block",
     availability: {
       blocks: [{ _id: "block-1", serviceId: "service-1", weekday: 1, startsAt: "09:00", endsAt: "17:00", capacity: 1, isActive: true }],
       exceptions: []
-    },
-    hours: [
-      { weekday: 1, opensAt: "09:00", closesAt: "12:00", isClosed: false },
-      { weekday: 1, opensAt: "13:00", closesAt: "17:00", isClosed: false }
-    ]
-  });
-  const slots = await bookingService.listBookingSlots({ tenantSlug: "demo", locationSlug: "main", serviceSlug: "consultation", date: "2026-07-06" });
-  assert.equal(slots.some((slot) => slot.startAt === "2026-07-06T04:00:00.000Z"), false);
-});
-
-test("available exceptions and active blocks cannot reopen a split-hour gap", async () => {
-  const bookingService = buildBookingService({
+    }
+  },
+  {
+    title: "available exceptions and active blocks cannot reopen a split-hour gap",
     availability: {
       blocks: [{ _id: "block-1", serviceId: "service-1", weekday: 1, startsAt: "12:00", endsAt: "13:00", capacity: 1, isActive: true }],
       exceptions: [{ serviceId: "service-1", exceptionDate: "2026-07-06", startsAt: "12:00", endsAt: "13:00", isAvailable: true, capacity: 1 }]
-    },
-    hours: [
-      { weekday: 1, opensAt: "09:00", closesAt: "12:00", isClosed: false },
-      { weekday: 1, opensAt: "13:00", closesAt: "17:00", isClosed: false }
-    ]
+    }
+  }
+]) {
+  test(title, async () => {
+    const bookingService = buildBookingService({ availability, hours: splitMondayHours() });
+    const slots = await bookingService.listBookingSlots({ tenantSlug: "demo", locationSlug: "main", serviceSlug: "consultation", date: "2026-07-06" });
+    assert.equal(slots.some((slot) => slot.startAt === "2026-07-06T04:00:00.000Z"), false);
   });
-  const slots = await bookingService.listBookingSlots({ tenantSlug: "demo", locationSlug: "main", serviceSlug: "consultation", date: "2026-07-06" });
-  assert.equal(slots.some((slot) => slot.startAt === "2026-07-06T04:00:00.000Z"), false);
-});
+}
 
 test("booking slots use the location timezone for scheduled instants", async () => {
   const bookingService = buildBookingService({
