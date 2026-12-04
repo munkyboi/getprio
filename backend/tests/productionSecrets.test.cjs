@@ -17,10 +17,10 @@ const validSecrets = Object.fromEntries(secretNames.map((name, index) => [
 ]));
 
 function loadConfig(modulePath, overrides = {}, nodeEnv = 'production') {
-  const script = `const Module=require('node:module');const load=Module._load;Module._load=function(name,...args){if(name==='dotenv')return {config(){return {parsed:{}};}};return load.call(this,name,...args);};require(${JSON.stringify(modulePath)});`;
+  const script = "const Module=require('node:module');const load=Module._load;Module._load=function(name,...args){if(name==='dotenv')return {config(){return {parsed:{}};}};return load.call(this,name,...args);};require(process.argv[1]);";
   return spawnSync(process.execPath, modulePath.endsWith('.ts')
-    ? ['--import', 'tsx', '-e', script]
-    : ['-e', script], {
+    ? ['--import', 'tsx', '-e', script, modulePath]
+    : ['-e', script, modulePath], {
     cwd: backendRoot,
     encoding: 'utf8',
     timeout: 30000,
