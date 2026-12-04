@@ -426,6 +426,23 @@ function dateKeyAndMinutesToDate(dateKey, minutes, timezone = "Asia/Manila") {
   return null;
 }
 
+function wallClockInstants(dateKey, minutes, timezone) {
+  const resolved = dateKeyAndMinutesToDate(dateKey, minutes, timezone);
+  if (!resolved) return [];
+  const targetDate = new Date(`${dateKey}T00:00:00Z`);
+  targetDate.setUTCMinutes(targetDate.getUTCMinutes() + minutes);
+  const targetKey = targetDate.toISOString().slice(0, 10);
+  const targetMinute = ((minutes % 1440) + 1440) % 1440;
+  const matches = new Map();
+  for (const offsetMinutes of [-120, -60, -30, 0, 30, 60, 120]) {
+    const instant = new Date(resolved.getTime() + offsetMinutes * 60 * 1000);
+    if (getLocalDateKey(instant, timezone) === targetKey && getLocalTimeMinutes(instant, timezone) === targetMinute) {
+      matches.set(instant.getTime(), instant);
+    }
+  }
+  return [...matches.values()].sort((left, right) => left - right);
+}
+
 function bookingFitsTimeRange({ startsAt, endsAt }, startMinutes, endMinutes) {
   const openMinutes = minutesFromTime(startsAt);
   const closeMinutes = minutesFromTime(endsAt);
@@ -508,6 +525,19 @@ function storeHourWindowsForDate(hours, dateKey) {
       merged.push({ ...window });
     }
   }
+  const nextDate = new Date(`${dateKey}T00:00:00Z`);
+  nextDate.setUTCDate(nextDate.getUTCDate() + 1);
+  const nextWeekday = getWeekdayForDateKey(nextDate.toISOString().slice(0, 10));
+  const nextWindows = hours.flatMap((hour) => storeHourWindowsForWeekday(hour, nextWeekday))
+    .sort((left, right) => left.startMinutes - right.startMinutes);
+  let leadingEnd = 0;
+  for (const window of nextWindows) {
+    if (window.startMinutes > leadingEnd) break;
+    leadingEnd = Math.max(leadingEnd, window.endMinutes);
+  }
+  if (leadingEnd && merged.at(-1)?.endMinutes === 1440) {
+    merged.at(-1).endMinutes += leadingEnd;
+  }
   return merged;
 }
 
@@ -516,8 +546,8 @@ function storeHoursAllowBooking({ hours, scheduledStartAt, scheduledEndAt, timez
   if (scheduledEndAt <= scheduledStartAt) return false;
   const dateKey = getLocalDateKey(scheduledStartAt, timezone);
   return storeHourWindowsForDate(hours, dateKey).some((window) => {
-    const opensAt = dateKeyAndMinutesToDate(dateKey, window.startMinutes, timezone);
-    const closesAt = dateKeyAndMinutesToDate(dateKey, window.endMinutes, timezone);
+    const opensAt = wallClockInstants(dateKey, window.startMinutes, timezone)[0];
+    const closesAt = wallClockInstants(dateKey, window.endMinutes, timezone).at(-1);
     return opensAt && closesAt && scheduledStartAt >= opensAt && scheduledEndAt <= closesAt;
   });
 }
@@ -965,48 +995,48 @@ async function evaluateComposedBookingSlots({
   const unavailableReasons = new Set();
   for (const window of windows) {
     for (let startMinutes = window.startMinutes; startMinutes + plan.items[0].durationMinutes <= window.endMinutes; startMinutes += slotIntervalMinutes) {
-      const scheduledStartAt = dateKeyAndMinutesToDate(dateKey, startMinutes, location.timezone || "Asia/Manila");
-      if (!scheduledStartAt) continue;
-      if (scheduledStartAt.getTime() <= Date.now()) continue;
-      const materializedPlan = materializeComposedPlanAt({ plan, scheduledStartAt });
-      const result = await evaluateComposedPlanAvailability({
-        tenant, location, availability, plan: materializedPlan, excludeBookingId, storeHours: hours
-      });
-      if (!result.available) {
-        unavailableReasons.add(result.reason);
-        if (includeUnavailableSlots && result.reason === "capacity_full") {
-          slots.push({
-            startAt: materializedPlan.scheduledStartAt.toISOString(),
-            endAt: materializedPlan.scheduledEndAt.toISOString(),
-            remainingCapacity: 0,
-            isAvailable: false,
-            disabledReason: result.reason,
-            executionMode: materializedPlan.executionMode,
-            items: materializedPlan.items.map((item) => ({
-              serviceSlug: item.service.slug,
-              bookingQuantity: item.bookingQuantity,
-              startAt: item.scheduledStartAt.toISOString(),
-              endAt: item.scheduledEndAt.toISOString(),
-              sortOrder: item.sortOrder
-            }))
-          });
+      for (const scheduledStartAt of wallClockInstants(dateKey, startMinutes, location.timezone || "Asia/Manila")) {
+        if (scheduledStartAt.getTime() <= Date.now()) continue;
+        const materializedPlan = materializeComposedPlanAt({ plan, scheduledStartAt });
+        const result = await evaluateComposedPlanAvailability({
+          tenant, location, availability, plan: materializedPlan, excludeBookingId, storeHours: hours
+        });
+        if (!result.available) {
+          unavailableReasons.add(result.reason);
+          if (includeUnavailableSlots && result.reason === "capacity_full") {
+            slots.push({
+              startAt: materializedPlan.scheduledStartAt.toISOString(),
+              endAt: materializedPlan.scheduledEndAt.toISOString(),
+              remainingCapacity: 0,
+              isAvailable: false,
+              disabledReason: result.reason,
+              executionMode: materializedPlan.executionMode,
+              items: materializedPlan.items.map((item) => ({
+                serviceSlug: item.service.slug,
+                bookingQuantity: item.bookingQuantity,
+                startAt: item.scheduledStartAt.toISOString(),
+                endAt: item.scheduledEndAt.toISOString(),
+                sortOrder: item.sortOrder
+              }))
+            });
+          }
+          continue;
         }
-        continue;
+        slots.push({
+          startAt: materializedPlan.scheduledStartAt.toISOString(),
+          endAt: materializedPlan.scheduledEndAt.toISOString(),
+          remainingCapacity: result.remainingCapacity,
+          isAvailable: true,
+          executionMode: materializedPlan.executionMode,
+          items: materializedPlan.items.map((item) => ({
+            serviceSlug: item.service.slug,
+            bookingQuantity: item.bookingQuantity,
+            startAt: item.scheduledStartAt.toISOString(),
+            endAt: item.scheduledEndAt.toISOString(),
+            sortOrder: item.sortOrder
+          }))
+        });
       }
-      slots.push({
-        startAt: materializedPlan.scheduledStartAt.toISOString(),
-        endAt: materializedPlan.scheduledEndAt.toISOString(),
-        remainingCapacity: result.remainingCapacity,
-        isAvailable: true,
-        executionMode: materializedPlan.executionMode,
-        items: materializedPlan.items.map((item) => ({
-          serviceSlug: item.service.slug,
-          bookingQuantity: item.bookingQuantity,
-          startAt: item.scheduledStartAt.toISOString(),
-          endAt: item.scheduledEndAt.toISOString(),
-          sortOrder: item.sortOrder
-        }))
-      });
     }
   }
   const slotsByStart = new Map();
@@ -1095,18 +1125,18 @@ async function listBookingSlots({
 }
 
 function groupFundedWindowSlots({ window, dateKey, timezone, durationMinutes }) {
-  const windowEndAt = dateKeyAndMinutesToDate(dateKey, window.endMinutes, timezone);
+  const windowEndAt = wallClockInstants(dateKey, window.endMinutes, timezone).at(-1);
   if (!windowEndAt) return [];
   const slots = [];
   for (let minute = window.startMinutes; minute < window.endMinutes; minute += 30) {
-    const startAt = dateKeyAndMinutesToDate(dateKey, minute, timezone);
-    if (!startAt) continue;
-    const endAt = new Date(startAt.getTime() + durationMinutes * 60 * 1000);
-    if (startAt.getTime() > Date.now() && endAt <= windowEndAt) {
-      slots.push({
-        startAt: startAt.toISOString(), endAt: endAt.toISOString(),
-        remainingCapacity: 1, isAvailable: true
-      });
+    for (const startAt of wallClockInstants(dateKey, minute, timezone)) {
+      const endAt = new Date(startAt.getTime() + durationMinutes * 60 * 1000);
+      if (startAt.getTime() > Date.now() && endAt <= windowEndAt) {
+        slots.push({
+          startAt: startAt.toISOString(), endAt: endAt.toISOString(),
+          remainingCapacity: 1, isAvailable: true
+        });
+      }
     }
   }
   return slots;

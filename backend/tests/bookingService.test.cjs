@@ -714,6 +714,57 @@ test("spring DST gap never emits a slot at a nonexistent local time", async () =
   ]);
 });
 
+test("fall DST overlap emits both distinct occurrences for ordinary and composed slots", async () => {
+  const bookingService = buildBookingService({
+    locationOverride: { timezone: "America/New_York" },
+    serviceOverride: { durationMinutes: 30 },
+    availability: { blocks: [], exceptions: [] },
+    hours: [{ weekday: 0, opensAt: "01:00", closesAt: "02:00", isClosed: false }]
+  });
+  const request = { tenantSlug: "demo", locationSlug: "main", date: "2027-11-07", slotIntervalMinutes: 30 };
+  const ordinary = await bookingService.listBookingSlots({ ...request, serviceSlug: "consultation" });
+  const composed = await bookingService.evaluateComposedBookingSlots({ ...request, items: [{ serviceSlug: "consultation" }], executionMode: "parallel" });
+  const expected = ["2027-11-07T05:00:00.000Z", "2027-11-07T05:30:00.000Z", "2027-11-07T06:00:00.000Z", "2027-11-07T06:30:00.000Z"];
+  assert.deepEqual(ordinary.map((slot) => slot.startAt), expected);
+  assert.deepEqual(composed.slots.map((slot) => slot.startAt), expected);
+  const funded = await bookingService.listGroupFundedCandidateSlots({ ...request, durationMinutes: 30 });
+  assert.deepEqual(funded.map((slot) => slot.startAt), expected);
+});
+
+test("adjacent weekday windows continue through midnight, while a real midnight gap stays closed", async () => {
+  const request = { tenantSlug: "demo", locationSlug: "main", serviceSlug: "consultation", date: "2026-07-06", slotIntervalMinutes: 30 };
+  const base = { serviceOverride: { durationMinutes: 90 }, availability: { blocks: [], exceptions: [] } };
+  const continuousHours = [
+    { weekday: 1, opensAt: "22:00", closesAt: "00:00", isClosed: false },
+    { weekday: 2, opensAt: "00:00", closesAt: "02:00", isClosed: false }
+  ];
+  const continuous = buildBookingService({ ...base, hours: continuousHours });
+  const gap = buildBookingService({ ...base, hours: [
+    { weekday: 1, opensAt: "22:00", closesAt: "00:00", isClosed: false },
+    { weekday: 2, opensAt: "00:30", closesAt: "02:00", isClosed: false }
+  ] });
+  const laterGap = buildBookingService({ ...base, hours: [
+    { weekday: 1, opensAt: "22:00", closesAt: "00:00", isClosed: false },
+    { weekday: 2, opensAt: "00:00", closesAt: "00:30", isClosed: false },
+    { weekday: 2, opensAt: "01:00", closesAt: "02:00", isClosed: false }
+  ] });
+  const seam = "2026-07-06T15:30:00.000Z";
+  const hourVisit = buildBookingService({ serviceOverride: { durationMinutes: 60 }, availability: base.availability, hours: continuousHours });
+  assert.equal((await hourVisit.listBookingSlots(request)).some((slot) => slot.startAt === seam && slot.endAt === "2026-07-06T16:30:00.000Z"), true);
+  assert.equal((await continuous.listBookingSlots(request)).some((slot) => slot.startAt === seam), true);
+  assert.equal((await gap.listBookingSlots(request)).some((slot) => slot.startAt === seam), false);
+  assert.equal((await laterGap.listBookingSlots(request)).some((slot) => slot.startAt === seam), false);
+  const funded = await continuous.listGroupFundedCandidateSlots({ tenantSlug: "demo", locationSlug: "main", date: request.date, durationMinutes: 90 });
+  assert.equal(funded.filter((slot) => slot.startAt === seam).length, 1);
+  const tenant = { _id: "tenant-1" };
+  const location = { _id: "location-1", timezone: "Asia/Manila" };
+  const scheduledStartAt = new Date(seam);
+  const scheduledEndAt = new Date(scheduledStartAt.getTime() + 90 * 60 * 1000);
+  await assert.doesNotReject(continuous.assertServiceScheduleAvailability({ tenant, location, service, scheduledStartAt, scheduledEndAt }));
+  await assert.rejects(laterGap.assertServiceScheduleAvailability({ tenant, location, service, scheduledStartAt, scheduledEndAt }),
+    (error) => error.statusCode === 409);
+});
+
 test("unconfigured store hours do not create open fallback slots", async () => {
   const bookingService = buildBookingService({ availability: { blocks: [], exceptions: [] }, hours: [] });
   assert.deepEqual(await bookingService.listBookingSlots({ tenantSlug: "demo", locationSlug: "main", serviceSlug: "consultation", date: "2026-07-06" }), []);
