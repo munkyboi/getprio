@@ -1,4 +1,5 @@
 import base64
+import json
 import os
 import pathlib
 import signal
@@ -314,6 +315,30 @@ class RuntimeLockTests(unittest.TestCase):
         self.assertLess(lock, remote)
         self.assertLess(identity, first_write)
         self.assertLess(content.index('unset GETPRIO_RUNTIME_LOCK_FD', remote), content.index('pm2 restart getprio-api --update-env', remote))
+
+    def test_sandbox_rejects_production_path_aliases_and_allows_separate_cwd(self):
+        workflow = HELPER.parent.parent / '.github/workflows/deploy-sandbox-digitalocean.yml'
+        content = workflow.read_text()
+        start = content.index("pm2 jlist | node -e '") + len("pm2 jlist | node -e '")
+        end = content.index("\n          '", start)
+        production = self.base / 'production'
+        sandbox = self.base / 'sandbox'
+        production.mkdir()
+        (production / 'nested').mkdir()
+        sandbox.mkdir()
+        (sandbox / 'nested').mkdir()
+        alias = self.base / 'production-alias'
+        alias.symlink_to(production, target_is_directory=True)
+        code = 'process.getuid=()=>0;\n' + content[start:end].replace('"/var/www/getprio"', json.dumps(str(production)))
+        def check(app_dir, cwd, pm_home='/root/.pm2'):
+            entry = [{'name':'getprio-api','pm2_env':{'pm_cwd':str(cwd),'PM2_HOME':pm_home}}]
+            env = dict(os.environ, DO_APP_DIR=str(app_dir))
+            return subprocess.run(['node','-e',code], input=json.dumps(entry), env=env, capture_output=True, text=True, timeout=5).returncode
+        for app_dir in [production, production / 'nested', self.base, pathlib.Path('/'), alias, alias / 'nested']:
+            self.assertNotEqual(check(app_dir, production), 0, str(app_dir))
+        self.assertEqual(check(sandbox, sandbox / 'nested'), 0)
+        self.assertNotEqual(check(sandbox, production), 0)
+        self.assertNotEqual(check(sandbox, sandbox, '/other'), 0)
 
     def test_production_unsets_lock_metadata_before_pm2_update(self):
         workflow = HELPER.parent.parent / '.github/workflows/deploy-digitalocean.yml'

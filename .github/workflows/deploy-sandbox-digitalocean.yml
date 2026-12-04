@@ -112,7 +112,9 @@ jobs:
             process.stdin.on("data",chunk=>text+=chunk).on("end",()=>{
               try {
                 const apps=JSON.parse(text).filter(app=>app.name==="getprio-api");
-                const root=fs.realpathSync(process.env.DO_APP_DIR), app=apps[0];
+                const root=fs.realpathSync(process.env.DO_APP_DIR), production=fs.realpathSync("/var/www/getprio"), app=apps[0];
+                const contains=(parent,child)=>{const relative=path.relative(parent,child);return relative==="" || (relative!==".." && !relative.startsWith(".."+path.sep) && !path.isAbsolute(relative))};
+                if(contains(root,production) || contains(production,root)) throw Error();
                 const cwd=fs.realpathSync(app.pm2_env.pm_cwd);
                 if(process.getuid()!==0 || apps.length!==1 || app.pm2_env.PM2_HOME!=="/root/.pm2" || !(cwd===root || cwd.startsWith(root+path.sep))) throw Error();
               } catch (_) { console.error("Sandbox PM2 identity is ambiguous; refusing deployment."); process.exitCode=1; }
