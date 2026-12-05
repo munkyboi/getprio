@@ -50,11 +50,12 @@ function writeExclusive(file, bytes, mode) {
   try { fs.fchmodSync(fd,mode); fs.writeFileSync(fd,bytes); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
   syncDir(path.dirname(file));
 }
+let fixtureTempCount=0;
 function writeAtomic(file, bytes, mode) {
   const tmp=file+'.getprio-static-next';
   if(fs.existsSync(tmp) || fs.lstatSync(tmp,{throwIfNoEntry:false})) throw Error('Unresolved static temporary');
   writeExclusive(tmp,bytes,mode);
-  if(process.geteuid()!==0 && process.env.GETPRIO_STATIC_FIXTURE_KILL_AFTER_TEMP==='1') process.kill(process.pid,'SIGKILL');
+  if(process.geteuid()!==0 && ++fixtureTempCount===Number(process.env.GETPRIO_STATIC_FIXTURE_KILL_AFTER_TEMP || 0)) process.kill(process.pid,'SIGKILL');
   fs.renameSync(tmp,file); syncDir(path.dirname(file));
 }
 function stateOf(file) { const f=regular(file); return f ? {sha:hash(f.bytes),mode:f.mode} : null; }

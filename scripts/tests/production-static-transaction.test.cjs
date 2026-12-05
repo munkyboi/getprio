@@ -49,8 +49,8 @@ test('rejects extra staged surface before transaction creation',()=>{
 });
 
 test('SIGKILL during publication holds lock until quiescence and recovers',()=>{
- const c=fixture();try{const anchor=setup(c);const child=cp.spawnSync(process.execPath,['-e',"require(process.argv[1]).publish(JSON.parse(process.argv[2]),process.argv[3])",require.resolve('../production-static-transaction.cjs'),JSON.stringify(c),anchor],{env:{...process.env,GETPRIO_STATIC_FIXTURE_KILL_AFTER_TEMP:'1'},timeout:10000});
-  assert.equal(child.signal,'SIGKILL');assert.throws(()=>txn.recover(c,anchor),/lock held or stale/);
+ const c=fixture();try{const anchor=setup(c);const child=cp.spawnSync(process.execPath,['-e',"require(process.argv[1]).publish(JSON.parse(process.argv[2]),process.argv[3])",require.resolve('../production-static-transaction.cjs'),JSON.stringify(c),anchor],{env:{...process.env,GETPRIO_STATIC_FIXTURE_KILL_AFTER_TEMP:'2'},timeout:10000});
+  assert.equal(child.signal,'SIGKILL');assert.equal(fs.readFileSync(path.join(c.root,txn.SURFACES.frontend,'index.html'),'utf8'),'new-frontend');assert.throws(()=>txn.recover(c,anchor),/lock held or stale/);
   fs.rmdirSync(path.join(c.root,'.static-transaction-lock'));txn.recover(c,anchor);
   for(const [s,d] of Object.entries(txn.SURFACES))assert.equal(fs.readFileSync(path.join(c.root,d,'index.html'),'utf8'),'old-'+s);
  }finally{fs.rmSync(c.root,{recursive:true,force:true});}
