@@ -77,7 +77,7 @@ scenario='good';assert.equal(txn.verifyProductionContext({...ctx,machineSha:'0'.
  const result=cp.spawnSync(process.execPath,['-e',code,require.resolve('../production-static-transaction.cjs')],{encoding:'utf8',timeout:5000});
  assert.equal(result.status,0,result.stderr);
 });
-test('inherited descriptor must share an already held exclusive flock',()=>{
+test('exclusive-lock probe accepts the held descriptor and rejects common invalid cases',()=>{
  const c=fixture();try{
   const lock=path.join(c.root,'writer.lock'); fs.writeFileSync(lock,'',{mode:0o600});
   const py=String.raw`

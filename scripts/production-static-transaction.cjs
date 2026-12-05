@@ -89,8 +89,10 @@ function writeAtomic(file, bytes, mode) {
   fs.renameSync(tmp,file); syncDir(path.dirname(file));
 }
 function stateOf(file) { const f=regular(file); return f ? {sha:hash(f.bytes),mode:f.mode} : null; }
-// This checks that the inherited descriptor shares an already-held exclusive
-// flock with the coordinator. It does not fence non-cooperating writers.
+// On success the inherited descriptor holds an exclusive flock at return.
+// A competing holder may release between probes, allowing this function to
+// acquire a new lock; continuous prior ownership is not established. Never
+// treat this check as proof of a writer freeze or daemon quiescence.
 function verifyInheritedFlock(lockPath, fd) {
   if(!Number.isInteger(fd) || fd<3) throw Error('Inherited lock descriptor required');
   if(process.geteuid()===0 && lockPath!=='/root/getprio-runtime-lock/writer.lock') throw Error('Production lock path mismatch');
@@ -108,7 +110,7 @@ function verifyInheritedFlock(lockPath, fd) {
     const code="import fcntl,os,sys\na,b=os.fstat(3),os.fstat(4)\nif (a.st_dev,a.st_ino)!=(b.st_dev,b.st_ino): sys.exit(4)\ntry:\n fcntl.flock(4,fcntl.LOCK_SH|fcntl.LOCK_NB)\nexcept BlockingIOError: pass\nelse: sys.exit(2)\ntry: fcntl.flock(3,fcntl.LOCK_EX|fcntl.LOCK_NB)\nexcept BlockingIOError: sys.exit(3)";
     const result=spawnSync(python,['-I','-c',code],{stdio:['ignore','ignore','ignore',fd,probe],env:{PATH:'/usr/bin:/bin'},timeout:5000});
     const after=fs.lstatSync(lockPath), current=fs.fstatSync(fd);
-    if(result.status!==0 || after.dev!==named.dev || after.ino!==named.ino || current.dev!==named.dev || current.ino!==named.ino) throw Error('Inherited exclusive lock not verified');
+    if(result.status!==0 || after.dev!==named.dev || after.ino!==named.ino || current.dev!==named.dev || current.ino!==named.ino) throw Error('Exclusive lock ownership not established');
   } finally { fs.closeSync(probe); }
 }
 function validateContext(ctx) {
