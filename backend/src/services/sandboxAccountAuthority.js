@@ -4,8 +4,11 @@
 // this does not verify passwords, create sessions or establish a trust boundary.
 const IDENTIFIER = /^(?:sb_[a-z0-9]{8}|sb-[a-z0-9]{8}@test\.getprio\.invalid|test-[a-z0-9-]+@sandbox\.invalid)$/;
 const SQL = `SELECT ta.developer_project_id::text AS project_id, ta.user_id::text AS user_id,
-       u.is_sandbox_test_account, u.sandbox_test_account_expires_at > statement_timestamp() AS unexpired
+       u.is_sandbox_test_account, u.sandbox_test_account_expires_at > statement_timestamp() AS unexpired,
+       p.status = 'active' AS project_active, a.status = 'active' AS developer_active
   FROM developer_project_test_accounts ta JOIN users u ON u.id = ta.user_id
+  LEFT JOIN developer_projects p ON p.id = ta.developer_project_id
+  LEFT JOIN developer_accounts a ON a.id = p.developer_account_id
  WHERE ta.status = 'active' AND (LOWER(u.email) = $1 OR LOWER(u.username) = $1)
  LIMIT 2`;
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -21,6 +24,7 @@ function createSandboxAccountAuthority({ query } = {}) {
       if (!result || !Array.isArray(result.rows) || result.rows.length !== 1) return null;
       const row = result.rows[0];
       if (!row || row.is_sandbox_test_account !== true || row.unexpired !== true ||
+          row.project_active !== true || row.developer_active !== true ||
           typeof row.project_id !== "string" || !uuid.test(row.project_id) ||
           typeof row.user_id !== "string" || !id.test(row.user_id)) return null;
       return Object.freeze({ projectId: row.project_id, userId: row.user_id });
