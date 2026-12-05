@@ -53,8 +53,12 @@ def bootstrap(root, helper, fault=None):
         raise ValueError('helper digest mismatch')
     root_fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
+        # Existing writers do not inspect the bootstrap marker. Operators must
+        # freeze all writers before any future host installation; fixture only.
         os.mkdir('runtime', 0o700, dir_fd=root_fd)
         os.fsync(root_fd)
+        if fault == 'after-mkdir':
+            os._exit(72)
         runtime_fd = os.open('runtime', os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=root_fd)
         try:
             write_new(runtime_fd, 'installation.pending', b'fixture installation in progress\n')
@@ -76,7 +80,7 @@ def bootstrap(root, helper, fault=None):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--fixture-root', required=True)
-    parser.add_argument('--fixture-fault', choices=['after-lock', 'hang-after-lock'])
+    parser.add_argument('--fixture-fault', choices=['after-mkdir', 'after-lock', 'hang-after-lock'])
     args = parser.parse_args()
     bootstrap(args.fixture_root, pathlib.Path(__file__).with_name('getprio-runtime-lock.py'), args.fixture_fault)
 

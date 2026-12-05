@@ -58,6 +58,16 @@ class PrivateBootstrap(unittest.TestCase):
             after = (runtime / 'writer.lock').stat()
             self.assertEqual((before.st_dev, before.st_ino), (after.st_dev, after.st_ino))
 
+    def test_interruption_before_marker_is_not_retried(self):
+        with tempfile.TemporaryDirectory(prefix='getprio-lock-bootstrap-') as name:
+            root = pathlib.Path(name).resolve()
+            process = subprocess.run([sys.executable, str(SCRIPT), '--fixture-root', str(root), '--fixture-fault', 'after-mkdir'], timeout=10)
+            self.assertEqual(process.returncode, 72)
+            self.assertTrue((root / 'runtime').is_dir())
+            self.assertFalse((root / 'runtime' / 'installation.pending').exists())
+            with self.assertRaises(FileExistsError):
+                bootstrap.bootstrap(root, HELPER)
+
     def test_wrong_helper_fails_before_directory_creation(self):
         with tempfile.TemporaryDirectory(prefix='getprio-lock-bootstrap-') as name:
             root = pathlib.Path(name).resolve()
