@@ -1,6 +1,6 @@
 "use strict";
 const path = require("node:path");
-const { startSandboxKeyControlPlane } = require("./services/sandboxKeyControlPlane");
+const { startSandboxKeyControlPlane, createPrimaryQuery, createPrimaryClientFactory } = require("./services/sandboxKeyControlPlane");
 
 // This dedicated process receives only the authority DB credential, key
 // pepper and private transport token. It is never started by the main app.
@@ -21,9 +21,15 @@ function loadSandboxControlConfig(source) {
   return { directory, groupId: Number(group), token, pepper, connectionString };
 }
 
-async function startControlFromEnv(source, { Client, start = startSandboxKeyControlPlane } = {}) {
-  if (typeof Client !== "function" || typeof start !== "function") throw new Error("Invalid sandbox control configuration.");
+async function startControlFromEnv(source, { Client, start = startSandboxKeyControlPlane, queryFactory = createPrimaryQuery } = {}) {
+  if (typeof Client !== "function" || typeof start !== "function" || typeof queryFactory !== "function") throw new Error("Invalid sandbox control configuration.");
   const config = loadSandboxControlConfig(source);
+  // Prove the configured authority is reachable, primary and read-only before
+  // accepting any socket traffic. Key/pepper parity is a separate release gate.
+  const createClient = createPrimaryClientFactory({ connectionString: config.connectionString, Client });
+  const query = queryFactory({ createClient });
+  const result = await query("SELECT 1 AS ready", []);
+  if (!result || !Array.isArray(result.rows) || result.rows.length !== 1 || result.rows[0].ready !== 1) throw new Error("Sandbox control readiness failed.");
   return start({ ...config, Client });
 }
 

@@ -6,7 +6,7 @@ const base = { SANDBOX_CONTROL_SOCKET_DIR: "/private/control", SANDBOX_CONTROL_G
 test("only explicitly starts with dedicated config and uses issuance pepper precedence", async () => {
   let actual;
   class FakeClient {}
-  const result = await startControlFromEnv(base, { Client: FakeClient, start: async (options) => { actual = options; return "started"; } });
+  const result = await startControlFromEnv(base, { Client: FakeClient, queryFactory: () => async () => ({ rows: [{ ready: 1 }] }), start: async (options) => { actual = options; return "started"; } });
   assert.equal(result, "started");
   assert.equal(actual.pepper, "dedicated-pepper");
   assert.equal(actual.groupId, 123);
@@ -20,4 +20,18 @@ test("fails closed on missing secrets or malformed unsafe paths and groups", () 
 });
 test("never exposes secrets when configuration fails", () => {
   assert.throws(() => loadSandboxControlConfig({ ...base, SANDBOX_CONTROL_GROUP_ID: base.SANDBOX_CONTROL_TOKEN }), (error) => !error.message.includes(base.SANDBOX_CONTROL_TOKEN));
+});
+
+test("does not open listener if authority readiness fails", async () => {
+  let opened = false;
+  class FakeClient {}
+  await assert.rejects(startControlFromEnv(base, { Client: FakeClient,
+    queryFactory: () => async () => { throw new Error("unavailable"); },
+    start: async () => { opened = true; } }));
+  assert.equal(opened, false);
+});
+test("fails closed on invalid readiness response", async () => {
+  class FakeClient {}
+  await assert.rejects(startControlFromEnv(base, { Client: FakeClient,
+    queryFactory: () => async () => ({ rows: [{ ready: 0 }] }), start: async () => {} }), /readiness/);
 });
