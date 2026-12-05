@@ -162,4 +162,43 @@ class RealPM2Tests(unittest.TestCase):
             finally:
                 subprocess.run([pm2, 'kill'], cwd=app, env=penv, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=45)
 
+class ActualServerTests(unittest.TestCase):
+    @unittest.skipUnless(os.environ.get('GETPRIO_SYNTHETIC_FULL_SERVER') == '1', 'explicit isolated full-server rehearsal only')
+    def test_actual_backend_under_bounded_tool(self):
+        import socket
+        if os.geteuid() == 0: self.skipTest('non-root synthetic-only')
+        repo = SCRIPT.parents[1]
+        git = subprocess.run(['git','show','d984d6c04e843421b3a090badd88dcdfcf4d8ff6:scripts/fixtures/legacy-actual-server-maintenance.cjs'], cwd=repo, capture_output=True, text=True, check=True)
+        fixture = git.stdout
+        ports = []
+        for _ in range(2):
+            with socket.socket() as sock: sock.bind(('127.0.0.1',0)); ports.append(sock.getsockname()[1])
+        if ports[0] == ports[1]: raise RuntimeError('port collision')
+        root = f'/tmp/getprio-bounded-rollout-test-full-{os.getpid()}'
+        if os.path.lexists(root): raise RuntimeError('fixture root exists')
+        fixture = fixture.replace('/tmp/getprio-622-actual-server-20261205',root).replace('62951',str(ports[0])).replace('62952',str(ports[1]))
+        fixture = fixture.replace("repo=path.resolve(__dirname,'../..')", 'repo='+json.dumps(str(repo)))
+        fixture = fixture.replace('synthetic-actual-server','getprio-api')
+        start = fixture.index(" let marker=path.join(root,'operation.pending')")
+        end = fixture.rindex('}finally{')
+        body = """
+ let src=path.join(old,'backend/src'),next=path.join(candidate,'backend/src');
+ const py="import importlib.util,sys;s=importlib.util.spec_from_file_location('m',sys.argv[1]);m=importlib.util.module_from_spec(s);s.loader.exec_module(m);print(m.tree_hash(sys.argv[2]));print(m.tree_hash(sys.argv[3]))";
+ const helper=path.join(repo,'scripts/maintenance-622-bounded.py');
+ const hash=run('python3',['-c',py,helper,src,next]).trim().split('\\n');
+ const argv=['-p',profile,path.join(old,'node_modules/.bin/tsx'),path.join(old,'backend/src/server.ts')];
+ run('python3',[helper,'--app-root',old,'--candidate-src',next,'--maintenance',path.join(root,'maint'),'--pm2',pm,'--expected-executable','/usr/bin/sandbox-exec','--expected-args-json',JSON.stringify(argv),'--pm2-home',path.join(root,'pm2'),'--health-url','http://127.0.0.1:%s/api/health','--expected-old',hash[0],'--expected-candidate',hash[1],'--confirm-frozen','all-known-writers-frozen'],{cwd:old,env,timeout:120000});
+ if(!health())throw Error('actual candidate unhealthy');
+ if(!fs.existsSync(path.join(root,'maint','phase-health-ok')))throw Error('missing health marker');
+ console.log('PASS synthetic bounded helper with actual server');
+ """ % ports[1]
+        fixture = fixture[:start] + body + fixture[end:]
+        allowed = {k:os.environ[k] for k in ('HOME','USER','PATH','TMPDIR') if k in os.environ}
+        allowed.update({'LC_ALL':'C','SYNTHETIC_WRITERS_FROZEN':'all-three-workflows-and-operators'})
+        with tempfile.TemporaryDirectory(prefix='getprio-bounded-rollout-harness-', dir='/tmp') as tmp:
+            harness=pathlib.Path(tmp)/'harness.cjs';harness.write_text(fixture)
+            result=subprocess.run(['node',str(harness)],cwd=repo,env=allowed,capture_output=True,text=True,timeout=360)
+            self.assertEqual(result.returncode,0, 'Synthetic harness failed: '+str([line[:200] for line in result.stderr.splitlines() if line.startswith(('Error:', 'SyntaxError:', 'TypeError:'))]))
+            self.assertIn('PASS synthetic bounded helper with actual server',result.stdout)
+
 if __name__ == '__main__': unittest.main()
