@@ -95,3 +95,12 @@ test('parallel visible duration bounds ignore a hidden fixed count but retain it
  const fit=requestDurationFit(selections,choices,0,0,'parallel'); assert.equal(fit.state,'open');assert.equal(fit.duration,60);assert.equal(fit.countBounds.max,8);
  assert.equal(selectionInputV4(selections)[0].resources[0].durationCount,1);assert.equal(selectionInputV4(selections)[1].resources[0].durationCount,2);
 });
+
+test('parallel staged bounds account for hidden fixed durations independently', () => {
+ const fixed={...policy,revision:'fixed',mode:'fixed',visible:false,baseMinutes:60,minCount:1,maxCount:1,defaultCount:1};
+ const variable={...policy,revision:'variable',baseMinutes:30,minCount:1,maxCount:8,defaultCount:2};
+ const window={...hours,closesAt:'2026-11-30T02:00:00Z',remainingWholeMinutes:120};
+ const choices={...options,serviceHoursWindow:window,workflow:{mode:'multi_station',stages:[{stageId:'one',serviceIds:['courts']},{stageId:'two',serviceIds:['coaches']}]},services:[{id:'courts',durationPolicy:variable,extras:[]},{id:'coaches',durationPolicy:fixed,extras:[]}]};
+ const selections=[{serviceSelectionId:'a',serviceId:'courts',courts:[{...resource('a','2'),durationPolicyRevision:'variable'}]},{serviceSelectionId:'b',serviceId:'coaches',courts:[{...resource('b','1'),durationPolicyRevision:'fixed'}]}];
+ const fit=requestDurationFit(selections,choices,0,0,'parallel'); assert.equal(fit.state,'open'); assert.equal(fit.duration,120);assert.equal(fit.countBounds.max,2);assert.equal(fit.maximumMinutes,120);assert.equal(fit.message,undefined);
+});
