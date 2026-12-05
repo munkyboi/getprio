@@ -28,7 +28,25 @@ async function startSandboxKeyListener({ directory, groupId, handler, maxConnect
     const socketPath = path.join(directory, "sandbox-key.sock");
     try { await fs.lstat(socketPath); throw new Error("socket already exists"); }
     catch (err) { if (err.code !== "ENOENT") throw err; }
-    const server = http.createServer({ maxHeaderSize: 4096 }, handler);
+    const headerTimers = new WeakMap();
+    const served = new WeakSet();
+    const server = http.createServer({ maxHeaderSize: 4096 }, (req, res) => {
+      clearTimeout(headerTimers.get(req.socket));
+      if (served.has(req.socket)) { req.socket.destroy(); return; }
+      served.add(req.socket);
+      res.shouldKeepAlive = false;
+      Promise.resolve().then(() => handler(req, res)).catch(() => {
+        if (!res.writableEnded && !res.destroyed) { res.writeHead(503); res.end(); }
+      });
+    });
+    server.on("connection", (socket) => {
+      // Node's HTTP timeout sweeper is coarse. An absolute deadline prevents
+      // partial headers (including trickle traffic) from occupying a slot.
+      const timer = setTimeout(() => socket.destroy(), timeoutMs);
+      timer.unref();
+      headerTimers.set(socket, timer);
+      socket.once("close", () => clearTimeout(timer));
+    });
     server.maxConnections = maxConnections;
     server.maxHeadersCount = 32;
     server.headersTimeout = timeoutMs;

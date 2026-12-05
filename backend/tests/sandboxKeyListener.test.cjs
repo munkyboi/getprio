@@ -5,6 +5,7 @@ const fs = require("node:fs/promises");
 const os = require("node:os");
 const path = require("node:path");
 const http = require("node:http");
+const net = require("node:net");
 const { startSandboxKeyListener } = require("../src/services/sandboxKeyListener");
 const { createSandboxKeyHandler, createSandboxKeyClient } = require("../src/services/sandboxKeyTransport");
 const token = "T".repeat(43);
@@ -54,4 +55,21 @@ test("refuses writable non-sticky parent", async (t) => {
   const directory = path.join(parent, "child");
   await fs.mkdir(directory, { mode: 0o710 });
   await assert.rejects(startSandboxKeyListener({ directory, groupId: process.getgid(), handler: handler() }));
+});
+
+test("closes incomplete trickled headers by an absolute deadline", async (t) => {
+  const directory = await fixture(t);
+  const { server, socketPath } = await startSandboxKeyListener({ directory, groupId: process.getgid(), handler: handler(), timeoutMs: 100, maxConnections: 1 });
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  const socket = net.createConnection(socketPath);
+  await new Promise((resolve) => socket.once("connect", resolve));
+  socket.write("POST /authorize HTTP/1.1\r\n");
+  const closed = new Promise((resolve) => socket.once("close", resolve));
+  const trickle = setInterval(() => socket.write("x"), 20);
+  const didClose = await Promise.race([closed.then(() => true), new Promise((resolve) => setTimeout(() => resolve(false), 700))]);
+  clearInterval(trickle);
+  socket.destroy();
+  assert.equal(didClose, true);
+  // A normal request can use the released connection slot.
+  assert.deepEqual(await createSandboxKeyClient({ socketPath, token })(raw), result);
 });
