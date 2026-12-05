@@ -45,7 +45,7 @@ function effectiveEnvironment(inherited, files) {
 
 function assertLegacyConfig(effective) {
   const dedicated = ['CSRF_SECRET', 'MFA_ENCRYPTION_SECRET', 'MFA_RECOVERY_PEPPER', 'DEVELOPER_API_KEY_PEPPER'];
-  if (effective.LEGACY_SHARED_SECRET_COMPATIBILITY !== 'true' || dedicated.some((key) => Boolean(effective[key])) || (effective.JWT_SECRET || '').length < 32) {
+  if (effective.SANDBOX_ISOLATED_RUNTIME === 'true' || effective.LEGACY_SHARED_SECRET_COMPATIBILITY !== 'true' || dedicated.some((key) => Boolean(effective[key])) || (effective.JWT_SECRET || '').length < 32) {
     throw new Error('Effective production legacy-secret configuration is not compatible; refusing deployment');
   }
 }
