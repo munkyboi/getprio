@@ -14,7 +14,7 @@ test("unsafe environment fails before preflight and imports", async () => {
 });
 test("failed preflight cannot import router or database", async () => {
   let loaded = false;
-  await assert.rejects(composeSandboxApi({ ...deps(), preflight: async () => { throw Error("private failure"); }, load: async () => { loaded = true; } }));
+  await assert.rejects(composeSandboxApi({ ...deps(), preflight: async () => { throw Error("private failure"); }, load: async () => { loaded = true; } }), (error) => error.message === "Sandbox API preparation failed.");
   assert.equal(loaded, false);
 });
 test("after preflight, only sandbox factory receives constructed authentication", async () => {
@@ -37,4 +37,8 @@ test("inconclusive preflight is not accepted", async () => {
   let loaded = false;
   await assert.rejects(composeSandboxApi({ ...deps(), preflight: async () => undefined, load: async () => { loaded = true; } }));
   assert.equal(loaded, false);
+});
+
+test("module-load errors are sanitized", async () => {
+  await assert.rejects(composeSandboxApi({ ...deps(), load: async () => { throw Error("private value"); } }), (error) => error.message === "Sandbox API preparation failed.");
 });
