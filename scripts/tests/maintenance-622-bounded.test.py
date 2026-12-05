@@ -118,6 +118,34 @@ class SequenceTests(unittest.TestCase):
             finally:
                 server.shutdown(); thread.join(); server.server_close()
 
+class ManualInterruptionTests(unittest.TestCase):
+    def test_documented_synthetic_recovery_after_each_source_and_flag_write(self):
+        if os.geteuid() == 0: self.skipTest('non-root synthetic-only')
+        server = HTTPServer(('127.0.0.1', 0), FakeHealth)
+        thread = threading.Thread(target=server.serve_forever, daemon=True); thread.start()
+        try:
+            for boundary in ('old-moved','candidate-moved','flag-written'):
+                with self.subTest(boundary=boundary), tempfile.TemporaryDirectory(prefix='getprio-bounded-rollout-test-',dir='/tmp') as temp:
+                    base=pathlib.Path(temp);app=base/'app';source=app/'backend'/'src';source.mkdir(parents=True);(source/'app.js').write_text('old')
+                    old_hash=bounded.tree_hash(source);candidate=base/'candidate';candidate.mkdir();(candidate/'app.js').write_text('new')
+                    env=app/'.env';before=b'JWT_SECRET=synthetic-only\n';env.write_bytes(before);env.chmod(0o600)
+                    home=base/'pm2';home.mkdir();(home/'dump.pm2').write_text('synthetic dump')
+                    metadata=[{'name':'getprio-api','pid':os.getpid(),'pm2_env':{'pm_cwd':str(app.resolve()),'pm_exec_path':'/usr/bin/fake','args':['fake'],'env':{},'status':'online'}}]
+                    fake=base/'fake-pm2';fake.write_text('#!/bin/sh\nif [ "$1" = jlist ]; then printf \'%s\' \'%s\'; fi\nexit 0\n' % ('%s',json.dumps(metadata)));fake.chmod(0o700)
+                    maint=base/'maint';args=['python3',str(SCRIPT),'--app-root',str(app),'--candidate-src',str(candidate),'--maintenance',str(maint),'--pm2',str(fake),'--expected-executable','/usr/bin/fake','--expected-args-json','["fake"]','--pm2-home',str(home),'--health-url',f'http://127.0.0.1:{server.server_port}/','--expected-old',old_hash,'--expected-candidate',bounded.tree_hash(candidate),'--confirm-frozen','all-known-writers-frozen']
+                    result=subprocess.run(args,env={**os.environ,'GETPRIO_BOUNDED_SYNTHETIC_KILL_AFTER':boundary},capture_output=True,timeout=20)
+                    self.assertEqual(result.returncode,-9);self.assertTrue((maint/'phase-prepared').exists())
+                    self.assertEqual(bounded.tree_hash(maint/'old-src'),old_hash)
+                    if source.exists(): os.rename(source,maint/'failed-src');bounded.fsyncdir(source.parent);bounded.fsyncdir(maint)
+                    os.rename(maint/'old-src',source);bounded.fsyncdir(source.parent);bounded.fsyncdir(maint)
+                    self.assertEqual(bounded.tree_hash(source),old_hash)
+                    saved=(maint/'env.before').read_bytes();self.assertEqual(saved,before)
+                    current,st=bounded.read_regular(env)
+                    if current != before: bounded.atomic_write(env,saved,st)
+                    self.assertEqual(env.read_bytes(),before);self.assertTrue((maint/'phase-prepared').exists())
+        finally:
+            server.shutdown();thread.join();server.server_close()
+
 class RealPM2Tests(unittest.TestCase):
     def test_shared_lock_rejects_second_cooperating_writer(self):
         if os.geteuid() == 0: self.skipTest('non-root synthetic-only')
@@ -187,7 +215,19 @@ class ActualServerTests(unittest.TestCase):
  const helper=path.join(repo,'scripts/maintenance-622-bounded.py');
  const hash=run('python3',['-c',py,helper,src,next]).trim().split('\\n');
  const argv=['-p',profile,path.join(old,'node_modules/.bin/tsx'),path.join(old,'backend/src/server.ts')];
- run('python3',[helper,'--app-root',old,'--candidate-src',next,'--maintenance',path.join(root,'maint'),'--pm2',pm,'--expected-executable','/usr/bin/sandbox-exec','--expected-args-json',JSON.stringify(argv),'--pm2-home',path.join(root,'pm2'),'--health-url','http://127.0.0.1:%s/api/health','--expected-old',hash[0],'--expected-candidate',hash[1],'--confirm-frozen','all-known-writers-frozen'],{cwd:old,env,timeout:120000});
+ const argsFor=(maint)=>[helper,'--app-root',old,'--candidate-src',next,'--maintenance',maint,'--pm2',pm,'--expected-executable','/usr/bin/sandbox-exec','--expected-args-json',JSON.stringify(argv),'--pm2-home',path.join(root,'pm2'),'--health-url','http://127.0.0.1:%s/api/health','--expected-old',hash[0],'--expected-candidate',hash[1],'--confirm-frozen','all-known-writers-frozen'];
+ for(const stage of ['old-moved','candidate-moved','flag-written']){
+   const maint=path.join(root,'maint-'+stage);
+   const killed=cp.spawnSync('python3',argsFor(maint),{cwd:old,env:{...env,GETPRIO_BOUNDED_SYNTHETIC_KILL_AFTER:stage},timeout:120000,encoding:'utf8'});
+   if(killed.signal!=='SIGKILL'||!fs.existsSync(path.join(maint,'phase-prepared')))throw Error('interruption not captured');
+   if(fs.existsSync(src)){if(fs.existsSync(next))throw Error('candidate destination collision');fs.renameSync(src,next);syncdir(path.dirname(src));syncdir(path.dirname(next))}
+   fs.renameSync(path.join(maint,'old-src'),src);syncdir(path.dirname(src));syncdir(maint);
+   const before=fs.readFileSync(path.join(maint,'env.before'));if(sha(before)!==sha(Buffer.from(dummy)))throw Error('backup mismatch');
+   if(sha(fs.readFileSync(dot))!==sha(before)){write(dot+'.restore-test',before);fs.renameSync(dot+'.restore-test',dot);syncdir(old)}
+   const verified=run('python3',['-c',py,helper,src,next]).trim().split('\\n');if(verified[0]!==hash[0]||verified[1]!==hash[1])throw Error('source restore mismatch');
+   pm2('restart','getprio-api');if(!health())throw Error('actual server manual rollback failed');
+ }
+ run('python3',argsFor(path.join(root,'maint')),{cwd:old,env,timeout:120000});
  if(!health())throw Error('actual candidate unhealthy');
  if(!fs.existsSync(path.join(root,'maint','phase-health-ok')))throw Error('missing health marker');
  console.log('PASS synthetic bounded helper with actual server');

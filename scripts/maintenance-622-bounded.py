@@ -34,6 +34,7 @@ import os
 import pathlib
 import re
 import shutil
+import signal
 import stat
 import subprocess
 import sys
@@ -127,6 +128,12 @@ def atomic_write(path, data, st):
 def phase(maintenance, value):
     path = maintenance / ('phase-' + value)
     write_exclusive(path, b'1\n')
+
+
+def synthetic_kill_after(value):
+    # main() requires an unprivileged, private /tmp fixture before reaching here.
+    if os.environ.get('GETPRIO_BOUNDED_SYNTHETIC_KILL_AFTER') == value:
+        os.kill(os.getpid(), signal.SIGKILL)
 
 
 def run_pm2(binary, args):
@@ -282,11 +289,14 @@ def main():
     if tree_hash(src) != args.expected_old or tree_hash(candidate) != args.expected_candidate or read_regular(env)[0] != before: raise RuntimeError('drift before swap')
     old = maint / 'old-src'
     os.rename(src, old); fsyncdir(src.parent); fsyncdir(maint)
+    synthetic_kill_after('old-moved')
     phase(maint, 'old-moved')
     os.rename(candidate, src); fsyncdir(src.parent); fsyncdir(candidate.parent)
+    synthetic_kill_after('candidate-moved')
     phase(maint, 'candidate-moved')
     if tree_hash(src) != args.expected_candidate: raise RuntimeError('candidate changed during swap')
     atomic_write(env, before + (b'' if not before or before.endswith(b'\n') else b'\n') + FLAG + b'=true\n', st)
+    synthetic_kill_after('flag-written')
     phase(maint, 'flag-written')
     validate_effective_config(root, inherited)
     phase(maint, 'config-validated')
