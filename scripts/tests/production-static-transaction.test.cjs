@@ -108,3 +108,13 @@ test('writer lock remains held by executor if supervisor is killed',async()=>{
   fs.rmSync(c.root,{recursive:true,force:true});
  }
 });
+
+test('state parent fsync failure stops preparation before publishing',()=>{
+ const c=fixture(), original=fs.fsyncSync;
+ try {
+  const parent=fs.statSync(path.dirname(c.state)); let injected=false;
+  fs.fsyncSync=(fd)=>{const info=fs.fstatSync(fd); if(!injected && fs.existsSync(c.state) && info.dev===parent.dev && info.ino===parent.ino){injected=true;throw new Error('injected state parent fsync failure');} return original(fd);};
+  assert.throws(()=>setup(c),/injected state parent fsync failure/); assert.equal(injected,true);
+  assert.equal(fs.readFileSync(path.join(c.root,txn.SURFACES.frontend,'index.html'),'utf8'),'old-frontend');
+ } finally {fs.fsyncSync=original;fs.rmSync(c.root,{recursive:true,force:true});}
+});

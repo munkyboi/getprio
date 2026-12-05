@@ -120,7 +120,7 @@ function prepareUnlocked(ctxInput, inventoryDigest) {
   const ctx=validateContext(ctxInput), entries=stagedInventory(ctx);
   if(!/^[a-f0-9]{64}$/.test(inventoryDigest) || hash(Buffer.from(JSON.stringify(entries)))!==inventoryDigest || !entries.length) throw new Error('Inventory mismatch');
   if(fs.lstatSync(ctx.state,{throwIfNoEntry:false})) throw new Error('Existing transaction');
-  fs.mkdirSync(ctx.state,{mode:0o700}); syncDir(ctx.root);
+  fs.mkdirSync(ctx.state,{mode:0o700}); syncDir(path.dirname(ctx.state));
   const records=[];
   for(const [i,e] of entries.entries()) {
     const dest=target(ctx,e,true), before=dest ? regular(dest) : null;
