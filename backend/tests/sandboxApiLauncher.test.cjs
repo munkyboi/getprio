@@ -46,3 +46,12 @@ test("factory environment mutation closes the verified pool", () => inSandbox(as
   await assert.rejects(prepareSandboxApi(options));
   assert.deepEqual(steps, ["preflight", "load pool", "verify pool", "close pool"]);
 }));
+
+test("hung pool teardown fails generically within its deadline", () => inSandbox(async () => {
+  const steps = []; const { options } = fixture(steps);
+  options.loadPool = async () => ({ end: () => new Promise(() => {}) });
+  options.preflight.verifyPool = async () => false;
+  const started = Date.now();
+  await assert.rejects(prepareSandboxApi(options), { message: "Sandbox launcher preparation failed." });
+  assert.ok(Date.now() - started < 2500);
+}));

@@ -5,6 +5,16 @@
 const { assertSandboxCredentialBoundary } = require("./sandboxRuntimePolicy");
 const { composeSandboxApi } = require("./sandboxApiComposition");
 
+async function closePoolBounded(pool) {
+  let timer;
+  try {
+    await Promise.race([
+      Promise.resolve().then(() => pool.end()),
+      new Promise((_, reject) => { timer = setTimeout(() => reject(new Error("Pool cleanup timed out.")), 1000); })
+    ]);
+  } finally { clearTimeout(timer); }
+}
+
 async function prepareSandboxApi({ preflight, loadPool, loadModules, lookup, project, consume } = {}) {
   let ownedPool;
   try {
@@ -30,7 +40,7 @@ async function prepareSandboxApi({ preflight, loadPool, loadModules, lookup, pro
     if (!unchanged()) throw new Error("Environment changed.");
     return { router, pool: ownedPool };
   } catch {
-    if (ownedPool) { try { await ownedPool.end(); } catch { /* Keep the failure generic. */ } }
+    if (ownedPool) { try { await closePoolBounded(ownedPool); } catch { /* Caller must treat preparation failure as fatal. */ } }
     throw new Error("Sandbox launcher preparation failed.");
   }
 }
