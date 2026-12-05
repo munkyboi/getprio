@@ -10,35 +10,35 @@ const PRODUCTION_ROOT='/var/www/getprio';
 const PRODUCTION_MACHINE_SHA='a1644e17f16f3cb9b6ee4de5b90a0132ddb461137949c9493d3168d5ce489e94';
 const PRODUCTION_STATE_PARENT='/root/getprio-runtime-lock';
 function productionPaths(ctx) {
-  if (!ctx || ctx.root!==PRODUCTION_ROOT || typeof ctx.stage!=='string' || typeof ctx.state!=='string') throw Error('Production path identity mismatch');
+  if (!ctx || ctx.root!==PRODUCTION_ROOT || typeof ctx.stage!=='string' || typeof ctx.state!=='string') throw new Error('Production path identity mismatch');
   const stageName=path.basename(ctx.stage), stateName=path.basename(ctx.state);
   const match=/^static-stage\.([a-f0-9]{24})$/.exec(stageName);
-  if(!match || ctx.stage!==path.join(PRODUCTION_STATE_PARENT,stageName) || ctx.state!==path.join(PRODUCTION_STATE_PARENT,`static-state.${match[1]}`) || stateName!==`static-state.${match[1]}`) throw Error('Production path identity mismatch');
+  if(!match || ctx.stage!==path.join(PRODUCTION_STATE_PARENT,stageName) || ctx.state!==path.join(PRODUCTION_STATE_PARENT,`static-state.${match[1]}`) || stateName!==`static-state.${match[1]}`) throw new Error('Production path identity mismatch');
   return {root:PRODUCTION_ROOT,stage:ctx.stage,state:ctx.state};
 }
 function verifyProductionContext(ctx) {
-  if(process.geteuid()!==0) throw Error('Root required');
+  if(process.geteuid()!==0) throw new Error('Root required');
   const selected=productionPaths(ctx);
   for(const dir of ['/','/root',PRODUCTION_STATE_PARENT,'/var','/var/www',PRODUCTION_ROOT]) ownedDirectory(dir,dir===PRODUCTION_STATE_PARENT);
   ownedDirectory(selected.stage,true);
-  if(fs.realpathSync(selected.root)!==selected.root || fs.realpathSync(selected.stage)!==selected.stage) throw Error('Production path alias refused');
+  if(fs.realpathSync(selected.root)!==selected.root || fs.realpathSync(selected.stage)!==selected.stage) throw new Error('Production path alias refused');
   if(fs.lstatSync(selected.state,{throwIfNoEntry:false})) ownedDirectory(selected.state,true);
   for(const relative of Object.values(SURFACES)) {
     let current=PRODUCTION_ROOT;
     for(const component of relative.split('/')) {
       current=path.join(current,component); ownedDirectory(current);
-      if(fs.realpathSync(current)!==current) throw Error('Production destination alias refused');
+      if(fs.realpathSync(current)!==current) throw new Error('Production destination alias refused');
     }
   }
   const machine=regular('/etc/machine-id');
-  if(!machine || (machine.mode & 0o022) || hash(machine.bytes)!==PRODUCTION_MACHINE_SHA) throw Error('Machine identity mismatch');
+  if(!machine || (machine.mode & 0o022) || hash(machine.bytes)!==PRODUCTION_MACHINE_SHA) throw new Error('Machine identity mismatch');
   return selected;
 }
 const hash = (b) => crypto.createHash('sha256').update(b).digest('hex');
 function syncDir(dir) { const fd=fs.openSync(dir,'r'); try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); } }
 function ownedDirectory(dir, privateOnly=false) {
   const st=fs.lstatSync(dir);
-  if (!st.isDirectory() || st.isSymbolicLink() || st.uid!==process.geteuid() || (st.mode & (privateOnly ? 0o077 : 0o022))) throw Error('Unsafe directory');
+  if (!st.isDirectory() || st.isSymbolicLink() || st.uid!==process.geteuid() || (st.mode & (privateOnly ? 0o077 : 0o022))) throw new Error('Unsafe directory');
 }
 function regular(file) {
   let fd;
@@ -46,12 +46,12 @@ function regular(file) {
   catch(e) { if(e.code==='ENOENT') return null; throw e; }
   try {
     const st=fs.fstatSync(fd);
-    if (!st.isFile() || st.nlink!==1 || st.uid!==process.geteuid() || st.size>64*1024*1024) throw Error('Unsafe file');
+    if (!st.isFile() || st.nlink!==1 || st.uid!==process.geteuid() || st.size>64*1024*1024) throw new Error('Unsafe file');
     return { bytes:fs.readFileSync(fd), mode:st.mode & 0o777 };
   } finally { fs.closeSync(fd); }
 }
 function segments(rel) {
-  if(typeof rel!=='string' || !rel || path.isAbsolute(rel) || rel.split('/').some(x=>!x || x==='.' || x==='..' || x.endsWith('.getprio-static-next'))) throw Error('Unsafe relative path');
+  if(typeof rel!=='string' || !rel || path.isAbsolute(rel) || rel.split('/').some(x=>!x || x==='.' || x==='..' || x.endsWith('.getprio-static-next'))) throw new Error('Unsafe relative path');
   return rel.split('/');
 }
 function dirPath(root, rel, missing=false) {
@@ -70,7 +70,7 @@ function enumerate(root, prefix='') {
     const full=path.join(root,d.name);
     if(d.isDirectory()) return enumerate(full,rel);
     const f=regular(full);
-    if(!f || (f.mode & 0o022) || !(f.mode & 0o004)) throw Error('Unsafe staged file mode');
+    if(!f || (f.mode & 0o022) || !(f.mode & 0o004)) throw new Error('Unsafe staged file mode');
     return [{rel,sha:hash(f.bytes),mode:f.mode}];
   });
 }
@@ -82,32 +82,32 @@ function writeExclusive(file, bytes, mode) {
 let fixtureTempCount=0;
 function writeAtomic(file, bytes, mode) {
   const tmp=file+'.getprio-static-next';
-  if(fs.existsSync(tmp) || fs.lstatSync(tmp,{throwIfNoEntry:false})) throw Error('Unresolved static temporary');
+  if(fs.existsSync(tmp) || fs.lstatSync(tmp,{throwIfNoEntry:false})) throw new Error('Unresolved static temporary');
   writeExclusive(tmp,bytes,mode);
   if(process.geteuid()!==0 && ++fixtureTempCount===Number(process.env.GETPRIO_STATIC_FIXTURE_KILL_AFTER_TEMP || 0)) process.kill(process.pid,'SIGKILL');
   fs.renameSync(tmp,file); syncDir(path.dirname(file));
 }
 function stateOf(file) { const f=regular(file); return f ? {sha:hash(f.bytes),mode:f.mode} : null; }
 function validateContext(ctx) {
-  if(!ctx || !ctx.root || !ctx.stage || !ctx.state) throw Error('Missing context');
+  if(!ctx || !ctx.root || !ctx.stage || !ctx.state) throw new Error('Missing context');
   const root=fs.realpathSync(ctx.root), stage=fs.realpathSync(ctx.stage);
-  if(process.geteuid()===0) throw Error('Production integration is not yet enabled');
-  if(!/^\/(?:private\/)?tmp\/getprio-static-transaction-[A-Za-z0-9]+$/.test(root) || stage!==path.join(root,'stage') || ctx.state!==path.join(ctx.root,'state')) throw Error('Synthetic context required');
+  if(process.geteuid()===0) throw new Error('Production integration is not yet enabled');
+  if(!/^\/(?:private\/)?tmp\/getprio-static-transaction-[A-Za-z0-9]+$/.test(root) || stage!==path.join(root,'stage') || ctx.state!==path.join(ctx.root,'state')) throw new Error('Synthetic context required');
   ownedDirectory(root,true); ownedDirectory(stage,true);
   return {root,stage,state:path.join(root,'state')};
 }
 function stagedInventory(ctx) {
-  if(!same(fs.readdirSync(ctx.stage).sort(),Object.keys(SURFACES).sort())) throw Error('Unexpected stage surface inventory');
+  if(!same(fs.readdirSync(ctx.stage).sort(),Object.keys(SURFACES).sort())) throw new Error('Unexpected stage surface inventory');
   const entries=[];
   for(const surface of Object.keys(SURFACES)) {
     const src=dirPath(ctx.stage,surface), files=enumerate(src);
-    if(!files.some(item=>item.rel==='index.html')) throw Error('Surface index missing');
+    if(!files.some(item=>item.rel==='index.html')) throw new Error('Surface index missing');
     for(const item of files) entries.push({surface,...item});
   }
   return entries;
 }
 function target(ctx, entry, missing=false) {
-  if(!Object.hasOwn(SURFACES,entry.surface)) throw Error('Unknown surface');
+  if(!Object.hasOwn(SURFACES,entry.surface)) throw new Error('Unknown surface');
   const parts=segments(entry.rel), parent=parts.slice(0,-1).join('/');
   const base=dirPath(ctx.root,SURFACES[entry.surface]);
   const dir=parent ? dirPath(base,parent,missing) : base;
@@ -117,8 +117,8 @@ function expectedState(record) { return record ? {sha:record.sha,mode:record.mod
 function same(a,b) { return JSON.stringify(a)===JSON.stringify(b); }
 function prepareUnlocked(ctxInput, inventoryDigest) {
   const ctx=validateContext(ctxInput), entries=stagedInventory(ctx);
-  if(!/^[a-f0-9]{64}$/.test(inventoryDigest) || hash(Buffer.from(JSON.stringify(entries)))!==inventoryDigest || !entries.length) throw Error('Inventory mismatch');
-  if(fs.lstatSync(ctx.state,{throwIfNoEntry:false})) throw Error('Existing transaction');
+  if(!/^[a-f0-9]{64}$/.test(inventoryDigest) || hash(Buffer.from(JSON.stringify(entries)))!==inventoryDigest || !entries.length) throw new Error('Inventory mismatch');
+  if(fs.lstatSync(ctx.state,{throwIfNoEntry:false})) throw new Error('Existing transaction');
   fs.mkdirSync(ctx.state,{mode:0o700}); syncDir(ctx.root);
   const records=[];
   for(const [i,e] of entries.entries()) {
@@ -132,7 +132,7 @@ function prepareUnlocked(ctxInput, inventoryDigest) {
 function load(ctxInput, anchor) {
   const ctx=validateContext(ctxInput); ownedDirectory(ctx.state,true);
   const m=regular(path.join(ctx.state,'manifest'));
-  if(!m || !/^[a-f0-9]{64}$/.test(anchor) || hash(m.bytes)!==anchor) throw Error('Manifest mismatch');
+  if(!m || !/^[a-f0-9]{64}$/.test(anchor) || hash(m.bytes)!==anchor) throw new Error('Manifest mismatch');
   return {ctx,records:JSON.parse(m.bytes.toString('utf8'))};
 }
 function ensureDirs(ctx, entry) {
@@ -145,28 +145,36 @@ function ensureDirs(ctx, entry) {
 }
 function publishUnlocked(ctxInput, anchor) {
   const {ctx,records}=load(ctxInput,anchor), current=stagedInventory(ctx);
-  if(!same(current,records.map(({surface,rel,sha,mode})=>({surface,rel,sha,mode})))) throw Error('Stage drift');
-  const captured=records.map((r)=>{const f=regular(path.join(ctx.stage,r.surface,...segments(r.rel))); if(!f || !same({sha:hash(f.bytes),mode:f.mode},expectedState(r))) throw Error('Stage drift'); return f.bytes;});
-  records.forEach(r=>{const p=target(ctx,r,true); if(!same(p ? stateOf(p) : null,r.old)) throw Error('Target drift');});
-  records.forEach((r,i)=>{ensureDirs(ctx,r); const p=target(ctx,r); if(!same(stateOf(p),r.old)) throw Error('Target drift'); writeAtomic(p,captured[i],r.mode);});
+  if(!same(current,records.map(({surface,rel,sha,mode})=>({surface,rel,sha,mode})))) throw new Error('Stage drift');
+  const captured=records.map((r)=>{const f=regular(path.join(ctx.stage,r.surface,...segments(r.rel))); if(!f || !same({sha:hash(f.bytes),mode:f.mode},expectedState(r))) throw new Error('Stage drift'); return f.bytes;});
+  records.forEach(r=>{const p=target(ctx,r,true); if(!same(p ? stateOf(p) : null,r.old)) throw new Error('Target drift');});
+  records.forEach((r,i)=>{ensureDirs(ctx,r); const p=target(ctx,r); if(!same(stateOf(p),r.old)) throw new Error('Target drift'); writeAtomic(p,captured[i],r.mode);});
 }
 function recoverUnlocked(ctxInput, anchor) {
   const {ctx,records}=load(ctxInput,anchor);
   const temporaries=[];
-  records.forEach((r,i)=>{const p=target(ctx,r,true), state=p ? stateOf(p) : null; if(!same(state,r.old) && !same(state,expectedState(r))) throw Error('Target drift'); if(r.old){const before=regular(path.join(ctx.state,`${i}.before`)); if(!before || before.mode!==0o600 || hash(before.bytes)!==r.old.sha) throw Error('Before-image mismatch');} if(p){const tmp=p+'.getprio-static-next', temp=stateOf(tmp); if(temp && !same(temp,r.old) && !same(temp,expectedState(r))) throw Error('Unknown static temporary'); if(temp) temporaries.push(tmp);}});
+  records.forEach((r,i)=>{const p=target(ctx,r,true), state=p ? stateOf(p) : null; if(!same(state,r.old) && !same(state,expectedState(r))) throw new Error('Target drift'); if(r.old){const before=regular(path.join(ctx.state,`${i}.before`)); if(!before || before.mode!==0o600 || hash(before.bytes)!==r.old.sha) throw new Error('Before-image mismatch');} if(p){const tmp=p+'.getprio-static-next', temp=stateOf(tmp); if(temp && !same(temp,r.old) && !same(temp,expectedState(r))) throw new Error('Unknown static temporary'); if(temp) temporaries.push(tmp);}});
   for(const tmp of temporaries){fs.unlinkSync(tmp);syncDir(path.dirname(tmp));}
   records.forEach((r,i)=>{const p=target(ctx,r,true); if(!p) return; if(r.old){const before=regular(path.join(ctx.state,`${i}.before`)); writeAtomic(p,before.bytes,r.old.mode);} else if(stateOf(p)){fs.unlinkSync(p);syncDir(path.dirname(p));}});
   // Created directories are deliberately retained until independently reviewed.
 }
 function withLock(input, action) {
   const {root}=validateContext(input), lock=path.join(root,'.static-transaction-lock');
-  try { fs.mkdirSync(lock,{mode:0o700}); } catch(e) { if(e.code==='EEXIST') throw Error('Static writer lock held or stale'); throw e; }
+  try { fs.mkdirSync(lock,{mode:0o700}); } catch(e) { if(e.code==='EEXIST') throw new Error('Static writer lock held or stale'); throw e; }
   const st=fs.lstatSync(lock); syncDir(root);
-  try { return action(); } finally {
+  let result;
+  let actionError;
+  try { result=action(); } catch (error) { actionError=error; }
+  try {
     const current=fs.lstatSync(lock);
-    if(current.ino!==st.ino || current.dev!==st.dev || !current.isDirectory()) throw Error('Static writer lock identity changed');
+    if(current.ino!==st.ino || current.dev!==st.dev || !current.isDirectory()) throw new Error('Static writer lock identity changed');
     fs.rmdirSync(lock); syncDir(root);
+  } catch (cleanupError) {
+    if(actionError) throw new AggregateError([actionError,cleanupError],'Static transaction and lock cleanup failed');
+    throw cleanupError;
   }
+  if(actionError) throw actionError;
+  return result;
 }
 const prepare=(ctx,...args)=>withLock(ctx,()=>prepareUnlocked(ctx,...args));
 const publish=(ctx,...args)=>withLock(ctx,()=>publishUnlocked(ctx,...args));
