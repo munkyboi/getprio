@@ -15,11 +15,25 @@ import unittest
 from unittest import mock
 
 SCRIPT = pathlib.Path(__file__).resolve().parents[1] / 'maintenance-622-bounded.py'
+APPLY = pathlib.Path(__file__).resolve().parent / 'fixtures/maintenance-622-synthetic-apply.py'
+RECOVER = pathlib.Path(__file__).resolve().parent / 'fixtures/maintenance-622-synthetic-recover.py'
 spec = importlib.util.spec_from_file_location('bounded', SCRIPT)
 bounded = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(bounded)
 
 class BasicTests(unittest.TestCase):
+    def test_production_entrypoint_rejects_synthetic_mode(self):
+        args = mock.Mock(production=False)
+        with mock.patch.object(bounded, 'parse_args', return_value=args), \
+             mock.patch.object(bounded, 'execute', side_effect=AssertionError('must not execute')):
+            with self.assertRaisesRegex(RuntimeError, 'production-only entry point'):
+                bounded.main()
+
+    def test_synthetic_entrypoint_rejects_production_mode(self):
+        result = subprocess.run(['python3', str(APPLY), '--production', '--app-root', '/tmp', '--candidate-src', '/tmp', '--maintenance', '/tmp', '--pm2', '/bin/true', '--pm2-home', '/tmp', '--expected-executable', '/bin/true', '--expected-args-json', '[]', '--health-url', 'http://127.0.0.1:5000/api/health', '--expected-old', 'x', '--expected-candidate', 'y', '--confirm-frozen', 'all-known-writers-frozen'], capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('Synthetic fixture stopped', result.stderr)
+
     def test_health_requires_complete_json_and_expected_revision(self):
         sha = 'a' * 40
         class Handler(BaseHTTPRequestHandler):
@@ -259,7 +273,7 @@ class SequenceTests(unittest.TestCase):
             server = HTTPServer(('127.0.0.1', 0), FakeHealth)
             thread = threading.Thread(target=server.serve_forever, daemon=True); thread.start()
             try:
-                args = ['python3', str(SCRIPT), '--app-root', str(app), '--candidate-src', str(candidate), '--maintenance', str(base / 'maintenance'), '--pm2', str(fake), '--expected-executable', '/usr/bin/fake', '--expected-args-json', '[\"fake\"]', '--pm2-home', str(pmhome), '--health-url', f'http://127.0.0.1:{server.server_port}/', '--expected-old', bounded.tree_hash(source), '--expected-candidate', bounded.tree_hash(candidate), '--confirm-frozen', 'all-known-writers-frozen']
+                args = ['python3', str(APPLY), '--app-root', str(app), '--candidate-src', str(candidate), '--maintenance', str(base / 'maintenance'), '--pm2', str(fake), '--expected-executable', '/usr/bin/fake', '--expected-args-json', '[\"fake\"]', '--pm2-home', str(pmhome), '--health-url', f'http://127.0.0.1:{server.server_port}/', '--expected-old', bounded.tree_hash(source), '--expected-candidate', bounded.tree_hash(candidate), '--confirm-frozen', 'all-known-writers-frozen']
                 result = subprocess.run(args, text=True, capture_output=True, timeout=30)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertNotIn('synthetic-only', result.stderr)
@@ -279,7 +293,7 @@ class RealPM2Tests(unittest.TestCase):
             fd = os.open(lock, os.O_RDWR | os.O_CREAT, 0o600)
             try:
                 fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                args = ['python3',str(SCRIPT),'--app-root',str(app),'--candidate-src',str(base/'unused'),'--maintenance',str(base/'maint'),'--pm2','/bin/true','--expected-executable','/bin/true','--expected-args-json','[]','--pm2-home',str(base/'pm2'),'--health-url','http://127.0.0.1:1/','--expected-old','x','--expected-candidate','y','--confirm-frozen','all-known-writers-frozen']
+                args = ['python3',str(APPLY),'--app-root',str(app),'--candidate-src',str(base/'unused'),'--maintenance',str(base/'maint'),'--pm2','/bin/true','--expected-executable','/bin/true','--expected-args-json','[]','--pm2-home',str(base/'pm2'),'--health-url','http://127.0.0.1:1/','--expected-old','x','--expected-candidate','y','--confirm-frozen','all-known-writers-frozen']
                 result = subprocess.run(args,text=True,capture_output=True,timeout=10)
                 self.assertNotEqual(result.returncode, 0); self.assertFalse((base/'maint').exists())
             finally: os.close(fd)
@@ -306,8 +320,8 @@ class RealPM2Tests(unittest.TestCase):
                     if bounded.healthy(url): break
                     time.sleep(.2)
                 self.assertTrue(bounded.healthy(url))
-                args = ['python3', str(SCRIPT), '--app-root', str(app), '--candidate-src', str(candidate), '--maintenance', str(base / 'maint'), '--pm2', pm2, '--expected-executable', '/usr/bin/python3', '--expected-args-json', json.dumps(['-m','http.server',str(port),'--bind','127.0.0.1']), '--pm2-home', str(pmhome), '--health-url', url, '--expected-old', bounded.tree_hash(source), '--expected-candidate', bounded.tree_hash(candidate), '--confirm-frozen', 'all-known-writers-frozen']
-                recover = SCRIPT.with_name('maintenance-622-recover.py')
+                args = ['python3', str(APPLY), '--app-root', str(app), '--candidate-src', str(candidate), '--maintenance', str(base / 'maint'), '--pm2', pm2, '--expected-executable', '/usr/bin/python3', '--expected-args-json', json.dumps(['-m','http.server',str(port),'--bind','127.0.0.1']), '--pm2-home', str(pmhome), '--health-url', url, '--expected-old', bounded.tree_hash(source), '--expected-candidate', bounded.tree_hash(candidate), '--confirm-frozen', 'all-known-writers-frozen']
+                recover = RECOVER
                 for stage in ('old-moved','candidate-moved','flag-written'):
                     maint=base/('maint-'+stage);stage_args=args[:];stage_args[stage_args.index(str(base/'maint'))]=str(maint)
                     interrupted=subprocess.run(stage_args,text=True,capture_output=True,timeout=100,env={**os.environ,'GETPRIO_BOUNDED_SYNTHETIC_KILL_AFTER':stage})
@@ -366,16 +380,16 @@ class ActualServerTests(unittest.TestCase):
         body = """
  let src=path.join(old,'backend/src'),next=path.join(candidate,'backend/src');
  const py="import importlib.util,sys;s=importlib.util.spec_from_file_location('m',sys.argv[1]);m=importlib.util.module_from_spec(s);s.loader.exec_module(m);print(m.tree_hash(sys.argv[2]));print(m.tree_hash(sys.argv[3]))";
- const helper=path.join(repo,'scripts/maintenance-622-bounded.py');
+ const helper=path.join(repo,'scripts/maintenance-622-bounded.py'), apply=path.join(repo,'scripts/tests/fixtures/maintenance-622-synthetic-apply.py');
  const hash=run('python3',['-c',py,helper,src,next]).trim().split('\\n');
  const argv=['-p',profile,path.join(old,'node_modules/.bin/tsx'),path.join(old,'backend/src/server.ts')];
- const argsFor=(maint)=>[helper,'--app-root',old,'--candidate-src',next,'--maintenance',maint,'--pm2',pm,'--expected-executable','/usr/bin/sandbox-exec','--expected-args-json',JSON.stringify(argv),'--pm2-home',path.join(root,'pm2'),'--health-url','http://127.0.0.1:%s/api/health','--expected-old',hash[0],'--expected-candidate',hash[1],'--confirm-frozen','all-known-writers-frozen'];
+ const argsFor=(maint)=>[apply,'--app-root',old,'--candidate-src',next,'--maintenance',maint,'--pm2',pm,'--expected-executable','/usr/bin/sandbox-exec','--expected-args-json',JSON.stringify(argv),'--pm2-home',path.join(root,'pm2'),'--health-url','http://127.0.0.1:%s/api/health','--expected-old',hash[0],'--expected-candidate',hash[1],'--confirm-frozen','all-known-writers-frozen'];
  for(const stage of ['old-moved','candidate-moved','flag-written']){
    const maint=path.join(root,'maint-'+stage);
    const killed=cp.spawnSync('python3',argsFor(maint),{cwd:old,env:{...env,GETPRIO_BOUNDED_SYNTHETIC_KILL_AFTER:stage},timeout:120000,encoding:'utf8'});
    if(killed.signal!=='SIGKILL'||!fs.existsSync(path.join(maint,'phase-prepared')))throw Error('interruption not captured');
    const manifestHash=sha(fs.readFileSync(path.join(maint,'manifest.json')));
-   const recover=path.join(repo,'scripts/maintenance-622-recover.py');
+   const recover=path.join(repo,'scripts/tests/fixtures/maintenance-622-synthetic-recover.py');
    run('python3',[recover,'--app-root',old,'--maintenance',maint,'--manifest-sha256',manifestHash,'--pm2',pm,'--expected-executable','/usr/bin/sandbox-exec','--expected-args-json',JSON.stringify(argv),'--pm2-home',path.join(root,'pm2'),'--health-url','http://127.0.0.1:%s/api/health','--confirm-frozen','all-known-writers-frozen','--confirm-quiescent','pm2-daemon-and-rpc-quiescent'],{cwd:old,env,timeout:120000});
    if(!fs.existsSync(next))fs.cpSync(path.join(maint,'failed-src'),next,{recursive:true});
    const verified=run('python3',['-c',py,helper,src,next]).trim().split('\\n');if(verified[0]!==hash[0]||verified[1]!==hash[1])throw Error('source restore mismatch');

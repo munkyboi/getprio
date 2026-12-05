@@ -382,7 +382,7 @@ def shared_lock_path(root, production):
     return pathlib.Path('/root/.getprio-maintenance-622.lock') if production else root / '.maintenance-622.lock'
 
 
-def main():
+def parse_args():
     parser = argparse.ArgumentParser()
     parser.add_argument('--app-root', required=True, type=pathlib.Path)
     parser.add_argument('--candidate-src', required=True, type=pathlib.Path)
@@ -399,7 +399,10 @@ def main():
     parser.add_argument('--expected-old', required=True)
     parser.add_argument('--expected-candidate', required=True)
     parser.add_argument('--confirm-frozen', choices=['all-known-writers-frozen'], required=True)
-    args = parser.parse_args()
+    return parser.parse_args()
+
+
+def execute(args):
     root = args.app_root.resolve(strict=True)
     pm2_home = args.pm2_home.resolve(strict=True)
     synthetic_root = str(pathlib.Path('/tmp').resolve() / 'getprio-bounded-rollout-test-')
@@ -510,6 +513,13 @@ def main():
     validate_listener(args.health_url, candidate_pid)
     phase(maint, 'health-ok')
     print('Candidate health passed. Retain maintenance files and complete independent validation before releasing the writer freeze.')
+
+
+def main():
+    args = parse_args()
+    if not args.production or os.geteuid() != 0:
+        raise RuntimeError('production-only entry point')
+    execute(args)
 
 
 if __name__ == '__main__':

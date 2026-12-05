@@ -43,7 +43,7 @@ def check_stopped(pm2, root, exe, arguments):
     if meta.get('status') != 'stopped': raise RuntimeError('PM2 app must be stopped before recovery')
 
 
-def run():
+def parse_args():
     p = argparse.ArgumentParser()
     p.add_argument('--app-root', required=True, type=pathlib.Path)
     p.add_argument('--maintenance', required=True, type=pathlib.Path)
@@ -58,7 +58,10 @@ def run():
     p.add_argument('--confirm-quiescent', required=True, choices=['pm2-daemon-and-rpc-quiescent'])
     p.add_argument('--production', action='store_true')
     p.add_argument('--host-id-sha256')
-    args = p.parse_args()
+    return p.parse_args()
+
+
+def execute(args):
     root = args.app_root.resolve(strict=True)
     maint = args.maintenance.resolve(strict=True)
     home = args.pm2_home.resolve(strict=True)
@@ -149,6 +152,13 @@ def run():
     else: raise RuntimeError('recovered service unhealthy')
     base.validate_listener(args.health_url, pid)
     print('Recovery health passed. Retain marker and backups for independent verification.')
+
+
+def run():
+    args = parse_args()
+    if not args.production or os.geteuid() != 0:
+        raise RuntimeError('production-only entry point')
+    execute(args)
 
 
 if __name__ == '__main__':
