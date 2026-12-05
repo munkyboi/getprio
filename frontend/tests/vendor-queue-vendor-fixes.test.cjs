@@ -137,7 +137,8 @@ test('service-first catalog exposes service headings before named choices', () =
 test('sequential shows individual visible duration and hides shared count; hidden policy shows neither input', () => {
   const options=optionsFor(Date.now());
   const initial={customerName:'Customer',customerEmail:'',customerPhone:'',notes:'',catalogRevision:null,executionMode:'sequential',selections:selection(1)};
-  const render=()=>renderToStaticMarkup(React.createElement(VendorToastProvider,null,React.createElement(NamedQueuePlanDialog,{initial,options:[],v4Options:options,resourceCatalog:[],catalogRevision:'catalog-4',mode:'draft',busy:false,uncertain:false,error:'',publishAvailable:false,onClose(){},onSave:async()=>{},onPublish:async()=>{},onAmend:async()=>{},onRetry:async()=>{}})));
+  const resources=[{id:'court-1',name:'Court 1',category:'Courts',serviceId:'court-service',durationBaseMinutes:60,active:true,assignmentMode:'named'}];
+  const render=()=>renderToStaticMarkup(React.createElement(VendorToastProvider,null,React.createElement(NamedQueuePlanDialog,{initial,options:[],v4Options:options,resourceCatalog:resources,catalogRevision:'catalog-4',mode:'draft',busy:false,uncertain:false,error:'',publishAvailable:false,onClose(){},onSave:async()=>{},onPublish:async()=>{},onAmend:async()=>{},onRetry:async()=>{}})));
   assert.match(render(),/Duration count for Court 1/);assert.doesNotMatch(render(),/request-duration-control/);
   options.services[0].durationPolicy={...options.services[0].durationPolicy,visible:false,mode:'fixed',minCount:1,maxCount:1,defaultCount:1};
   assert.doesNotMatch(render(),/Duration count for Court 1|request-duration-control/);

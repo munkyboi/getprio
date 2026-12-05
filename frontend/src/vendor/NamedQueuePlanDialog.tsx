@@ -194,7 +194,10 @@ export function NamedQueuePlanDialog({
   const [invalidStep, setInvalidStep] = useState<RequestStep | null>(null);
   const [resourceSearch, setResourceSearch] = useState("");
   const [resourceFilter, setResourceFilter] = useState("all");
-  const [expandedServices, setExpandedServices] = useState<string[]>([]);
+  const [expandedServices, setExpandedServices] = useState<string[]>(() => initial.selections.flatMap(selection => {
+    if (!selection.directResource) return [`service:${selection.serviceId}`];
+    return (resourceCatalog || []).filter(item=>item.extraServiceId===selection.serviceId).map(item=>`extra:${item.parentServiceId}:${item.extraServiceId}`);
+  }));
   const notifications = useVendorNotifications();
   const lastResponseError = useRef("");
   useEffect(() => {
@@ -826,7 +829,13 @@ export function NamedQueuePlanDialog({
                             <strong>Configured rate</strong>
                             <span className="ops-muted">{item.category} · {item.durationBaseMinutes} min base{item.extraServiceId ? " · Extra" : ""}</span>
                           </button>;
-                            })}</div> : null}
+                            })}
+                            {draft.executionMode === "sequential" ? group.items.map(item => {
+                              const selected = selectedResourceCard(item);
+                              const selectedPolicy = selected && selectionDurationPolicy(selected.row, v4Options);
+                              if (!selected || !selectedPolicy?.visible) return null;
+                              return <div className="request-item-duration v:min-w-0" key={`duration:${selected.resource.courtSelectionId}`}><QueueDurationCount label={`Duration count for ${item.name}`} value={selected.resource.durationCount || ""} policy={selectedPolicy} capturedRevision={selected.resource.durationPolicyRevision || ""} capturedBaseMinutes={selected.resource.durationBaseMinutes} disabled={busy || uncertain} onChange={value=>updateOneDurationCount(selected.row.serviceSelectionId,selected.resource.courtSelectionId,value)} /></div>;
+                            }) : null}</div> : null}
                           </section>;
                         })}
                         {!serviceGroups.length ? <p className="ops-muted">No services match your search.</p> : null}
@@ -859,7 +868,7 @@ export function NamedQueuePlanDialog({
     <Button type="button" variant="outline" size="icon" aria-label={`Move ${name} up`} disabled={busy || uncertain || resourceIndex === 0} onClick={() => reorderSelection(selectionId, resource.courtSelectionId, -1)}>↑</Button>
     <Button type="button" variant="outline" size="icon" aria-label={`Move ${name} down`} disabled={busy || uncertain || resourceIndex === selection.courts.length - 1} onClick={() => reorderSelection(selectionId, resource.courtSelectionId, 1)}>↓</Button>
   </span> : null}
-</div> : null}{draft.executionMode === "sequential" && policy?.durationPolicy?.visible ? <div className="request-item-duration v:min-w-0"><QueueDurationCount label={`Duration count for ${name}`} value={resource.durationCount || ""} policy={policy.durationPolicy} capturedRevision={resource.durationPolicyRevision || ""} capturedBaseMinutes={resource.durationBaseMinutes} disabled={busy || uncertain} onChange={value=>updateOneDurationCount(selectionId,resource.courtSelectionId,value)} /></div> : null}<div className="service-order-item-meta">{pooled ? <div className="service-order-stepper" aria-label={`${name} quantity`}><Button type="button" variant="ghost" size="icon" aria-label={`Decrease ${name} quantity`} disabled={busy || uncertain || quantity <= quantityMin} onClick={() => updateResourceQuantity(selectionId, resource.courtSelectionId, Math.max(quantityMin, quantity - 1))}>−</Button><span aria-live="polite">{quantity}</span><Button type="button" variant="ghost" size="icon" aria-label={`Increase ${name} quantity`} disabled={busy || uncertain || quantity >= quantityMax} onClick={() => updateResourceQuantity(selectionId, resource.courtSelectionId, Math.min(quantityMax, quantity + 1))}>+</Button></div> : null}<span className="service-order-duration">{resource.durationCount || "1"} × {resource.durationBaseMinutes || policy?.durationPolicy?.baseMinutes || catalogItem?.durationBaseMinutes || 1} min</span><Button type="button" variant="ghost" size="icon" aria-label={`Remove ${name}`} disabled={busy || uncertain} onClick={() => removeResourceCard(selectionId, resource.courtSelectionId)}>×</Button></div></div>; })}
+</div> : null}<div className="service-order-item-meta">{pooled ? <div className="service-order-stepper" aria-label={`${name} quantity`}><Button type="button" variant="ghost" size="icon" aria-label={`Decrease ${name} quantity`} disabled={busy || uncertain || quantity <= quantityMin} onClick={() => updateResourceQuantity(selectionId, resource.courtSelectionId, Math.max(quantityMin, quantity - 1))}>−</Button><span aria-live="polite">{quantity}</span><Button type="button" variant="ghost" size="icon" aria-label={`Increase ${name} quantity`} disabled={busy || uncertain || quantity >= quantityMax} onClick={() => updateResourceQuantity(selectionId, resource.courtSelectionId, Math.min(quantityMax, quantity + 1))}>+</Button></div> : null}<span className="service-order-duration">{resource.durationCount || "1"} × {resource.durationBaseMinutes || policy?.durationPolicy?.baseMinutes || catalogItem?.durationBaseMinutes || 1} min</span><Button type="button" variant="ghost" size="icon" aria-label={`Remove ${name}`} disabled={busy || uncertain} onClick={() => removeResourceCard(selectionId, resource.courtSelectionId)}>×</Button></div></div>; })}
                     {!draft.selections.some((selection) => selection.courts.length) ? <p className="ops-muted">Choose a service and add its resources to the order.</p> : null}
                   </div>
                   <div className="service-order-footer">
