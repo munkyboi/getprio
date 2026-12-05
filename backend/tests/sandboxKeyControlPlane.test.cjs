@@ -91,3 +91,23 @@ test("requires verified TLS for remote databases and rejects weak TLS modes", ()
   assert.doesNotThrow(() => createPrimaryClientFactory({ connectionString: "postgres://db.example/control?sslmode=verify-full", Client: SyntheticClient, timeoutMs: 500 }));
   assert.doesNotThrow(() => createPrimaryClientFactory({ connectionString: "postgres://127.0.0.1/control?sslmode=disable", Client: SyntheticClient, timeoutMs: 500 }));
 });
+
+test("duplicate client rejection cannot close an active authorization", async () => {
+  let release;
+  let ended = 0;
+  const original = clients({ queries: [] })();
+  const initialQuery = original.query;
+  original.end = async () => { ended++; };
+  original.query = async (sql, params) => {
+    if (sql === "SELECT hold") await new Promise((resolve) => { release = resolve; });
+    return initialQuery(sql, params);
+  };
+  const query = createPrimaryQuery({ createClient: () => original });
+  const active = query("SELECT hold", []);
+  while (!release) await new Promise((resolve) => setImmediate(resolve));
+  await assert.rejects(query("SELECT hold", []), /unavailable/);
+  assert.equal(ended, 0);
+  release();
+  await active;
+  assert.equal(ended, 1);
+});

@@ -11,12 +11,14 @@ function createPrimaryQuery({ createClient, timeoutMs = 3000 }) {
   const seen = new WeakSet();
   return async function query(sql, params) {
     let client;
+    let owned = false;
     let transactionStarted = false;
     try {
       client = createClient();
       if (!client || typeof client !== "object" || seen.has(client) || typeof client.connect !== "function" ||
           typeof client.query !== "function" || typeof client.end !== "function") throw new Error("invalid client");
       seen.add(client);
+      owned = true;
       await client.connect();
       await client.query("BEGIN ISOLATION LEVEL READ COMMITTED READ ONLY");
       transactionStarted = true;
@@ -43,7 +45,7 @@ function createPrimaryQuery({ createClient, timeoutMs = 3000 }) {
       if (transactionStarted) { try { await client.query("ROLLBACK"); } catch { /* Preserve the original generic failure. */ } }
       throw new Error("Sandbox authorization is unavailable.");
     } finally {
-      if (client && typeof client.end === "function") { try { await client.end(); } catch { /* Preserve the original generic failure. */ } }
+      if (owned && client && typeof client.end === "function") { try { await client.end(); } catch { /* Preserve the original generic failure. */ } }
     }
   };
 }
