@@ -21,7 +21,7 @@ test("rejects replaced or writable role file and close failures", () => {
   const restore = fixture(); try { fs.closeSync = () => { throw Error("private"); }; assert.throws(() => loadSandboxAccountBaseline(release), /unavailable/); } finally { restore(); }
 });
 test("fails if role evidence expires during the identity query", async () => {
-  const restore = fixture({ expiresAt: Date.now() + 20 }); try { const baseline = loadSandboxAccountBaseline(release); await assert.rejects(verifySandboxAccountConnection({ query: async () => { await new Promise(done => setTimeout(done, 30)); return { rows: [{ cluster_id: "11", database_id: "22", role_id: "33", replica: false }] }; } }, baseline)); } finally { restore(); }
+  const restore = fixture(); const now = Date.now; try { const baseline = loadSandboxAccountBaseline(release); await assert.rejects(verifySandboxAccountConnection({ query: async () => { Date.now = () => baseline.expiresAt; return { rows: [{ cluster_id: "11", database_id: "22", role_id: "33", replica: false }] }; } }, baseline)); } finally { Date.now = now; restore(); }
 });
 
 test("rejects a role file rewritten during the read", () => {
