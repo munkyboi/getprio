@@ -1,6 +1,5 @@
 'use strict';
 
-const { execFileSync } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -35,8 +34,6 @@ function assertPreservedRoot(root, relative) {
   }
 }
 
-const sensitiveKeys = ['JWT_SECRET', 'LEGACY_SHARED_SECRET_COMPATIBILITY', 'CSRF_SECRET', 'MFA_ENCRYPTION_SECRET', 'MFA_RECOVERY_PEPPER', 'DEVELOPER_API_KEY_PEPPER', 'LOCAL_API_PROFILE', 'DATABASE_URL', 'DATABASE_SSL', 'DATABASE_SSL_CA', 'DATABASE_SSL_CA_FILE', 'GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET', 'FACEBOOK_APP_ID', 'FACEBOOK_APP_SECRET', 'APPLE_CLIENT_ID', 'APPLE_TEAM_ID', 'APPLE_KEY_ID', 'APPLE_PRIVATE_KEY'];
-
 function effectiveEnvironment(inherited, files) {
   const effective = { ...inherited };
   for (const values of files.slice(0, 2)) {
@@ -66,49 +63,6 @@ function validatePatch(text) {
   if (found.size !== allowedPatchKeys.size) throw new Error('Incomplete deployment patch');
 }
 
-function assertRuntimeConfig(root, patchFile) {
-  const processes = JSON.parse(execFileSync('pm2', ['jlist'], { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 }));
-  const matches = processes.filter((item) => item.name === 'getprio-api' && item.pm2_env?.status === 'online');
-  if (matches.length !== 1 || !Number.isInteger(matches[0].pid) || matches[0].pid <= 0) throw new Error('Expected one online production API process');
-  const meta = matches[0].pm2_env;
-  const inherited = meta.env || meta;
-  const environ = Object.fromEntries(fs.readFileSync(`/proc/${matches[0].pid}/environ`).toString().split('\0').filter(Boolean).map((line) => {
-    const index = line.indexOf('=');
-    return [line.slice(0, index), line.slice(index + 1)];
-  }));
-  if (sensitiveKeys.some((key) => (inherited[key] || '') !== (environ[key] || ''))) throw new Error('Production runtime environment disagrees with PM2 metadata');
-  const dotenv = require(require.resolve('dotenv', { paths: [path.join(root, 'backend')] }));
-  const files = ['.env', 'backend/.env', '.env.local', 'backend/.env.local'].map((name) => {
-    try { return dotenv.parse(fs.readFileSync(path.join(root, name))); }
-    catch (error) { if (error.code === 'ENOENT') return {}; throw error; }
-  });
-  const current = effectiveEnvironment(inherited, files);
-  assertLegacyConfig(current);
-  // The remote deployment shell exports raw dotenv entries before PM2
-  // --update-env. Predict that same environment and reject any change to
-  // protected values, including overrides from the deployment shell.
-  const patchText = fs.readFileSync(patchFile, 'utf8');
-  validatePatch(patchText);
-  const patch = dotenv.parse(patchText);
-  if (sensitiveKeys.some((key) => Object.hasOwn(patch, key))) throw new Error('Deployment patch changes a protected runtime setting');
-  const shell = { ...process.env };
-  let rootText = '';
-  try { rootText = fs.readFileSync(path.join(root, '.env'), 'utf8'); }
-  catch (error) { if (error.code !== 'ENOENT') throw error; }
-  for (const line of rootText.split(/\r?\n/)) {
-    if (/^\s*(?:#|$)/.test(line)) continue;
-    const match = line.match(/^\s*([^=]+?)\s*=(.*)$/);
-    if (!match) throw new Error('Invalid production dotenv entry');
-    const key = match[1].trim();
-    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) throw new Error('Invalid production dotenv name');
-    if (shell[key] === undefined) shell[key] = match[2];
-  }
-  const projected = effectiveEnvironment({ ...inherited, ...shell }, files);
-  assertLegacyConfig(projected);
-  if (sensitiveKeys.some((key) => (current[key] || '') !== (projected[key] || ''))) throw new Error('Restart would change a protected runtime setting');
-  return current;
-}
-
 function assertMigrationInventory(repo, applied) {
   if (!repo.length) throw new Error('Target migration inventory is empty');
   const expected = new Set(repo);
@@ -128,6 +82,7 @@ function assertExplicitDatabaseTarget(databaseUrl, environments) {
 }
 
 async function assertTargetSchema(root, targetSchemaDir, current) {
+  if (process.geteuid() === 0) throw new Error('Production schema preflight is not integrated');
   const migrationDir = path.join(targetSchemaDir, 'database/migrations');
   const entries = fs.readdirSync(migrationDir, { withFileTypes: true });
   if (entries.some((entry) => entry.name.endsWith('.sql') && !entry.isFile())) throw new Error('Unsafe migration inventory');
@@ -147,23 +102,8 @@ async function assertTargetSchema(root, targetSchemaDir, current) {
   } finally { await client.end(); }
 }
 
-async function main(root, patchFile, targetSchemaDir) {
-  if (!root || !path.isAbsolute(root)) throw new Error('Absolute application directory required');
-  for (const relative of preservedRoots) assertPreservedRoot(root, relative);
-  if (!patchFile || !path.isAbsolute(patchFile)) throw new Error('Absolute deployment patch required');
-  const current = assertRuntimeConfig(root, patchFile);
-  const result = execFileSync('git', ['-C', root, 'status', '--porcelain=v1', '-z', '--untracked-files=all'], {
-    env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' },
-    maxBuffer: 16 * 1024 * 1024,
-  });
-  if (classifyStatus(result).length) throw new Error('Unexpected checkout drift; deployment stopped before configuration changes');
-  if (!targetSchemaDir || !path.isAbsolute(targetSchemaDir) || !current.DATABASE_URL) throw new Error('Target migration inventory and database configuration required');
-  assertExplicitDatabaseTarget(current.DATABASE_URL, [process.env, current]);
-  await assertTargetSchema(root, targetSchemaDir, current);
-}
-
 if (require.main === module) {
   console.error('Production preflight is not integrated; deployment remains held');
   process.exitCode = 1;
 }
-module.exports = { main, classifyStatus, assertPreservedRoot, effectiveEnvironment, assertLegacyConfig, validatePatch, allowedPatchKeys, assertMigrationInventory, assertTargetSchema, assertExplicitDatabaseTarget };
+module.exports = { classifyStatus, assertPreservedRoot, effectiveEnvironment, assertLegacyConfig, validatePatch, allowedPatchKeys, assertMigrationInventory, assertTargetSchema, assertExplicitDatabaseTarget };
