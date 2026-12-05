@@ -34,6 +34,13 @@ function publishFixture({ directory, raw, previousDigest }) {
     fixtureDirectory(directory);
     if (previous() !== previousDigest) throw new Error();
     fs.renameSync(tempPath, dest); tempPath = undefined;
+    const directoryIdentity = fs.lstatSync(directory);
+    const directoryFd = fs.openSync(directory, fs.constants.O_RDONLY | fs.constants.O_DIRECTORY | fs.constants.O_NOFOLLOW);
+    try {
+      const opened = fs.fstatSync(directoryFd);
+      if (!opened.isDirectory() || opened.dev !== directoryIdentity.dev || opened.ino !== directoryIdentity.ino) throw new Error();
+      fs.fsyncSync(directoryFd);
+    } finally { fs.closeSync(directoryFd); }
     result = hash(raw);
   } catch {
     failed = true;

@@ -24,3 +24,10 @@ test("retains a replaced lock and reports failure", (t) => {
   try { assert.throws(() => publishFixture({ directory, raw: '{}', previousDigest: null })); assert.equal(fs.readFileSync(lock, "utf8"), "replacement"); }
   finally { fs.renameSync = original; }
 });
+
+test("directory sync failure is reported after publication", (t) => {
+  const directory = fixture(t); const original = fs.fsyncSync; let count = 0;
+  fs.fsyncSync = (fd) => { if (++count === 2) throw Error("failure"); return original(fd); };
+  try { assert.throws(() => publishFixture({ directory, raw: '{}', previousDigest: null })); assert.equal(fs.readFileSync(path.join(directory, "baseline.json"), "utf8"), '{}'); }
+  finally { fs.fsyncSync = original; }
+});
