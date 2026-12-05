@@ -12,7 +12,7 @@ function owned(stat, directory) {
     (directory ? stat.isDirectory() : stat.isFile());
 }
 function loadSandboxBaseline(release) {
-  let fd;
+  let fd; let verified; let failed = false;
   try {
     if (typeof release !== "string" || !/^[a-f0-9]{40}$/.test(release) || !fs.constants.O_NOFOLLOW) throw new Error();
     for (const directory of DIRECTORIES) if (!owned(fs.lstatSync(directory), true)) throw new Error();
@@ -29,11 +29,12 @@ function loadSandboxBaseline(release) {
     const now = Date.now();
     if (!Number.isSafeInteger(baseline.issuedAt) || !Number.isSafeInteger(baseline.expiresAt) || baseline.issuedAt > now ||
         baseline.expiresAt <= now || baseline.expiresAt <= baseline.issuedAt || baseline.expiresAt - baseline.issuedAt > 15 * 60 * 1000) throw new Error();
-    return Object.freeze(baseline);
+    verified = Object.freeze(baseline);
   } catch {
-    throw new Error("Sandbox baseline verification failed.");
-  } finally {
-    if (fd !== undefined) { try { fs.closeSync(fd); } catch { throw new Error("Sandbox baseline verification failed."); } }
+    failed = true;
   }
+  if (fd !== undefined) { try { fs.closeSync(fd); } catch { failed = true; } }
+  if (failed) throw new Error("Sandbox baseline verification failed.");
+  return verified;
 }
 module.exports = { loadSandboxBaseline };
