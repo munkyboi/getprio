@@ -18,7 +18,7 @@ async function measureSandboxBaseline({ productionUrl, sandboxUrl, productionDat
     for (const create of [createProduction, createSandbox]) {
       const client = create(); clients.push(client);
       await bounded(() => client.connect());
-      await bounded(() => client.query("BEGIN ISOLATION LEVEL READ COMMITTED READ ONLY"));
+      await bounded(() => client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY"));
       const settings = await bounded(() => client.query(`SELECT name, setting FROM pg_settings WHERE name IN ('statement_timeout', 'idle_in_transaction_session_timeout')`));
       if (!settings || !Array.isArray(settings.rows) || settings.rows.length !== 2 ||
           !["statement_timeout", "idle_in_transaction_session_timeout"].every((name) => settings.rows.some((row) =>
