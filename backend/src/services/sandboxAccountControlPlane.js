@@ -6,7 +6,13 @@ const { createSandboxAccountAuthority } = require("./sandboxAccountAuthority");
 // identities, protect credentials and enforce service/socket limits.
 const GUARD = `SELECT current_schemas(false) = ARRAY['public']::name[]
  AND pg_my_temp_schema() = 0 AND NOT has_database_privilege(current_user, current_database(), 'TEMP')
- AND NOT has_schema_privilege(current_user, 'public', 'CREATE') AND NOT EXISTS (
+ AND NOT has_schema_privilege(current_user, 'public', 'CREATE')
+ AND NOT EXISTS (SELECT 1 FROM pg_namespace n WHERE n.nspname NOT IN ('public','pg_catalog','information_schema')
+   AND n.nspname NOT LIKE 'pg_toast%' AND n.nspname NOT LIKE 'pg_temp_%'
+   AND (has_schema_privilege(current_user, n.oid, 'USAGE') OR has_schema_privilege(current_user, n.oid, 'CREATE')))
+ AND NOT EXISTS (SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+   WHERE n.nspname = 'public' AND has_function_privilege(current_user, p.oid, 'EXECUTE'))
+ AND NOT EXISTS (
   SELECT 1 FROM unnest(ARRAY['users','developer_project_test_accounts','developer_projects','developer_accounts']) AS t(name)
   WHERE has_table_privilege(current_user, name, 'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
      OR has_any_column_privilege(current_user, name, 'INSERT,UPDATE,REFERENCES')
