@@ -108,3 +108,30 @@ test('writer lock remains held by executor if supervisor is killed',async()=>{
   fs.rmSync(c.root,{recursive:true,force:true});
  }
 });
+
+test('state parent fsync failure stops preparation before publishing',()=>{
+ const c=fixture(), original=fs.fsyncSync;
+ fs.mkdirSync(path.join(c.root,'state-parent'),{mode:0o700}); c.state=path.join(c.root,'state-parent','state');
+ try {
+  const parent=fs.statSync(path.dirname(c.state)); let injected=false;
+  fs.fsyncSync=(fd)=>{const info=fs.fstatSync(fd); if(!injected && fs.existsSync(c.state) && info.dev===parent.dev && info.ino===parent.ino){injected=true;throw new Error('injected state parent fsync failure');} return original(fd);};
+  assert.throws(()=>setup(c),/injected state parent fsync failure/); assert.equal(injected,true);
+  assert.equal(fs.readFileSync(path.join(c.root,txn.SURFACES.frontend,'index.html'),'utf8'),'old-frontend');
+ } finally {fs.fsyncSync=original;fs.rmSync(c.root,{recursive:true,force:true});}
+});
+
+test('separate state parent supports recovery and rejects unsafe permissions',()=>{
+ const c=fixture(); fs.mkdirSync(path.join(c.root,'state-parent'),{mode:0o700}); c.state=path.join(c.root,'state-parent','state');
+ try { const anchor=setup(c); txn.publish(c,anchor); txn.recover(c,anchor);
+  assert.equal(fs.readFileSync(path.join(c.root,txn.SURFACES.vendor,'index.html'),'utf8'),'old-vendor');
+  fs.chmodSync(path.dirname(c.state),0o777); assert.throws(()=>txn.recover(c,anchor),/Unsafe directory/);
+ } finally {fs.chmodSync(path.dirname(c.state),0o700);fs.rmSync(c.root,{recursive:true,force:true});}
+});
+
+test('synthetic root aliases are resolved before recovery state creation',()=>{
+ const c=fixture(), alias=c.root+'-alias', original=fs.mkdirSync; fs.symlinkSync(c.root,alias);
+ const alt={root:alias,stage:path.join(alias,'stage'),state:path.join(alias,'state')}; let created;
+ try { fs.mkdirSync=(p,...args)=>{if(String(p).endsWith('/state'))created=String(p);return original(p,...args);};
+  setup(alt); assert.equal(created,path.join(fs.realpathSync(c.root),'state'));
+ } finally {fs.mkdirSync=original;fs.unlinkSync(alias);fs.rmSync(c.root,{recursive:true,force:true});}
+});

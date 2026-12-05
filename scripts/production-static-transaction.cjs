@@ -92,9 +92,10 @@ function validateContext(ctx) {
   if(!ctx || !ctx.root || !ctx.stage || !ctx.state) throw new Error('Missing context');
   const root=fs.realpathSync(ctx.root), stage=fs.realpathSync(ctx.stage);
   if(process.geteuid()===0) throw new Error('Production integration is not yet enabled');
-  if(!/^\/(?:private\/)?tmp\/getprio-static-transaction-[A-Za-z0-9]+$/.test(root) || stage!==path.join(root,'stage') || ctx.state!==path.join(ctx.root,'state')) throw new Error('Synthetic context required');
+  if(!/^\/(?:private\/)?tmp\/getprio-static-transaction-[A-Za-z0-9]+$/.test(root) || stage!==path.join(root,'stage') || ![path.join(ctx.root,'state'),path.join(ctx.root,'state-parent','state')].includes(ctx.state)) throw new Error('Synthetic context required');
   ownedDirectory(root,true); ownedDirectory(stage,true);
-  return {root,stage,state:path.join(root,'state')};
+  if(ctx.state===path.join(ctx.root,'state-parent','state')) ownedDirectory(path.join(root,'state-parent'),true);
+  return {root,stage,state:path.join(root,path.relative(ctx.root,ctx.state))};
 }
 function stagedInventory(ctx) {
   const stagedNames=fs.readdirSync(ctx.stage), expectedNames=Object.keys(SURFACES);
@@ -120,7 +121,7 @@ function prepareUnlocked(ctxInput, inventoryDigest) {
   const ctx=validateContext(ctxInput), entries=stagedInventory(ctx);
   if(!/^[a-f0-9]{64}$/.test(inventoryDigest) || hash(Buffer.from(JSON.stringify(entries)))!==inventoryDigest || !entries.length) throw new Error('Inventory mismatch');
   if(fs.lstatSync(ctx.state,{throwIfNoEntry:false})) throw new Error('Existing transaction');
-  fs.mkdirSync(ctx.state,{mode:0o700}); syncDir(ctx.root);
+  fs.mkdirSync(ctx.state,{mode:0o700}); syncDir(path.dirname(ctx.state));
   const records=[];
   for(const [i,e] of entries.entries()) {
     const dest=target(ctx,e,true), before=dest ? regular(dest) : null;
