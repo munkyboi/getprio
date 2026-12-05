@@ -1,0 +1,17 @@
+name: Runtime lock prerequisite tests
+on:
+  pull_request:
+    paths:
+      - 'scripts/getprio-runtime-lock.py'
+      - 'scripts/tests/test-runtime-lock-pr.py'
+      - '.github/workflows/runtime-lock-pr-tests.yml'
+permissions:
+  contents: read
+jobs:
+  synthetic-lock:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run isolated lock tests
+        run: python3 scripts/tests/test-runtime-lock-pr.py
