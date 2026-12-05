@@ -25,9 +25,10 @@ jobs:
           COPY getprio-lock-install.py getprio-runtime-lock.py test.py /fixture/
           ENTRYPOINT ["/usr/local/bin/python", "/fixture/test.py"]
           EOF
-          docker pull python:3.12.8-slim-bookworm@sha256:2199a62885a12290dc9c5be3ca0681d367576ab7bf037da120e564723292a2f0
-          docker build --network none --pull=false -t getprio-lock-root-fixture "$context"
-          docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
+          command -v podman
+          podman pull python:3.12.8-slim-bookworm@sha256:2199a62885a12290dc9c5be3ca0681d367576ab7bf037da120e564723292a2f0
+          podman build --network none --pull=never -t getprio-lock-root-fixture "$context"
+          podman run --rm --network none --no-hosts --no-hostname --dns=none --read-only --cap-drop ALL --security-opt no-new-privileges \
             --tmpfs /root:rw,nosuid,nodev,noexec,mode=0700 \
             --tmpfs /etc:rw,nosuid,nodev,noexec,mode=0755 \
             --tmpfs /tmp:rw,nosuid,nodev,noexec,mode=0700 getprio-lock-root-fixture
