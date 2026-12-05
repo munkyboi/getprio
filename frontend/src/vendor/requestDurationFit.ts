@@ -50,8 +50,42 @@ export function requestDurationFit(rows: NamedQueueServiceDraft[], options: Queu
   if (!Number.isSafeInteger(base) || base<=0 || (Number.isFinite(duration) && !Number.isSafeInteger(duration))) return unknown;
   let closesLabel: string;
   try { closesLabel = new Intl.DateTimeFormat(undefined,{hour:"numeric",minute:"2-digit",timeZone:window.timezone}).format(new Date(closes)); } catch {return unknown;}
-  if (!countPolicyIntersection(policies)) return {state:"incompatible" as const,message:"These resources need different durations. Review your selections.",closesLabel,remaining,remainingMs,policies};
-  const countBounds=countPolicyIntersection(policies,Math.floor(remaining/base));
-  if(!countBounds) return {state:"no_fit" as const,message:"There isn't enough time for this request before closing. Save it as a draft or choose different resources.",closesLabel,remaining,remainingMs,policies};
-  return {state:"open" as const,message:Number.isFinite(duration)&&duration<=remaining?undefined:Number.isFinite(duration)?"There isn't enough time before closing. Choose a shorter duration.":"Enter a valid duration to check whether this request fits before closing.",closesLabel,remaining,remainingMs,policies,countBounds,duration,maximumMinutes:countBounds.max*base};
+  // Sequential resources retain independent counts and policy bounds. A shared
+  // intersection is only meaningful when all selections use the same count.
+  if (executionMode === "sequential") {
+    if (resources.some(resource => resource.base > remaining)) return {state:"no_fit" as const,message:"There isn't enough time for this request before closing. Save it as a draft or choose different resources.",closesLabel,remaining,remainingMs,policies};
+    return {state:"open" as const,message:Number.isFinite(duration)&&duration<=remaining?undefined:Number.isFinite(duration)?"There isn't enough time before closing. Choose a shorter duration.":"Enter a valid duration to check whether this request fits before closing.",closesLabel,remaining,remainingMs,policies,countBounds:null,duration,maximumMinutes:remaining};
+  }
+  const adjustablePolicies = policies.filter(policy => policy.visible);
+  if (!adjustablePolicies.length) return {state:"open" as const,message:Number.isFinite(duration)&&duration<=remaining?undefined:Number.isFinite(duration)?"There isn't enough time before closing. Choose a shorter duration.":"Enter a valid duration to check whether this request fits before closing.",closesLabel,remaining,remainingMs,policies,countBounds:null,duration,maximumMinutes:remaining};
+  const allowed = countPolicyIntersection(adjustablePolicies);
+  if (!allowed) return {state:"incompatible" as const,message:"These resources need different durations. Review your selections.",closesLabel,remaining,remainingMs,policies};
+  // Parallel counts update only visible policies. Hidden fixed leaves keep their
+  // own durations, which contribute to each workflow stage's longest work.
+  const plannedAtCount = (count:number) => {
+    const durations = selected.map(row => {
+      const policy = selectionDurationPolicy(row, options)!;
+      const minutes = policy.visible ? count * policy.baseMinutes : Math.max(...row.courts.map(resource => countPolicyIssue(resource.durationCount || "",policy) ? NaN : Number(resource.durationCount) * policy.baseMinutes));
+      return { id:row.serviceId, minutes };
+    });
+    if (durations.some(item => !Number.isSafeInteger(item.minutes) || item.minutes <= 0)) return NaN;
+    if (options.workflow.mode === "linear") return Math.max(...durations.map(item=>item.minutes));
+    if (options.workflow.mode !== "multi_station") return NaN;
+    return options.workflow.stages.reduce((total, stage)=>{
+      const members=durations.filter(item=>stage.serviceIds.includes(item.id));
+      return total + (members.length ? Math.max(...members.map(item=>item.minutes)) : 0);
+    },0);
+  };
+  if (!Number.isFinite(plannedAtCount(allowed.min))) return {state:"open" as const,message:"Review each resource's duration before checking closing time.",closesLabel,remaining,remainingMs,policies,countBounds:null,duration,maximumMinutes:remaining};
+  const maxIndex = Math.floor((allowed.max - allowed.min) / allowed.step);
+  let lower=0, upper=maxIndex, best=-1;
+  while (lower<=upper) {
+    const middle=Math.floor((lower+upper)/2), candidate=allowed.min+middle*allowed.step;
+    const minutes=plannedAtCount(candidate);
+    if (Number.isSafeInteger(minutes) && minutes<=remaining) { best=middle; lower=middle+1; } else upper=middle-1;
+  }
+  if(best<0) return {state:"no_fit" as const,message:"There isn't enough time for this request before closing. Save it as a draft or choose different resources.",closesLabel,remaining,remainingMs,policies};
+  const max=allowed.min+best*allowed.step;
+  const countBounds={min:allowed.min,max,step:allowed.step,fixed:allowed.min===max};
+  return {state:"open" as const,message:Number.isFinite(duration)&&duration<=remaining?undefined:Number.isFinite(duration)?"There isn't enough time before closing. Choose a shorter duration.":"Enter a valid duration to check whether this request fits before closing.",closesLabel,remaining,remainingMs,policies,countBounds,duration,maximumMinutes:plannedAtCount(max)};
 }
