@@ -165,13 +165,29 @@ def trusted_tool(name):
     return str(resolved)
 
 
+def pm2_command(binary, args):
+    # Production PM2's env-node shebang must not resolve node through PATH.
+    # The caller has already verified the PM2 executable and its parent path.
+    return ([trusted_tool('node'), binary, *args] if os.geteuid() == 0 else [binary, *args])
+
+
+def pm2_environment():
+    env = dict(os.environ)
+    if os.geteuid() == 0:
+        env['PATH'] = '/usr/bin:/bin'
+        for name in list(env):
+            if name in ('NODE_OPTIONS', 'NODE_PATH') or name.startswith(('LD_', 'DYLD_')):
+                env.pop(name, None)
+    return env
+
+
 def run_pm2(binary, args):
-    result = subprocess.run([binary, *args], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60)
+    result = subprocess.run(pm2_command(binary, args), env=pm2_environment(), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60)
     if result.returncode: raise RuntimeError('PM2 command failed; outcome may be uncertain')
 
 
 def verify_pm2(binary, expected_cwd, expected_executable, expected_args):
-    result = subprocess.run([binary, 'jlist'], capture_output=True, timeout=20, check=True)
+    result = subprocess.run(pm2_command(binary, ['jlist']), env=pm2_environment(), capture_output=True, timeout=20, check=True)
     processes = json.loads(result.stdout)
     if len(processes) != 1 or processes[0].get('name') != 'getprio-api':
         raise RuntimeError('expected exactly one PM2 API process')
@@ -194,7 +210,7 @@ def wait_for_stopped(binary, root, executable, arguments, old_pid, url, timeout=
     lsof = trusted_tool('lsof')
     deadline = time.monotonic() + timeout
     while True:
-        result = subprocess.run([binary, 'jlist'], capture_output=True, timeout=20, check=True)
+        result = subprocess.run(pm2_command(binary, ['jlist']), env=pm2_environment(), capture_output=True, timeout=20, check=True)
         processes = json.loads(result.stdout)
         if len(processes) != 1 or processes[0].get('name') != 'getprio-api': raise RuntimeError('PM2 identity changed after stop')
         meta = processes[0].get('pm2_env') or {}

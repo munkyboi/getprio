@@ -18,6 +18,22 @@ bounded = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(bounded)
 
 class BasicTests(unittest.TestCase):
+    def test_root_pm2_environment_excludes_interpreter_injection(self):
+        with mock.patch.object(bounded.os, 'geteuid', return_value=0), \
+             mock.patch.dict(bounded.os.environ, {'PATH':'/tmp/hostile', 'NODE_OPTIONS':'--require /tmp/hostile', 'LD_PRELOAD':'/tmp/hostile', 'PM2_HOME':'/root/.pm2'}):
+            env = bounded.pm2_environment()
+            self.assertEqual(env['PATH'], '/usr/bin:/bin')
+            self.assertEqual(env['PM2_HOME'], '/root/.pm2')
+            self.assertNotIn('NODE_OPTIONS', env)
+            self.assertNotIn('LD_PRELOAD', env)
+
+    def test_root_pm2_uses_pinned_node_not_shebang_path(self):
+        with mock.patch.object(bounded.os, 'geteuid', return_value=0), \
+             mock.patch.object(bounded, 'trusted_tool', return_value='/usr/bin/node'):
+            self.assertEqual(bounded.pm2_command('/root/pm2', ['jlist']), ['/usr/bin/node', '/root/pm2', 'jlist'])
+        with mock.patch.object(bounded.os, 'geteuid', return_value=501):
+            self.assertEqual(bounded.pm2_command('/tmp/fake-pm2', ['jlist']), ['/tmp/fake-pm2', 'jlist'])
+
     def test_root_tools_ignore_path_and_reject_unsafe_executables(self):
         good = os.stat_result((0o100755, 1, 1, 1, 0, 0, 0, 0, 0, 0))
         unsafe = os.stat_result((0o100777, 1, 1, 1, 0, 0, 0, 0, 0, 0))

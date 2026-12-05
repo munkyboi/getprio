@@ -34,7 +34,7 @@ def load_manifest(maint, expected):
 
 
 def check_stopped(pm2, root, exe, arguments):
-    result = subprocess.run([pm2, 'jlist'], capture_output=True, timeout=20, check=True)
+    result = subprocess.run(base.pm2_command(pm2, ['jlist']), env=base.pm2_environment(), capture_output=True, timeout=20, check=True)
     processes = json.loads(result.stdout)
     if len(processes) != 1 or processes[0].get('name') != 'getprio-api': raise RuntimeError('unexpected PM2 apps')
     meta = processes[0].get('pm2_env') or {}
