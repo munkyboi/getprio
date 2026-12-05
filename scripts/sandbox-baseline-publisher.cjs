@@ -12,7 +12,7 @@ function fixtureDirectory(directory) {
   if (fs.readFileSync(path.join(directory, ".fixture"), "utf8") !== "sandbox-baseline-fixture-v1") throw new Error();
 }
 function publishFixture({ directory, raw, previousDigest }) {
-  let lock; let lockPath; let lockIdentity; let tempPath; let tempIdentity; let result; let failed = false;
+  let lock; let lockPath; let lockIdentity; let tempPath; let tempIdentity; let backupPath; let backupIdentity; let result; let failed = false;
   try {
     fixtureDirectory(directory);
     if (typeof raw !== "string" || Buffer.byteLength(raw) > 4096 || JSON.stringify(JSON.parse(raw)) !== raw ||
@@ -28,6 +28,13 @@ function publishFixture({ directory, raw, previousDigest }) {
       } catch (error) { if (error.code === "ENOENT") return null; throw error; }
     };
     if (previous() !== previousDigest) throw new Error();
+    if (previousDigest !== null) {
+      const old = fs.readFileSync(dest);
+      if (hash(old) !== previousDigest) throw new Error();
+      backupPath = path.join(directory, `.backup-${crypto.randomBytes(16).toString("hex")}`);
+      const backup = fs.openSync(backupPath, fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_WRONLY | fs.constants.O_NOFOLLOW, 0o600);
+      try { backupIdentity = fs.fstatSync(backup); fs.writeFileSync(backup, old); fs.fsyncSync(backup); } finally { fs.closeSync(backup); }
+    }
     tempPath = path.join(directory, `.baseline-${crypto.randomBytes(16).toString("hex")}`);
     const fd = fs.openSync(tempPath, fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_WRONLY | fs.constants.O_NOFOLLOW, 0o600);
     try { tempIdentity = fs.fstatSync(fd); fs.writeFileSync(fd, raw); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
@@ -46,6 +53,12 @@ function publishFixture({ directory, raw, previousDigest }) {
       // Fixture-only quarantine: retain suspect bytes for reconciliation.
       const quarantine = path.join(directory, `.quarantine-${crypto.randomBytes(16).toString("hex")}`);
       fs.renameSync(dest, quarantine);
+      if (backupPath) {
+        const old = fs.lstatSync(backupPath);
+        if (!backupIdentity || old.dev !== backupIdentity.dev || old.ino !== backupIdentity.ino || hash(fs.readFileSync(backupPath)) !== previousDigest) throw new Error();
+        fs.renameSync(backupPath, dest); backupPath = undefined;
+        if (previous() !== previousDigest) throw new Error();
+      }
       throw new Error();
     }
     const directoryIdentity = fs.lstatSync(directory);
@@ -65,6 +78,7 @@ function publishFixture({ directory, raw, previousDigest }) {
       fs.unlinkSync(name);
     };
     if (tempPath) { try { unlinkOwned(tempPath, tempIdentity); } catch { failed = true; } }
+    if (backupPath && !failed) { try { unlinkOwned(backupPath, backupIdentity); } catch { failed = true; } }
     if (lock !== undefined) {
       try { fs.closeSync(lock); } catch { failed = true; }
       try { unlinkOwned(lockPath, lockIdentity); } catch { failed = true; }
