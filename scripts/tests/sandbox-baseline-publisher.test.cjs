@@ -31,3 +31,10 @@ test("directory sync failure is reported after publication", (t) => {
   try { assert.throws(() => publishFixture({ directory, raw: '{}', previousDigest: null })); assert.equal(fs.readFileSync(path.join(directory, "baseline.json"), "utf8"), '{}'); }
   finally { fs.fsyncSync = original; }
 });
+
+test("detects substituted temp bytes during rename without claiming success", (t) => {
+  const directory = fixture(t); const original = fs.renameSync;
+  fs.renameSync = (from, to) => { fs.unlinkSync(from); fs.writeFileSync(from, '{"evil":true}', { mode: 0o600 }); return original(from, to); };
+  try { assert.throws(() => publishFixture({ directory, raw: '{}', previousDigest: null })); assert.equal(fs.readFileSync(path.join(directory, "baseline.json"), "utf8"), '{"evil":true}'); }
+  finally { fs.renameSync = original; }
+});

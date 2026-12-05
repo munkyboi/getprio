@@ -31,9 +31,18 @@ function publishFixture({ directory, raw, previousDigest }) {
     tempPath = path.join(directory, `.baseline-${crypto.randomBytes(16).toString("hex")}`);
     const fd = fs.openSync(tempPath, fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_WRONLY | fs.constants.O_NOFOLLOW, 0o600);
     try { tempIdentity = fs.fstatSync(fd); fs.writeFileSync(fd, raw); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+    const verifyPublishedBytes = (file) => {
+      const handle = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+      try {
+        const actual = fs.fstatSync(handle);
+        if (!actual.isFile() || actual.dev !== tempIdentity.dev || actual.ino !== tempIdentity.ino || hash(fs.readFileSync(handle)) !== hash(raw)) throw new Error();
+      } finally { fs.closeSync(handle); }
+    };
     fixtureDirectory(directory);
     if (previous() !== previousDigest) throw new Error();
+    verifyPublishedBytes(tempPath);
     fs.renameSync(tempPath, dest); tempPath = undefined;
+    verifyPublishedBytes(dest);
     const directoryIdentity = fs.lstatSync(directory);
     const directoryFd = fs.openSync(directory, fs.constants.O_RDONLY | fs.constants.O_DIRECTORY | fs.constants.O_NOFOLLOW);
     try {
