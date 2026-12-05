@@ -2,13 +2,16 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { prepareSandboxApi } = require("../src/services/sandboxApiLauncher");
-const keys = ["SANDBOX_ISOLATED_RUNTIME", "NODE_ENV", "API_ENVIRONMENT", "DEVELOPER_WEBHOOK_DISPATCH_ENABLED", "DATABASE_URL", "NODE_OPTIONS", "NODE_PATH", "LD_PRELOAD", "LD_LIBRARY_PATH"];
 async function inSandbox(fn) {
-  const before = Object.fromEntries(keys.map((key) => [key, process.env[key]]));
-  for (const key of keys) delete process.env[key];
+  const before = { ...process.env };
+  for (const key of Object.keys(process.env)) delete process.env[key];
   Object.assign(process.env, { SANDBOX_ISOLATED_RUNTIME: "true", NODE_ENV: "production", API_ENVIRONMENT: "sandbox", DEVELOPER_WEBHOOK_DISPATCH_ENABLED: "false", DATABASE_URL: "postgres://synthetic" });
-  try { await fn(); } finally { for (const key of keys) { if (before[key] === undefined) delete process.env[key]; else process.env[key] = before[key]; } }
+  try { await fn(); } finally {
+    for (const key of Object.keys(process.env)) delete process.env[key];
+    Object.assign(process.env, before);
+  }
 }
+
 function fixture(steps) {
   const pool = { async end() { steps.push("close pool"); } }; const auth = () => {}; const router = {};
   const options = { preflight: { async beforeImports() { steps.push("preflight"); return true; }, async verifyPool(value) { steps.push("verify pool"); assert.equal(value, pool); return true; } }, async loadPool() { steps.push("load pool"); return pool; }, async loadModules(value) { steps.push("load router"); assert.equal(value, pool); return { createSandboxKeyAuthentication() { steps.push("auth"); return auth; }, createSandboxDeveloperApiRouter(input) { steps.push("sandbox router"); assert.deepEqual(input, { authenticate: auth }); return router; } }; }, lookup() {}, project() {}, consume() {} };
