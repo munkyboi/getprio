@@ -508,7 +508,14 @@ router.get(queuePaths("/stream"), authenticate, requireApiScope("queues:read"), 
 }));
   return router;
 }
+function createSandboxDeveloperApiRouter(options) {
+  if (!options || Object.keys(options).some((key) => key !== "authenticate") || typeof options.authenticate !== "function") {
+    throw new TypeError("Sandbox requires only its authentication middleware.");
+  }
+  return createDeveloperApiRouter({ authenticate: options.authenticate, effects: "disabled" });
+}
 const router = createDeveloperApiRouter({ effects: "enabled" });
 module.exports = router;
 module.exports.createDeveloperApiRouter = createDeveloperApiRouter;
+module.exports.createSandboxDeveloperApiRouter = createSandboxDeveloperApiRouter;
 

@@ -69,11 +69,16 @@ test("disabled effects omit outbox, pushes and near-turn claims during ticket mu
   set(push, "sendUserNotification", async () => { calls.push("push"); });
   set(push, "sendUserSignal", async () => { calls.push("signal"); });
   try {
-    const router = defaultRouter.createDeveloperApiRouter({ effects: "disabled", authenticate: (req, _res, next) => { req.apiKey = { id: "k", projectId: "p", environment: "sandbox", scopes: ["queues:write"], profileAccess: "all", profileSlugs: [] }; next(); } });
+    const router = defaultRouter.createSandboxDeveloperApiRouter({ authenticate: (req, _res, next) => { req.apiKey = { id: "k", projectId: "p", environment: "sandbox", scopes: ["queues:write"], profileAccess: "all", profileSlugs: [] }; next(); } });
     await run(router, async (port) => { assert.equal(await request(port, "POST", "/v1/queues/harbor/call-next"), 200);
       assert.equal(await request(port, "POST", "/v1/queues/harbor/tickets", { recipient_email: "fixture@example.invalid" }), 201);
       assert.equal(await request(port, "PATCH", "/v1/profiles/harbor/queues/main", { session_state: "open" }), 200); });
     await new Promise((resolve) => setImmediate(resolve));
     assert.deepEqual(calls, []);
   } finally { for (const [o, k, value] of originals.reverse()) o[k] = value; }
+});
+
+test("sandbox factory rejects missing authentication or effect overrides", () => {
+  assert.throws(() => defaultRouter.createSandboxDeveloperApiRouter(), /authentication/);
+  assert.throws(() => defaultRouter.createSandboxDeveloperApiRouter({ authenticate: () => {}, effects: "enabled" }), /authentication/);
 });
