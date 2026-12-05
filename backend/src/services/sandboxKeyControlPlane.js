@@ -59,6 +59,11 @@ function createPrimaryClientFactory({ connectionString, Client, timeoutMs = 3000
       [...parsed.searchParams.keys()].some((key) => key !== "sslmode") || parsed.searchParams.getAll("sslmode").length > 1) {
     throw new TypeError("Invalid primary client configuration.");
   }
+  const local = parsed.hostname === "127.0.0.1" || parsed.hostname === "[::1]";
+  const sslmode = parsed.searchParams.get("sslmode");
+  if (!(sslmode === "verify-full" || (local && (sslmode === null || sslmode === "disable")))) {
+    throw new TypeError("Invalid primary client configuration.");
+  }
   return () => new Client({ connectionString, connectionTimeoutMillis: timeoutMs,
     query_timeout: timeoutMs + 1000, statement_timeout: timeoutMs, idle_in_transaction_session_timeout: timeoutMs,
     options: `-c statement_timeout=${timeoutMs} -c idle_in_transaction_session_timeout=${timeoutMs}` });

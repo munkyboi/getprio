@@ -34,7 +34,7 @@ test("private socket composes fresh primary reads, hash parity and immediate rev
   t.after(() => fs.rm(dir, { force: true, recursive: true }));
   const state = { queries: [] };
   class SyntheticClient { constructor() { return clients(state)(); } }
-  const { server, socketPath } = await startSandboxKeyControlPlane({ directory: dir, groupId: process.getgid(), token, pepper, connectionString: "postgres://localhost/control", Client: SyntheticClient });
+  const { server, socketPath } = await startSandboxKeyControlPlane({ directory: dir, groupId: process.getgid(), token, pepper, connectionString: "postgres://127.0.0.1/control", Client: SyntheticClient });
   t.after(() => new Promise((resolve) => server.close(resolve)));
   const lookup = createSandboxKeyClient({ socketPath, token });
   assert.equal((await lookup(raw)).projectId, "2");
@@ -59,7 +59,7 @@ test("replicas, reused clients and query failures fail closed without leaking de
 test("sets bounded client/server timeouts and rejects write-capable roles", async () => {
   let options;
   class SyntheticClient { constructor(value) { options = value; return clients({ queries: [] })(); } }
-  createPrimaryClientFactory({ connectionString: "postgres://localhost/control", Client: SyntheticClient, timeoutMs: 500 })();
+  createPrimaryClientFactory({ connectionString: "postgres://127.0.0.1/control", Client: SyntheticClient, timeoutMs: 500 })();
   assert.equal(options.connectionTimeoutMillis, 500);
   assert.equal(options.query_timeout, 1500);
   assert.equal(options.statement_timeout, 500);
@@ -71,7 +71,7 @@ test("sets bounded client/server timeouts and rejects write-capable roles", asyn
 
 test("rejects URL timeout overrides, duplicate ssl modes and non-Postgres URLs", () => {
   class SyntheticClient {}
-  for (const connectionString of ["postgres://localhost/control?statement_timeout=0", "postgres://localhost/control?query_timeout=60000", "postgres://localhost/control?options=-c", "postgres://localhost/control?sslmode=require&sslmode=disable", "http://localhost/control"]) {
+  for (const connectionString of ["postgres://127.0.0.1/control?statement_timeout=0", "postgres://127.0.0.1/control?query_timeout=60000", "postgres://127.0.0.1/control?options=-c", "postgres://127.0.0.1/control?sslmode=require&sslmode=disable", "http://localhost/control"]) {
     assert.throws(() => createPrimaryClientFactory({ connectionString, Client: SyntheticClient, timeoutMs: 500 }), /Invalid/);
   }
 });
@@ -81,4 +81,13 @@ test("rejects disabled effective server timeout before key lookup", async () => 
   await assert.rejects(createPrimaryQuery({ createClient: clients(state) })("SELECT secret", []), /unavailable/);
   assert.ok(state.queries.includes("ROLLBACK"));
   assert.ok(!state.queries.includes("SELECT secret"));
+});
+
+test("requires verified TLS for remote databases and rejects weak TLS modes", () => {
+  class SyntheticClient {}
+  for (const connectionString of ["postgres://db.example/control", "postgres://db.example/control?sslmode=disable", "postgres://db.example/control?sslmode=no-verify", "postgres://127.0.0.1/control?sslmode=no-verify", "postgres://localhost/control"]) {
+    assert.throws(() => createPrimaryClientFactory({ connectionString, Client: SyntheticClient, timeoutMs: 500 }), /Invalid/);
+  }
+  assert.doesNotThrow(() => createPrimaryClientFactory({ connectionString: "postgres://db.example/control?sslmode=verify-full", Client: SyntheticClient, timeoutMs: 500 }));
+  assert.doesNotThrow(() => createPrimaryClientFactory({ connectionString: "postgres://127.0.0.1/control?sslmode=disable", Client: SyntheticClient, timeoutMs: 500 }));
 });
