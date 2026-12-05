@@ -82,17 +82,21 @@ test('writer lock remains held by executor if supervisor is killed',async()=>{
  const wait=async(fn,ms)=>{const end=Date.now()+ms;while(Date.now()<end){if(fn())return;await new Promise(r=>setTimeout(r,20));}throw Error('fixture timeout');};
  const alive=(pid)=>{try{process.kill(pid,0);return true;}catch(e){if(e.code==='ESRCH')return false;throw e;}};
  try {
-  const anchor=setup(c), script=path.join(__dirname,'fixtures/static-locked-supervisor.py');
-  supervisor=cp.spawn('/usr/bin/python3',['-I',script,c.root,anchor,process.execPath],{stdio:'ignore'});
+  const anchor=setup(c), script=path.join(__dirname,'../getprio-runtime-lock.py'), lock=path.join(c.root,'runtime','writer.lock');
+  const code="const fs=require('fs'),t=require(process.argv[1]),c=JSON.parse(process.argv[2]);fs.fstatSync(Number(process.env.GETPRIO_RUNTIME_LOCK_FD));fs.writeFileSync(c.root+'/child-pid',String(process.pid));fs.writeFileSync(c.root+'/child-ready','1');Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,1200);t.publish(c,process.argv[3]);fs.writeFileSync(c.root+'/child-done','1');";
+  supervisor=cp.spawn('/usr/bin/python3',['-I',script,'--lock-file',lock,'--timeout','3','--',process.execPath,'-e',code,require.resolve('../production-static-transaction.cjs'),JSON.stringify(c),anchor],{stdio:'ignore'});
   await wait(()=>fs.existsSync(path.join(c.root,'child-ready')) && fs.existsSync(path.join(c.root,'child-pid')),10000);
   executorPid=Number(fs.readFileSync(path.join(c.root,'child-pid'),'utf8'));
   if(!Number.isSafeInteger(executorPid)||executorPid<=1)throw Error('invalid owned fixture child');
   supervisor.kill('SIGKILL'); await new Promise(r=>supervisor.once('exit',r));
   const probe="import fcntl,os,sys; f=os.open(sys.argv[1],os.O_RDWR);\ntry: fcntl.flock(f,fcntl.LOCK_EX|fcntl.LOCK_NB)\nexcept BlockingIOError: sys.exit(7)";
-  assert.equal(cp.spawnSync('/usr/bin/python3',['-I','-c',probe,path.join(c.root,'writer.lock')],{timeout:5000}).status,7);
+  assert.equal(cp.spawnSync('/usr/bin/python3',['-I','-c',probe,path.join(c.root,'runtime','writer.lock')],{timeout:5000}).status,7);
   await wait(()=>fs.existsSync(path.join(c.root,'child-done')),10000);
-  await wait(()=>cp.spawnSync('/usr/bin/python3',['-I','-c',probe,path.join(c.root,'writer.lock')],{timeout:5000}).status===0,5000);
+  await wait(()=>cp.spawnSync('/usr/bin/python3',['-I','-c',probe,path.join(c.root,'runtime','writer.lock')],{timeout:5000}).status===0,5000);
   assert.equal(fs.readFileSync(path.join(c.root,txn.SURFACES.frontend,'index.html'),'utf8'),'new-frontend');
+  assert.equal(fs.existsSync(path.join(c.root,'runtime','operation.pending')),true);
+  const again=cp.spawnSync('/usr/bin/python3',['-I',script,'--lock-file',lock,'--timeout','1','--','/usr/bin/true'],{timeout:5000});
+  assert.notEqual(again.status,0);
  } finally {
   if(supervisor && supervisor.exitCode===null && supervisor.signalCode===null) {
    const stopped=new Promise((resolve,reject)=>{const timer=setTimeout(()=>reject(Error('Fixture supervisor still alive; retain '+c.root)),5000);supervisor.once('exit',()=>{clearTimeout(timer);resolve();});});
