@@ -114,7 +114,10 @@ test('writer lock remains held by executor if supervisor is killed',async()=>{
   await wait(()=>cp.spawnSync('/usr/bin/python3',['-I','-c',probe,path.join(c.root,'writer.lock')],{timeout:5000}).status===0,5000);
   assert.equal(fs.readFileSync(path.join(c.root,txn.SURFACES.frontend,'index.html'),'utf8'),'new-frontend');
  } finally {
-  if(supervisor && supervisor.exitCode===null && supervisor.signalCode===null) {supervisor.kill('SIGTERM');await new Promise(r=>supervisor.once('exit',r));}
+  if(supervisor && supervisor.exitCode===null && supervisor.signalCode===null) {
+   const stopped=new Promise((resolve,reject)=>{const timer=setTimeout(()=>reject(Error('Fixture supervisor still alive; retain '+c.root)),5000);supervisor.once('exit',()=>{clearTimeout(timer);resolve();});});
+   supervisor.kill('SIGTERM');await stopped;
+  }
   if(!executorPid && fs.existsSync(path.join(c.root,'child-pid'))) executorPid=Number(fs.readFileSync(path.join(c.root,'child-pid'),'utf8'));
   if(!executorPid || !Number.isSafeInteger(executorPid) || executorPid<=1) throw Error('Fixture child identity uncertain; retain '+c.root);
   try {await wait(()=>!alive(executorPid),10000);} catch {throw Error('Fixture child still alive; retain '+c.root);}
