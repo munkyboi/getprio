@@ -32,7 +32,7 @@ function createSandboxKeyAuthentication({ lookup, consume }) {
     const kind = ["GET", "HEAD", "OPTIONS"].includes(String(req.method || "").toUpperCase()) ? "read" : "write";
     try {
       const rate = await consume({ projectId: identity.projectId, environment: "sandbox", kind });
-      if (!rate || !Number.isSafeInteger(rate.limit) || rate.limit < 0 || !Number.isSafeInteger(rate.remaining) || rate.remaining < 0 || !Number.isSafeInteger(rate.windowSeconds) || rate.windowSeconds < 1) throw new Error("Invalid rate result.");
+      if (!rate || !Number.isSafeInteger(rate.limit) || rate.limit < 1 || !Number.isSafeInteger(rate.remaining) || rate.remaining < 0 || rate.remaining > rate.limit || !Number.isSafeInteger(rate.windowSeconds) || rate.windowSeconds < 1) throw new Error("Invalid rate result.");
       res.setHeader("RateLimit-Limit", String(rate.limit));
       res.setHeader("RateLimit-Remaining", String(rate.remaining));
       res.setHeader("RateLimit-Reset", String(Math.ceil(Date.now() / 1000) + rate.windowSeconds));

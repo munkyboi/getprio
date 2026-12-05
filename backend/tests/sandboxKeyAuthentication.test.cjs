@@ -46,3 +46,14 @@ test("rate limit is enforced before exposing identity", async () => {
   assert.equal(result.req.apiKey, undefined);
   assert.ok(!result.failure.message.includes(raw));
 });
+
+test("invalid limits and unavailable limiter fail closed", async () => {
+  for (const outcome of [{ limit: 0, remaining: 0, windowSeconds: 60 }, { limit: 1, remaining: 2, windowSeconds: 60 }, null]) {
+    const result = await execute(createSandboxKeyAuthentication({ lookup: async () => identity, consume: async () => outcome }));
+    assert.equal(result.failure.statusCode, 503);
+    assert.equal(result.req.apiKey, undefined);
+  }
+  const result = await execute(createSandboxKeyAuthentication({ lookup: async () => identity, consume: async () => { throw new Error(raw); } }));
+  assert.equal(result.failure.statusCode, 503);
+  assert.ok(!result.failure.message.includes(raw));
+});
