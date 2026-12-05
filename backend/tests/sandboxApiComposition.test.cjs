@@ -42,3 +42,8 @@ test("inconclusive preflight is not accepted", async () => {
 test("module-load errors are sanitized", async () => {
   await assert.rejects(composeSandboxApi({ ...deps(), load: async () => { throw Error("private value"); } }), (error) => error.message === "Sandbox API preparation failed.");
 });
+
+test("factory errors are sanitized", async () => {
+  const load = async () => ({ createSandboxKeyAuthentication() { throw Error("private value"); }, createSandboxDeveloperApiRouter() {} });
+  await assert.rejects(composeSandboxApi({ ...deps(), load }), (error) => error.message === "Sandbox API preparation failed.");
+});
