@@ -1,10 +1,10 @@
 "use strict";
 const test = require("node:test"); const assert = require("node:assert/strict");
 const baselinePath = require.resolve("../src/services/sandboxAccountBaseline");
-let verification = true, checks = 0;
+let verification = true, checks = 0, epoch = 1, advanceEpoch = false;
 require.cache[baselinePath] = { id: baselinePath, filename: baselinePath, loaded: true, exports: {
-  loadSandboxAccountBaseline: (release) => { assert.equal(release, "a".repeat(40)); return {}; },
-  verifySandboxAccountConnection: async () => { checks++; return verification; }
+  loadSandboxAccountBaseline: (release) => { assert.equal(release, "a".repeat(40)); return { issuedAt: epoch }; },
+  verifySandboxAccountConnection: async () => { checks++; if (advanceEpoch) epoch++; return verification; }
 } };
 const { createSandboxAccountControlPlane } = require("../src/services/sandboxAccountControlPlane");
 function fixture(rows) {
@@ -39,4 +39,9 @@ test("rejects mismatched identity without running authority query", async () => 
 });
 test("requires a release identity before constructing control plane", () => {
   assert.throws(() => createSandboxAccountControlPlane({ connectionString: "postgres://fixture@127.0.0.1/fixture", Client: class {} }), /release/);
+});
+
+test("rejects replaced protected evidence even when authority identity is unchanged", async () => {
+  const f = fixture([{ safe: true, project_id: null }]); const original = epoch; advanceEpoch = true;
+  try { await assert.rejects(f.resolve("sb_12345678"), /unavailable/); } finally { advanceEpoch = false; epoch = original; }
 });

@@ -1,7 +1,7 @@
 "use strict";
 const test = require("node:test"); const assert = require("node:assert/strict"); const fs = require("node:fs");
 const basePath = require.resolve("../src/services/sandboxBaseline");
-require.cache[basePath] = { id: basePath, filename: basePath, loaded: true, exports: { loadSandboxBaseline: () => ({ productionClusterId: "11", productionDatabaseId: "22", expiresAt: Date.now() + 120000 }) } };
+require.cache[basePath] = { id: basePath, filename: basePath, loaded: true, exports: { loadSandboxBaseline: () => ({ productionClusterId: "11", productionDatabaseId: "22", issuedAt: Date.now() - 2000, expiresAt: Date.now() + 120000 }) } };
 const { loadSandboxAccountBaseline, verifySandboxAccountConnection } = require("../src/services/sandboxAccountBaseline");
 const release = "a".repeat(40);
 function fixture(changes = {}) {

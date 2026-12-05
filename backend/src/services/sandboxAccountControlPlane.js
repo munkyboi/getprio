@@ -48,7 +48,15 @@ const GUARD = `SELECT current_schemas(false) = ARRAY['public']::name[]
 function createSandboxAccountControlPlane({ connectionString, Client, release, timeoutMs = 3000 } = {}) {
   if (typeof release !== "string" || !/^[a-f0-9]{40}$/.test(release)) throw new TypeError("Account release identity required.");
   const createClient = createPrimaryClientFactory({ connectionString, Client, timeoutMs });
-  const primaryQuery = createPrimaryQuery({ createClient, timeoutMs, verifyClient: (client) => verifySandboxAccountConnection(client, loadSandboxAccountBaseline(release)) });
+  const snapshots = new WeakMap();
+  const verifyClient = async (client) => {
+    const baseline = loadSandboxAccountBaseline(release), previous = snapshots.get(client);
+    if (previous && JSON.stringify(previous) !== JSON.stringify(baseline)) throw new Error("Authority baseline changed.");
+    if (await verifySandboxAccountConnection(client, baseline) !== true) throw new Error("Authority identity unavailable.");
+    if (previous) snapshots.delete(client); else snapshots.set(client, baseline);
+    return true;
+  };
+  const primaryQuery = createPrimaryQuery({ createClient, timeoutMs, verifyClient });
   const query = async (sql, params) => {
     const wrapped = `WITH guard AS (${GUARD}) SELECT guard.safe, result.* FROM guard LEFT JOIN LATERAL (${sql}) result ON guard.safe`;
     const response = await primaryQuery(wrapped, params);

@@ -27,7 +27,7 @@ function loadSandboxAccountBaseline(release) {
         !Number.isSafeInteger(role.issuedAt) || !Number.isSafeInteger(role.expiresAt) || role.issuedAt > Date.now() ||
         role.expiresAt <= Date.now() || role.expiresAt <= role.issuedAt || role.expiresAt > base.expiresAt ||
         role.expiresAt - role.issuedAt > 15 * 60 * 1000) throw new Error();
-    baseline = Object.freeze({ clusterId: base.productionClusterId, databaseId: base.productionDatabaseId, roleId: role.roleId, expiresAt: role.expiresAt });
+    baseline = Object.freeze({ clusterId: base.productionClusterId, databaseId: base.productionDatabaseId, roleId: role.roleId, issuedAt: role.issuedAt, expiresAt: role.expiresAt, baseIssuedAt: base.issuedAt, baseExpiresAt: base.expiresAt });
   } catch { failed = true; }
   if (fd !== undefined) { try { fs.closeSync(fd); } catch { failed = true; } }
   if (failed) throw new Error("Sandbox account baseline unavailable.");
