@@ -1,0 +1,19 @@
+name: Runtime lock installer fixture
+on:
+  pull_request:
+    paths:
+      - 'scripts/getprio-lock-install.py'
+      - 'scripts/getprio-runtime-lock.py'
+      - 'scripts/tests/test-getprio-lock-install.py'
+      - '.github/workflows/runtime-lock-install-tests.yml'
+permissions:
+  contents: read
+jobs:
+  linux-fixture:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Require non-root and run private installer tests
+        run: |
+          test "$(id -u)" -ne 0
+          python3 scripts/tests/test-getprio-lock-install.py
