@@ -131,7 +131,7 @@ export function QueueDurationCount({
           {withStepper ? <Button type="button" variant="outline" aria-label="Increase duration count" disabled={!canStep || count+step>maximum} onClick={()=>onChange(String(count+step))}>+</Button> : null}
           </div>
           {withStepper ? <FieldDescription>{inputSuffix || <>× {policy.baseMinutes} min</>}</FieldDescription> : null}
-          <FieldDescription id={`${id}-help`} className="v:sr-only">{durationCountHelp}</FieldDescription>
+          <FieldDescription id={`${id}-help`} className="v:sr-only" style={{ width: 1 }}>{durationCountHelp}</FieldDescription>
           {issue && (touched || stale) ? (
             <FieldError id={`${id}-error`}>{issue}</FieldError>
           ) : null}

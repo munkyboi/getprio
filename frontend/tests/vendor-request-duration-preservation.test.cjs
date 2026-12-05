@@ -6,6 +6,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 const ts = require('typescript');
 const { selectionInputV4, selectionIssuesV4 } = require('../src/vendor/QueueSelectionFieldsV4.tsx');
+const { selectionDurationPolicy } = require('../src/vendor/requestDurationFit.ts');
 const { removedNamedSelections } = require('../src/vendor/namedQueueSelectionDraft.ts');
 
 // Exercise the actual form callback without mounting portals or touching a server.
@@ -19,7 +20,7 @@ visit(source);
 assert.ok(callback, 'duration control callback exists');
 const executable = ts.transpileModule('const update = ' + callback.getText(source) + '; update(next);', { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
 function change(draft, next) {
-  const state = { draft, next: String(next), agreement: true, validation: 'Previous validation' };
+  const state = { draft, next: String(next), agreement: true, validation: 'Previous validation', v4Options: options, selectionDurationPolicy };
   state.setDraft = value => { state.result = value; };
   state.setAgreement = value => { state.agreement = value; };
   state.setValidation = value => { state.validation = value; };
@@ -74,4 +75,29 @@ test('resource-only requests retain invalid typed counts for review without dele
     assert.deepEqual(result.selections[0].courts[0].extras, []);
     assert.ok(selectionIssuesV4(result.selections, options).includes('Review the resource duration count and policy.'));
   }
+});
+
+test('parallel duration edits preserve a hidden fixed policy', () => {
+  const fixed = {...policy,revision:'fixed',visible:false,mode:'fixed',minCount:1,maxCount:1,defaultCount:1};
+  const prior = options.services;
+  options.services = [...prior,{id:'fixed-service',durationPolicy:fixed,extras:[]}];
+  try {
+    const draft = fixture();
+    draft.selections.push({serviceSelectionId:'hidden',serviceId:'fixed-service',courts:[{...draft.selections[0].courts[0],courtSelectionId:'hidden-resource',durationCount:'1',durationPolicyRevision:'fixed'}]});
+    const result=change(draft,3).result;
+    assert.equal(result.selections[0].courts[0].durationCount,'3');
+    assert.equal(result.selections[1].courts[0].durationCount,'1');
+  } finally { options.services=prior; }
+});
+
+test('back-to-back per-resource edits keep the other count and nested selections', () => {
+  let one;
+  function find(node) { if (ts.isVariableDeclaration(node) && node.name.getText(source)==='updateOneDurationCount') one=node.initializer; ts.forEachChild(node,find); }
+  find(source); assert.ok(one);
+  const code=ts.transpileModule('const update='+one.getText(source)+'; update("service-row","court-row","4");',{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText;
+  const draft=fixture(); const other={...draft.selections[0].courts[0],courtSelectionId:'other',durationCount:'2'};draft.selections[0].courts.push(other);
+  const state={draft,setDraft(value){state.result=value;},setAgreement(){},setValidation(){}};vm.runInNewContext(code,state);
+  assert.equal(state.result.selections[0].courts[0].durationCount,'4');
+  assert.equal(state.result.selections[0].courts[1].durationCount,'2');
+  assert.deepEqual(state.result.selections[0].courts[0].extras,draft.selections[0].courts[0].extras);
 });

@@ -190,3 +190,19 @@ test('store-hours form warnings explain different next steps without changing fi
  const unknown=hoursFixture();delete unknown.options.serviceHoursWindow;const unknownFit=requestDurationFit(unknown.rows,unknown.options,100,100);assert.equal(unknownFit.state,'unknown');assert.equal(unknownFit.message,"We couldn't check the opening hours. Refresh hours to try again.");
  const incompatible=hoursFixture();incompatible.options.services[0].durationPolicy={...incompatible.options.services[0].durationPolicy,mode:'fixed',defaultCount:1};incompatible.options.services[1].durationPolicy={...incompatible.options.services[1].durationPolicy,mode:'fixed',defaultCount:2};assert.equal(requestDurationFit(incompatible.rows,incompatible.options,100,100).message,'These resources need different durations. Review your selections.');
 });
+
+test('visible extra duration is editable, hidden fixed extra is not, and parent containment remains enforced',()=>{
+ const {QueueSelectionFieldsV4}=require('../src/vendor/QueueSelectionFieldsV4.tsx');
+ const parentPolicy={...policy,revision:'10',mode:'fixed',visible:false,baseMinutes:60,minCount:1,maxCount:1,stepCount:1,defaultCount:1};
+ const extraPolicy={...policy,revision:'20',baseMinutes:30,minCount:1,maxCount:3,stepCount:1,defaultCount:3};
+ const extra={serviceId:'2',name:'Shampoo',configured:true,resourceReady:true,selectionRequirement:'required',quantityMin:1,quantityMax:1,assignmentPolicy:{mode:'automatic'},resourceMembers:[],labels:{duration:'Duration'},durationPolicy:extraPolicy};
+ const root={id:'1',name:'Cut',labels:{resources:'Staff',duration:'Duration'},durationPolicy:parentPolicy,quantityMin:1,quantityMax:1,assignmentPolicy:{mode:'named'},resourceMembers:[{id:'00000000-0000-4000-8000-000000000001',name:'Remy',isActive:true}],extras:[extra]};
+ const rows=[{serviceSelectionId:'s1',serviceId:'1',courts:[{courtSelectionId:'r1',resourceMemberId:root.resourceMembers[0].id,resourceQuantity:'1',durationCount:'1',durationPolicyRevision:'10',extras:[{extraSelectionId:'e1',serviceId:'2',quantity:'1',durationCount:'3',durationPolicyRevision:'20'}]}]}];
+ const options={services:[root],capabilities:{}};
+ const render=()=>renderToStaticMarkup(React.createElement(QueueSelectionFieldsV4,{rows,options,busy:false,onChange:()=>{}}));
+ assert.match(render(),/Duration for service 1, resource 1, extra 1/);assert.ok(selectionIssuesV4(rows,options).includes('An extra cannot outlast its parent resource.'));
+ rows[0].courts[0].extras[0].durationCount='2';assert.equal(selectionIssuesV4(rows,options).includes('An extra cannot outlast its parent resource.'),false);
+ const payload=selectionInputV4(rows);assert.equal(payload[0].resources[0].extras[0].durationCount,2);assert.equal(payload[0].resources[0].extras[0].durationPolicyRevision,'20');
+ const {validateSelections}=require('../../backend/src/services/queueSelectionCaptureV4');assert.doesNotThrow(()=>validateSelections(payload,{complete:true}));
+ extra.durationPolicy={...extraPolicy,visible:false,mode:'fixed',minCount:2,maxCount:2,defaultCount:2};assert.doesNotMatch(render(),/Duration for service 1, resource 1, extra 1/);
+});

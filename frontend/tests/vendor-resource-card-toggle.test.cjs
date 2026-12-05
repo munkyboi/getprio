@@ -1,6 +1,7 @@
 require('tsx/cjs');
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),ts=require('typescript'),React=require('react');
 const {renderToStaticMarkup}=require('react-dom/server');
+const {selectionDurationPolicy}=require('../src/vendor/requestDurationFit.ts');
 const source=fs.readFileSync(path.join(__dirname,'../src/vendor/NamedQueuePlanDialog.tsx'),'utf8');
 const ast=ts.createSourceFile('NamedQueuePlanDialog.tsx',source,ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX);let card;
 function visit(node){if(ts.isJsxElement(node)&&node.openingElement.tagName.getText(ast)==='button'&&node.openingElement.attributes.getText(ast).includes('service-resource-card'))card=node;ts.forEachChild(node,visit);}visit(ast);assert.ok(card,'actual resource picker button exists');
@@ -10,7 +11,7 @@ const item=(serviceId,id='court-a',assignmentMode='named',more={})=>({serviceId,
 const resource=(id,member='court-a',more={})=>({courtSelectionId:id,resourceMemberId:member,resourceQuantity:'1',durationCount:'3',durationBaseMinutes:60,durationPolicyRevision:'duration-1',extras:[{extraSelectionId:`extra-${id}`}],...more});
 const row=(service,id,courts,more={})=>({serviceId:service,serviceSelectionId:id,courts,...more});
 function harness(selections,overrides={}){
- let sequence=0;const context={require,exports:{},busy:false,uncertain:false,mode:"amend",draft:{customerName:'Unchanged customer',notes:'Unsaved notes',catalogRevision:'catalog-1',selections},v4Options:{services:[{id:'one',quantityMin:1,durationPolicy:policy,extras:[{serviceId:'extra',configured:true,resourceReady:true,quantityMin:1,durationPolicy:policy}]},{id:'two',quantityMin:1,durationPolicy:policy,extras:[]}]},crypto:{randomUUID:()=>`new-${++sequence}`},setAgreement(){},setValidation(){},...overrides};context.setDraft=next=>{context.draft=next};vm.createContext(context);
+ let sequence=0;const context={require,exports:{},selectionDurationPolicy,busy:false,uncertain:false,mode:"amend",draft:{customerName:'Unchanged customer',notes:'Unsaved notes',catalogRevision:'catalog-1',selections},v4Options:{services:[{id:'one',quantityMin:1,durationPolicy:policy,extras:[{serviceId:'extra',configured:true,resourceReady:true,quantityMin:1,durationPolicy:policy}]},{id:'two',quantityMin:1,durationPolicy:policy,extras:[]}]},crypto:{randomUUID:()=>`new-${++sequence}`},setAgreement(){},setValidation(){},...overrides};context.setDraft=next=>{context.draft=next};vm.createContext(context);
  const start=source.indexOf('  const addResourceCard ='),end=source.indexOf('  const updateResourceQuantity =',start);assert.ok(start>0&&end>start);vm.runInContext(transpile(source.slice(start,end)+'\nglobalThis.handlers={toggleResourceCard,removeResourceCard,selectedResourceCard};'),context);
  return {context,button(current,available=true){Object.assign(context,{item:current,chosen:Boolean(context.handlers.selectedResourceCard(current)),available,service:{},checking:false,selectedUnavailable:!available&&Boolean(context.handlers.selectedResourceCard(current)),availabilityTone:'warning',unavailable:!available&&!context.handlers.selectedResourceCard(current),availabilityLabel:'Availability',availabilityDetail:null});const selectable=source.match(/const selectable = ([^;]+);/)[0];vm.runInContext('(function(){'+transpile('globalThis.element=(()=>{'+selectable+'return ('+card.getText(ast)+');})();')+'})()',context);return context.element;}};
 }
@@ -55,9 +56,29 @@ test('pooled draft quantities use configured bounds rather than temporary availa
 });
 
 test('draft presentation stays neutral across live hold, occupancy and refresh changes; amendment keeps exact live reasons',()=>{
- const start=source.indexOf('                          const interval ='),end=source.indexOf('                          return <button',start);assert.ok(start>0&&end>start);
+ const start=source.indexOf('                          const interval ='),end=source.indexOf('                          const selectedPolicy =',start);assert.ok(start>0&&end>start);
  const run=(mode,state,chosen=false,active=true)=>{const context={require,exports:{},mode,item:item('one','court-a','named',{active}),selectedResource:chosen?{resource:resource('a')}:undefined,service:{},busy:false,uncertain:false,availability:{checking:!state},availabilityFor:()=>state?{state,reasonCode:'RESOURCE_OCCUPIED'}:undefined,pooledExtraAvailabilityState:()=>undefined,pooledAvailabilityUnits:()=>0,pooledCapacity:()=>2,availabilityReason:()=> 'In service on another request',availabilityIntent:()=> 'warning',toggleResourceCard(){}};vm.createContext(context);vm.runInContext(transpile(source.slice(start,end)+'globalThis.element=('+card.getText(ast)+');'),context);return context.element;};
  for(const state of ['available','unavailable',undefined])for(const chosen of [true,false]){const button=run('draft',state,chosen);const html=renderToStaticMarkup(button);assert.equal(button.props.disabled,false);assert.match(html,chosen?/Selected/:/Select for request/);assert.match(html,/Availability checked when called/);assert.doesNotMatch(html,/In service on another request|Checking availability|Selected · Unavailable|is-selected-unavailable/);}
  const disabled=run('draft','available',false,false);assert.equal(disabled.props.disabled,true);assert.match(renderToStaticMarkup(disabled),/Disabled in resource settings/);
  const amendment=run('amend','unavailable');assert.equal(amendment.props.disabled,true);assert.match(renderToStaticMarkup(amendment),/In service on another request/);
+});
+
+test('adding a service member initializes required extras with stable configured policy',()=>{
+ const required={serviceId:'required-extra',selectionRequirement:'required',configured:true,resourceReady:true,quantityMin:1,assignmentPolicy:{mode:'automatic'},durationPolicy:{revision:'extra-rev',defaultCount:1,baseMinutes:10}};
+ const h=harness([],{mode:'draft',v4Options:{services:[{id:'one',quantityMin:1,durationPolicy:policy,extras:[required]}]}});
+ h.button(item('one')).props.onClick();
+ const selection=h.context.draft.selections[0].courts[0];
+ assert.equal(selection.extras.length,1);assert.equal(selection.extras[0].serviceId,'required-extra');assert.equal(selection.extras[0].durationPolicyRevision,'extra-rev');
+});
+
+test('sequential duration control belongs to its resource card and is a sibling of the toggle',()=>{
+ let wrapper;
+ function find(node){if(ts.isJsxElement(node)&&node.openingElement.tagName.getText(ast)==='div'&&node.openingElement.attributes.getText(ast).includes('service-resource-card${chosen'))wrapper=node;ts.forEachChild(node,find);}find(ast);
+ assert.ok(wrapper,'resource card wrapper exists');
+ assert.ok(wrapper.children.includes(card),'native selection button is a direct child of the card');
+ assert.doesNotMatch(card.getText(ast),/QueueDurationCount|<input/,'selection button contains no nested form control');
+ const markup=wrapper.getText(ast);
+ assert.match(markup,/draft\.executionMode === "sequential" && selectedResource && selectedPolicy\?\.visible/);
+ assert.match(markup,/<QueueDurationCount/);
+ assert.match(markup,/updateOneDurationCount\(selectedResource\.row\.serviceSelectionId,selectedResource\.resource\.courtSelectionId,value\)/);
 });

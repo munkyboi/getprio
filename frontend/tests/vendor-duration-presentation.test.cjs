@@ -84,3 +84,10 @@ test('the dialog clock stays pure across a fresh hours anchor and includes respo
  vm.runInContext(compile('globalThis.cleanup=('+clockEffect.getText(tree)+')();'),context);assert.equal(context.durationNow,2100);vm.runInContext(expression,context);assert.equal(context.fit.now-context.fit.anchor,600);
  context.performance.now=()=>3100;tick();assert.equal(context.durationNow,3100);context.cleanup();assert.equal(cleared,7);assert.equal(context.draft.selections[0].serviceId,'retained');
 });
+
+
+test('hours notices remain mounted for hidden fixed-duration selections',()=>{
+ const source=require('node:fs').readFileSync(require('node:path').join(__dirname,'../src/vendor/NamedQueuePlanDialog.tsx'),'utf8');
+ assert.match(source,/bodyOverlay=\{v4Options && selectedResources\.length > 0 \? <RequestHoursNotice/);
+ assert.doesNotMatch(source,/bodyOverlay=\{v4Options && durationPolicy/);
+});

@@ -39,7 +39,7 @@ import type {
 import type { NamedQueueServiceDraft } from "./namedQueueSelectionDraft";
 import { ConfigurationInput, ConfigurationSelect } from "./ConfigurationUi";
 import { Button } from "./components/ui/button";
-import { durationCountIssue } from "./QueueDurationCount";
+import { QueueDurationCount, durationCountIssue } from "./QueueDurationCount";
 
 function SelectionRemove({
   label,
@@ -1237,10 +1237,22 @@ export function QueueSelectionFieldsV4({
                                               </Button>
                                             ) : null}
                                             {choice?.configured ? (
-                                              <p className="request-inherited-duration">
-                                                {choice.labels.duration}: {" "}
-                                                {extra.durationCount || "1"} × {extra.durationBaseMinutes || choice.durationPolicy.baseMinutes} minutes · inherited from this request
-                                              </p>
+                                              choice.durationPolicy.visible ? (
+                                                <QueueDurationCount
+                                                  label={`${choice.labels.duration} for ${extraContext}`}
+                                                  value={extra.durationCount || ""}
+                                                  policy={choice.durationPolicy}
+                                                  capturedRevision={extra.durationPolicyRevision || ""}
+                                                  capturedBaseMinutes={extra.durationBaseMinutes}
+                                                  disabled={busy}
+                                                  onChange={(durationCount) => updateExtra({ durationCount })}
+                                                />
+                                              ) : (
+                                                <p className="request-inherited-duration">
+                                                  {choice.labels.duration}: {" "}
+                                                  {extra.durationCount || "1"} × {extra.durationBaseMinutes || choice.durationPolicy.baseMinutes} minutes
+                                                </p>
+                                              )
                                             ) : (
                                               <p role="status">
                                                 Choose a configured extra.
