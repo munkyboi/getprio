@@ -1,9 +1,13 @@
 "use strict";
 const { prepareSandboxApi } = require("./sandboxApiLauncher");
 
+let state = "idle";
+
 // Unmounted assembly only. The caller must supply a trusted, independently
 // verified preflight and a sandbox-only raw pool factory, and must exit on error.
 async function prepareSandboxRuntime({ preflight, createRawPool, release } = {}) {
+  if (state !== "idle") throw new Error("Sandbox runtime preparation failed.");
+  state = "starting";
   let lookup; let project; let consume; let verified;
   try {
     if (!preflight || typeof preflight.beforeImports !== "function" || typeof preflight.verifyPool !== "function" ||
@@ -35,8 +39,10 @@ async function prepareSandboxRuntime({ preflight, createRawPool, release } = {})
       },
       lookup: (...args) => lookup(...args), project: (...args) => project(...args), consume: (...args) => consume(...args)
     });
+    state = "ready";
     return Object.freeze({ router: result.router, close: () => verified.end() });
   } catch {
+    state = "failed";
     throw new Error("Sandbox runtime preparation failed.");
   }
 }
