@@ -95,8 +95,8 @@ test('writer lock remains held by executor if supervisor is killed',async()=>{
   await wait(()=>cp.spawnSync('/usr/bin/python3',['-I','-c',probe,path.join(c.root,'runtime','writer.lock')],{timeout:5000}).status===0,5000);
   assert.equal(fs.readFileSync(path.join(c.root,txn.SURFACES.frontend,'index.html'),'utf8'),'new-frontend');
   assert.equal(fs.existsSync(path.join(c.root,'runtime','operation.pending')),true);
-  const again=cp.spawnSync('/usr/bin/python3',['-I',script,'--lock-file',lock,'--timeout','1','--','/usr/bin/true'],{timeout:5000});
-  assert.notEqual(again.status,0);
+  const again=cp.spawnSync('/usr/bin/python3',['-I',script,'--lock-file',lock,'--timeout','1','--','/usr/bin/true'],{timeout:5000,encoding:'utf8'});
+  assert.notEqual(again.status,0); assert.match(again.stderr,/previous runtime operation requires operator review/);
  } finally {
   if(supervisor && supervisor.exitCode===null && supervisor.signalCode===null) {
    const stopped=new Promise((resolve,reject)=>{const timer=setTimeout(()=>reject(Error('Fixture supervisor still alive; retain '+c.root)),5000);supervisor.once('exit',()=>{clearTimeout(timer);resolve();});});
