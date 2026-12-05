@@ -33,3 +33,12 @@ test("ordinary runtime retains dotenv behavior", (t) => {
   const result = run(fixture(t), { NODE_ENV: "development", API_ENVIRONMENT: "sandbox", DATABASE_URL: "postgres://initial" });
   assert.deepEqual(result, { db: "postgres://wrong", api: "production", provider: "ambient" });
 });
+
+test("ambient flag cannot change dotenv precedence during loading", (t) => {
+  const script = fixture(t);
+  const root = path.resolve(path.dirname(script), "../../..");
+  fs.writeFileSync(path.join(root, ".env"), "SANDBOX_ISOLATED_RUNTIME=true\n");
+  fs.writeFileSync(path.join(root, "backend/.env.local"), "DATABASE_URL=postgres://last\n");
+  const result = run(script, { NODE_ENV: "development" });
+  assert.equal(result.db, "postgres://last");
+});
