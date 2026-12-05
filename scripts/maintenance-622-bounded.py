@@ -1,0 +1,174 @@
+#!/usr/bin/env python3
+"""SYNTHETIC ONLY source+dotenv swap. Requires an assumed writer freeze.
+
+Not production recovery tooling: no PM2 identity preflight, process fencing or
+complete manual recovery exists. Never run on a real host or real credentials.
+"""
+import argparse
+import fcntl
+import hashlib
+import json
+import os
+import pathlib
+import re
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+
+FLAG = b'LEGACY_SHARED_SECRET_COMPATIBILITY'
+
+
+def fsyncdir(path):
+    fd = os.open(path, os.O_RDONLY | getattr(os, 'O_DIRECTORY', 0) | os.O_NOFOLLOW)
+    try: os.fsync(fd)
+    finally: os.close(fd)
+
+
+def regular(path):
+    st = os.lstat(path)
+    if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1:
+        raise RuntimeError('unsafe file')
+    return st
+
+
+def read_regular(path):
+    st = regular(path)
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    try:
+        now = os.fstat(fd)
+        if (now.st_dev, now.st_ino) != (st.st_dev, st.st_ino): raise RuntimeError('file changed')
+        with os.fdopen(fd, 'rb', closefd=False) as stream: data = stream.read()
+    finally: os.close(fd)
+    return data, st
+
+
+def tree_hash(root):
+    root = pathlib.Path(root)
+    if root.is_symlink() or not root.is_dir(): raise RuntimeError('unsafe source tree')
+    digest = hashlib.sha256()
+    for p in sorted(root.rglob('*')):
+        st = os.lstat(p)
+        name = p.relative_to(root).as_posix().encode()
+        if stat.S_ISDIR(st.st_mode):
+            digest.update(b'd\0' + name + b'\0')
+        elif stat.S_ISREG(st.st_mode) and st.st_nlink == 1:
+            data, _ = read_regular(p)
+            digest.update(b'f\0' + name + b'\0' + hashlib.sha256(data).digest())
+        else: raise RuntimeError('unsafe source entry')
+    return digest.hexdigest()
+
+
+def write_exclusive(path, data, mode=0o600):
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, mode)
+    try:
+        view = memoryview(data)
+        while view:
+            n = os.write(fd, view)
+            if n <= 0: raise RuntimeError('short write')
+            view = view[n:]
+        os.fsync(fd)
+    finally: os.close(fd)
+    fsyncdir(path.parent)
+
+
+def atomic_write(path, data, st):
+    temp = path.with_name(path.name + '.622-next')
+    write_exclusive(temp, data, stat.S_IMODE(st.st_mode))
+    os.chown(temp, st.st_uid, st.st_gid)
+    os.chmod(temp, stat.S_IMODE(st.st_mode))
+    fd = os.open(temp, os.O_RDONLY | os.O_NOFOLLOW)
+    try: os.fsync(fd)
+    finally: os.close(fd)
+    os.replace(temp, path)
+    fsyncdir(path.parent)
+
+
+def phase(maintenance, value):
+    path = maintenance / ('phase-' + value)
+    write_exclusive(path, b'1\n')
+
+
+def run_pm2(binary, args):
+    result = subprocess.run([binary, *args], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60)
+    if result.returncode: raise RuntimeError('PM2 command failed; outcome may be uncertain')
+
+
+def healthy(url):
+    result = subprocess.run(['curl', '--fail', '--silent', '--show-error', '--max-time', '5', url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=8)
+    return result.returncode == 0
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--app-root', required=True, type=pathlib.Path)
+    parser.add_argument('--candidate-src', required=True, type=pathlib.Path)
+    parser.add_argument('--maintenance', required=True, type=pathlib.Path)
+    parser.add_argument('--pm2', required=True)
+    parser.add_argument('--pm2-home', required=True, type=pathlib.Path)
+    parser.add_argument('--health-url', required=True)
+    parser.add_argument('--expected-old', required=True)
+    parser.add_argument('--expected-candidate', required=True)
+    parser.add_argument('--confirm-frozen', choices=['all-known-writers-frozen'], required=True)
+    args = parser.parse_args()
+    root = args.app_root.resolve(strict=True)
+    synthetic_root = str(pathlib.Path('/tmp').resolve() / 'getprio-bounded-rollout-test-')
+    if os.geteuid() == 0 or not str(root).startswith(synthetic_root):
+        raise RuntimeError('synthetic-only root required')
+    if not args.health_url.startswith('http://127.0.0.1:'):
+        raise RuntimeError('synthetic loopback health required')
+    candidate = args.candidate_src.resolve(strict=True)
+    src = root / 'backend' / 'src'
+    env = root / '.env'
+    maint = args.maintenance
+    if not maint.is_absolute() or maint.exists() or maint.is_symlink(): raise RuntimeError('maintenance path must be new and absolute')
+    if src.is_symlink() or candidate == src or src in candidate.parents or candidate in src.parents: raise RuntimeError('unsafe candidate')
+    if tree_hash(src) != args.expected_old or tree_hash(candidate) != args.expected_candidate: raise RuntimeError('source identity mismatch')
+    if os.stat(src.parent).st_dev != os.stat(candidate.parent).st_dev or os.stat(src.parent).st_dev != os.stat(maint.parent).st_dev: raise RuntimeError('paths must share filesystem')
+    before, st = read_regular(env)
+    if re.search(rb'(?m)^\s*(?:export\s+)?' + FLAG + rb'\s*=', before): raise RuntimeError('flag already present')
+    if not healthy(args.health_url): raise RuntimeError('baseline health failed')
+    maint.mkdir(mode=0o700)
+    fsyncdir(maint.parent)
+    lock = os.open(maint / 'lock', os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    os.environ['PM2_HOME'] = str(args.pm2_home)
+    write_exclusive(maint / 'env.before', before)
+    entries = []
+    for rel in ('.env.local', 'backend/.env', 'backend/.env.local'):
+        p = root / rel
+        if p.exists() or p.is_symlink():
+            data, info = read_regular(p)
+            backup = 'dotenv-' + str(len(entries))
+            write_exclusive(maint / backup, data)
+            entries.append({'path': rel, 'backup': backup, 'sha256': hashlib.sha256(data).hexdigest(), 'mode': stat.S_IMODE(info.st_mode), 'uid': info.st_uid, 'gid': info.st_gid})
+        else: entries.append({'path': rel, 'absent': True})
+    dump = args.pm2_home / 'dump.pm2'
+    data, info = read_regular(dump)
+    write_exclusive(maint / 'pm2-dump.before', data)
+    manifest = {'root': str(root), 'candidate': str(candidate), 'old': args.expected_old, 'new': args.expected_candidate, 'env_sha256': hashlib.sha256(before).hexdigest(), 'env_mode': stat.S_IMODE(st.st_mode), 'env_uid': st.st_uid, 'env_gid': st.st_gid, 'dotenv': entries, 'dump_sha256': hashlib.sha256(data).hexdigest(), 'pm2_home': str(args.pm2_home)}
+    write_exclusive(maint / 'manifest.json', json.dumps(manifest, sort_keys=True).encode())
+    phase(maint, 'prepared')
+    run_pm2(args.pm2, ['stop', 'getprio-api'])
+    phase(maint, 'stopped')
+    if tree_hash(src) != args.expected_old or tree_hash(candidate) != args.expected_candidate or read_regular(env)[0] != before: raise RuntimeError('drift before swap')
+    old = maint / 'old-src'
+    os.rename(src, old); fsyncdir(src.parent); fsyncdir(maint)
+    phase(maint, 'old-moved')
+    os.rename(candidate, src); fsyncdir(src.parent); fsyncdir(candidate.parent)
+    phase(maint, 'candidate-moved')
+    atomic_write(env, before + (b'' if not before or before.endswith(b'\n') else b'\n') + FLAG + b'=true\n', st)
+    phase(maint, 'flag-written')
+    run_pm2(args.pm2, ['restart', 'getprio-api'])
+    phase(maint, 'restart-returned')
+    if not healthy(args.health_url): raise RuntimeError('candidate unhealthy; retain marker and recover manually')
+    phase(maint, 'health-ok')
+    print('Candidate health passed. Retain maintenance files and complete independent validation before releasing the writer freeze.')
+
+
+if __name__ == '__main__':
+    try: main()
+    except Exception as exc:
+        print('STOP: ' + str(exc) + '. Preserve the maintenance directory and inspect before recovery.', file=sys.stderr)
+        sys.exit(1)
