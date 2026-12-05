@@ -62,3 +62,18 @@ test('production paths require fixed roots and matching 24-hex transaction IDs',
  for(const c of [{...good,root:'/tmp'}, {...good,stage:good.stage+'/..'}, {...good,state:'/root/getprio-runtime-lock/static-state.'+'b'.repeat(24)}, {...good,stage:'/tmp/static-stage.'+id}, {...good,stage:'/root/getprio-runtime-lock/static-stage.'+'A'.repeat(24)}]) assert.throws(()=>txn.productionPaths(c),/identity/);
  if(process.geteuid()!==0) assert.throws(()=>txn.verifyProductionContext(good),/Root required/);
 });
+test('production context validates owner, private stage, aliases and machine digest',()=>{
+ const code=String.raw`
+const assert=require('node:assert/strict'), fs=require('node:fs'), crypto=require('node:crypto'), txn=require(process.argv[1]);
+const id='a'.repeat(24), machine=Buffer.from('synthetic-machine'), sha=crypto.createHash('sha256').update(machine).digest('hex');
+const ctx={root:'/var/www/getprio',stage:'/root/getprio-runtime-lock/static-stage.'+id,state:'/root/getprio-runtime-lock/static-state.'+id,machineSha:sha};
+let scenario='good';process.geteuid=()=>0;
+fs.lstatSync=(p)=>{if(p===ctx.state)return undefined;const privateDir=p==='/root/getprio-runtime-lock'||p===ctx.stage;return {isDirectory:()=>true,isSymbolicLink:()=>scenario==='alias'&&p===ctx.stage,uid:scenario==='owner'&&p===ctx.stage?1:0,mode:scenario==='mode'&&p===ctx.stage?0o777:privateDir?0o700:0o755};};
+fs.realpathSync=(p)=>p;fs.openSync=()=>900;fs.fstatSync=()=>({isFile:()=>true,nlink:1,uid:0,size:machine.length,mode:0o644});fs.readFileSync=()=>machine;fs.closeSync=()=>{};
+assert.equal(txn.verifyProductionContext(ctx).root,ctx.root);
+for(const x of ['alias','owner','mode']){scenario=x;assert.throws(()=>txn.verifyProductionContext(ctx));}
+scenario='good';assert.throws(()=>txn.verifyProductionContext({...ctx,machineSha:'0'.repeat(64)}),/identity/);
+`;
+ const result=cp.spawnSync(process.execPath,['-e',code,require.resolve('../production-static-transaction.cjs')],{encoding:'utf8',timeout:5000});
+ assert.equal(result.status,0,result.stderr);
+});
