@@ -62,3 +62,11 @@ test('draft presentation stays neutral across live hold, occupancy and refresh c
  const disabled=run('draft','available',false,false);assert.equal(disabled.props.disabled,true);assert.match(renderToStaticMarkup(disabled),/Disabled in resource settings/);
  const amendment=run('amend','unavailable');assert.equal(amendment.props.disabled,true);assert.match(renderToStaticMarkup(amendment),/In service on another request/);
 });
+
+test('adding a service member initializes required extras with stable configured policy',()=>{
+ const required={serviceId:'required-extra',selectionRequirement:'required',configured:true,resourceReady:true,quantityMin:1,assignmentPolicy:{mode:'automatic'},durationPolicy:{revision:'extra-rev',defaultCount:1,baseMinutes:10}};
+ const h=harness([],{mode:'draft',v4Options:{services:[{id:'one',quantityMin:1,durationPolicy:policy,extras:[required]}]}});
+ h.button(item('one')).props.onClick();
+ const selection=h.context.draft.selections[0].courts[0];
+ assert.equal(selection.extras.length,1);assert.equal(selection.extras[0].serviceId,'required-extra');assert.equal(selection.extras[0].durationPolicyRevision,'extra-rev');
+});

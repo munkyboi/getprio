@@ -269,7 +269,18 @@ export function NamedQueuePlanDialog({
       durationCount: String(durationCount),
       durationPolicyRevision: policy.durationPolicy.revision,
       durationBaseMinutes: policy.durationPolicy.baseMinutes,
-      extras: [],
+      extras: policy.extras.flatMap(extra => {
+        if (extra.selectionRequirement !== "required" || !extra.configured) return [];
+        return [{
+        extraSelectionId: crypto.randomUUID(),
+        serviceId: extra.serviceId,
+        quantity: String(extra.quantityMin),
+        durationMinutes: "",
+        durationCount: String(extra.durationPolicy.defaultCount),
+        durationPolicyRevision: extra.durationPolicy.revision,
+        durationBaseMinutes: extra.durationPolicy.baseMinutes,
+        ...(extra.assignmentPolicy.mode === "named" ? {resourceMemberIds: []} : {}),
+      }]; }),
     };
     const existing = draft.selections.find((selection) => selection.serviceId === serviceId);
     if (existing?.courts.some((item) => item.resourceMemberId === memberId)) return;
