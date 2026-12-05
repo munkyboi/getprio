@@ -9,14 +9,16 @@ import {
 
 export { resolveMobileQrBaseUrl };
 
+// Isolated sandbox configuration comes only from its verified process environment.
+const isolatedSandboxRuntime = process.env.SANDBOX_ISOLATED_RUNTIME === "true";
 const rootEnvPath = path.resolve(__dirname, "../../../.env");
-dotenv.config({ path: rootEnvPath });
+if (!isolatedSandboxRuntime) dotenv.config({ path: rootEnvPath });
 
 const backendEnvPath = path.resolve(__dirname, "../../.env");
-dotenv.config({ path: backendEnvPath, override: false });
+if (!isolatedSandboxRuntime) dotenv.config({ path: backendEnvPath, override: false });
 // Explicit local surface profiles are fully pinned by the guarded launcher.
 // Re-reading an overriding worktree file after validation would change its identity.
-if (!process.env.LOCAL_API_PROFILE) {
+if (!process.env.LOCAL_API_PROFILE && !isolatedSandboxRuntime) {
   dotenv.config({ path: path.resolve(__dirname, "../../../.env.local"), override: true });
   dotenv.config({ path: path.resolve(__dirname, "../../.env.local"), override: true });
 }
