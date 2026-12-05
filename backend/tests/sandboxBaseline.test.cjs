@@ -22,3 +22,5 @@ test("rejects writable, symlinked or replaced file", () => {
     const restore = fixture(); try { const original = fs.fstatSync; fs.fstatSync = () => { const s = original(); mutate(s); return s; }; assert.throws(() => loadSandboxBaseline(release)); } finally { restore(); }
   }
 });
+
+test("descriptor close failure cannot return a baseline", () => { const restore = fixture(); try { fs.closeSync = () => { throw Error("private"); }; assert.throws(() => loadSandboxBaseline(release), { message: "Sandbox baseline verification failed." }); } finally { restore(); } });

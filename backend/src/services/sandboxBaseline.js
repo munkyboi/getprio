@@ -33,7 +33,7 @@ function loadSandboxBaseline(release) {
   } catch {
     throw new Error("Sandbox baseline verification failed.");
   } finally {
-    if (fd !== undefined) { try { fs.closeSync(fd); } catch { /* Keep error generic. */ } }
+    if (fd !== undefined) { try { fs.closeSync(fd); } catch { throw new Error("Sandbox baseline verification failed."); } }
   }
 }
 module.exports = { loadSandboxBaseline };
