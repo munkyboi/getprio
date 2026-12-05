@@ -12,6 +12,29 @@ function validateToken(token) {
     throw new TypeError("A dedicated transport token is required.");
   }
 }
+// The effective production pepper is provided only in the control plane.
+// Match crypto.scryptSync(value, pepper, 32) used by key issuance, while
+// preventing unbounded requests from saturating the shared worker pool.
+function createSandboxKeyHasher({ pepper, maxConcurrent = 4 }) {
+  if (typeof pepper !== "string" || !pepper || !Number.isSafeInteger(maxConcurrent) || maxConcurrent < 1) throw new TypeError("Invalid hash configuration.");
+  let running = 0;
+  return function hashKey(value) {
+    if (typeof value !== "string" || !SANDBOX_KEY.test(value) || running >= maxConcurrent) return Promise.reject(new Error("Sandbox authorization is unavailable."));
+    running++;
+    return new Promise((resolve, reject) => {
+      try {
+        crypto.scrypt(value, pepper, 32, (error, derived) => {
+          running--;
+          if (error) return reject(new Error("Sandbox authorization is unavailable."));
+          resolve(derived.toString("hex"));
+        });
+      } catch {
+        running--;
+        reject(new Error("Sandbox authorization is unavailable."));
+      }
+    });
+  };
+}
 function equalToken(left, right) {
   const digest = (value) => crypto.createHash("sha256").update(value).digest();
   return crypto.timingSafeEqual(digest(left), digest(right));
@@ -113,4 +136,4 @@ function createSandboxKeyClient({ socketPath, token, timeoutMs = 3000 }) {
     });
   };
 }
-module.exports = { createSandboxKeyHandler, createSandboxKeyClient };
+module.exports = { createSandboxKeyHandler, createSandboxKeyClient, createSandboxKeyHasher };

@@ -5,7 +5,8 @@ const fs = require("node:fs/promises");
 const os = require("node:os");
 const path = require("node:path");
 const http = require("node:http");
-const { createSandboxKeyHandler, createSandboxKeyClient } = require("../src/services/sandboxKeyTransport");
+const crypto = require("node:crypto");
+const { createSandboxKeyHandler, createSandboxKeyClient, createSandboxKeyHasher } = require("../src/services/sandboxKeyTransport");
 const token = "T".repeat(43);
 const hash = "a".repeat(64);
 const rawKey = "gpk_sbx_" + "a".repeat(43);
@@ -66,4 +67,25 @@ test("hashing failure fails closed without leaking the presented key", async (t)
   const socketPath = await fixture(t, createSandboxKeyHandler({ token, hashKey: async () => { throw new Error(rawKey); }, authorize: async () => { calls++; return key; } }));
   await assert.rejects(createSandboxKeyClient({ token, socketPath })(rawKey), (error) => !error.message.includes(rawKey));
   assert.equal(calls, 0);
+});
+
+test("async hash matches existing scrypt output and rejects saturated work", async () => {
+  const pepper = "synthetic-test-pepper";
+  const hasher = createSandboxKeyHasher({ pepper, maxConcurrent: 1 });
+  const first = hasher(rawKey);
+  await assert.rejects(hasher(rawKey), /unavailable/);
+  assert.equal(await first, crypto.scryptSync(rawKey, pepper, 32).toString("hex"));
+  assert.equal(await hasher(rawKey), crypto.scryptSync(rawKey, pepper, 32).toString("hex"));
+});
+test("a stalled hash times out while preserving the concurrency bound", async (t) => {
+  let release;
+  let calls = 0;
+  const socketPath = await fixture(t, createSandboxKeyHandler({ token, timeoutMs: 30, maxConcurrent: 1,
+    hashKey: async () => { calls++; await new Promise((resolve) => { release = resolve; }); return hash; },
+    authorize: async () => key }));
+  const client = createSandboxKeyClient({ token, socketPath, timeoutMs: 300 });
+  await assert.rejects(client(rawKey), /unavailable/);
+  await assert.rejects(client(rawKey), /unavailable/);
+  assert.equal(calls, 1);
+  release();
 });
