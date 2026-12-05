@@ -81,5 +81,17 @@ test('back-to-back accepts differing valid policies without a common count inter
   const selections = [{serviceSelectionId:'a',serviceId:'courts',courts:[{...resource('a','1'),durationPolicyRevision:'fixed'}]},{serviceSelectionId:'b',serviceId:'coaches',courts:[{...resource('b','3'),durationPolicyRevision:'longer'}]}];
   assert.equal(requestDurationFit(selections,choices,0,0,'sequential').state,'open');
   assert.equal(requestDurationFit(selections,choices,0,0,'sequential').duration,240);
-  assert.equal(requestDurationFit(selections,choices,0,0,'parallel').state,'incompatible');
+  assert.equal(requestDurationFit(selections,choices,0,0,'parallel').state,'open');
+  assert.equal(requestDurationFit(selections,choices,0,0,'parallel').duration,180);
+  assert.equal(requestDurationFit(selections,choices,0,0,'parallel').countBounds.max,4);
+});
+
+
+test('parallel visible duration bounds ignore a hidden fixed count but retain its total time', () => {
+ const hidden={...policy,revision:'fixed',mode:'fixed',visible:false,baseMinutes:60,minCount:1,maxCount:1,defaultCount:1};
+ const visible={...policy,revision:'variable',baseMinutes:30,minCount:1,maxCount:8,defaultCount:2};
+ const choices={...options,services:[{id:'courts',durationPolicy:hidden,extras:[]},{id:'coaches',durationPolicy:visible,extras:[]}]};
+ const selections=[{serviceSelectionId:'a',serviceId:'courts',courts:[{...resource('a','1'),durationPolicyRevision:'fixed'}]},{serviceSelectionId:'b',serviceId:'coaches',courts:[{...resource('b','2'),durationPolicyRevision:'variable'}]}];
+ const fit=requestDurationFit(selections,choices,0,0,'parallel'); assert.equal(fit.state,'open');assert.equal(fit.duration,60);assert.equal(fit.countBounds.max,8);
+ assert.equal(selectionInputV4(selections)[0].resources[0].durationCount,1);assert.equal(selectionInputV4(selections)[1].resources[0].durationCount,2);
 });

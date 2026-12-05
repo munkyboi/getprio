@@ -56,8 +56,11 @@ export function requestDurationFit(rows: NamedQueueServiceDraft[], options: Queu
     if (resources.some(resource => resource.base > remaining)) return {state:"no_fit" as const,message:"There isn't enough time for this request before closing. Save it as a draft or choose different resources.",closesLabel,remaining,remainingMs,policies};
     return {state:"open" as const,message:Number.isFinite(duration)&&duration<=remaining?undefined:Number.isFinite(duration)?"There isn't enough time before closing. Choose a shorter duration.":"Enter a valid duration to check whether this request fits before closing.",closesLabel,remaining,remainingMs,policies,countBounds:null,duration,maximumMinutes:remaining};
   }
-  if (!countPolicyIntersection(policies)) return {state:"incompatible" as const,message:"These resources need different durations. Review your selections.",closesLabel,remaining,remainingMs,policies};
-  const countBounds=countPolicyIntersection(policies,Math.floor(remaining/base));
+  const adjustablePolicies = policies.filter(policy => policy.visible);
+  if (!adjustablePolicies.length) return {state:"open" as const,message:Number.isFinite(duration)&&duration<=remaining?undefined:Number.isFinite(duration)?"There isn't enough time before closing. Choose a shorter duration.":"Enter a valid duration to check whether this request fits before closing.",closesLabel,remaining,remainingMs,policies,countBounds:null,duration,maximumMinutes:remaining};
+  if (!countPolicyIntersection(adjustablePolicies)) return {state:"incompatible" as const,message:"These resources need different durations. Review your selections.",closesLabel,remaining,remainingMs,policies};
+  const countBase = options.workflow.mode === "linear" ? Math.max(...adjustablePolicies.map(policy => policy.baseMinutes)) : base;
+  const countBounds=countPolicyIntersection(adjustablePolicies,Math.floor(remaining/countBase));
   if(!countBounds) return {state:"no_fit" as const,message:"There isn't enough time for this request before closing. Save it as a draft or choose different resources.",closesLabel,remaining,remainingMs,policies};
-  return {state:"open" as const,message:Number.isFinite(duration)&&duration<=remaining?undefined:Number.isFinite(duration)?"There isn't enough time before closing. Choose a shorter duration.":"Enter a valid duration to check whether this request fits before closing.",closesLabel,remaining,remainingMs,policies,countBounds,duration,maximumMinutes:countBounds.max*base};
+  return {state:"open" as const,message:Number.isFinite(duration)&&duration<=remaining?undefined:Number.isFinite(duration)?"There isn't enough time before closing. Choose a shorter duration.":"Enter a valid duration to check whether this request fits before closing.",closesLabel,remaining,remainingMs,policies,countBounds,duration,maximumMinutes:countBounds.max*countBase};
 }

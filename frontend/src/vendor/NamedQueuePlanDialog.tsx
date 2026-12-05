@@ -256,8 +256,7 @@ export function NamedQueuePlanDialog({
     if (!v4Options || busy || uncertain) return;
     const policy = v4Options.services.find((service) => service.id === serviceId);
     if (!policy) return;
-    const existingResources = draft.selections.flatMap(selection => selection.courts);
-    const shared = existingResources[0]?.durationCount;
+    const shared = draft.selections.find(selection => selectionDurationPolicy(selection, v4Options)?.visible !== false)?.courts[0]?.durationCount;
     const durationCount = draft.executionMode !== "sequential" && policy.durationPolicy.visible !== false && shared ? shared : policy.durationPolicy.defaultCount;
     const resource = {
       courtSelectionId: crypto.randomUUID(),
@@ -285,8 +284,7 @@ export function NamedQueuePlanDialog({
       : undefined;
     const policy = parentPolicy?.extras.find((choice) => choice.serviceId === item.extraServiceId);
     if (!policy?.configured || !policy.resourceReady || !policy.durationPolicy) return;
-    const existingResources = draft.selections.flatMap(selection => selection.courts);
-    const shared = existingResources[0]?.durationCount;
+    const shared = draft.selections.find(selection => selectionDurationPolicy(selection, v4Options)?.visible !== false)?.courts[0]?.durationCount;
     const durationCount = draft.executionMode !== "sequential" && policy.durationPolicy.visible !== false && shared ? shared : policy.durationPolicy.defaultCount;
     const serviceId = item.extraServiceId;
     const existing = draft.selections.find((selection) => (selection.directResource || selection.serviceId === serviceId) && selection.serviceId === serviceId);
@@ -443,8 +441,7 @@ export function NamedQueuePlanDialog({
   useEffect(() => { setDurationNow(performance.now()); const timer = window.setInterval(() => setDurationNow(performance.now()), 1000); return () => window.clearInterval(timer); }, [hoursRequestStartedAt]);
   const selectedResources = draft.selections.flatMap(row => row.courts.map(resource => ({resource,policy:v4Options ? selectionDurationPolicy(row,v4Options) : undefined})));
   const durationPolicy = selectedResources.find(item=>item.policy?.visible)?.policy;
-  const selectedPolicies = selectedResources.flatMap(item => item.policy ? [item.policy] : []);
-  const currentCounts = new Set(selectedResources.map(item => item.resource.durationCount || ""));
+  const currentCounts = new Set(selectedResources.filter(item=>item.policy?.visible).map(item => item.resource.durationCount || ""));
   const durationCount = currentCounts.size === 1 ? [...currentCounts][0] : "";
   const hoursFit = v4Options && !hoursReadFailed ? requestDurationFit(draft.selections,v4Options,hoursRequestStartedAt,Math.max(durationNow,hoursRequestStartedAt ?? durationNow),draft.executionMode) : undefined;
   const durationBounds = hoursFit?.state === "open" ? hoursFit.countBounds : null;
@@ -452,7 +449,7 @@ export function NamedQueuePlanDialog({
     ? "Duration policies changed. Review the selected resources before continuing."
     : draft.executionMode === "sequential"
       ? selectedResources.map(item=>item.policy ? durationCountIssue(item.resource.durationCount || "",item.policy) : undefined).find(Boolean)
-      : selectedPolicies.map(policy=>durationCountIssue(durationCount,policy)).find(Boolean);
+      : selectedResources.map(item=>item.policy ? durationCountIssue(item.policy.visible ? durationCount : item.resource.durationCount || "",item.policy) : undefined).find(Boolean);
   const updateOneDurationCount = (selectionId:string, resourceId:string, value:string) => {
     setDraft({...draft, selections:draft.selections.map(row=>row.serviceSelectionId===selectionId ? {...row,courts:row.courts.map(resource=>resource.courtSelectionId===resourceId ? {...resource,durationCount:value} : resource)} : row),catalogRevision:null});
     setAgreement(false);
