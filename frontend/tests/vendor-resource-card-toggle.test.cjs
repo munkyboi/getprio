@@ -56,7 +56,7 @@ test('pooled draft quantities use configured bounds rather than temporary availa
 });
 
 test('draft presentation stays neutral across live hold, occupancy and refresh changes; amendment keeps exact live reasons',()=>{
- const start=source.indexOf('                          const interval ='),end=source.indexOf('                          return <button',start);assert.ok(start>0&&end>start);
+ const start=source.indexOf('                          const interval ='),end=source.indexOf('                          const selectedPolicy =',start);assert.ok(start>0&&end>start);
  const run=(mode,state,chosen=false,active=true)=>{const context={require,exports:{},mode,item:item('one','court-a','named',{active}),selectedResource:chosen?{resource:resource('a')}:undefined,service:{},busy:false,uncertain:false,availability:{checking:!state},availabilityFor:()=>state?{state,reasonCode:'RESOURCE_OCCUPIED'}:undefined,pooledExtraAvailabilityState:()=>undefined,pooledAvailabilityUnits:()=>0,pooledCapacity:()=>2,availabilityReason:()=> 'In service on another request',availabilityIntent:()=> 'warning',toggleResourceCard(){}};vm.createContext(context);vm.runInContext(transpile(source.slice(start,end)+'globalThis.element=('+card.getText(ast)+');'),context);return context.element;};
  for(const state of ['available','unavailable',undefined])for(const chosen of [true,false]){const button=run('draft',state,chosen);const html=renderToStaticMarkup(button);assert.equal(button.props.disabled,false);assert.match(html,chosen?/Selected/:/Select for request/);assert.match(html,/Availability checked when called/);assert.doesNotMatch(html,/In service on another request|Checking availability|Selected · Unavailable|is-selected-unavailable/);}
  const disabled=run('draft','available',false,false);assert.equal(disabled.props.disabled,true);assert.match(renderToStaticMarkup(disabled),/Disabled in resource settings/);
@@ -69,4 +69,16 @@ test('adding a service member initializes required extras with stable configured
  h.button(item('one')).props.onClick();
  const selection=h.context.draft.selections[0].courts[0];
  assert.equal(selection.extras.length,1);assert.equal(selection.extras[0].serviceId,'required-extra');assert.equal(selection.extras[0].durationPolicyRevision,'extra-rev');
+});
+
+test('sequential duration control belongs to its resource card and is a sibling of the toggle',()=>{
+ let wrapper;
+ function find(node){if(ts.isJsxElement(node)&&node.openingElement.tagName.getText(ast)==='div'&&node.openingElement.attributes.getText(ast).includes('service-resource-card${chosen'))wrapper=node;ts.forEachChild(node,find);}find(ast);
+ assert.ok(wrapper,'resource card wrapper exists');
+ assert.ok(wrapper.children.includes(card),'native selection button is a direct child of the card');
+ assert.doesNotMatch(card.getText(ast),/QueueDurationCount|<input/,'selection button contains no nested form control');
+ const markup=wrapper.getText(ast);
+ assert.match(markup,/draft\.executionMode === "sequential" && selectedResource && selectedPolicy\?\.visible/);
+ assert.match(markup,/<QueueDurationCount/);
+ assert.match(markup,/updateOneDurationCount\(selectedResource\.row\.serviceSelectionId,selectedResource\.resource\.courtSelectionId,value\)/);
 });

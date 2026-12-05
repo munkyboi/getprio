@@ -834,19 +834,16 @@ export function NamedQueuePlanDialog({
                           // Drafts describe demand; Call rechecks capacity and protects resources.
                           const selectable = chosen || (item.active && Boolean(service) && (mode === "draft" || available));
                           const unavailable = !chosen && !selectable;
-                          return <button type="button" className={`service-resource-card${chosen ? " is-selected" : ""}${selectedUnavailable ? ` is-selected-unavailable is-${availabilityTone}` : ""}${unavailable ? " is-unavailable" : ""}`} key={`${item.serviceId}-${item.extraServiceId || "resource"}-${item.id}`} aria-pressed={chosen} disabled={busy || uncertain || !selectable} onClick={() => toggleResourceCard(item)}>
+                          const selectedPolicy = selectedResource && selectionDurationPolicy(selectedResource.row, v4Options);
+                          return <div style={{cursor:"default"}} className={`service-resource-card${chosen ? " is-selected" : ""}${selectedUnavailable ? ` is-selected-unavailable is-${availabilityTone}` : ""}${unavailable ? " is-unavailable" : ""}`} key={`${item.serviceId}-${item.extraServiceId || "resource"}-${item.id}`}><button type="button" className="service-resource-card__select v:grid v:w-full v:min-w-0 v:gap-2 v:border-0 v:bg-transparent v:p-0 v:text-left v:text-inherit v:focus-visible:outline-2 v:focus-visible:outline-offset-4" aria-pressed={chosen} disabled={busy || uncertain || !selectable} onClick={() => toggleResourceCard(item)}>
                             {checking ? <span className="service-resource-card__spinner" role="status" aria-label="Checking availability"><IconLoader aria-hidden="true" /></span> : null}
-                            <div><strong>{item.name}</strong><span className={selectedUnavailable || (!chosen && !available) ? "resource-availability is-unavailable" : "resource-availability"}>{availabilityLabel}</span>{availabilityDetail ? <span className="resource-availability-reason">{availabilityDetail}</span> : null}</div>
+                            <div className="v:flex v:min-w-0 v:flex-col v:gap-0.5"><strong>{item.name}</strong><span className={selectedUnavailable || (!chosen && !available) ? "resource-availability is-unavailable" : "resource-availability"}>{availabilityLabel}</span>{availabilityDetail ? <span className="resource-availability-reason">{availabilityDetail}</span> : null}</div>
                             <strong>Configured rate</strong>
                             <span className="ops-muted">{item.category} · {item.durationBaseMinutes} min base{item.extraServiceId ? " · Extra" : ""}</span>
-                          </button>;
-                            })}
-                            {draft.executionMode === "sequential" ? group.items.map(item => {
-                              const selected = selectedResourceCard(item);
-                              const selectedPolicy = selected && selectionDurationPolicy(selected.row, v4Options);
-                              if (!selected || !selectedPolicy?.visible) return null;
-                              return <div className="request-item-duration v:min-w-0" key={`duration:${selected.resource.courtSelectionId}`}><QueueDurationCount label={`Duration count for ${item.name}`} value={selected.resource.durationCount || ""} policy={selectedPolicy} capturedRevision={selected.resource.durationPolicyRevision || ""} capturedBaseMinutes={selected.resource.durationBaseMinutes} disabled={busy || uncertain} onChange={value=>updateOneDurationCount(selected.row.serviceSelectionId,selected.resource.courtSelectionId,value)} /></div>;
-                            }) : null}</div> : null}
+                          </button>
+                            {draft.executionMode === "sequential" && selectedResource && selectedPolicy?.visible ? <section className="request-item-duration v:min-w-0"><QueueDurationCount label={`Duration count for ${item.name}`} value={selectedResource.resource.durationCount || ""} policy={selectedPolicy} capturedRevision={selectedResource.resource.durationPolicyRevision || ""} capturedBaseMinutes={selectedResource.resource.durationBaseMinutes} disabled={busy || uncertain} onChange={value=>updateOneDurationCount(selectedResource.row.serviceSelectionId,selectedResource.resource.courtSelectionId,value)} /></section> : null}
+                          </div>;
+                            })}</div> : null}
                           </section>;
                         })}
                         {!serviceGroups.length ? <p className="ops-muted">No services match your search.</p> : null}
