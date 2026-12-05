@@ -1,0 +1,33 @@
+name: Runtime lock installer isolated root fixture
+on:
+  pull_request:
+    paths:
+      - scripts/getprio-lock-install.py
+      - scripts/getprio-runtime-lock.py
+      - scripts/tests/test-getprio-lock-install-container.py
+      - .github/workflows/runtime-lock-install-root-fixture.yml
+permissions:
+  contents: read
+jobs:
+  isolated-root:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and run disconnected root fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          context="$(mktemp -d "${RUNNER_TEMP}/lock-root-fixture.XXXXXXXX")"
+          cp scripts/getprio-lock-install.py scripts/getprio-runtime-lock.py "$context/"
+          cp scripts/tests/test-getprio-lock-install-container.py "$context/test.py"
+          cat > "$context/Dockerfile" <<'EOF'
+          FROM python:3.12.8-slim-bookworm@sha256:2199a62885a12290dc9c5be3ca0681d367576ab7bf037da120e564723292a2f0
+          COPY getprio-lock-install.py getprio-runtime-lock.py test.py /fixture/
+          ENTRYPOINT ["/usr/local/bin/python", "/fixture/test.py"]
+          EOF
+          docker pull python:3.12.8-slim-bookworm@sha256:2199a62885a12290dc9c5be3ca0681d367576ab7bf037da120e564723292a2f0
+          docker build --network none --pull=false -t getprio-lock-root-fixture "$context"
+          docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
+            --tmpfs /root:rw,nosuid,nodev,noexec,mode=0700 \
+            --tmpfs /etc:rw,nosuid,nodev,noexec,mode=0755 \
+            --tmpfs /tmp:rw,nosuid,nodev,noexec,mode=0700 getprio-lock-root-fixture
