@@ -67,7 +67,7 @@ function assertMigrationInventory(repo, applied) {
   if (!repo.length) throw new Error('Target migration inventory is empty');
   const expected = new Set(repo);
   const recorded = new Set(applied.map((name) => name.trim()));
-  if (repo.some((name) => !recorded.has(name)) || [...recorded].some((name) => !expected.has(name))) {
+  if (expected.size !== repo.length || recorded.size !== applied.length || repo.some((name) => !recorded.has(name)) || [...recorded].some((name) => !expected.has(name))) {
     throw new Error('Target database migration status is not verified clean; refusing deployment');
   }
 }
