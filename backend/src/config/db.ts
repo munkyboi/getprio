@@ -22,12 +22,19 @@ function getPool(): Pool {
   return activePool;
 }
 
-export let pool: Pool = isolatedSandbox ? undefined as unknown as Pool : getPool();
+export const pool: Pool = isolatedSandbox
+  ? new Proxy({} as Pool, {
+      get(_target, property) {
+        const bound = getPool();
+        const value: unknown = Reflect.get(bound, property);
+        return typeof value === "function" ? value.bind(bound) : value;
+      }
+    })
+  : getPool();
 
 export function bindSandboxPool(candidate: unknown): void {
   if (!isolatedSandbox || activePool || !isSandboxVerifiedPool(candidate)) throw new Error("Sandbox database binding refused.");
   activePool = candidate as Pool;
-  pool = activePool;
 }
 
 export async function connectDb(): Promise<Pool> {
