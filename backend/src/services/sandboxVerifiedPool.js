@@ -1,5 +1,6 @@
 "use strict";
 const { verifySandboxConnection } = require("./sandboxPoolIdentity");
+const verifiedPools = new WeakSet();
 
 // Unmounted adapter. Only operations using this wrapper are checked; callers
 // must protect the baseline and prevent session identity changes after checkout.
@@ -32,6 +33,9 @@ function createSandboxVerifiedPool({ pool, loadBaseline }) {
       throw new Error("Sandbox database query failed.");
     }
   }
-  return Object.freeze({ connect, query, end: () => pool.end() });
+  const wrapper = Object.freeze({ connect, query, end: () => pool.end() });
+  verifiedPools.add(wrapper);
+  return wrapper;
 }
-module.exports = { createSandboxVerifiedPool };
+function isSandboxVerifiedPool(pool) { return !!pool && verifiedPools.has(pool); }
+module.exports = { createSandboxVerifiedPool, isSandboxVerifiedPool };

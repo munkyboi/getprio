@@ -32,3 +32,10 @@ test("destroys checked-out client if baseline cannot be loaded", async () => {
 test("destroys client if baseline expires while identity is checked", async () => {
   const f = fixture(); f.setPolicy({ ...baseline, expiresAt: Date.now() + 10 }); f.setDelay(30); await assert.rejects(f.wrapper.connect()); assert.deepEqual(f.calls.at(-1), ["release", true]);
 });
+test("only factory-created wrappers carry the process-local brand", () => {
+  const { isSandboxVerifiedPool } = require("../src/services/sandboxVerifiedPool");
+  const f = fixture();
+  assert.equal(isSandboxVerifiedPool(f.wrapper), true);
+  assert.equal(isSandboxVerifiedPool({ ...f.wrapper }), false);
+  assert.equal(isSandboxVerifiedPool(null), false);
+});
