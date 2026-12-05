@@ -15,7 +15,7 @@ function validateToken(token) {
 // The effective production pepper is provided only in the control plane.
 // Match crypto.scryptSync(value, pepper, 32) used by key issuance, while
 // preventing unbounded requests from saturating the shared worker pool.
-function createSandboxKeyHasher({ pepper, maxConcurrent = 4 }) {
+function createSandboxKeyHasher({ pepper, maxConcurrent = 1 }) {
   if (typeof pepper !== "string" || !pepper || !Number.isSafeInteger(maxConcurrent) || maxConcurrent < 1) throw new TypeError("Invalid hash configuration.");
   let running = 0;
   return function hashKey(value) {
