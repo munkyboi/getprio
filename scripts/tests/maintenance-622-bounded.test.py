@@ -202,6 +202,16 @@ class RealPM2Tests(unittest.TestCase):
                     bad_args=recovery_args[:];bad_args[bad_args.index(manifest_hash)]='0'*64
                     refused=subprocess.run(bad_args,text=True,capture_output=True,timeout=30)
                     self.assertNotEqual(refused.returncode,0);self.assertFalse((maint/'phase-recovery-restored').exists())
+                    if stage == 'flag-written':
+                        staged = app / '.env.622-next'
+                        staged.write_text('unexpected'); staged.chmod(0o600)
+                        refused = subprocess.run(recovery_args,text=True,capture_output=True,timeout=30)
+                        self.assertNotEqual(refused.returncode, 0)
+                        self.assertEqual(staged.read_text(), 'unexpected')
+                        staged.unlink()
+                        interrupted_restore = subprocess.run(recovery_args,text=True,capture_output=True,timeout=30,env={**os.environ,'GETPRIO_BOUNDED_SYNTHETIC_KILL_AFTER':'dotenv-staged'})
+                        self.assertEqual(interrupted_restore.returncode, -9)
+                        self.assertEqual(staged.read_text(), 'JWT_SECRET=synthetic-only\n')
                     result=subprocess.run(recovery_args,text=True,capture_output=True,timeout=30)
                     self.assertEqual(result.returncode,0,result.stderr)
                     self.assertEqual((source/'app.js').read_text(),'old');self.assertEqual(envfile.read_text(),'JWT_SECRET=synthetic-only\n')

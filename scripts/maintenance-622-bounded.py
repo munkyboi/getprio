@@ -131,6 +131,7 @@ def atomic_write(path, data, st):
     fd = os.open(temp, os.O_RDONLY | os.O_NOFOLLOW)
     try: os.fsync(fd)
     finally: os.close(fd)
+    synthetic_kill_after('dotenv-staged')
     os.replace(temp, path)
     fsyncdir(path.parent)
 

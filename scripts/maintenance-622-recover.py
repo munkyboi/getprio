@@ -106,6 +106,13 @@ def run():
         raise RuntimeError('dotenv metadata drift')
     flagged = before + (b'' if not before or before.endswith(b'\n') else b'\n') + base.FLAG + b'=true\n'
     if current not in (before, flagged): raise RuntimeError('dotenv content drift')
+    staged = (root / '.env').with_name('.env.622-next')
+    if staged.exists() or staged.is_symlink():
+        staged_data, staged_st = base.read_regular(staged)
+        if (stat.S_IMODE(staged_st.st_mode), staged_st.st_uid, staged_st.st_gid) != (manifest['env_mode'], manifest['env_uid'], manifest['env_gid']) or staged_data not in (before, flagged):
+            raise RuntimeError('unrecognized staged dotenv; manual review required')
+        os.unlink(staged)
+        base.fsyncdir(staged.parent)
     for item in manifest['dotenv']:
         path = root / item['path']
         if item.get('absent'):
