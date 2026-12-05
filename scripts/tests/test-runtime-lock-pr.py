@@ -18,12 +18,18 @@ class RuntimeLockPrerequisite(unittest.TestCase):
         self.lock = self.root / 'private' / 'writer.lock'
         self.wrapper = None
         self.child_pid = None
+        self.pid_file = self.root / 'ready'
 
     def tearDown(self):
         if self.wrapper and self.wrapper.poll() is None:
             self.wrapper.terminate()
             try: self.wrapper.wait(timeout=5)
             except subprocess.TimeoutExpired: self.fail('Supervisor still alive; retain ' + str(self.root))
+        if self.wrapper and self.child_pid is None:
+            if not self.pid_file.exists(): self.fail('Child identity uncertain; retain ' + str(self.root))
+            try: self.child_pid = int(self.pid_file.read_text())
+            except (ValueError, OSError): self.fail('Child identity invalid; retain ' + str(self.root))
+            if self.child_pid <= 1: self.fail('Child identity invalid; retain ' + str(self.root))
         if self.child_pid:
             deadline = time.monotonic() + 10
             while time.monotonic() < deadline:
@@ -44,8 +50,8 @@ class RuntimeLockPrerequisite(unittest.TestCase):
         self.assertFalse((self.lock.parent / 'operation.pending').exists())
 
     def test_competing_writer_times_out_without_running(self):
-        ready = self.root / 'ready'
-        code = "import pathlib,sys,time; pathlib.Path(sys.argv[1]).write_text('ready'); time.sleep(2)"
+        ready = self.pid_file
+        code = "import os,pathlib,sys,time; pathlib.Path(sys.argv[1]).write_text(str(os.getpid())); time.sleep(2)"
         self.wrapper = subprocess.Popen([sys.executable, str(HELPER), '--lock-file', str(self.lock), '--timeout', '3', '--', sys.executable, '-c', code, str(ready)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         deadline = time.monotonic() + 5
         while not ready.exists() and time.monotonic() < deadline: time.sleep(.02)
@@ -69,7 +75,7 @@ class RuntimeLockPrerequisite(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
 
     def test_killed_supervisor_keeps_lock_until_owned_child_exits(self):
-        ready = self.root / 'ready'
+        ready = self.pid_file
         code = "import os,pathlib,sys,time; pathlib.Path(sys.argv[1]).write_text(str(os.getpid())); time.sleep(2)"
         self.wrapper = subprocess.Popen([sys.executable, str(HELPER), '--lock-file', str(self.lock), '--timeout', '3', '--', sys.executable, '-c', code, str(ready)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         deadline = time.monotonic() + 5
