@@ -95,7 +95,7 @@ function validateContext(ctx) {
   if(!/^\/(?:private\/)?tmp\/getprio-static-transaction-[A-Za-z0-9]+$/.test(root) || stage!==path.join(root,'stage') || ![path.join(ctx.root,'state'),path.join(ctx.root,'state-parent','state')].includes(ctx.state)) throw new Error('Synthetic context required');
   ownedDirectory(root,true); ownedDirectory(stage,true);
   if(ctx.state===path.join(ctx.root,'state-parent','state')) ownedDirectory(path.join(root,'state-parent'),true);
-  return {root,stage,state:ctx.state};
+  return {root,stage,state:path.join(root,path.relative(ctx.root,ctx.state))};
 }
 function stagedInventory(ctx) {
   const stagedNames=fs.readdirSync(ctx.stage), expectedNames=Object.keys(SURFACES);

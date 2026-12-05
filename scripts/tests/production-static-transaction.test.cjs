@@ -127,3 +127,11 @@ test('separate state parent supports recovery and rejects unsafe permissions',()
   fs.chmodSync(path.dirname(c.state),0o777); assert.throws(()=>txn.recover(c,anchor),/Unsafe directory/);
  } finally {fs.chmodSync(path.dirname(c.state),0o700);fs.rmSync(c.root,{recursive:true,force:true});}
 });
+
+test('synthetic root aliases are resolved before recovery state creation',()=>{
+ const c=fixture(), alias=c.root+'-alias', original=fs.mkdirSync; fs.symlinkSync(c.root,alias);
+ const alt={root:alias,stage:path.join(alias,'stage'),state:path.join(alias,'state')}; let created;
+ try { fs.mkdirSync=(p,...args)=>{if(String(p).endsWith('/state'))created=String(p);return original(p,...args);};
+  setup(alt); assert.equal(created,path.join(fs.realpathSync(c.root),'state'));
+ } finally {fs.mkdirSync=original;fs.unlinkSync(alias);fs.rmSync(c.root,{recursive:true,force:true});}
+});
