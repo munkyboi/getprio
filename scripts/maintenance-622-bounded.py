@@ -36,6 +36,8 @@ import pathlib
 import re
 import shutil
 import signal
+import socket
+import select
 import stat
 import subprocess
 import sys
@@ -169,6 +171,8 @@ def trusted_executable(candidate):
 
 
 def pm2_command(binary, args):
+    if args not in (['jlist'], ['stop', 'getprio-api'], ['restart', 'getprio-api']):
+        raise RuntimeError('unsupported PM2 operation')
     # Production PM2's env-node shebang must not resolve node through PATH.
     # The caller has already verified the PM2 executable and its parent path.
     return ([trusted_tool('node'), binary, *args] if os.geteuid() == 0 else [binary, *args])
@@ -258,19 +262,40 @@ def validate_effective_config(root, inherited):
     if result.returncode: raise RuntimeError('effective candidate configuration failed')
 
 
-def healthy(url):
-    result = subprocess.run([trusted_tool('curl'), '-q', '--noproxy', '*', '--fail', '--silent', '--show-error', '--max-time', '5', url], env=pm2_environment(), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=8)
-    return result.returncode == 0
-
-
 def validate_health_url(url):
     parsed = urlsplit(url)
     try: port = parsed.port
-    except ValueError: raise RuntimeError('invalid synthetic health port') from None
+    except ValueError: raise RuntimeError('invalid health port') from None
     if (parsed.scheme != 'http' or parsed.hostname != '127.0.0.1'
-            or parsed.username is not None or parsed.password is not None
-            or not port or parsed.fragment):
-        raise RuntimeError('synthetic loopback health required')
+            or parsed.netloc != f'127.0.0.1:{port}' or not port
+            or parsed.path not in ('/', '/api/health') or parsed.query or parsed.fragment):
+        raise RuntimeError('loopback health endpoint required')
+    return int(port), parsed.path
+
+
+def healthy(url, timeout=5):
+    port, route = validate_health_url(url)
+    deadline = time.monotonic() + timeout
+    try:
+        with socket.create_connection(('127.0.0.1', port), timeout=timeout) as client:
+            client.setblocking(False)
+            request = f'GET {route} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n'.encode('ascii')
+            pending = memoryview(request)
+            while pending:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0 or not select.select([], [client], [], remaining)[1]: return False
+                pending = pending[client.send(pending):]
+            response = bytearray()
+            while b'\r\n\r\n' not in response and len(response) < 16384:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0 or not select.select([client], [], [], remaining)[0]: return False
+                chunk = client.recv(4096)
+                if not chunk: return False
+                response.extend(chunk)
+            if len(response) > 16384 or b'\r\n\r\n' not in response: return False
+            return response.split(b'\r\n', 1)[0] in (b'HTTP/1.0 200 OK', b'HTTP/1.1 200 OK')
+    except OSError:
+        return False
 
 
 def validate_listener(url, pm2_pid):
@@ -343,7 +368,8 @@ def main():
             raise RuntimeError('unsafe production staging path')
     elif os.geteuid() == 0 or not str(root).startswith(synthetic_root):
         raise RuntimeError('synthetic-only root required')
-    validate_health_url(args.health_url)
+    _, health_path = validate_health_url(args.health_url)
+    if args.production and health_path != '/api/health': raise RuntimeError('production health path mismatch')
     lock_path = shared_lock_path(root, args.production)
     lock_fd = os.open(lock_path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
     lock_meta = os.fstat(lock_fd)

@@ -6,6 +6,8 @@ import hashlib
 import pathlib
 import tempfile
 import shutil
+import socket
+import time
 import subprocess
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -18,13 +20,23 @@ bounded = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(bounded)
 
 class BasicTests(unittest.TestCase):
-    def test_health_probe_disables_proxy_and_curl_config(self):
-        with mock.patch.object(bounded, 'trusted_tool', return_value='/usr/bin/curl'), \
-             mock.patch.object(bounded.subprocess, 'run', return_value=mock.Mock(returncode=0)) as run:
-            self.assertTrue(bounded.healthy('http://127.0.0.1:1234/api/health'))
-        argv = run.call_args.args[0]
-        self.assertEqual(argv[1:4], ['-q', '--noproxy', '*'])
-        self.assertIn('env', run.call_args.kwargs)
+    def test_health_deadline_does_not_reset_for_trickled_headers(self):
+        server = socket.socket(); server.bind(('127.0.0.1', 0)); server.listen(1)
+        def trickle():
+            conn, _ = server.accept()
+            with conn:
+                conn.recv(4096)
+                for part in (b'HTTP/1.1 200 OK\r\n', b'X: ', b'a', b'b', b'c'):
+                    try: conn.sendall(part)
+                    except OSError: break
+                    time.sleep(.02)
+        worker = threading.Thread(target=trickle); worker.start()
+        try:
+            started = time.monotonic()
+            self.assertFalse(bounded.healthy(f'http://127.0.0.1:{server.getsockname()[1]}/api/health', timeout=.05))
+            self.assertLess(time.monotonic() - started, .5)
+        finally:
+            server.close(); worker.join(timeout=2)
 
     def test_root_effective_config_refuses_interpreter_injection(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -51,6 +63,8 @@ class BasicTests(unittest.TestCase):
             self.assertEqual(bounded.pm2_command('/root/pm2', ['jlist']), ['/usr/bin/node', '/root/pm2', 'jlist'])
         with mock.patch.object(bounded.os, 'geteuid', return_value=501):
             self.assertEqual(bounded.pm2_command('/tmp/fake-pm2', ['jlist']), ['/tmp/fake-pm2', 'jlist'])
+        with self.assertRaisesRegex(RuntimeError, 'unsupported PM2 operation'):
+            bounded.pm2_command('/tmp/fake-pm2', ['delete', 'all'])
 
     def test_verified_executable_returns_stable_resolved_target(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -144,7 +158,7 @@ class GuardTests(unittest.TestCase):
 
     def test_health_url_requires_exact_loopback_without_userinfo(self):
         bounded.validate_health_url('http://127.0.0.1:5001/api/health')
-        for url in ('http://127.0.0.1:80@example.com/', 'http://user@127.0.0.1:5001/', 'http://127.0.0.1:5001/#fragment', 'https://127.0.0.1:5001/', 'http://127.0.0.1:99999/', 'http://127.0.0.1/'):
+        for url in ('http://127.0.0.1:80@example.com/', 'http://user@127.0.0.1:5001/', 'http://127.0.0.1:5001/#fragment', 'https://127.0.0.1:5001/', 'http://127.0.0.1:99999/', 'http://127.0.0.1/', 'http://127.0.0.1:5001/api/other', 'http://127.0.0.1:5001/api/health?x=1'):
             with self.subTest(url=url), self.assertRaises(RuntimeError): bounded.validate_health_url(url)
 
     def test_health_listener_must_descend_from_pm2_pid(self):

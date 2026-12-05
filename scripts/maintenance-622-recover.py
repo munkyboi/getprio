@@ -63,7 +63,8 @@ def run():
     home = args.pm2_home.resolve(strict=True)
     expected_args = json.loads(args.expected_args_json)
     if not isinstance(expected_args, list) or not all(isinstance(x, str) for x in expected_args): raise RuntimeError('invalid PM2 arguments')
-    base.validate_health_url(args.health_url)
+    _, health_path = base.validate_health_url(args.health_url)
+    if args.production and health_path != '/api/health': raise RuntimeError('production health path mismatch')
     if args.production:
         if os.geteuid() != 0 or root != pathlib.Path('/var/www/getprio') or home != pathlib.Path('/root/.pm2'):
             raise RuntimeError('production host paths or owner mismatch')
