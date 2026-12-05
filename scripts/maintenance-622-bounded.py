@@ -47,6 +47,19 @@ from urllib.parse import urlsplit
 
 FLAG = b'LEGACY_SHARED_SECRET_COMPATIBILITY'
 
+PRODUCTION_ROOT = pathlib.Path('/var/www/getprio')
+PRODUCTION_PM2_HOME = pathlib.Path('/root/.pm2')
+PRODUCTION_PM2 = '/usr/lib/node_modules/pm2/bin/pm2'
+PRODUCTION_HEALTH_URL = 'http://127.0.0.1:5000/api/health'
+
+
+def production_child(value, prefix):
+    path = pathlib.Path(value)
+    if path.parent != PRODUCTION_ROOT / 'backend' or not re.fullmatch(re.escape(prefix) + r'[a-f0-9]{8,64}', path.name):
+        raise RuntimeError('production path identity mismatch')
+    return PRODUCTION_ROOT / 'backend' / path.name
+
+
 
 def fsyncdir(path):
     fd = os.open(path, os.O_RDONLY | getattr(os, 'O_DIRECTORY', 0) | os.O_NOFOLLOW)
@@ -383,22 +396,21 @@ def main():
     pm2_home = args.pm2_home.resolve(strict=True)
     synthetic_root = str(pathlib.Path('/tmp').resolve() / 'getprio-bounded-rollout-test-')
     if args.production:
-        if os.geteuid() != 0 or root != pathlib.Path('/var/www/getprio'):
+        if os.geteuid() != 0 or args.app_root != PRODUCTION_ROOT or root != PRODUCTION_ROOT:
             raise RuntimeError('production root identity mismatch')
-        if args.pm2_home.resolve(strict=True) != pathlib.Path('/root/.pm2'):
+        if args.pm2_home != PRODUCTION_PM2_HOME or pm2_home != PRODUCTION_PM2_HOME:
             raise RuntimeError('production PM2 home mismatch')
         machine, _ = read_regular(pathlib.Path('/etc/machine-id'))
         if not args.host_id_sha256 or hashlib.sha256(machine).hexdigest() != args.host_id_sha256:
             raise RuntimeError('production machine identity mismatch')
         if args.expected_executable != '/usr/bin/bash' or json.loads(args.expected_args_json) != ['-c', 'npm --workspace backend run start']:
             raise RuntimeError('production PM2 command mismatch')
-        pm2_path = pathlib.Path(args.pm2)
-        if not pm2_path.is_absolute(): raise RuntimeError('PM2 executable must be absolute')
-        args.pm2 = trusted_executable(pm2_path)
-        if args.maintenance.parent.resolve(strict=True) != root / 'backend' or not args.maintenance.name.startswith('.maintenance-622-'):
-            raise RuntimeError('unsafe production maintenance path')
-        if args.candidate_src.resolve(strict=True).parent != root / 'backend':
-            raise RuntimeError('unsafe production staging path')
+        if args.pm2 != PRODUCTION_PM2 or args.health_url != PRODUCTION_HEALTH_URL:
+            raise RuntimeError('production process identity mismatch')
+        args.pm2 = trusted_executable(pathlib.Path(PRODUCTION_PM2))
+        args.health_url = PRODUCTION_HEALTH_URL
+        args.maintenance = production_child(args.maintenance, '.maintenance-622-')
+        args.candidate_src = production_child(args.candidate_src, '.candidate-622-')
     elif os.geteuid() == 0 or not str(root).startswith(synthetic_root):
         raise RuntimeError('synthetic-only root required')
     _, health_path = validate_health_url(args.health_url)

@@ -115,6 +115,14 @@ class BasicTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, 'unsupported system tool'):
             bounded.trusted_tool('unrecognized')
 
+    def test_production_maintenance_and_candidate_paths_are_anchored(self):
+        root = pathlib.Path('/var/www/getprio/backend')
+        self.assertEqual(bounded.production_child(root/'.maintenance-622-d252d5ce', '.maintenance-622-'), root/'.maintenance-622-d252d5ce')
+        self.assertEqual(bounded.production_child(root/'.candidate-622-d252d5ce', '.candidate-622-'), root/'.candidate-622-d252d5ce')
+        for bad in (root/'.maintenance-622-../../outside', root/'.maintenance-622-badname', pathlib.Path('/tmp/.maintenance-622-d252d5ce'), root/'.maintenance-622-1234'):
+            with self.subTest(path=bad), self.assertRaisesRegex(RuntimeError, 'production path identity mismatch'):
+                bounded.production_child(bad, '.maintenance-622-')
+
     def test_existing_true_legacy_flag_is_preserved_and_invalid_forms_refused(self):
         flag = b'JWT_SECRET=synthetic-only\nLEGACY_SHARED_SECRET_COMPATIBILITY=true\n'
         self.assertEqual(bounded.preserve_or_add_legacy_flag(flag), flag)

@@ -67,17 +67,17 @@ def run():
     _, health_path = base.validate_health_url(args.health_url)
     if args.production and (health_path != '/api/health' or not base.re.fullmatch(r'[a-f0-9]{40}', args.expected_old_deployment_sha or '')): raise RuntimeError('production health identity required')
     if args.production:
-        if os.geteuid() != 0 or root != pathlib.Path('/var/www/getprio') or home != pathlib.Path('/root/.pm2'):
+        if os.geteuid() != 0 or args.app_root != base.PRODUCTION_ROOT or root != base.PRODUCTION_ROOT or args.pm2_home != base.PRODUCTION_PM2_HOME or home != base.PRODUCTION_PM2_HOME:
             raise RuntimeError('production host paths or owner mismatch')
         machine, _ = base.read_regular(pathlib.Path('/etc/machine-id'))
         if not args.host_id_sha256 or digest(machine) != args.host_id_sha256: raise RuntimeError('machine identity mismatch')
         if args.expected_executable != '/usr/bin/bash' or expected_args != ['-c', 'npm --workspace backend run start']:
             raise RuntimeError('production command mismatch')
-        if maint.parent != root / 'backend' or not maint.name.startswith('.maintenance-622-'):
-            raise RuntimeError('unsafe production maintenance path')
-        pm = pathlib.Path(args.pm2)
-        if not pm.is_absolute(): raise RuntimeError('PM2 executable must be absolute')
-        args.pm2 = base.trusted_executable(pm)
+        expected_maintenance = base.production_child(args.maintenance, '.maintenance-622-')
+        if maint != expected_maintenance or args.pm2 != base.PRODUCTION_PM2 or args.health_url != base.PRODUCTION_HEALTH_URL:
+            raise RuntimeError('production process identity mismatch')
+        args.pm2 = base.trusted_executable(pathlib.Path(base.PRODUCTION_PM2))
+        args.health_url = base.PRODUCTION_HEALTH_URL
     elif os.geteuid() == 0 or not str(root).startswith(str(pathlib.Path('/tmp').resolve() / 'getprio-bounded-rollout-test-')):
         raise RuntimeError('synthetic-only root required')
     st = os.lstat(maint)
