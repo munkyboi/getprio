@@ -1,8 +1,10 @@
 import importlib.util
 import os
 import json
+import fcntl
 import pathlib
 import tempfile
+import shutil
 import subprocess
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -36,6 +38,38 @@ class BasicTests(unittest.TestCase):
             with self.assertRaises(FileExistsError): bounded.write_exclusive(path, b'new')
             self.assertEqual(path.read_bytes(), b'old')
 
+class GuardTests(unittest.TestCase):
+    def test_effective_config_uses_inherited_override_and_is_silent(self):
+        with tempfile.TemporaryDirectory(prefix='getprio-bounded-rollout-test-', dir='/tmp') as temp:
+            root = pathlib.Path(temp); config = root / 'backend' / 'src' / 'config'; config.mkdir(parents=True)
+            (config / 'env.js').write_text("if(!process.env.LEGACY_SHARED_SECRET_COMPATIBILITY)process.env.LEGACY_SHARED_SECRET_COMPATIBILITY='true';const k='x'.repeat(32);module.exports={jwtSecret:k,csrfSecret:k,mfaEncryptionSecret:k,mfaRecoveryPepper:k,developerApiKeyPepper:k};")
+            bounded.validate_effective_config(root, {})
+            with self.assertRaisesRegex(RuntimeError, 'effective candidate configuration failed'):
+                bounded.validate_effective_config(root, {'LEGACY_SHARED_SECRET_COMPATIBILITY':'false'})
+    def test_actual_candidate_config_precedence_synthetic(self):
+        candidate = pathlib.Path('/Volumes/Storage0/Projects/getprio/web-app/worktrees/security-legacy-compat-20261205/backend/src/config')
+        dependencies = pathlib.Path('/Volumes/Storage0/Projects/getprio/web-app/worktrees/linked-visit-review-account-20261204/node_modules')
+        if not candidate.is_dir() or not dependencies.is_dir(): self.skipTest('candidate or private read-only dependencies unavailable')
+        comparison = subprocess.run(['git', 'diff', '--quiet', 'acbafa8e398997df081f97daa84928463f9494f1', '--', 'backend/src/config'], cwd=candidate.parents[2], check=False)
+        self.assertEqual(comparison.returncode, 0, 'candidate config differs from reviewed parent')
+        with tempfile.TemporaryDirectory(prefix='getprio-bounded-rollout-test-', dir='/tmp') as temp:
+            root = pathlib.Path(temp); config = root / 'backend' / 'src' / 'config'; config.parent.mkdir(parents=True)
+            shutil.copytree(candidate, config); (root / 'node_modules').symlink_to(dependencies, target_is_directory=True)
+            (root / '.env').write_text('NODE_ENV=production\nJWT_SECRET=synthetic-legacy-value-at-least-32-characters\nMOBILE_QR_BASE_URL=https://example.invalid\nDEVELOPER_WEBHOOK_ENCRYPTION_KEY=synthetic-webhook-key-at-least-32-characters\nLEGACY_SHARED_SECRET_COMPATIBILITY=true\n')
+            bounded.validate_effective_config(root, {})
+            with self.assertRaisesRegex(RuntimeError, 'effective candidate configuration failed'):
+                bounded.validate_effective_config(root, {'LEGACY_SHARED_SECRET_COMPATIBILITY':'false'})
+            (root / 'backend' / '.env.local').write_text('LEGACY_SHARED_SECRET_COMPATIBILITY=true\n')
+            bounded.validate_effective_config(root, {'LEGACY_SHARED_SECRET_COMPATIBILITY':'false'})
+
+    def test_pm2_executable_and_args_must_match(self):
+        with tempfile.TemporaryDirectory(prefix='getprio-bounded-rollout-test-', dir='/tmp') as temp:
+            app = pathlib.Path(temp); fake = app / 'pm2'; metadata = [{'name':'getprio-api','pm2_env':{'pm_cwd':str(app.resolve()),'pm_exec_path':'/usr/bin/bash','args':['-c','actual'],'status':'online','env':{}}}]
+            fake.write_text('#!/bin/sh\nprintf \'%s\' \'%s\'\n' % ('%s', json.dumps(metadata))); fake.chmod(0o700)
+            bounded.verify_pm2(str(fake), app.resolve(), '/usr/bin/bash', ['-c', 'actual'])
+            with self.assertRaisesRegex(RuntimeError, 'arguments mismatch'):
+                bounded.verify_pm2(str(fake), app.resolve(), '/usr/bin/bash', ['-c', 'different'])
+
 class FakeHealth(BaseHTTPRequestHandler):
     def do_GET(self):
         self.send_response(200); self.end_headers(); self.wfile.write(b'ok')
@@ -49,13 +83,14 @@ class SequenceTests(unittest.TestCase):
             app = base / 'app'; source = app / 'backend' / 'src'; source.mkdir(parents=True)
             (source / 'app.js').write_text('old')
             candidate = base / 'candidate'; candidate.mkdir(); (candidate / 'app.js').write_text('new')
+            config = candidate / 'config'; config.mkdir(); (config / 'env.js').write_text("const f=require('fs');const p=require('path');const t=f.readFileSync(p.resolve(__dirname,'../../../.env'),'utf8');if(t.includes('LEGACY_SHARED_SECRET_COMPATIBILITY=true'))process.env.LEGACY_SHARED_SECRET_COMPATIBILITY='true';const k='x'.repeat(32);module.exports={jwtSecret:k,csrfSecret:k,mfaEncryptionSecret:k,mfaRecoveryPepper:k,developerApiKeyPepper:k};")
             env = app / '.env'; env.write_bytes(b'JWT_SECRET=synthetic-only\n'); env.chmod(0o600)
             pmhome = base / 'pm2'; pmhome.mkdir(); (pmhome / 'dump.pm2').write_text('synthetic dump')
-            fake = base / 'fake-pm2'; fake.write_text('#!/bin/sh\nif [ "$1" = jlist ]; then printf \'%s\' \'%s\'; exit 0; fi\n[ "$1" != restart ]\n' % ('%s', json.dumps([{'name':'getprio-api','pm2_env':{'pm_cwd':str(app),'status':'online'}}]))); fake.chmod(0o700)
+            fake = base / 'fake-pm2'; fake.write_text('#!/bin/sh\nif [ "$1" = jlist ]; then printf \'%s\' \'%s\'; exit 0; fi\n[ "$1" != restart ]\n' % ('%s', json.dumps([{'name':'getprio-api','pm2_env':{'pm_cwd':str(app),'pm_exec_path':'/usr/bin/fake','args':['fake'],'env':{},'status':'online'}}]))); fake.chmod(0o700)
             server = HTTPServer(('127.0.0.1', 0), FakeHealth)
             thread = threading.Thread(target=server.serve_forever, daemon=True); thread.start()
             try:
-                args = ['python3', str(SCRIPT), '--app-root', str(app), '--candidate-src', str(candidate), '--maintenance', str(base / 'maintenance'), '--pm2', str(fake), '--pm2-home', str(pmhome), '--health-url', f'http://127.0.0.1:{server.server_port}/', '--expected-old', bounded.tree_hash(source), '--expected-candidate', bounded.tree_hash(candidate), '--confirm-frozen', 'all-known-writers-frozen']
+                args = ['python3', str(SCRIPT), '--app-root', str(app), '--candidate-src', str(candidate), '--maintenance', str(base / 'maintenance'), '--pm2', str(fake), '--expected-executable', '/usr/bin/fake', '--expected-args-json', '[\"fake\"]', '--pm2-home', str(pmhome), '--health-url', f'http://127.0.0.1:{server.server_port}/', '--expected-old', bounded.tree_hash(source), '--expected-candidate', bounded.tree_hash(candidate), '--confirm-frozen', 'all-known-writers-frozen']
                 result = subprocess.run(args, text=True, capture_output=True, timeout=15)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertNotIn('synthetic-only', result.stderr)
@@ -68,6 +103,18 @@ class SequenceTests(unittest.TestCase):
                 server.shutdown(); thread.join(); server.server_close()
 
 class RealPM2Tests(unittest.TestCase):
+    def test_shared_lock_rejects_second_cooperating_writer(self):
+        if os.geteuid() == 0: self.skipTest('non-root synthetic-only')
+        with tempfile.TemporaryDirectory(prefix='getprio-bounded-rollout-test-', dir='/tmp') as temp:
+            base = pathlib.Path(temp); app = base / 'app'; app.mkdir(); lock = app / '.maintenance-622.lock'
+            fd = os.open(lock, os.O_RDWR | os.O_CREAT, 0o600)
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                args = ['python3',str(SCRIPT),'--app-root',str(app),'--candidate-src',str(base/'unused'),'--maintenance',str(base/'maint'),'--pm2','/bin/true','--expected-executable','/bin/true','--expected-args-json','[]','--pm2-home',str(base/'pm2'),'--health-url','http://127.0.0.1:1/','--expected-old','x','--expected-candidate','y','--confirm-frozen','all-known-writers-frozen']
+                result = subprocess.run(args,text=True,capture_output=True,timeout=10)
+                self.assertNotEqual(result.returncode, 0); self.assertFalse((base/'maint').exists())
+            finally: os.close(fd)
+
     def test_real_isolated_pm2_restart_and_source_swap(self):
         if os.geteuid() == 0: self.skipTest('non-root synthetic-only')
         pm2 = '/tmp/getprio-offline-recovery-prototype-20261205/node_modules/pm2/bin/pm2'
@@ -78,6 +125,7 @@ class RealPM2Tests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix='getprio-bounded-rollout-test-', dir='/tmp') as temp:
             base = pathlib.Path(temp); app = base / 'app'; source = app / 'backend' / 'src'; source.mkdir(parents=True)
             (source / 'app.js').write_text('old'); candidate = base / 'candidate'; candidate.mkdir(); (candidate / 'app.js').write_text('new')
+            config = candidate / 'config'; config.mkdir(); (config / 'env.js').write_text("const f=require('fs');const p=require('path');const t=f.readFileSync(p.resolve(__dirname,'../../../.env'),'utf8');if(t.includes('LEGACY_SHARED_SECRET_COMPATIBILITY=true'))process.env.LEGACY_SHARED_SECRET_COMPATIBILITY='true';const k='x'.repeat(32);module.exports={jwtSecret:k,csrfSecret:k,mfaEncryptionSecret:k,mfaRecoveryPepper:k,developerApiKeyPepper:k};")
             envfile = app / '.env'; envfile.write_text('JWT_SECRET=synthetic-only\n'); envfile.chmod(0o600)
             pmhome = base / 'pm2'; pmhome.mkdir(); penv = {**os.environ, 'PM2_HOME': str(pmhome)}
             def pm(*args): return subprocess.run([pm2, *args], cwd=app, env=penv, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=45, check=True)
@@ -89,7 +137,7 @@ class RealPM2Tests(unittest.TestCase):
                     if bounded.healthy(url): break
                     time.sleep(.2)
                 self.assertTrue(bounded.healthy(url))
-                args = ['python3', str(SCRIPT), '--app-root', str(app), '--candidate-src', str(candidate), '--maintenance', str(base / 'maint'), '--pm2', pm2, '--pm2-home', str(pmhome), '--health-url', url, '--expected-old', bounded.tree_hash(source), '--expected-candidate', bounded.tree_hash(candidate), '--confirm-frozen', 'all-known-writers-frozen']
+                args = ['python3', str(SCRIPT), '--app-root', str(app), '--candidate-src', str(candidate), '--maintenance', str(base / 'maint'), '--pm2', pm2, '--expected-executable', '/usr/bin/python3', '--expected-args-json', json.dumps(['-m','http.server',str(port),'--bind','127.0.0.1']), '--pm2-home', str(pmhome), '--health-url', url, '--expected-old', bounded.tree_hash(source), '--expected-candidate', bounded.tree_hash(candidate), '--confirm-frozen', 'all-known-writers-frozen']
                 result = subprocess.run(args, text=True, capture_output=True, timeout=100)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual((source / 'app.js').read_text(), 'new')

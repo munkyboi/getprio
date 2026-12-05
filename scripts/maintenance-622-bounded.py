@@ -73,13 +73,28 @@ def tree_hash(root):
     for p in sorted(root.rglob('*')):
         st = os.lstat(p)
         name = p.relative_to(root).as_posix().encode()
+        mode = format(stat.S_IMODE(st.st_mode), '04o').encode()
         if stat.S_ISDIR(st.st_mode):
-            digest.update(b'd\0' + name + b'\0')
+            digest.update(b'd\0' + name + b'\0' + mode + b'\0')
         elif stat.S_ISREG(st.st_mode) and st.st_nlink == 1:
             data, _ = read_regular(p)
-            digest.update(b'f\0' + name + b'\0' + hashlib.sha256(data).digest())
+            digest.update(b'f\0' + name + b'\0' + mode + b'\0' + hashlib.sha256(data).digest())
         else: raise RuntimeError('unsafe source entry')
     return digest.hexdigest()
+
+
+def sync_tree(root):
+    root = pathlib.Path(root)
+    paths = sorted(root.rglob('*'), key=lambda p: len(p.parts), reverse=True)
+    for path in paths:
+        st = os.lstat(path)
+        if stat.S_ISDIR(st.st_mode): fsyncdir(path)
+        elif stat.S_ISREG(st.st_mode) and st.st_nlink == 1:
+            fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+            try: os.fsync(fd)
+            finally: os.close(fd)
+        else: raise RuntimeError('unsafe staged source entry')
+    fsyncdir(root)
 
 
 def write_exclusive(path, data, mode=0o600):
@@ -117,7 +132,7 @@ def run_pm2(binary, args):
     if result.returncode: raise RuntimeError('PM2 command failed; outcome may be uncertain')
 
 
-def verify_pm2(binary, expected_cwd):
+def verify_pm2(binary, expected_cwd, expected_executable, expected_args):
     result = subprocess.run([binary, 'jlist'], capture_output=True, timeout=20, check=True)
     processes = json.loads(result.stdout)
     if len(processes) != 1 or processes[0].get('name') != 'getprio-api':
@@ -125,8 +140,31 @@ def verify_pm2(binary, expected_cwd):
     meta = processes[0].get('pm2_env') or {}
     if pathlib.Path(meta.get('pm_cwd', '')).resolve() != expected_cwd:
         raise RuntimeError('PM2 working directory mismatch')
+    if meta.get('pm_exec_path') != expected_executable or meta.get('args', []) != expected_args:
+        raise RuntimeError('PM2 executable or arguments mismatch')
     if meta.get('status') != 'online':
         raise RuntimeError('PM2 API is not online')
+    # Retain PM2's inherited environment only in memory; never print it.
+    inherited = meta.get('env') or {}
+    if not isinstance(inherited, dict): raise RuntimeError('PM2 environment unavailable')
+    return {k: v for k, v in inherited.items() if isinstance(k, str) and isinstance(v, str)}
+
+
+def validate_effective_config(root, inherited):
+    source = root / 'backend' / 'src' / 'config' / 'env.js'
+    regular(source)
+    # Candidate module resolves the actual dotenv precedence from its real path.
+    # The child produces no stdout/stderr so secret material cannot escape.
+    code = ("const e=require(process.argv[1]);"
+            "const ok=process.env.LEGACY_SHARED_SECRET_COMPATIBILITY==='true'"
+            "&&typeof e.jwtSecret==='string'&&e.jwtSecret.length>=32"
+            "&&e.csrfSecret===e.jwtSecret&&e.mfaEncryptionSecret===e.jwtSecret"
+            "&&e.mfaRecoveryPepper===e.jwtSecret&&e.developerApiKeyPepper===e.jwtSecret;"
+            "process.exit(ok?0:1)")
+    child_env = {'PATH': os.environ.get('PATH', '/usr/bin:/bin'), **inherited}
+    result = subprocess.run(['node', '-e', code, str(source)], cwd=root, env=child_env,
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
+    if result.returncode: raise RuntimeError('effective candidate configuration failed')
 
 
 def healthy(url):
@@ -140,6 +178,8 @@ def main():
     parser.add_argument('--candidate-src', required=True, type=pathlib.Path)
     parser.add_argument('--maintenance', required=True, type=pathlib.Path)
     parser.add_argument('--pm2', required=True)
+    parser.add_argument('--expected-executable', required=True)
+    parser.add_argument('--expected-args-json', required=True)
     parser.add_argument('--pm2-home', required=True, type=pathlib.Path)
     parser.add_argument('--health-url', required=True)
     parser.add_argument('--expected-old', required=True)
@@ -152,6 +192,15 @@ def main():
         raise RuntimeError('synthetic-only root required')
     if not args.health_url.startswith('http://127.0.0.1:'):
         raise RuntimeError('synthetic loopback health required')
+    lock_path = root / '.maintenance-622.lock'
+    lock_fd = os.open(lock_path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    lock_meta = os.fstat(lock_fd)
+    if not stat.S_ISREG(lock_meta.st_mode) or lock_meta.st_nlink != 1 or lock_meta.st_uid != os.geteuid() or stat.S_IMODE(lock_meta.st_mode) != 0o600:
+        raise RuntimeError('unsafe shared lock')
+    fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    path_meta = os.lstat(lock_path)
+    if (lock_meta.st_dev, lock_meta.st_ino) != (path_meta.st_dev, path_meta.st_ino):
+        raise RuntimeError('shared lock identity changed')
     candidate = args.candidate_src.resolve(strict=True)
     src = root / 'backend' / 'src'
     env = root / '.env'
@@ -159,28 +208,37 @@ def main():
     if not maint.is_absolute() or maint.exists() or maint.is_symlink(): raise RuntimeError('maintenance path must be new and absolute')
     if src.is_symlink() or candidate == src or src in candidate.parents or candidate in src.parents: raise RuntimeError('unsafe candidate')
     if tree_hash(src) != args.expected_old or tree_hash(candidate) != args.expected_candidate: raise RuntimeError('source identity mismatch')
+    sync_tree(candidate)
+    if tree_hash(candidate) != args.expected_candidate: raise RuntimeError('candidate drift during staging')
     if os.stat(src.parent).st_dev != os.stat(candidate.parent).st_dev or os.stat(src.parent).st_dev != os.stat(maint.parent).st_dev: raise RuntimeError('paths must share filesystem')
     before, st = read_regular(env)
+    if stat.S_IMODE(st.st_mode) != 0o600 or st.st_uid != os.geteuid():
+        raise RuntimeError('dotenv owner or mode mismatch')
     if re.search(rb'(?m)^\s*(?:export\s+)?' + FLAG + rb'\s*=', before): raise RuntimeError('flag already present')
     if not healthy(args.health_url): raise RuntimeError('baseline health failed')
     maint.mkdir(mode=0o700)
     fsyncdir(maint.parent)
-    lock = os.open(maint / 'lock', os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
-    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     os.environ['PM2_HOME'] = str(args.pm2_home)
-    verify_pm2(args.pm2, root)
+    expected_args = json.loads(args.expected_args_json)
+    if not isinstance(expected_args, list) or not all(isinstance(x, str) for x in expected_args):
+        raise RuntimeError('invalid PM2 expected arguments')
+    inherited = verify_pm2(args.pm2, root, args.expected_executable, expected_args)
     write_exclusive(maint / 'env.before', before)
     entries = []
     for rel in ('.env.local', 'backend/.env', 'backend/.env.local'):
         p = root / rel
         if p.exists() or p.is_symlink():
             data, info = read_regular(p)
+            if info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) & 0o022:
+                raise RuntimeError('unsafe dotenv owner or mode')
             backup = 'dotenv-' + str(len(entries))
             write_exclusive(maint / backup, data)
             entries.append({'path': rel, 'backup': backup, 'sha256': hashlib.sha256(data).hexdigest(), 'mode': stat.S_IMODE(info.st_mode), 'uid': info.st_uid, 'gid': info.st_gid})
         else: entries.append({'path': rel, 'absent': True})
     dump = args.pm2_home / 'dump.pm2'
     data, info = read_regular(dump)
+    if info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) & 0o022:
+        raise RuntimeError('unsafe PM2 dump owner or mode')
     write_exclusive(maint / 'pm2-dump.before', data)
     manifest = {'root': str(root), 'candidate': str(candidate), 'old': args.expected_old, 'new': args.expected_candidate, 'env_sha256': hashlib.sha256(before).hexdigest(), 'env_mode': stat.S_IMODE(st.st_mode), 'env_uid': st.st_uid, 'env_gid': st.st_gid, 'dotenv': entries, 'dump_sha256': hashlib.sha256(data).hexdigest(), 'pm2_home': str(args.pm2_home)}
     write_exclusive(maint / 'manifest.json', json.dumps(manifest, sort_keys=True).encode())
@@ -193,11 +251,14 @@ def main():
     phase(maint, 'old-moved')
     os.rename(candidate, src); fsyncdir(src.parent); fsyncdir(candidate.parent)
     phase(maint, 'candidate-moved')
+    if tree_hash(src) != args.expected_candidate: raise RuntimeError('candidate changed during swap')
     atomic_write(env, before + (b'' if not before or before.endswith(b'\n') else b'\n') + FLAG + b'=true\n', st)
     phase(maint, 'flag-written')
+    validate_effective_config(root, inherited)
+    phase(maint, 'config-validated')
     run_pm2(args.pm2, ['restart', 'getprio-api'])
     phase(maint, 'restart-returned')
-    verify_pm2(args.pm2, root)
+    verify_pm2(args.pm2, root, args.expected_executable, expected_args)
     if not healthy(args.health_url): raise RuntimeError('candidate unhealthy; retain marker and recover manually')
     phase(maint, 'health-ok')
     print('Candidate health passed. Retain maintenance files and complete independent validation before releasing the writer freeze.')
