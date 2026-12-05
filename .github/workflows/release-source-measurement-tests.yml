@@ -1,0 +1,21 @@
+name: Release source measurement fixture
+on:
+  pull_request:
+    paths:
+      - 'backend/src/services/releaseSourceTreeMeasurement.js'
+      - 'backend/tests/releaseSourceTreeMeasurement.test.cjs'
+      - '.github/workflows/release-source-measurement-tests.yml'
+permissions:
+  contents: read
+jobs:
+  linux-fixture:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Exercise invalid-byte names on Linux
+        env:
+          REQUIRE_INVALID_UTF8_FIXTURE: '1'
+        run: node --test backend/tests/releaseSourceTreeMeasurement.test.cjs
