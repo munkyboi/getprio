@@ -336,7 +336,7 @@ def main():
             raise RuntimeError('production PM2 command mismatch')
         pm2_path = pathlib.Path(args.pm2)
         if not pm2_path.is_absolute(): raise RuntimeError('PM2 executable must be absolute')
-        trusted_executable(pm2_path)
+        args.pm2 = trusted_executable(pm2_path)
         if args.maintenance.parent.resolve(strict=True) != root / 'backend' or not args.maintenance.name.startswith('.maintenance-622-'):
             raise RuntimeError('unsafe production maintenance path')
         if args.candidate_src.resolve(strict=True).parent != root / 'backend':

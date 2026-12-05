@@ -52,6 +52,18 @@ class BasicTests(unittest.TestCase):
         with mock.patch.object(bounded.os, 'geteuid', return_value=501):
             self.assertEqual(bounded.pm2_command('/tmp/fake-pm2', ['jlist']), ['/tmp/fake-pm2', 'jlist'])
 
+    def test_verified_executable_returns_stable_resolved_target(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = pathlib.Path(temp)
+            first, second, alias = root/'first', root/'second', root/'alias'
+            first.write_text('first'); second.write_text('second'); alias.symlink_to(first)
+            good = os.stat_result((0o100755, 1, 1, 1, 0, 0, 0, 0, 0, 0))
+            with mock.patch.object(bounded.os, 'stat', return_value=good):
+                checked = bounded.trusted_executable(alias)
+            alias.unlink(); alias.symlink_to(second)
+            self.assertEqual(checked, str(first.resolve()))
+            self.assertNotEqual(checked, str(alias.resolve()))
+
     def test_root_tools_ignore_path_and_reject_unsafe_executables(self):
         good = os.stat_result((0o100755, 1, 1, 1, 0, 0, 0, 0, 0, 0))
         unsafe = os.stat_result((0o100777, 1, 1, 1, 0, 0, 0, 0, 0, 0))
