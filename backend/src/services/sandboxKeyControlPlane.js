@@ -6,8 +6,8 @@ const { startSandboxKeyListener } = require("./sandboxKeyListener");
 // createClient must return a NEW dedicated pg.Client each time, configured
 // with a read-only control-plane role and bounded connection/query timeouts.
 // Never pass a pool client or a sandbox database connection here.
-function createPrimaryQuery({ createClient, timeoutMs = 3000 }) {
-  if (typeof createClient !== "function" || !Number.isSafeInteger(timeoutMs) || timeoutMs < 100 || timeoutMs > 30000) throw new TypeError("A bounded primary client factory is required.");
+function createPrimaryQuery({ createClient, timeoutMs = 3000, verifyClient }) {
+  if (typeof createClient !== "function" || (verifyClient !== undefined && typeof verifyClient !== "function") || !Number.isSafeInteger(timeoutMs) || timeoutMs < 100 || timeoutMs > 30000) throw new TypeError("A bounded primary client factory is required.");
   const seen = new WeakSet();
   return async function query(sql, params) {
     let client;
@@ -37,7 +37,9 @@ function createPrimaryQuery({ createClient, timeoutMs = 3000 }) {
         FROM pg_roles r WHERE r.rolname = current_user`);
       const role = privileges?.rows?.length === 1 ? privileges.rows[0] : null;
       if (!role || ["rolsuper", "rolcreatedb", "rolcreaterole", "rolreplication", "rolbypassrls", "elevated_member", "can_write"].some((field) => role[field] !== false)) throw new Error("unsafe role");
+      if (verifyClient && await verifyClient(client) !== true) throw new Error("identity mismatch");
       const result = await client.query(sql, params);
+      if (verifyClient && await verifyClient(client) !== true) throw new Error("identity mismatch");
       await client.query("COMMIT");
       transactionStarted = false;
       return result;
