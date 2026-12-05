@@ -28,7 +28,7 @@ async function prepareSandboxApi({ preflight, loadPool, loadModules, lookup, pro
       }
     });
     if (!unchanged()) throw new Error("Environment changed.");
-    return router;
+    return { router, pool: ownedPool };
   } catch {
     if (ownedPool) { try { await ownedPool.end(); } catch { /* Keep the failure generic. */ } }
     throw new Error("Sandbox launcher preparation failed.");

@@ -12,11 +12,11 @@ async function inSandbox(fn) {
 function fixture(steps) {
   const pool = { async end() { steps.push("close pool"); } }; const auth = () => {}; const router = {};
   const options = { preflight: { async beforeImports() { steps.push("preflight"); return true; }, async verifyPool(value) { steps.push("verify pool"); assert.equal(value, pool); return true; } }, async loadPool() { steps.push("load pool"); return pool; }, async loadModules(value) { steps.push("load router"); assert.equal(value, pool); return { createSandboxKeyAuthentication() { steps.push("auth"); return auth; }, createSandboxDeveloperApiRouter(input) { steps.push("sandbox router"); assert.deepEqual(input, { authenticate: auth }); return router; } }; }, lookup() {}, project() {}, consume() {} };
-  return { options, router };
+  return { options, router, pool };
 }
 test("preflight and pool proof precede sandbox router load", () => inSandbox(async () => {
-  const steps = []; const { options, router } = fixture(steps);
-  assert.equal(await prepareSandboxApi(options), router);
+  const steps = []; const { options, router, pool } = fixture(steps);
+  assert.deepEqual(await prepareSandboxApi(options), { router, pool });
   assert.deepEqual(steps, ["preflight", "load pool", "verify pool", "load router", "auth", "sandbox router"]);
 }));
 test("failure or inconclusive proof prevents loading routes", () => inSandbox(async () => {
