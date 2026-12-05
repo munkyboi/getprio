@@ -1,0 +1,17 @@
+name: Sandbox baseline supervisor tests
+on:
+  pull_request:
+    paths:
+      - 'scripts/sandbox-baseline-supervisor.py'
+      - 'scripts/tests/test-sandbox-baseline-supervisor.py'
+      - '.github/workflows/sandbox-baseline-supervisor-tests.yml'
+permissions:
+  contents: read
+jobs:
+  supervisor-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 scripts/tests/test-sandbox-baseline-supervisor.py
