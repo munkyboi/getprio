@@ -4,7 +4,8 @@ const { createSandboxAccountAuthority } = require("./sandboxAccountAuthority");
 
 // Unmounted. The caller must independently prove the effective primary/role
 // identities, protect credentials and enforce service/socket limits.
-const GUARD = `SELECT NOT EXISTS (
+const GUARD = `SELECT current_schemas(false) = ARRAY['public']::name[]
+ AND NOT has_schema_privilege(current_user, 'public', 'CREATE') AND NOT EXISTS (
   SELECT 1 FROM unnest(ARRAY['users','developer_project_test_accounts','developer_projects','developer_accounts']) AS t(name)
   WHERE has_table_privilege(current_user, name, 'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
      OR has_any_column_privilege(current_user, name, 'INSERT,UPDATE,REFERENCES')
