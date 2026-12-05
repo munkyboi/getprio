@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""SYNTHETIC ONLY source+dotenv swap. Requires an assumed writer freeze.
+"""REVIEW CANDIDATE: bounded source+dotenv swap with an operator writer freeze.
 
-Not production recovery tooling: no PM2 identity preflight, process fencing or
-complete manual recovery exists. Never run on a real host or real credentials.
+Production mode requires root, the exact reviewed paths and PM2 command, and
+an independently established machine-id digest. It has NOT yet had the required
+independent review or production preflight: do not run on a real host yet.
 
 Synthetic interruption response (not production instructions):
 1. Retain the private maintenance directory and stop all test writers. A timeout
@@ -100,6 +101,15 @@ def sync_tree(root):
     fsyncdir(root)
 
 
+def validate_root_owned_tree(root):
+    for path in [pathlib.Path(root), *pathlib.Path(root).rglob('*')]:
+        st = os.lstat(path)
+        if st.st_uid != 0 or stat.S_IMODE(st.st_mode) & 0o022:
+            raise RuntimeError('unsafe production source ownership or mode')
+        if not (stat.S_ISDIR(st.st_mode) or (stat.S_ISREG(st.st_mode) and st.st_nlink == 1)):
+            raise RuntimeError('unsafe production source entry')
+
+
 def write_exclusive(path, data, mode=0o600):
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, mode)
     try:
@@ -132,7 +142,7 @@ def phase(maintenance, value):
 
 def synthetic_kill_after(value):
     # main() requires an unprivileged, private /tmp fixture before reaching here.
-    if os.environ.get('GETPRIO_BOUNDED_SYNTHETIC_KILL_AFTER') == value:
+    if os.geteuid() != 0 and os.environ.get('GETPRIO_BOUNDED_SYNTHETIC_KILL_AFTER') == value:
         os.kill(os.getpid(), signal.SIGKILL)
 
 
@@ -221,6 +231,8 @@ def main():
     parser.add_argument('--pm2', required=True)
     parser.add_argument('--expected-executable', required=True)
     parser.add_argument('--expected-args-json', required=True)
+    parser.add_argument('--production', action='store_true')
+    parser.add_argument('--host-id-sha256')
     parser.add_argument('--pm2-home', required=True, type=pathlib.Path)
     parser.add_argument('--health-url', required=True)
     parser.add_argument('--expected-old', required=True)
@@ -228,11 +240,31 @@ def main():
     parser.add_argument('--confirm-frozen', choices=['all-known-writers-frozen'], required=True)
     args = parser.parse_args()
     root = args.app_root.resolve(strict=True)
+    pm2_home = args.pm2_home.resolve(strict=True)
     synthetic_root = str(pathlib.Path('/tmp').resolve() / 'getprio-bounded-rollout-test-')
-    if os.geteuid() == 0 or not str(root).startswith(synthetic_root):
+    if args.production:
+        if os.geteuid() != 0 or root != pathlib.Path('/var/www/getprio'):
+            raise RuntimeError('production root identity mismatch')
+        if args.pm2_home.resolve(strict=True) != pathlib.Path('/root/.pm2'):
+            raise RuntimeError('production PM2 home mismatch')
+        machine, _ = read_regular(pathlib.Path('/etc/machine-id'))
+        if not args.host_id_sha256 or hashlib.sha256(machine).hexdigest() != args.host_id_sha256:
+            raise RuntimeError('production machine identity mismatch')
+        if args.expected_executable != '/usr/bin/bash' or json.loads(args.expected_args_json) != ['-c', 'npm --workspace backend run start']:
+            raise RuntimeError('production PM2 command mismatch')
+        pm2_path = pathlib.Path(args.pm2)
+        if not pm2_path.is_absolute(): raise RuntimeError('PM2 executable must be absolute')
+        info = regular(pm2_path.resolve(strict=True))
+        if info.st_uid != 0 or stat.S_IMODE(info.st_mode) & 0o022:
+            raise RuntimeError('unsafe PM2 executable')
+        if args.maintenance.parent.resolve(strict=True) != root / 'backend' or not args.maintenance.name.startswith('.maintenance-622-'):
+            raise RuntimeError('unsafe production maintenance path')
+        if args.candidate_src.resolve(strict=True).parent != root / 'backend':
+            raise RuntimeError('unsafe production staging path')
+    elif os.geteuid() == 0 or not str(root).startswith(synthetic_root):
         raise RuntimeError('synthetic-only root required')
     validate_health_url(args.health_url)
-    lock_path = root / '.maintenance-622.lock'
+    lock_path = Path('/root/.getprio-maintenance-622.lock') if args.production else root / '.maintenance-622.lock'
     lock_fd = os.open(lock_path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
     lock_meta = os.fstat(lock_fd)
     if not stat.S_ISREG(lock_meta.st_mode) or lock_meta.st_nlink != 1 or lock_meta.st_uid != os.geteuid() or stat.S_IMODE(lock_meta.st_mode) != 0o600:
@@ -246,6 +278,14 @@ def main():
     env = root / '.env'
     maint = args.maintenance
     if not maint.is_absolute() or maint.exists() or maint.is_symlink(): raise RuntimeError('maintenance path must be new and absolute')
+    if args.production:
+        if args.candidate_src.is_symlink(): raise RuntimeError('candidate symlink refused')
+        for directory in (root, root / 'backend', pm2_home):
+            info = os.lstat(directory)
+            if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or stat.S_IMODE(info.st_mode) & 0o022:
+                raise RuntimeError('unsafe production parent directory')
+        validate_root_owned_tree(src)
+        validate_root_owned_tree(candidate)
     if src.is_symlink() or candidate == src or src in candidate.parents or candidate in src.parents: raise RuntimeError('unsafe candidate')
     if tree_hash(src) != args.expected_old or tree_hash(candidate) != args.expected_candidate: raise RuntimeError('source identity mismatch')
     sync_tree(candidate)
@@ -258,7 +298,7 @@ def main():
     if not healthy(args.health_url): raise RuntimeError('baseline health failed')
     maint.mkdir(mode=0o700)
     fsyncdir(maint.parent)
-    os.environ['PM2_HOME'] = str(args.pm2_home)
+    os.environ['PM2_HOME'] = str(pm2_home)
     expected_args = json.loads(args.expected_args_json)
     if not isinstance(expected_args, list) or not all(isinstance(x, str) for x in expected_args):
         raise RuntimeError('invalid PM2 expected arguments')
@@ -276,12 +316,12 @@ def main():
             write_exclusive(maint / backup, data)
             entries.append({'path': rel, 'backup': backup, 'sha256': hashlib.sha256(data).hexdigest(), 'mode': stat.S_IMODE(info.st_mode), 'uid': info.st_uid, 'gid': info.st_gid})
         else: entries.append({'path': rel, 'absent': True})
-    dump = args.pm2_home / 'dump.pm2'
+    dump = pm2_home / 'dump.pm2'
     data, info = read_regular(dump)
     if info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) & 0o022:
         raise RuntimeError('unsafe PM2 dump owner or mode')
     write_exclusive(maint / 'pm2-dump.before', data)
-    manifest = {'root': str(root), 'candidate': str(candidate), 'old': args.expected_old, 'new': args.expected_candidate, 'env_sha256': hashlib.sha256(before).hexdigest(), 'env_mode': stat.S_IMODE(st.st_mode), 'env_uid': st.st_uid, 'env_gid': st.st_gid, 'dotenv': entries, 'dump_sha256': hashlib.sha256(data).hexdigest(), 'pm2_home': str(args.pm2_home)}
+    manifest = {'root': str(root), 'candidate': str(candidate), 'old': args.expected_old, 'new': args.expected_candidate, 'env_sha256': hashlib.sha256(before).hexdigest(), 'env_mode': stat.S_IMODE(st.st_mode), 'env_uid': st.st_uid, 'env_gid': st.st_gid, 'dotenv': entries, 'dump_sha256': hashlib.sha256(data).hexdigest(), 'pm2_home': str(pm2_home)}
     write_exclusive(maint / 'manifest.json', json.dumps(manifest, sort_keys=True).encode())
     phase(maint, 'prepared')
     run_pm2(args.pm2, ['stop', 'getprio-api'])

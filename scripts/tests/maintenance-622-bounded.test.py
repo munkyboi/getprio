@@ -2,6 +2,7 @@ import importlib.util
 import os
 import json
 import fcntl
+import hashlib
 import pathlib
 import tempfile
 import shutil
@@ -182,11 +183,27 @@ class RealPM2Tests(unittest.TestCase):
                     time.sleep(.2)
                 self.assertTrue(bounded.healthy(url))
                 args = ['python3', str(SCRIPT), '--app-root', str(app), '--candidate-src', str(candidate), '--maintenance', str(base / 'maint'), '--pm2', pm2, '--expected-executable', '/usr/bin/python3', '--expected-args-json', json.dumps(['-m','http.server',str(port),'--bind','127.0.0.1']), '--pm2-home', str(pmhome), '--health-url', url, '--expected-old', bounded.tree_hash(source), '--expected-candidate', bounded.tree_hash(candidate), '--confirm-frozen', 'all-known-writers-frozen']
-                result = subprocess.run(args, text=True, capture_output=True, timeout=100)
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual((source / 'app.js').read_text(), 'new')
-                self.assertEqual((base / 'maint' / 'old-src' / 'app.js').read_text(), 'old')
-                self.assertTrue((base / 'maint' / 'phase-health-ok').exists())
+                recover = SCRIPT.with_name('maintenance-622-recover.py')
+                for stage in ('old-moved','candidate-moved','flag-written'):
+                    maint=base/('maint-'+stage);stage_args=args[:];stage_args[stage_args.index(str(base/'maint'))]=str(maint)
+                    interrupted=subprocess.run(stage_args,text=True,capture_output=True,timeout=100,env={**os.environ,'GETPRIO_BOUNDED_SYNTHETIC_KILL_AFTER':stage})
+                    self.assertEqual(interrupted.returncode,-9)
+                    manifest=maint/'manifest.json';manifest_hash=hashlib.sha256(manifest.read_bytes()).hexdigest()
+                    recovery_args=['python3',str(recover),'--app-root',str(app),'--maintenance',str(maint),'--manifest-sha256',manifest_hash,'--pm2',pm2,'--expected-executable','/usr/bin/python3','--expected-args-json',json.dumps(['-m','http.server',str(port),'--bind','127.0.0.1']),'--pm2-home',str(pmhome),'--health-url',url,'--confirm-frozen','all-known-writers-frozen','--confirm-quiescent','pm2-daemon-and-rpc-quiescent']
+                    bad_args=recovery_args[:];bad_args[bad_args.index(manifest_hash)]='0'*64
+                    refused=subprocess.run(bad_args,text=True,capture_output=True,timeout=30)
+                    self.assertNotEqual(refused.returncode,0);self.assertFalse((maint/'phase-recovery-restored').exists())
+                    result=subprocess.run(recovery_args,text=True,capture_output=True,timeout=30)
+                    self.assertEqual(result.returncode,0,result.stderr)
+                    self.assertEqual((source/'app.js').read_text(),'old');self.assertEqual(envfile.read_text(),'JWT_SECRET=synthetic-only\n')
+                    self.assertTrue((maint/'phase-recovery-restored').exists())
+                    if not candidate.exists(): shutil.copytree(maint/'failed-src',candidate)
+                success_args=args[:];success_args[success_args.index(str(base/'maint'))]=str(base/'maint-success')
+                result=subprocess.run(success_args,text=True,capture_output=True,timeout=100)
+                self.assertEqual(result.returncode,0,result.stderr)
+                self.assertEqual((source/'app.js').read_text(),'new')
+                self.assertEqual((base/'maint-success'/'old-src'/'app.js').read_text(),'old')
+                self.assertTrue((base/'maint-success'/'phase-health-ok').exists())
             finally:
                 subprocess.run([pm2, 'kill'], cwd=app, env=penv, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=45)
 
@@ -220,18 +237,18 @@ class ActualServerTests(unittest.TestCase):
    const maint=path.join(root,'maint-'+stage);
    const killed=cp.spawnSync('python3',argsFor(maint),{cwd:old,env:{...env,GETPRIO_BOUNDED_SYNTHETIC_KILL_AFTER:stage},timeout:120000,encoding:'utf8'});
    if(killed.signal!=='SIGKILL'||!fs.existsSync(path.join(maint,'phase-prepared')))throw Error('interruption not captured');
-   if(fs.existsSync(src)){if(fs.existsSync(next))throw Error('candidate destination collision');fs.renameSync(src,next);syncdir(path.dirname(src));syncdir(path.dirname(next))}
-   fs.renameSync(path.join(maint,'old-src'),src);syncdir(path.dirname(src));syncdir(maint);
-   const before=fs.readFileSync(path.join(maint,'env.before'));if(sha(before)!==sha(Buffer.from(dummy)))throw Error('backup mismatch');
-   if(sha(fs.readFileSync(dot))!==sha(before)){write(dot+'.restore-test',before);fs.renameSync(dot+'.restore-test',dot);syncdir(old)}
+   const manifestHash=sha(fs.readFileSync(path.join(maint,'manifest.json')));
+   const recover=path.join(repo,'scripts/maintenance-622-recover.py');
+   run('python3',[recover,'--app-root',old,'--maintenance',maint,'--manifest-sha256',manifestHash,'--pm2',pm,'--expected-executable','/usr/bin/sandbox-exec','--expected-args-json',JSON.stringify(argv),'--pm2-home',path.join(root,'pm2'),'--health-url','http://127.0.0.1:%s/api/health','--confirm-frozen','all-known-writers-frozen','--confirm-quiescent','pm2-daemon-and-rpc-quiescent'],{cwd:old,env,timeout:120000});
+   if(!fs.existsSync(next))fs.cpSync(path.join(maint,'failed-src'),next,{recursive:true});
    const verified=run('python3',['-c',py,helper,src,next]).trim().split('\\n');if(verified[0]!==hash[0]||verified[1]!==hash[1])throw Error('source restore mismatch');
-   pm2('restart','getprio-api');if(!health())throw Error('actual server manual rollback failed');
+   if(sha(fs.readFileSync(dot))!==sha(Buffer.from(dummy))||!health())throw Error('actual server recovery failed');
  }
  run('python3',argsFor(path.join(root,'maint')),{cwd:old,env,timeout:120000});
  if(!health())throw Error('actual candidate unhealthy');
  if(!fs.existsSync(path.join(root,'maint','phase-health-ok')))throw Error('missing health marker');
  console.log('PASS synthetic bounded helper with actual server');
- """ % ports[1]
+ """ % (ports[1],ports[1])
         fixture = fixture[:start] + body + fixture[end:]
         allowed = {k:os.environ[k] for k in ('HOME','USER','PATH','TMPDIR') if k in os.environ}
         allowed.update({'LC_ALL':'C','SYNTHETIC_WRITERS_FROZEN':'all-three-workflows-and-operators'})
