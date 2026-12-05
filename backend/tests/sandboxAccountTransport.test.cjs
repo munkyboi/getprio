@@ -30,3 +30,23 @@ test("sanitizes authority errors and refuses unsafe configuration", async () => 
   try { const response = await raw(h.socket, `Bearer ${token}`, JSON.stringify({ identifier: "sb_12345678" })); assert.equal(response.status, 503); assert.doesNotMatch(response.data, /private-value/); }
   finally { await h.close(); }
 });
+
+test("shared private listener expires partial headers and frees its only connection", async () => {
+  const net = require("node:net"); const { startSandboxKeyListener } = require("../src/services/sandboxKeyListener");
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "sandbox-acct-listener-"))); fs.chmodSync(dir, 0o710);
+  const { server, socketPath } = await startSandboxKeyListener({ directory: dir, groupId: process.getegid(), handler: createSandboxAccountHandler({ token, resolve: async () => identity }), maxConnections: 1, timeoutMs: 100 });
+  try {
+    const partial = net.createConnection(socketPath); await new Promise((done, fail) => { partial.once("connect", done); partial.once("error", fail); });
+    partial.write("POST /resolve HTTP/1.1\r\nHost: local\r\n");
+    await new Promise((done, fail) => { const timeout = setTimeout(() => fail(Error("header deadline missed")), 1500); partial.once("close", () => { clearTimeout(timeout); done(); }); });
+    assert.deepEqual(await createSandboxAccountClient({ token, socketPath })("sb_12345678"), identity);
+  } finally { await new Promise(done => server.close(done)); fs.rmdirSync(dir); }
+});
+test("incomplete request body is closed at the handler deadline", async () => {
+  const net = require("node:net"); const h = await harness(async () => identity, { timeoutMs: 40 });
+  try {
+    const client = net.createConnection(h.socket); await new Promise((done, fail) => { client.once("connect", done); client.once("error", fail); });
+    client.write(`POST /resolve HTTP/1.1\r\nHost: local\r\nAuthorization: Bearer ${token}\r\nContent-Length: 100\r\n\r\n{`);
+    await new Promise((done, fail) => { const timeout = setTimeout(() => fail(Error("body deadline missed")), 1000); client.once("close", () => { clearTimeout(timeout); done(); }); });
+  } finally { await h.close(); }
+});

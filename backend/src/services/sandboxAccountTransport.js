@@ -34,7 +34,7 @@ function createSandboxAccountHandler({ token, resolve, maxConcurrent = 8, timeou
     try {
       const body = await new Promise((done, fail) => {
         let size = 0; const chunks = [];
-        timer = setTimeout(() => fail(new Error()), timeoutMs);
+        timer = setTimeout(() => { req.destroy(); fail(new Error()); }, timeoutMs);
         req.on("data", (chunk) => { size += chunk.length; if (size > 512) { fail(new Error()); req.destroy(); } else chunks.push(chunk); });
         req.on("end", () => done(Buffer.concat(chunks).toString("utf8")));
         req.on("aborted", fail); req.on("error", fail);
@@ -60,7 +60,7 @@ function createSandboxAccountClient({ token, socketPath, timeoutMs = 3000 } = {}
       const req = http.request({ socketPath, path: "/resolve", method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" } }, (res) => {
         let size = 0; const chunks = [];
         res.on("data", (chunk) => { size += chunk.length; if (size > 512) req.destroy(); else chunks.push(chunk); });
-        res.on("error", fail);
+        res.on("error", fail); res.on("aborted", fail);
         res.on("end", () => { try { const parsed = JSON.parse(Buffer.concat(chunks).toString("utf8")); if (res.statusCode !== 200 || !parsed || Object.keys(parsed).length !== 1 || !Object.hasOwn(parsed, "identity") || !validIdentity(parsed.identity)) return fail(); resolve(parsed.identity); } catch { fail(); } });
       });
       const deadline = setTimeout(() => req.destroy(), timeoutMs);
