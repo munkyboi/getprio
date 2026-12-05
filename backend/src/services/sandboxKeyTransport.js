@@ -5,6 +5,7 @@ const http = require("node:http");
 const path = require("node:path");
 const MAX_BODY = 2048;
 const HASH = /^[a-f0-9]{64}$/;
+const SANDBOX_KEY = /^gpk_sbx_[A-Za-z0-9_-]{1,128}$/;
 
 function validateToken(token) {
   if (typeof token !== "string" || !/^[A-Za-z0-9_-]{43,256}$/.test(token)) {
@@ -32,9 +33,9 @@ function keyResponse(key) {
 
 // The caller must bind this handler ONLY to a private, owner-controlled Unix
 // domain socket. It must also enforce socket permissions and connection limits.
-function createSandboxKeyHandler({ token, authorize, maxConcurrent = 8, timeoutMs = 3000 }) {
+function createSandboxKeyHandler({ token, hashKey, authorize, maxConcurrent = 8, timeoutMs = 3000 }) {
   validateToken(token);
-  if (typeof authorize !== "function" || !Number.isSafeInteger(maxConcurrent) || maxConcurrent < 1 || !Number.isSafeInteger(timeoutMs) || timeoutMs < 1) throw new TypeError("Invalid handler configuration.");
+  if (typeof hashKey !== "function" || typeof authorize !== "function" || !Number.isSafeInteger(maxConcurrent) || maxConcurrent < 1 || !Number.isSafeInteger(timeoutMs) || timeoutMs < 1) throw new TypeError("Invalid handler configuration.");
   let inFlight = 0;
   return async function handle(req, res) {
     if (req.method !== "POST" || req.url !== "/authorize") return send(res, 404, { error: "Not found." });
@@ -61,11 +62,14 @@ function createSandboxKeyHandler({ token, authorize, maxConcurrent = 8, timeoutM
       chunks = [];
       let input;
       try { input = JSON.parse(body); } catch { return send(res, 400, { error: "Invalid request." }); }
-      if (!input || typeof input !== "object" || Array.isArray(input) || Object.keys(input).length !== 1 || typeof input.hash !== "string" || !HASH.test(input.hash)) return send(res, 400, { error: "Invalid request." });
+      if (!input || typeof input !== "object" || Array.isArray(input) || Object.keys(input).length !== 1 || typeof input.key !== "string" || !SANDBOX_KEY.test(input.key)) return send(res, 400, { error: "Invalid request." });
       // Keep the concurrency slot occupied until the query settles even if the
       // response deadline expires, preventing hung queries from multiplying.
       let queryTimer;
-      const result = Promise.resolve().then(() => authorize(input.hash));
+      const result = Promise.resolve().then(() => hashKey(input.key)).then((hash) => {
+        if (typeof hash !== "string" || !HASH.test(hash)) throw new Error("Invalid hash.");
+        return authorize(hash);
+      });
       const deadline = new Promise((resolve) => { queryTimer = setTimeout(() => { send(res, 503, { error: "Unavailable." }); resolve(); }, timeoutMs); });
       await Promise.race([result.then((key) => {
         if (!keyResponse(key)) return send(res, 503, { error: "Unavailable." });
@@ -85,8 +89,8 @@ function createSandboxKeyHandler({ token, authorize, maxConcurrent = 8, timeoutM
 function createSandboxKeyClient({ socketPath, token, timeoutMs = 3000 }) {
   validateToken(token);
   if (typeof socketPath !== "string" || !path.isAbsolute(socketPath) || socketPath.includes("\0") || !Number.isSafeInteger(timeoutMs) || timeoutMs < 1) throw new TypeError("Invalid client configuration.");
-  return function lookup(hash) {
-    if (typeof hash !== "string" || !HASH.test(hash)) return Promise.reject(new Error("Sandbox authorization is unavailable."));
+  return function lookup(key) {
+    if (typeof key !== "string" || !SANDBOX_KEY.test(key)) return Promise.reject(new Error("Sandbox authorization is unavailable."));
     return new Promise((resolve, reject) => {
       const fail = () => reject(new Error("Sandbox authorization is unavailable."));
       const req = http.request({ socketPath, path: "/authorize", method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" } }, (res) => {
@@ -105,7 +109,7 @@ function createSandboxKeyClient({ socketPath, token, timeoutMs = 3000 }) {
       const timer = setTimeout(() => { req.destroy(); fail(); }, timeoutMs);
       req.on("close", () => clearTimeout(timer));
       req.on("error", fail);
-      req.end(JSON.stringify({ hash }));
+      req.end(JSON.stringify({ key }));
     });
   };
 }
