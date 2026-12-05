@@ -62,9 +62,25 @@ class GuardTests(unittest.TestCase):
             (root / 'backend' / '.env.local').write_text('LEGACY_SHARED_SECRET_COMPATIBILITY=true\n')
             bounded.validate_effective_config(root, {'LEGACY_SHARED_SECRET_COMPATIBILITY':'false'})
 
+    def test_health_url_requires_exact_loopback_without_userinfo(self):
+        bounded.validate_health_url('http://127.0.0.1:5001/api/health')
+        for url in ('http://127.0.0.1:80@example.com/', 'http://user@127.0.0.1:5001/', 'http://127.0.0.1:5001/#fragment', 'https://127.0.0.1:5001/', 'http://127.0.0.1:99999/', 'http://127.0.0.1/'):
+            with self.subTest(url=url), self.assertRaises(RuntimeError): bounded.validate_health_url(url)
+
+    def test_health_listener_must_descend_from_pm2_pid(self):
+        server = HTTPServer(('127.0.0.1', 0), FakeHealth)
+        thread = threading.Thread(target=server.serve_forever, daemon=True); thread.start()
+        try:
+            url = f'http://127.0.0.1:{server.server_port}/'
+            bounded.validate_listener(url, os.getpid())
+            with self.assertRaisesRegex(RuntimeError, 'not owned by PM2 API'):
+                bounded.validate_listener(url, 99999999)
+        finally:
+            server.shutdown(); thread.join(); server.server_close()
+
     def test_pm2_executable_and_args_must_match(self):
         with tempfile.TemporaryDirectory(prefix='getprio-bounded-rollout-test-', dir='/tmp') as temp:
-            app = pathlib.Path(temp); fake = app / 'pm2'; metadata = [{'name':'getprio-api','pm2_env':{'pm_cwd':str(app.resolve()),'pm_exec_path':'/usr/bin/bash','args':['-c','actual'],'status':'online','env':{}}}]
+            app = pathlib.Path(temp); fake = app / 'pm2'; metadata = [{'name':'getprio-api','pid':os.getpid(),'pm2_env':{'pm_cwd':str(app.resolve()),'pm_exec_path':'/usr/bin/bash','args':['-c','actual'],'status':'online','env':{}}}]
             fake.write_text('#!/bin/sh\nprintf \'%s\' \'%s\'\n' % ('%s', json.dumps(metadata))); fake.chmod(0o700)
             bounded.verify_pm2(str(fake), app.resolve(), '/usr/bin/bash', ['-c', 'actual'])
             with self.assertRaisesRegex(RuntimeError, 'arguments mismatch'):
@@ -86,7 +102,7 @@ class SequenceTests(unittest.TestCase):
             config = candidate / 'config'; config.mkdir(); (config / 'env.js').write_text("const f=require('fs');const p=require('path');const t=f.readFileSync(p.resolve(__dirname,'../../../.env'),'utf8');if(t.includes('LEGACY_SHARED_SECRET_COMPATIBILITY=true'))process.env.LEGACY_SHARED_SECRET_COMPATIBILITY='true';const k='x'.repeat(32);module.exports={jwtSecret:k,csrfSecret:k,mfaEncryptionSecret:k,mfaRecoveryPepper:k,developerApiKeyPepper:k};")
             env = app / '.env'; env.write_bytes(b'JWT_SECRET=synthetic-only\n'); env.chmod(0o600)
             pmhome = base / 'pm2'; pmhome.mkdir(); (pmhome / 'dump.pm2').write_text('synthetic dump')
-            fake = base / 'fake-pm2'; fake.write_text('#!/bin/sh\nif [ "$1" = jlist ]; then printf \'%s\' \'%s\'; exit 0; fi\n[ "$1" != restart ]\n' % ('%s', json.dumps([{'name':'getprio-api','pm2_env':{'pm_cwd':str(app),'pm_exec_path':'/usr/bin/fake','args':['fake'],'env':{},'status':'online'}}]))); fake.chmod(0o700)
+            fake = base / 'fake-pm2'; fake.write_text('#!/bin/sh\nif [ "$1" = jlist ]; then printf \'%s\' \'%s\'; exit 0; fi\n[ "$1" != restart ]\n' % ('%s', json.dumps([{'name':'getprio-api','pid':os.getpid(),'pm2_env':{'pm_cwd':str(app),'pm_exec_path':'/usr/bin/fake','args':['fake'],'env':{},'status':'online'}}]))); fake.chmod(0o700)
             server = HTTPServer(('127.0.0.1', 0), FakeHealth)
             thread = threading.Thread(target=server.serve_forever, daemon=True); thread.start()
             try:

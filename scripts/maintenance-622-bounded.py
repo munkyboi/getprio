@@ -38,6 +38,8 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
+from urllib.parse import urlsplit
 
 FLAG = b'LEGACY_SHARED_SECRET_COMPATIBILITY'
 
@@ -147,7 +149,9 @@ def verify_pm2(binary, expected_cwd, expected_executable, expected_args):
     # Retain PM2's inherited environment only in memory; never print it.
     inherited = meta.get('env') or {}
     if not isinstance(inherited, dict): raise RuntimeError('PM2 environment unavailable')
-    return {k: v for k, v in inherited.items() if isinstance(k, str) and isinstance(v, str)}
+    pid = processes[0].get('pid')
+    if not isinstance(pid, int) or pid <= 0: raise RuntimeError('invalid PM2 process identity')
+    return {k: v for k, v in inherited.items() if isinstance(k, str) and isinstance(v, str)}, pid
 
 
 def validate_effective_config(root, inherited):
@@ -172,6 +176,36 @@ def healthy(url):
     return result.returncode == 0
 
 
+def validate_health_url(url):
+    parsed = urlsplit(url)
+    try: port = parsed.port
+    except ValueError: raise RuntimeError('invalid synthetic health port') from None
+    if (parsed.scheme != 'http' or parsed.hostname != '127.0.0.1'
+            or parsed.username is not None or parsed.password is not None
+            or not port or parsed.fragment):
+        raise RuntimeError('synthetic loopback health required')
+
+
+def validate_listener(url, pm2_pid):
+    port = urlsplit(url).port
+    lsof = shutil.which('lsof')
+    if not lsof: raise RuntimeError('listener identity tool unavailable')
+    scan = subprocess.run([lsof, '-nP', '-t', f'-iTCP:{port}', '-sTCP:LISTEN'],
+                          capture_output=True, timeout=10)
+    if scan.returncode or not scan.stdout.strip(): raise RuntimeError('health listener unavailable')
+    try: listeners = {int(p) for p in scan.stdout.split()}
+    except ValueError: raise RuntimeError('invalid listener identity') from None
+    for listener in listeners:
+        current, seen = listener, set()
+        while current != pm2_pid and current > 1 and current not in seen:
+            seen.add(current)
+            parent = subprocess.run(['ps', '-o', 'ppid=', '-p', str(current)],
+                                    capture_output=True, timeout=5)
+            try: current = int(parent.stdout.strip())
+            except ValueError: raise RuntimeError('listener ancestry unavailable') from None
+        if current != pm2_pid: raise RuntimeError('health listener is not owned by PM2 API')
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--app-root', required=True, type=pathlib.Path)
@@ -190,8 +224,7 @@ def main():
     synthetic_root = str(pathlib.Path('/tmp').resolve() / 'getprio-bounded-rollout-test-')
     if os.geteuid() == 0 or not str(root).startswith(synthetic_root):
         raise RuntimeError('synthetic-only root required')
-    if not args.health_url.startswith('http://127.0.0.1:'):
-        raise RuntimeError('synthetic loopback health required')
+    validate_health_url(args.health_url)
     lock_path = root / '.maintenance-622.lock'
     lock_fd = os.open(lock_path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
     lock_meta = os.fstat(lock_fd)
@@ -222,7 +255,8 @@ def main():
     expected_args = json.loads(args.expected_args_json)
     if not isinstance(expected_args, list) or not all(isinstance(x, str) for x in expected_args):
         raise RuntimeError('invalid PM2 expected arguments')
-    inherited = verify_pm2(args.pm2, root, args.expected_executable, expected_args)
+    inherited, baseline_pid = verify_pm2(args.pm2, root, args.expected_executable, expected_args)
+    validate_listener(args.health_url, baseline_pid)
     write_exclusive(maint / 'env.before', before)
     entries = []
     for rel in ('.env.local', 'backend/.env', 'backend/.env.local'):
@@ -258,8 +292,12 @@ def main():
     phase(maint, 'config-validated')
     run_pm2(args.pm2, ['restart', 'getprio-api'])
     phase(maint, 'restart-returned')
-    verify_pm2(args.pm2, root, args.expected_executable, expected_args)
-    if not healthy(args.health_url): raise RuntimeError('candidate unhealthy; retain marker and recover manually')
+    _, candidate_pid = verify_pm2(args.pm2, root, args.expected_executable, expected_args)
+    for _ in range(50):
+        if healthy(args.health_url): break
+        time.sleep(.1)
+    else: raise RuntimeError('candidate unhealthy; retain marker and recover manually')
+    validate_listener(args.health_url, candidate_pid)
     phase(maint, 'health-ok')
     print('Candidate health passed. Retain maintenance files and complete independent validation before releasing the writer freeze.')
 
