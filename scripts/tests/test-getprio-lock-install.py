@@ -142,6 +142,21 @@ class PrivateInstall(unittest.TestCase):
                         child.kill()
                         child.wait(timeout=5)
 
+    def test_changed_pending_marker_is_retained(self):
+        with tempfile.TemporaryDirectory(prefix='getprio-lock-install-') as name:
+            root = pathlib.Path(name).resolve()
+            original = installer.create_file
+            def mutate_pending(directory, filename, data):
+                original(directory, filename, data)
+                if filename == 'installation.complete':
+                    fd = os.open('installation.pending', os.O_WRONLY | os.O_TRUNC | os.O_NOFOLLOW, dir_fd=directory)
+                    try: os.write(fd, b'changed')
+                    finally: os.close(fd)
+            with mock.patch.object(installer, 'create_file', side_effect=mutate_pending):
+                with self.assertRaisesRegex(ValueError, 'readback mismatch'):
+                    installer.private_install(root, HELPER)
+            self.assertEqual((root / 'runtime' / 'installation.pending').read_bytes(), b'changed')
+
 
 if __name__ == '__main__':
     unittest.main()

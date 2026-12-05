@@ -8,7 +8,7 @@ disabled until their writers use the same verified lock and recovery protocol.
 
 Reviewed source-byte anchors for this candidate:
 
-- Installer `getprio-lock-install.py`: `0078e5a3b6e65c9eed24c588cd424bc3ea034b4f67b8bb3a4a0e1d011ece72cb`.
+- Installer `getprio-lock-install.py`: `934236e862b6249495df06c58d16663191867445b9494852094d7148380cbd23`.
 - Helper `getprio-runtime-lock.py`: `632931590d559211a09e040824ee66bb658229d976da98023834e93c52c33caf`.
 
 These hashes identify bytes only; they do not establish safe staging, writer

@@ -69,6 +69,7 @@ def install(root, helper, *, target, owner, fault=None):
             verify_file(directory, 'getprio-runtime-lock.py', data, owner)
             create_file(directory, 'installation.complete', COMPLETE)
             verify_file(directory, 'installation.complete', COMPLETE, owner)
+            verify_file(directory, 'installation.pending', b'install in progress\n', owner)
             if set(os.listdir(directory)) != {'installation.pending', 'writer.lock', 'getprio-runtime-lock.py', 'installation.complete'}:
                 raise ValueError('unexpected installation state')
             if fault == 'after-complete':
