@@ -1,0 +1,54 @@
+name: OAuth runtime lock tests
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/deploy-digitalocean.yml'
+      - '.github/workflows/deploy-sandbox-digitalocean.yml'
+      - '.github/workflows/oauth-apple-runtime.yml'
+      - '.github/workflows/oauth-runtime-lock-tests.yml'
+      - 'scripts/getprio-runtime-lock.py'
+      - 'scripts/test_getprio_runtime_lock.py'
+      - 'scripts/apple-oauth-runtime-transaction*'
+      - 'scripts/fixtures/apple-transaction-*'
+      - 'scripts/fixtures/oauth-runtime-recovery-real-pm2.cjs'
+      - 'scripts/fixtures/oauth-pm2-inflight-lock.cjs'
+
+permissions:
+  contents: read
+
+jobs:
+  synthetic-linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install isolated test dependency
+        run: npm install --prefix "$RUNNER_TEMP/oauth-runtime-test" --no-save --ignore-scripts --no-audit --no-fund dotenv@16.6.1 pm2@7.0.1
+      - name: Test host lock with isolated processes
+        run: python3 -m unittest scripts/test_getprio_runtime_lock.py
+      - name: Test OAuth recovery transaction
+        env:
+          NODE_PATH: ${{ runner.temp }}/oauth-runtime-test/node_modules
+        run: node --test scripts/apple-oauth-runtime-transaction.test.cjs
+      - name: Test isolated real PM2 and Linux process environment
+        env:
+          NODE_PATH: ${{ runner.temp }}/oauth-runtime-test/node_modules
+          GETPRIO_PROOF_REAL_PROC: '1'
+        run: |
+          set -euo pipefail
+          proof_root="$(mktemp -d "$RUNNER_TEMP/getprio-oauth-proof-XXXXXX")"
+          lock_root="$(mktemp -d "$RUNNER_TEMP/getprio-oauth-lock-proof-XXXXXX")"
+          trap 'rm -rf -- "$proof_root" "$lock_root"' EXIT
+          python3 scripts/getprio-runtime-lock.py --lock-file "$lock_root/private/writer.lock" --timeout 20 -- \
+            node scripts/fixtures/oauth-runtime-recovery-real-pm2.cjs "$proof_root/normal" "$RUNNER_TEMP/oauth-runtime-test/node_modules/pm2/bin/pm2"
+          OAUTH_PROOF_PROCESS_DRIFT=1 python3 scripts/getprio-runtime-lock.py --lock-file "$lock_root/private/writer.lock" --timeout 20 -- \
+            node scripts/fixtures/oauth-runtime-recovery-real-pm2.cjs "$proof_root/drift" "$RUNNER_TEMP/oauth-runtime-test/node_modules/pm2/bin/pm2"
+          node scripts/fixtures/oauth-pm2-inflight-lock.cjs "$proof_root/inflight" "$RUNNER_TEMP/oauth-runtime-test/node_modules/pm2/bin/pm2" "$GITHUB_WORKSPACE/scripts/getprio-runtime-lock.py"
+          node scripts/fixtures/oauth-pm2-inflight-lock.cjs "$proof_root/daemon" "$RUNNER_TEMP/oauth-runtime-test/node_modules/pm2/bin/pm2" "$GITHUB_WORKSPACE/scripts/getprio-runtime-lock.py" daemon
+          node scripts/fixtures/oauth-pm2-inflight-lock.cjs "$proof_root/nonleak" "$RUNNER_TEMP/oauth-runtime-test/node_modules/pm2/bin/pm2" "$GITHUB_WORKSPACE/scripts/getprio-runtime-lock.py" nonleak

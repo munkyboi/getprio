@@ -181,32 +181,23 @@ jobs:
             printf 'PLATFORM_RELEASE_EVIDENCE_SECRET=%s\n' "${PLATFORM_RELEASE_EVIDENCE_SECRET}"
           } > "${production_env_file}"
 
-          scp \
-            -4 \
-            -o ConnectTimeout=20 \
-            -o ConnectionAttempts=3 \
-            -i ~/.ssh/digitalocean_deploy_key \
-            -P "${DO_PORT}" \
-            "${production_env_file}" \
-            "${DO_USER}@${DO_HOST}:${DO_APP_DIR}/.production.env"
-
-          ssh \
-            -4 \
-            -o ConnectTimeout=20 \
-            -o ConnectionAttempts=3 \
-            -o ServerAliveInterval=15 \
-            -o ServerAliveCountMax=2 \
-            -i ~/.ssh/digitalocean_deploy_key \
-            -p "${DO_PORT}" \
-            "${DO_USER}@${DO_HOST}" \
-            "DO_APP_DIR='${DO_APP_DIR}' DEPLOY_SHA='${DEPLOY_SHA}' DEPLOY_BRANCH='${DEPLOY_BRANCH}' bash -s" <<'REMOTE'
+          runtime_payload_dir="$(mktemp -d "${RUNNER_TEMP}/getprio-runtime-payload.XXXXXX")"
+          chmod 700 "${runtime_payload_dir}"
+          trap 'rm -f "${production_env_file}"; rm -rf -- "${runtime_payload_dir}"' EXIT
+          cp "${production_env_file}" "${runtime_payload_dir}/production.env"
+          runtime_lock_encoded="$(base64 < scripts/getprio-runtime-lock.py | tr -d '\n')"
+          cat > "${runtime_payload_dir}/deploy.sh" <<'REMOTE'
           set -euo pipefail
+          unset GETPRIO_RUNTIME_LOCK_FD
 
           cd "${DO_APP_DIR}"
 
-          production_patch_file="${DO_APP_DIR}/.production.env"
+          production_patch_file="${RUNTIME_STAGE}/production.env"
           production_env_file="${DO_APP_DIR}/.env"
-          production_tmp_file="$(mktemp "${DO_APP_DIR}/.env.XXXXXX")"
+          # The merged secrets must be recoverable after SIGKILL and rename
+          # must remain atomic; refuse hosts with separate filesystems.
+          [ "$(stat -c %d "${RUNTIME_STAGE}")" = "$(stat -c %d "${DO_APP_DIR}")" ] || { echo 'Runtime staging and app directory must share a filesystem.' >&2; exit 1; }
+          production_tmp_file="$(mktemp "${RUNTIME_STAGE}/merged.XXXXXX")"
           trap 'rm -f "${production_patch_file}" "${production_tmp_file}"' EXIT
 
           if [ -f "${production_env_file}" ]; then
@@ -406,7 +397,23 @@ jobs:
 
           pm2 restart getprio-api --update-env
           pm2 save
+          runtime_health_ok=0
+          for attempt in 1 2 3 4 5 6 7 8; do
+            if curl -fsS --max-time 5 https://api.getprio.online/api/health | DEPLOY_SHA="${DEPLOY_SHA}" node -e 'let s="";process.stdin.on("data",c=>s+=c).on("end",()=>{try{let x=JSON.parse(s);if(x.status!=="ok"||x.deploymentSha!==process.env.DEPLOY_SHA)process.exitCode=1}catch(_){process.exitCode=1}})'; then
+              runtime_health_ok=1
+              break
+            fi
+            sleep 1
+          done
+          [ "${runtime_health_ok}" = 1 ] || { echo 'Deployed runtime health or identity check failed.' >&2; exit 1; }
           REMOTE
+
+          tar -C "${runtime_payload_dir}" -cf - production.env deploy.sh | ssh \
+            -4 -o ConnectTimeout=20 -o ConnectionAttempts=3 \
+            -o ServerAliveInterval=15 -o ServerAliveCountMax=2 \
+            -i ~/.ssh/digitalocean_deploy_key -p "${DO_PORT}" \
+            "${DO_USER}@${DO_HOST}" \
+            "DO_APP_DIR='${DO_APP_DIR}' DEPLOY_SHA='${DEPLOY_SHA}' DEPLOY_BRANCH='${DEPLOY_BRANCH}' python3 -c 'exec(__import__(\"base64\").b64decode(\"${runtime_lock_encoded}\"))' --lock-file /root/getprio-runtime-lock/writer.lock --timeout 300 -- bash -c 'set -euo pipefail; [ \"\$(id -u)\" = 0 ]; umask 077; RUNTIME_STAGE=\$(mktemp -d /root/getprio-runtime-lock/stage.XXXXXX); export RUNTIME_STAGE; trap '\\''rm -rf -- \"\${RUNTIME_STAGE}\"'\\'' EXIT; tar -xf - -C \"\${RUNTIME_STAGE}\"; bash \"\${RUNTIME_STAGE}/deploy.sh\"'"
 
       - name: Authenticated Platform post-deploy smoke (report-only)
         if: steps.deploy-production.outcome == 'success'

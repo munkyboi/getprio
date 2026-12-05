@@ -1,0 +1,14 @@
+'use strict';
+const fs=require('node:fs'),path=require('node:path');
+const {runtime,transaction}=require('../apple-oauth-runtime-transaction.cjs');
+const root=process.argv[2],envFile=path.join(root,'.env'),dumpFile=path.join(root,'dump'),procRoot=path.join(root,'proc'),journal=path.join(root,'journal');
+fs.mkdirSync(procRoot);fs.mkdirSync(path.join(procRoot,'100'));
+const source='APPLE_CLIENT_ID=old\nSECRET=synthetic\n',dump=JSON.stringify([{name:'getprio-api',APPLE_CLIENT_ID:'old',env:{APPLE_CLIENT_ID:'old',SECRET:'synthetic'}}]);
+fs.writeFileSync(envFile,source,{mode:0o600});fs.writeFileSync(dumpFile,dump,{mode:0o600});
+const env={APPLE_CLIENT_ID:'old',SECRET:'synthetic',HOME:'/root',PATH:'/usr/bin:/bin',PM2_HOME:'/root/.pm2',status:'online'};
+fs.writeFileSync(path.join(procRoot,'100/environ'),Object.entries(env).map(([k,v])=>`${k}=${v}`).join('\0'));
+const parse=s=>Object.fromEntries(s.split('\n').filter(Boolean).map(line=>{const i=line.indexOf('=');let v=line.slice(i+1);if(v.startsWith('"'))v=JSON.parse(v);return[line.slice(0,i),v]}));
+const sha='a'.repeat(40), command=async(file,args)=>file==='/usr/bin/curl'?JSON.stringify({status:'ok',deploymentSha:sha}):args[0]==='jlist'?JSON.stringify([{name:'getprio-api',pid:100,pm2_env:env}]):Promise.reject(Error('unexpected restart'));
+const io=runtime({root:journal,envFile,dumpFile,procRoot,owner:process.getuid(),group:process.getgid(),dotenv:{parse},expectedSha:sha,command});
+const write=io.writeEnv;io.writeEnv=async(...args)=>{await write(...args);process.kill(process.pid,'SIGTERM');await new Promise(resolve=>setTimeout(resolve,50))};
+transaction(io).then(()=>{process.exitCode=2}).catch(()=>{if(fs.readFileSync(envFile,'utf8')!==source||fs.readFileSync(dumpFile,'utf8')!==dump||fs.existsSync(path.join(journal,'pending.json')))process.exitCode=3});
