@@ -21,7 +21,9 @@ function loadSandboxBaseline(release) {
     fd = fs.openSync(BASELINE, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
     const opened = fs.fstatSync(fd);
     if (!owned(opened, false) || opened.nlink !== 1 || opened.dev !== before.dev || opened.ino !== before.ino || opened.size !== before.size) throw new Error();
-    const baseline = JSON.parse(fs.readFileSync(fd, "utf8"));
+    const raw = fs.readFileSync(fd, "utf8");
+    const baseline = JSON.parse(raw);
+    if (raw !== JSON.stringify(baseline)) throw new Error();
     if (!baseline || typeof baseline !== "object" || Array.isArray(baseline) || Object.keys(baseline).length !== FIELDS.length ||
         FIELDS.some((field) => !Object.prototype.hasOwnProperty.call(baseline, field)) || baseline.version !== 1 || baseline.release !== release ||
         ![baseline.clusterId, baseline.databaseId, baseline.roleId, baseline.productionClusterId, baseline.productionDatabaseId].every((value) => typeof value === "string" && DECIMAL.test(value)) ||
