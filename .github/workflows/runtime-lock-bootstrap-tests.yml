@@ -1,0 +1,19 @@
+name: Runtime lock bootstrap fixture
+on:
+  pull_request:
+    paths:
+      - 'scripts/getprio-lock-bootstrap.py'
+      - 'scripts/getprio-runtime-lock.py'
+      - 'scripts/tests/test-getprio-lock-bootstrap.py'
+      - '.github/workflows/runtime-lock-bootstrap-tests.yml'
+permissions:
+  contents: read
+jobs:
+  linux-fixture:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Require non-root fixture and run crash tests
+        run: |
+          test "$(id -u)" -ne 0
+          python3 scripts/tests/test-getprio-lock-bootstrap.py
