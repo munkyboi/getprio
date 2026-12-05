@@ -31,7 +31,7 @@ function createSandboxAccountControlPlane({ connectionString, Client, timeoutMs 
     const wrapped = `WITH guard AS (${GUARD}) SELECT guard.safe, result.* FROM guard LEFT JOIN LATERAL (${sql}) result ON guard.safe`;
     const response = await primaryQuery(wrapped, params);
     if (!response || !Array.isArray(response.rows) || response.rows.length < 1 || response.rows.some((row) => row.safe !== true)) throw new Error("Sandbox account authority unavailable.");
-    return { rows: response.rows.filter((row) => row.project_id !== null).map(({ safe, ...row }) => row) };
+    return { rows: response.rows.filter((row) => row.project_id !== null).map((row) => ({ project_id: row.project_id, user_id: row.user_id, is_sandbox_test_account: row.is_sandbox_test_account, unexpired: row.unexpired, project_active: row.project_active, developer_active: row.developer_active })) };
   };
   return createSandboxAccountAuthority({ query });
 }
