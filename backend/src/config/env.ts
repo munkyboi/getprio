@@ -9,19 +9,17 @@ import {
 
 export { resolveMobileQrBaseUrl };
 
-// Isolated sandbox configuration must come only from its verified process environment.
-if (process.env.SANDBOX_ISOLATED_RUNTIME !== "true") {
-  const rootEnvPath = path.resolve(__dirname, "../../../.env");
-  dotenv.config({ path: rootEnvPath });
+// Isolated sandbox configuration comes only from its verified process environment.
+const rootEnvPath = path.resolve(__dirname, "../../../.env");
+if (process.env.SANDBOX_ISOLATED_RUNTIME !== "true") dotenv.config({ path: rootEnvPath });
 
-  const backendEnvPath = path.resolve(__dirname, "../../.env");
-  dotenv.config({ path: backendEnvPath, override: false });
-  // Explicit local surface profiles are fully pinned by the guarded launcher.
-  // Re-reading an overriding worktree file after validation would change its identity.
-  if (!process.env.LOCAL_API_PROFILE) {
-    dotenv.config({ path: path.resolve(__dirname, "../../../.env.local"), override: true });
-    dotenv.config({ path: path.resolve(__dirname, "../../.env.local"), override: true });
-  }
+const backendEnvPath = path.resolve(__dirname, "../../.env");
+if (process.env.SANDBOX_ISOLATED_RUNTIME !== "true") dotenv.config({ path: backendEnvPath, override: false });
+// Explicit local surface profiles are fully pinned by the guarded launcher.
+// Re-reading an overriding worktree file after validation would change its identity.
+if (!process.env.LOCAL_API_PROFILE && process.env.SANDBOX_ISOLATED_RUNTIME !== "true") {
+  dotenv.config({ path: path.resolve(__dirname, "../../../.env.local"), override: true });
+  dotenv.config({ path: path.resolve(__dirname, "../../.env.local"), override: true });
 }
 
 export const port = Number(process.env.PORT || process.env.BACKEND_PORT || 5001);
