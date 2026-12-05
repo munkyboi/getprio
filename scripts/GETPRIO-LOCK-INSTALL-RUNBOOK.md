@@ -16,7 +16,7 @@ quiescence, or approval to invoke the installer.
 
 1. Independently verify the intended droplet and process account, both GitHub
    deployment workflows `303540551` and `370247826` disabled, and all pages of
-   queued, in-progress, waiting and pending jobs and their host
+   queued, in-progress, waiting, pending, requested and action-required jobs and their host
    descendants finished. Inventory SSH/manual operators, cron, timers, services,
    PM2 daemon operations, and every other known writer. Establish a maintenance
    window in which all operators and schedulers remain frozen through installation
