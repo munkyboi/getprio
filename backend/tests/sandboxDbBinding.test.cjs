@@ -5,11 +5,12 @@ const { spawnSync } = require("node:child_process");
 const path = require("node:path");
 const root = path.resolve(__dirname, "../src");
 function run(mode) {
+  const typescriptPath = mode.endsWith("-ts") ? require.resolve("typescript", { paths: [root] }) : null;
   const script = `
   const assert = require('node:assert/strict'); const Module = require('node:module');
   const original = Module._load; let created = 0; let checks = 0; let calls = [];
   const isTs = ${JSON.stringify(mode)}.endsWith("-ts");
-  if (isTs) { const ts = require("typescript"); const fs = require("node:fs"); require.extensions[".ts"] = (mod, file) => mod._compile(ts.transpileModule(fs.readFileSync(file,"utf8"), {compilerOptions:{module:ts.ModuleKind.CommonJS,esModuleInterop:true}}).outputText,file); }
+  if (isTs) { const ts = require(${JSON.stringify(typescriptPath)}); const fs = require("node:fs"); require.extensions[".ts"] = (mod, file) => mod._compile(ts.transpileModule(fs.readFileSync(file,"utf8"), {compilerOptions:{module:ts.ModuleKind.CommonJS,esModuleInterop:true}}).outputText,file); }
   const row = { cluster_id:'11',database_id:'22',role_id:'33',rolsuper:false,rolcreatedb:false,rolcreaterole:false,rolreplication:false,rolbypassrls:false,replica:false,can_create:false,inherited_elevated:false };
   const client = { async query(sql) { if (String(sql).includes('pg_control_system')) { checks++; return { rows:[row] }; } calls.push(sql); return {rows:[]}; }, release() {} };
   class FakePool { constructor() { created++; } async connect() { return client; } async query(sql) { calls.push(sql); return {rows:[]}; } async end() {} }

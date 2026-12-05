@@ -22,6 +22,8 @@ function getPool(): Pool {
   return activePool;
 }
 
+// In sandbox, the named export forwards to the bound wrapper; its object
+// identity and instanceof do not match the underlying pool.
 export const pool: Pool = isolatedSandbox
   ? new Proxy({} as Pool, {
       get(_target, property) {
