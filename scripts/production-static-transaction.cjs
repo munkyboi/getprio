@@ -164,16 +164,17 @@ function withLock(input, action) {
   const st=fs.lstatSync(lock); syncDir(root);
   let result;
   let actionError;
-  try { result=action(); } catch (error) { actionError=error; }
+  let actionFailed=false;
+  try { result=action(); } catch (error) { actionFailed=true; actionError=error; }
   try {
     const current=fs.lstatSync(lock);
     if(current.ino!==st.ino || current.dev!==st.dev || !current.isDirectory()) throw new Error('Static writer lock identity changed');
     fs.rmdirSync(lock); syncDir(root);
   } catch (cleanupError) {
-    if(actionError) throw new AggregateError([actionError,cleanupError],'Static transaction and lock cleanup failed');
+    if(actionFailed) throw new AggregateError([actionError,cleanupError],'Static transaction and lock cleanup failed');
     throw cleanupError;
   }
-  if(actionError) throw actionError;
+  if(actionFailed) throw actionError;
   return result;
 }
 const prepare=(ctx,...args)=>withLock(ctx,()=>prepareUnlocked(ctx,...args));
