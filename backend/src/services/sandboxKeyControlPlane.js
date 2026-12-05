@@ -6,8 +6,8 @@ const { startSandboxKeyListener } = require("./sandboxKeyListener");
 // createClient must return a NEW dedicated pg.Client each time, configured
 // with a read-only control-plane role and bounded connection/query timeouts.
 // Never pass a pool client or a sandbox database connection here.
-function createPrimaryQuery({ createClient }) {
-  if (typeof createClient !== "function") throw new TypeError("A primary client factory is required.");
+function createPrimaryQuery({ createClient, timeoutMs = 3000 }) {
+  if (typeof createClient !== "function" || !Number.isSafeInteger(timeoutMs) || timeoutMs < 100 || timeoutMs > 30000) throw new TypeError("A bounded primary client factory is required.");
   const seen = new WeakSet();
   return async function query(sql, params) {
     let client;
@@ -22,6 +22,10 @@ function createPrimaryQuery({ createClient }) {
       transactionStarted = true;
       const primary = await client.query("SELECT pg_is_in_recovery() AS is_replica");
       if (!primary || !Array.isArray(primary.rows) || primary.rows.length !== 1 || primary.rows[0].is_replica !== false) throw new Error("not a primary");
+      const settings = await client.query(`SELECT name, setting FROM pg_settings WHERE name IN ('statement_timeout', 'idle_in_transaction_session_timeout')`);
+      if (!settings || !Array.isArray(settings.rows) || settings.rows.length !== 2 ||
+          !["statement_timeout", "idle_in_transaction_session_timeout"].every((name) => settings.rows.some((row) =>
+            row.name === name && /^\d+$/.test(String(row.setting)) && Number(row.setting) > 0 && Number(row.setting) <= timeoutMs))) throw new Error("unsafe timeouts");
       const privileges = await client.query(`SELECT r.rolsuper, r.rolcreatedb, r.rolcreaterole, r.rolreplication, r.rolbypassrls,
         EXISTS (SELECT 1 FROM pg_roles p WHERE (p.rolsuper OR p.rolcreatedb OR p.rolcreaterole OR p.rolreplication OR p.rolbypassrls)
           AND pg_has_role(current_user, p.oid, 'MEMBER')) AS elevated_member,
@@ -49,14 +53,21 @@ function createPrimaryQuery({ createClient }) {
 function createPrimaryClientFactory({ connectionString, Client, timeoutMs = 3000 }) {
   if (typeof connectionString !== "string" || !connectionString || typeof Client !== "function" ||
       !Number.isSafeInteger(timeoutMs) || timeoutMs < 100 || timeoutMs > 30000) throw new TypeError("Invalid primary client configuration.");
+  let parsed;
+  try { parsed = new URL(connectionString); } catch { throw new TypeError("Invalid primary client configuration."); }
+  if (!["postgres:", "postgresql:"].includes(parsed.protocol) || !parsed.hostname ||
+      [...parsed.searchParams.keys()].some((key) => key !== "sslmode") || parsed.searchParams.getAll("sslmode").length > 1) {
+    throw new TypeError("Invalid primary client configuration.");
+  }
   return () => new Client({ connectionString, connectionTimeoutMillis: timeoutMs,
-    query_timeout: timeoutMs, statement_timeout: timeoutMs, idle_in_transaction_session_timeout: timeoutMs });
+    query_timeout: timeoutMs + 1000, statement_timeout: timeoutMs, idle_in_transaction_session_timeout: timeoutMs,
+    options: `-c statement_timeout=${timeoutMs} -c idle_in_transaction_session_timeout=${timeoutMs}` });
 }
 
 // Explicit startup only: this module does not mount routes or start itself.
 async function startSandboxKeyControlPlane({ directory, groupId, token, pepper, connectionString, Client, timeoutMs = 3000 }) {
   const createClient = createPrimaryClientFactory({ connectionString, Client, timeoutMs });
-  const query = createPrimaryQuery({ createClient });
+  const query = createPrimaryQuery({ createClient, timeoutMs });
   const authorize = createSandboxKeyAuthorization({ query });
   const hashKey = createSandboxKeyHasher({ pepper, maxConcurrent: 1 });
   const handler = createSandboxKeyHandler({ token, hashKey, authorize, maxConcurrent: 8, timeoutMs });
