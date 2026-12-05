@@ -119,3 +119,11 @@ test('state parent fsync failure stops preparation before publishing',()=>{
   assert.equal(fs.readFileSync(path.join(c.root,txn.SURFACES.frontend,'index.html'),'utf8'),'old-frontend');
  } finally {fs.fsyncSync=original;fs.rmSync(c.root,{recursive:true,force:true});}
 });
+
+test('separate state parent supports recovery and rejects unsafe permissions',()=>{
+ const c=fixture(); fs.mkdirSync(path.join(c.root,'state-parent'),{mode:0o700}); c.state=path.join(c.root,'state-parent','state');
+ try { const anchor=setup(c); txn.publish(c,anchor); txn.recover(c,anchor);
+  assert.equal(fs.readFileSync(path.join(c.root,txn.SURFACES.vendor,'index.html'),'utf8'),'old-vendor');
+  fs.chmodSync(path.dirname(c.state),0o777); assert.throws(()=>txn.recover(c,anchor),/Unsafe directory/);
+ } finally {fs.chmodSync(path.dirname(c.state),0o700);fs.rmSync(c.root,{recursive:true,force:true});}
+});
