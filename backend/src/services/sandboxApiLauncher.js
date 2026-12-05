@@ -6,6 +6,7 @@ const { assertSandboxCredentialBoundary } = require("./sandboxRuntimePolicy");
 const { composeSandboxApi } = require("./sandboxApiComposition");
 
 async function prepareSandboxApi({ preflight, loadPool, loadModules, lookup, project, consume } = {}) {
+  let ownedPool;
   try {
     assertSandboxCredentialBoundary(process.env);
     if (!process.env.DATABASE_URL || ["NODE_OPTIONS", "NODE_PATH", "LD_PRELOAD", "LD_LIBRARY_PATH"].some((name) => process.env[name]) ||
@@ -14,17 +15,22 @@ async function prepareSandboxApi({ preflight, loadPool, loadModules, lookup, pro
         typeof loadPool !== "function" || typeof loadModules !== "function") throw new Error("Launcher dependencies required.");
     const before = JSON.stringify(Object.entries(process.env).sort(([a], [b]) => a.localeCompare(b)));
     const unchanged = () => JSON.stringify(Object.entries(process.env).sort(([a], [b]) => a.localeCompare(b))) === before;
-    return await composeSandboxApi({ environment: process.env, lookup, project, consume,
+    const router = await composeSandboxApi({ environment: process.env, lookup, project, consume,
       preflight: async () => (await preflight.beforeImports()) === true && unchanged(),
       load: async () => {
         const pool = await loadPool();
-        if (!pool || (await preflight.verifyPool(pool)) !== true || !unchanged()) throw new Error("Pool verification failed.");
+        if (!pool || typeof pool.end !== "function") throw new Error("Pool lifecycle unavailable.");
+        ownedPool = pool;
+        if ((await preflight.verifyPool(pool)) !== true || !unchanged()) throw new Error("Pool verification failed.");
         const modules = await loadModules(pool);
         if (!unchanged()) throw new Error("Environment changed.");
         return modules;
       }
     });
+    if (!unchanged()) throw new Error("Environment changed.");
+    return router;
   } catch {
+    if (ownedPool) { try { await ownedPool.end(); } catch { /* Keep the failure generic. */ } }
     throw new Error("Sandbox launcher preparation failed.");
   }
 }
