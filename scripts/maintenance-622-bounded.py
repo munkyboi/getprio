@@ -54,6 +54,8 @@ PRODUCTION_HEALTH_URL = 'http://127.0.0.1:5000/api/health'
 
 
 def production_child(value, prefix):
+    if prefix not in ('.maintenance-622-', '.candidate-622-'):
+        raise RuntimeError('production path identity mismatch')
     path = pathlib.Path(value)
     if path.parent != PRODUCTION_ROOT / 'backend' or not re.fullmatch(re.escape(prefix) + r'[a-f0-9]{8,64}', path.name):
         raise RuntimeError('production path identity mismatch')
@@ -186,9 +188,13 @@ def trusted_executable(candidate):
 def pm2_command(binary, args):
     if args not in (['jlist'], ['stop', 'getprio-api'], ['restart', 'getprio-api']):
         raise RuntimeError('unsupported PM2 operation')
-    # Production PM2's env-node shebang must not resolve node through PATH.
-    # The caller has already verified the PM2 executable and its parent path.
-    return ([trusted_tool('node'), binary, *args] if os.geteuid() == 0 else [binary, *args])
+    if os.geteuid() == 0:
+        # Resolve the fixed production executable at the point of use: a
+        # caller cannot pass another root-owned executable to this helper.
+        verified = trusted_executable(pathlib.Path(PRODUCTION_PM2))
+        if binary != verified: raise RuntimeError('production PM2 executable mismatch')
+        return [trusted_tool('node'), verified, *args]
+    return [binary, *args]
 
 
 def safe_environment(source):
@@ -276,6 +282,8 @@ def validate_effective_config(root, inherited):
 
 
 def validate_health_url(url):
+    if os.geteuid() == 0 and url != PRODUCTION_HEALTH_URL:
+        raise RuntimeError('production health identity mismatch')
     parsed = urlsplit(url)
     try: port = parsed.port
     except ValueError: raise RuntimeError('invalid health port') from None

@@ -69,6 +69,12 @@ class BasicTests(unittest.TestCase):
                     with self.subTest(key=key), self.assertRaisesRegex(RuntimeError, 'unsafe inherited interpreter environment'):
                         bounded.validate_effective_config(pathlib.Path(temp), {key:'hostile'})
 
+    def test_root_health_url_is_fixed(self):
+        with mock.patch.object(bounded.os, 'geteuid', return_value=0):
+            self.assertEqual(bounded.validate_health_url(bounded.PRODUCTION_HEALTH_URL), (5000, '/api/health'))
+            with self.assertRaisesRegex(RuntimeError, 'production health identity mismatch'):
+                bounded.validate_health_url('http://127.0.0.1:5001/api/health')
+
     def test_root_pm2_environment_excludes_interpreter_injection(self):
         with mock.patch.object(bounded.os, 'geteuid', return_value=0), \
              mock.patch.dict(bounded.os.environ, {'PATH':'/tmp/hostile', 'NODE_OPTIONS':'--require /tmp/hostile', 'LD_PRELOAD':'/tmp/hostile', 'PM2_HOME':'/root/.pm2'}):
@@ -80,8 +86,11 @@ class BasicTests(unittest.TestCase):
 
     def test_root_pm2_uses_pinned_node_not_shebang_path(self):
         with mock.patch.object(bounded.os, 'geteuid', return_value=0), \
+             mock.patch.object(bounded, 'trusted_executable', return_value='/trusted/pm2'), \
              mock.patch.object(bounded, 'trusted_tool', return_value='/usr/bin/node'):
-            self.assertEqual(bounded.pm2_command('/root/pm2', ['jlist']), ['/usr/bin/node', '/root/pm2', 'jlist'])
+            self.assertEqual(bounded.pm2_command('/trusted/pm2', ['jlist']), ['/usr/bin/node', '/trusted/pm2', 'jlist'])
+            with self.assertRaisesRegex(RuntimeError, 'executable mismatch'):
+                bounded.pm2_command('/other/pm2', ['jlist'])
         with mock.patch.object(bounded.os, 'geteuid', return_value=501):
             self.assertEqual(bounded.pm2_command('/tmp/fake-pm2', ['jlist']), ['/tmp/fake-pm2', 'jlist'])
         with self.assertRaisesRegex(RuntimeError, 'unsupported PM2 operation'):
