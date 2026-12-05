@@ -95,6 +95,18 @@ def run_pm2(binary, args):
     if result.returncode: raise RuntimeError('PM2 command failed; outcome may be uncertain')
 
 
+def verify_pm2(binary, expected_cwd):
+    result = subprocess.run([binary, 'jlist'], capture_output=True, timeout=20, check=True)
+    processes = json.loads(result.stdout)
+    if len(processes) != 1 or processes[0].get('name') != 'getprio-api':
+        raise RuntimeError('expected exactly one PM2 API process')
+    meta = processes[0].get('pm2_env') or {}
+    if pathlib.Path(meta.get('pm_cwd', '')).resolve() != expected_cwd:
+        raise RuntimeError('PM2 working directory mismatch')
+    if meta.get('status') != 'online':
+        raise RuntimeError('PM2 API is not online')
+
+
 def healthy(url):
     result = subprocess.run(['curl', '--fail', '--silent', '--show-error', '--max-time', '5', url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=8)
     return result.returncode == 0
@@ -134,6 +146,7 @@ def main():
     lock = os.open(maint / 'lock', os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     os.environ['PM2_HOME'] = str(args.pm2_home)
+    verify_pm2(args.pm2, root)
     write_exclusive(maint / 'env.before', before)
     entries = []
     for rel in ('.env.local', 'backend/.env', 'backend/.env.local'):
@@ -162,6 +175,7 @@ def main():
     phase(maint, 'flag-written')
     run_pm2(args.pm2, ['restart', 'getprio-api'])
     phase(maint, 'restart-returned')
+    verify_pm2(args.pm2, root)
     if not healthy(args.health_url): raise RuntimeError('candidate unhealthy; retain marker and recover manually')
     phase(maint, 'health-ok')
     print('Candidate health passed. Retain maintenance files and complete independent validation before releasing the writer freeze.')
@@ -170,5 +184,5 @@ def main():
 if __name__ == '__main__':
     try: main()
     except Exception as exc:
-        print('STOP: ' + str(exc) + '. Preserve the maintenance directory and inspect before recovery.', file=sys.stderr)
+        print('STOP: ' + str(exc) + '. Preserve all files and the marker. Freeze writers; establish that all PM2 commands and daemon work are quiescent before a human restores the verified old-src and env.before. Do not blindly retry or clear the marker.', file=sys.stderr)
         sys.exit(1)
