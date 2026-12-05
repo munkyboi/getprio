@@ -25,4 +25,4 @@ test("rejects writable, symlinked or replaced file", () => {
 
 test("descriptor close failure cannot return a baseline", () => { const restore = fixture(); try { fs.closeSync = () => { throw Error("private"); }; assert.throws(() => loadSandboxBaseline(release), { message: "Sandbox baseline verification failed." }); } finally { restore(); } });
 
-test("rejects duplicate JSON fields", () => { const restore = fixture(); try { const original = fs.readFileSync; fs.readFileSync = (...args) => original(...args).replace("{", "{\"version\":1,"); assert.throws(() => loadSandboxBaseline(release), /verification failed/); } finally { restore(); } });
+test("rejects duplicate JSON fields", () => { const restore = fixture(); try { const original = fs.readFileSync; fs.readFileSync = (...args) => `{"version":1,${original(...args).slice(1)}`; assert.throws(() => loadSandboxBaseline(release), /verification failed/); } finally { restore(); } });
