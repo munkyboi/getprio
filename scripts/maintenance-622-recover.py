@@ -83,7 +83,7 @@ def run():
     if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.geteuid() or stat.S_IMODE(st.st_mode) != 0o700:
         raise RuntimeError('unsafe maintenance directory')
     if args.maintenance.is_symlink(): raise RuntimeError('maintenance symlink refused')
-    lock_path = Path('/root/.getprio-maintenance-622.lock') if args.production else root / '.maintenance-622.lock'
+    lock_path = base.shared_lock_path(root, args.production)
     fd = os.open(lock_path, os.O_RDWR | os.O_NOFOLLOW)
     locked = os.fstat(fd); named = os.lstat(lock_path)
     if (locked.st_dev, locked.st_ino) != (named.st_dev, named.st_ino) or locked.st_uid != os.geteuid() or stat.S_IMODE(locked.st_mode) != 0o600 or locked.st_nlink != 1:

@@ -17,6 +17,15 @@ bounded = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(bounded)
 
 class BasicTests(unittest.TestCase):
+    def test_production_and_synthetic_lock_paths_are_shared_with_recovery(self):
+        recovery_spec = importlib.util.spec_from_file_location('recovery622', SCRIPT.with_name('maintenance-622-recover.py'))
+        recovery = importlib.util.module_from_spec(recovery_spec)
+        recovery_spec.loader.exec_module(recovery)
+        root = pathlib.Path('/synthetic')
+        for implementation in (bounded, recovery.base):
+            self.assertEqual(implementation.shared_lock_path(root, True), pathlib.Path('/root/.getprio-maintenance-622.lock'))
+            self.assertEqual(implementation.shared_lock_path(root, False), root / '.maintenance-622.lock')
+
     def test_atomic_write_retains_mode_and_content(self):
         with tempfile.TemporaryDirectory(prefix='getprio-bounded-rollout-test-') as root:
             path = pathlib.Path(root) / '.env'

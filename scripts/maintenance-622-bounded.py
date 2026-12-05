@@ -223,6 +223,10 @@ def validate_listener(url, pm2_pid):
         if current != pm2_pid: raise RuntimeError('health listener is not owned by PM2 API')
 
 
+def shared_lock_path(root, production):
+    return pathlib.Path('/root/.getprio-maintenance-622.lock') if production else root / '.maintenance-622.lock'
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--app-root', required=True, type=pathlib.Path)
@@ -264,7 +268,7 @@ def main():
     elif os.geteuid() == 0 or not str(root).startswith(synthetic_root):
         raise RuntimeError('synthetic-only root required')
     validate_health_url(args.health_url)
-    lock_path = Path('/root/.getprio-maintenance-622.lock') if args.production else root / '.maintenance-622.lock'
+    lock_path = shared_lock_path(root, args.production)
     lock_fd = os.open(lock_path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
     lock_meta = os.fstat(lock_fd)
     if not stat.S_ISREG(lock_meta.st_mode) or lock_meta.st_nlink != 1 or lock_meta.st_uid != os.geteuid() or stat.S_IMODE(lock_meta.st_mode) != 0o600:
