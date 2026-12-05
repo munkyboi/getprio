@@ -20,7 +20,7 @@ function fixture(t) {
   return path.join(config, "env.js");
 }
 function run(script, environment) {
-  const child = spawnSync(process.execPath, ["-e", `const e=require(${JSON.stringify(script)}); process.stdout.write(JSON.stringify({db:e.databaseUrl, api:e.apiEnvironment, provider:process.env.FIREBASE_FAKE || null}));`], { encoding: "utf8", env: { PATH: process.env.PATH, NODE_PATH: process.env.NODE_PATH, ...environment } });
+  const child = spawnSync(process.execPath, ["-e", `const e=require(${JSON.stringify(script)}); process.stdout.write(JSON.stringify({db:e.databaseUrl, api:e.apiEnvironment, provider:process.env.FIREBASE_FAKE || null}));`], { encoding: "utf8", env: { PATH: process.env.PATH, NODE_PATH: path.dirname(path.dirname(require.resolve("dotenv/package.json"))), ...environment } });
   assert.equal(child.status, 0, child.stderr);
   return JSON.parse(child.stdout);
 }
