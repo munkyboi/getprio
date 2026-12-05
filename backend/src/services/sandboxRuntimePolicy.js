@@ -5,13 +5,14 @@
 const PROVIDER_PREFIXES = Object.freeze([
   "AWS_", "AZURE_", "B2_", "FCM_", "FIREBASE_", "GOOGLE_", "VAPID_",
   "TWILIO_", "SMTP_", "SENDGRID_", "RESEND_", "PAYMONGO_", "STRIPE_",
-  "APPLE_", "FACEBOOK_"
+  "APPLE_", "FACEBOOK_", "TURNSTILE_"
 ]);
-const CONTROL_ONLY = Object.freeze(["SANDBOX_CONTROL_DATABASE_URL", "SANDBOX_CONTROL_SOCKET_DIR", "SANDBOX_CONTROL_GROUP_ID"]);
+const CONTROL_ONLY = Object.freeze(["SANDBOX_CONTROL_DATABASE_URL", "SANDBOX_CONTROL_SOCKET_DIR", "SANDBOX_CONTROL_GROUP_ID", "PLATFORM_RELEASE_EVIDENCE_SECRET"]);
 
 function assertSandboxCredentialBoundary(source) {
   if (!source || source.SANDBOX_ISOLATED_RUNTIME !== "true" || source.NODE_ENV !== "production" ||
-      source.API_ENVIRONMENT !== "sandbox" || source.DEVELOPER_WEBHOOK_DISPATCH_ENABLED !== "false") {
+      source.API_ENVIRONMENT !== "sandbox" || source.DEVELOPER_WEBHOOK_DISPATCH_ENABLED !== "false" ||
+      source.LEGACY_SHARED_SECRET_COMPATIBILITY === "true") {
     throw new Error("Sandbox runtime configuration is unsafe.");
   }
   for (const [name, value] of Object.entries(source)) {
