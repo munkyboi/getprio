@@ -16,6 +16,7 @@ function createSandboxIdentityProjection({ connect }) {
     let beginAttempted = false;
     let committing = false;
     let discard = false;
+    let failure = false;
     try {
       client = await connect();
       if (!client || typeof client.query !== "function" || typeof client.release !== "function") throw new Error("invalid client");
@@ -40,12 +41,13 @@ function createSandboxIdentityProjection({ connect }) {
     } catch {
       if (committing || (beginAttempted && !started)) discard = true; // Transaction outcome may be unknown.
       if (started) { try { await client.query("ROLLBACK"); } catch { discard = true; } }
-      throw new Error("Sandbox identity projection failed.");
+      failure = true;
     } finally {
       if (client && typeof client.release === "function") {
-        try { client.release(discard ? new Error("Discard uncertain sandbox connection.") : undefined); } catch { throw new Error("Sandbox identity projection failed."); }
+        try { client.release(discard ? new Error("Discard uncertain sandbox connection.") : undefined); } catch { failure = true; }
       }
     }
+    if (failure) throw new Error("Sandbox identity projection failed.");
   };
 }
 module.exports = { createSandboxIdentityProjection };

@@ -50,3 +50,9 @@ test("discards pooled connection when rollback fails or commit outcome is uncert
     assert.ok(releasedWith instanceof Error);
   }
 });
+
+test("release failure is sanitized and fails closed", async () => {
+  const f = fixture();
+  f.client.release = () => { throw new Error("never-copy"); };
+  await assert.rejects(createSandboxIdentityProjection({ connect: async () => f.client })(identity), (error) => !error.message.includes("never-copy"));
+});
