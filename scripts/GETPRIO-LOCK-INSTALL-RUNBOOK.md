@@ -6,12 +6,24 @@ until the exact installer and workflow changes receive independent review and
 the following evidence is current. The two deployment workflows must remain
 disabled until their writers use the same verified lock and recovery protocol.
 
+Reviewed source-byte anchors for this candidate:
+
+- Installer `getprio-lock-install.py`: `0078e5a3b6e65c9eed24c588cd424bc3ea034b4f67b8bb3a4a0e1d011ece72cb`.
+- Helper `getprio-runtime-lock.py`: `632931590d559211a09e040824ee66bb658229d976da98023834e93c52c33caf`.
+
+These hashes identify bytes only; they do not establish safe staging, writer
+quiescence, or approval to invoke the installer.
+
 1. Independently verify the intended droplet and process account, both GitHub
-   deployment workflows disabled, and all queued/running jobs and their host
+   deployment workflows `303540551` and `370247826` disabled, and all pages of
+   queued, in-progress, waiting and pending jobs and their host
    descendants finished. Inventory SSH/manual operators, cron, timers, services,
    PM2 daemon operations, and every other known writer. Establish a maintenance
    window in which all operators and schedulers remain frozen through installation
-   and writer integration. Stop on unknown ownership or in-flight operations.
+   and writer integration. A recent snapshot showed a second root shell whose
+   owner is not yet established and a running PM2 supervisor. Coordinate that
+   session and establish PM2 request quiescence; stop on unknown ownership,
+   unknown indirect schedules or in-flight operations.
 2. Verify the fixed host machine identity and that `/root/getprio-runtime-lock`
    is absent. Establish a root-owned mode-0700
    `/root/getprio-lock-install-stage` without overwriting anything. Transfer only
