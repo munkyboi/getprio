@@ -1,6 +1,8 @@
 import { Pool, type PoolClient } from "pg";
 import env from "./env";
 import { createDatabasePoolConfig } from "./databaseSsl";
+import { isSandboxVerifiedPool } from "../services/sandboxVerifiedPool.js";
+const isolatedSandbox = process.env.SANDBOX_ISOLATED_RUNTIME === "true";
 
 type TransactionCallback<T> = (client: PoolClient) => Promise<T>;
 
@@ -8,6 +10,7 @@ let activePool: Pool | undefined;
 
 function getPool(): Pool {
   if (!activePool) {
+    if (isolatedSandbox) throw new Error("Sandbox database is not bound.");
     activePool = new Pool(createDatabasePoolConfig({
       connectionString: env.databaseUrl,
       enabled: env.databaseSsl,
@@ -19,7 +22,13 @@ function getPool(): Pool {
   return activePool;
 }
 
-export const pool = getPool();
+export let pool: Pool = isolatedSandbox ? undefined as unknown as Pool : getPool();
+
+export function bindSandboxPool(candidate: unknown): void {
+  if (!isolatedSandbox || activePool || !isSandboxVerifiedPool(candidate)) throw new Error("Sandbox database binding refused.");
+  activePool = candidate as Pool;
+  pool = activePool;
+}
 
 export async function connectDb(): Promise<Pool> {
   const nextPool = getPool();
@@ -46,7 +55,7 @@ export async function withTransaction<T>(callback: TransactionCallback<T>): Prom
 const db = {
   connectDb,
   withTransaction,
-  pool
+  get pool() { return getPool(); }
 };
 
 export default db;
