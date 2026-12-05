@@ -12,7 +12,7 @@ import signal
 import stat
 import sys
 
-HELPER_SHA256 = '3e415003a7dd3c39b7b97202aea7d7b4a94739ec092e1757d3977c4354b02580'
+HELPER_SHA256 = '632931590d559211a09e040824ee66bb658229d976da98023834e93c52c33caf'
 
 
 def write_new(directory_fd, name, data):
@@ -69,6 +69,9 @@ def bootstrap(root, helper, fault=None):
                 while True:
                     signal.pause()
             write_new(runtime_fd, 'getprio-runtime-lock.py', data)
+            write_new(runtime_fd, 'installation.complete', b'getprio-runtime-lock-v1\n')
+            if fault == 'after-complete':
+                os._exit(74)
             os.unlink('installation.pending', dir_fd=runtime_fd)
             os.fsync(runtime_fd)
         finally:
@@ -80,7 +83,7 @@ def bootstrap(root, helper, fault=None):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--fixture-root', required=True)
-    parser.add_argument('--fixture-fault', choices=['after-mkdir', 'after-lock', 'hang-after-lock'])
+    parser.add_argument('--fixture-fault', choices=['after-mkdir', 'after-lock', 'after-complete', 'hang-after-lock'])
     args = parser.parse_args()
     bootstrap(args.fixture_root, pathlib.Path(__file__).with_name('getprio-runtime-lock.py'), args.fixture_fault)
 

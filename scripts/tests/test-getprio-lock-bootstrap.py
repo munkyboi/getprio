@@ -36,10 +36,22 @@ class PrivateBootstrap(unittest.TestCase):
             before = lock.stat()
             self.assertEqual(installed.read_bytes(), HELPER.read_bytes())
             self.assertFalse((runtime / 'installation.pending').exists())
+            self.assertEqual((runtime / 'installation.complete').read_bytes(), b'getprio-runtime-lock-v1\n')
             child = 'import os; os.fstat(int(os.environ["GETPRIO_RUNTIME_LOCK_FD"])); assert os.path.exists(os.environ["TEST_PENDING"])'
             env = dict(os.environ, TEST_PENDING=str(runtime / 'operation.pending'))
-            subprocess.run([sys.executable, str(installed), '--lock-file', str(lock), '--', sys.executable, '-c', child], check=True, env=env, timeout=10)
+            command = [sys.executable, str(installed), '--require-bootstrap', '--lock-file', str(lock), '--', sys.executable, '-c', child]
+            subprocess.run(command, check=True, env=env, timeout=10)
             self.assertFalse((runtime / 'operation.pending').exists())
+            (runtime / 'installation.pending').write_text('incomplete')
+            self.assertNotEqual(subprocess.run(command, env=env, capture_output=True, timeout=10).returncode, 0)
+            (runtime / 'installation.pending').unlink()
+            (runtime / 'installation.complete').unlink()
+            self.assertNotEqual(subprocess.run(command, env=env, capture_output=True, timeout=10).returncode, 0)
+            (runtime / 'installation.complete').write_text('incorrect')
+            self.assertNotEqual(subprocess.run(command, env=env, capture_output=True, timeout=10).returncode, 0)
+            (runtime / 'installation.complete').unlink()
+            (runtime / 'installation.complete').symlink_to('writer.lock')
+            self.assertNotEqual(subprocess.run(command, env=env, capture_output=True, timeout=10).returncode, 0)
             with self.assertRaises(FileExistsError):
                 bootstrap.bootstrap(root, HELPER)
             after = lock.stat()
@@ -67,6 +79,17 @@ class PrivateBootstrap(unittest.TestCase):
             self.assertFalse((root / 'runtime' / 'installation.pending').exists())
             with self.assertRaises(FileExistsError):
                 bootstrap.bootstrap(root, HELPER)
+
+    def test_interruption_after_completion_still_fences_writer(self):
+        with tempfile.TemporaryDirectory(prefix='getprio-lock-bootstrap-') as name:
+            root = pathlib.Path(name).resolve()
+            process = subprocess.run([sys.executable, str(SCRIPT), '--fixture-root', str(root), '--fixture-fault', 'after-complete'], timeout=10)
+            self.assertEqual(process.returncode, 74)
+            runtime = root / 'runtime'
+            self.assertTrue((runtime / 'installation.pending').exists())
+            self.assertTrue((runtime / 'installation.complete').exists())
+            result = subprocess.run([sys.executable, str(runtime / 'getprio-runtime-lock.py'), '--require-bootstrap', '--lock-file', str(runtime / 'writer.lock'), '--', sys.executable, '-c', 'raise SystemExit(0)'], capture_output=True, timeout=10)
+            self.assertNotEqual(result.returncode, 0)
 
     def test_wrong_helper_fails_before_directory_creation(self):
         with tempfile.TemporaryDirectory(prefix='getprio-lock-bootstrap-') as name:
