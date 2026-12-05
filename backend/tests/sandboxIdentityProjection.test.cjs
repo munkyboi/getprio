@@ -37,3 +37,16 @@ test("rolls back all namespace writes on conflicting key mapping", async () => {
 test("sanitizes database failures", async () => {
   await assert.rejects(createSandboxIdentityProjection({ connect: async () => { throw new Error("never-copy"); } })(identity), (error) => !error.message.includes("never-copy"));
 });
+
+test("discards pooled connection when rollback fails or commit outcome is uncertain", async () => {
+  for (const failure of ["ROLLBACK", "COMMIT"]) {
+    let releasedWith;
+    const client = { query: async (sql) => {
+      if (sql === failure) throw new Error("sensitive failure");
+      if (sql.includes("INSERT INTO sandbox_authorization_projection")) return { rows: failure === "ROLLBACK" ? [] : [{ key_id: key }] };
+      return { rows: [] };
+    }, release: (error) => { releasedWith = error; } };
+    await assert.rejects(createSandboxIdentityProjection({ connect: async () => client })(identity), (error) => !error.message.includes("sensitive"));
+    assert.ok(releasedWith instanceof Error);
+  }
+});

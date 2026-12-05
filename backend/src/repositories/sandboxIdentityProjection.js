@@ -13,6 +13,8 @@ function createSandboxIdentityProjection({ connect }) {
         BigInt(identity.createdByUserId) > MAX_BIGINT) throw new Error("Sandbox identity projection failed.");
     let client;
     let started = false;
+    let committing = false;
+    let discard = false;
     try {
       client = await connect();
       if (!client || typeof client.query !== "function" || typeof client.release !== "function") throw new Error("invalid client");
@@ -29,14 +31,17 @@ function createSandboxIdentityProjection({ connect }) {
           AND sandbox_authorization_projection.actor_user_id = EXCLUDED.actor_user_id
         RETURNING key_id`, [identity.id, identity.projectId, identity.createdByUserId]);
       if (!result || !Array.isArray(result.rows) || result.rows.length !== 1 || String(result.rows[0].key_id).toLowerCase() !== identity.id.toLowerCase()) throw new Error("mapping conflict");
+      committing = true;
       await client.query("COMMIT");
+      committing = false;
       started = false;
     } catch {
-      if (started) { try { await client.query("ROLLBACK"); } catch { /* Preserve the generic failure. */ } }
+      if (committing) discard = true; // Commit outcome may be unknown; retry is idempotent.
+      if (started) { try { await client.query("ROLLBACK"); } catch { discard = true; } }
       throw new Error("Sandbox identity projection failed.");
     } finally {
       if (client && typeof client.release === "function") {
-        try { client.release(); } catch { throw new Error("Sandbox identity projection failed."); }
+        try { client.release(discard ? new Error("Discard uncertain sandbox connection.") : undefined); } catch { throw new Error("Sandbox identity projection failed."); }
       }
     }
   };
