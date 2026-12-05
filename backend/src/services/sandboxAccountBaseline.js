@@ -22,7 +22,7 @@ function loadSandboxAccountBaseline(release) {
     if (!safe(after) || after.dev !== opened.dev || after.ino !== opened.ino || after.size !== opened.size ||
         !Number.isFinite(opened.mtimeMs) || !Number.isFinite(opened.ctimeMs) || after.mtimeMs !== opened.mtimeMs || after.ctimeMs !== opened.ctimeMs) throw new Error();
     const role = JSON.parse(raw);
-    if (raw !== JSON.stringify(role) || !role || Object.keys(role).sort().join(",") !== "expiresAt,issuedAt,release,roleId,version" ||
+    if (raw !== JSON.stringify(role) || !role || Object.keys(role).sort((a, b) => a.localeCompare(b)).join(",") !== "expiresAt,issuedAt,release,roleId,version" ||
         role.version !== 1 || role.release !== release || typeof role.roleId !== "string" || !decimal.test(role.roleId) ||
         !Number.isSafeInteger(role.issuedAt) || !Number.isSafeInteger(role.expiresAt) || role.issuedAt > Date.now() ||
         role.expiresAt <= Date.now() || role.expiresAt <= role.issuedAt || role.expiresAt > base.expiresAt ||
