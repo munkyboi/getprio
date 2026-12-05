@@ -273,7 +273,7 @@ def validate_health_url(url):
     return int(port), parsed.path
 
 
-def healthy(url, timeout=5):
+def healthy(url, timeout=5, expected_sha=None):
     port, route = validate_health_url(url)
     deadline = time.monotonic() + timeout
     try:
@@ -284,16 +284,47 @@ def healthy(url, timeout=5):
             while pending:
                 remaining = deadline - time.monotonic()
                 if remaining <= 0 or not select.select([], [client], [], remaining)[1]: return False
-                pending = pending[client.send(pending):]
+                sent = client.send(pending)
+                if sent <= 0: return False
+                pending = pending[sent:]
             response = bytearray()
-            while b'\r\n\r\n' not in response and len(response) < 16384:
+            while b'\r\n\r\n' not in response:
                 remaining = deadline - time.monotonic()
                 if remaining <= 0 or not select.select([client], [], [], remaining)[0]: return False
                 chunk = client.recv(4096)
                 if not chunk: return False
                 response.extend(chunk)
-            if len(response) > 16384 or b'\r\n\r\n' not in response: return False
-            return response.split(b'\r\n', 1)[0] in (b'HTTP/1.0 200 OK', b'HTTP/1.1 200 OK')
+                if len(response) > 16384 and b'\r\n\r\n' not in response: return False
+            header, body = bytes(response).split(b'\r\n\r\n', 1)
+            if len(header) > 16384: return False
+            lines = header.split(b'\r\n')
+            if lines[0] not in (b'HTTP/1.0 200 OK', b'HTTP/1.1 200 OK'): return False
+            lengths = []
+            for line in lines[1:]:
+                if b':' not in line: return False
+                name, value = line.split(b':', 1)
+                if name.strip().lower() == b'transfer-encoding': return False
+                if name.strip().lower() == b'content-length': lengths.append(value.strip())
+            if len(lengths) > 1 or (lengths and not lengths[0].isdigit()): return False
+            if not lengths and route != '/': return False
+            size = int(lengths[0]) if lengths else None
+            if size is not None and size > 65536: return False
+            while size is None or len(body) < size:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0 or not select.select([client], [], [], remaining)[0]: return False
+                chunk = client.recv(4096)
+                if not chunk:
+                    if size is not None: return False
+                    break
+                body += chunk
+                if len(body) > 65536 or (size is not None and len(body) > size): return False
+            if size is not None and len(body) != size: return False
+            if route == '/api/health':
+                try: payload = json.loads(body)
+                except (UnicodeDecodeError, ValueError): return False
+                if not isinstance(payload, dict) or payload.get('status') != 'ok': return False
+                if expected_sha is not None and payload.get('deploymentSha') != expected_sha: return False
+            return True
     except OSError:
         return False
 
@@ -342,6 +373,8 @@ def main():
     parser.add_argument('--host-id-sha256')
     parser.add_argument('--pm2-home', required=True, type=pathlib.Path)
     parser.add_argument('--health-url', required=True)
+    parser.add_argument('--expected-old-deployment-sha')
+    parser.add_argument('--expected-candidate-deployment-sha')
     parser.add_argument('--expected-old', required=True)
     parser.add_argument('--expected-candidate', required=True)
     parser.add_argument('--confirm-frozen', choices=['all-known-writers-frozen'], required=True)
@@ -369,7 +402,7 @@ def main():
     elif os.geteuid() == 0 or not str(root).startswith(synthetic_root):
         raise RuntimeError('synthetic-only root required')
     _, health_path = validate_health_url(args.health_url)
-    if args.production and health_path != '/api/health': raise RuntimeError('production health path mismatch')
+    if args.production and (health_path != '/api/health' or not all(re.fullmatch(r'[a-f0-9]{40}', x or '') for x in (args.expected_old_deployment_sha, args.expected_candidate_deployment_sha))): raise RuntimeError('production health identity required')
     lock_path = shared_lock_path(root, args.production)
     lock_fd = os.open(lock_path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
     lock_meta = os.fstat(lock_fd)
@@ -401,7 +434,7 @@ def main():
     if stat.S_IMODE(st.st_mode) != 0o600 or st.st_uid != os.geteuid():
         raise RuntimeError('dotenv owner or mode mismatch')
     after = preserve_or_add_legacy_flag(before)
-    if not healthy(args.health_url): raise RuntimeError('baseline health failed')
+    if not healthy(args.health_url, expected_sha=args.expected_old_deployment_sha): raise RuntimeError('baseline health failed')
     maint.mkdir(mode=0o700)
     fsyncdir(maint.parent)
     os.environ['PM2_HOME'] = str(pm2_home)
@@ -427,7 +460,7 @@ def main():
     if info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) & 0o022:
         raise RuntimeError('unsafe PM2 dump owner or mode')
     write_exclusive(maint / 'pm2-dump.before', data)
-    manifest = {'root': str(root), 'candidate': str(candidate), 'old': args.expected_old, 'new': args.expected_candidate, 'env_sha256': hashlib.sha256(before).hexdigest(), 'env_mode': stat.S_IMODE(st.st_mode), 'env_uid': st.st_uid, 'env_gid': st.st_gid, 'dotenv': entries, 'dump_sha256': hashlib.sha256(data).hexdigest(), 'pm2_home': str(pm2_home)}
+    manifest = {'root': str(root), 'candidate': str(candidate), 'old': args.expected_old, 'new': args.expected_candidate, 'env_sha256': hashlib.sha256(before).hexdigest(), 'env_mode': stat.S_IMODE(st.st_mode), 'env_uid': st.st_uid, 'env_gid': st.st_gid, 'dotenv': entries, 'dump_sha256': hashlib.sha256(data).hexdigest(), 'pm2_home': str(pm2_home), 'old_deployment_sha': args.expected_old_deployment_sha}
     write_exclusive(maint / 'manifest.json', json.dumps(manifest, sort_keys=True).encode())
     phase(maint, 'prepared')
     run_pm2(args.pm2, ['stop', 'getprio-api'])
@@ -451,7 +484,7 @@ def main():
     phase(maint, 'restart-returned')
     _, candidate_pid = verify_pm2(args.pm2, root, args.expected_executable, expected_args)
     for _ in range(50):
-        if healthy(args.health_url): break
+        if healthy(args.health_url, expected_sha=args.expected_candidate_deployment_sha): break
         time.sleep(.1)
     else: raise RuntimeError('candidate unhealthy; retain marker and recover manually')
     validate_listener(args.health_url, candidate_pid)

@@ -53,6 +53,7 @@ def run():
     p.add_argument('--expected-executable', required=True)
     p.add_argument('--expected-args-json', required=True)
     p.add_argument('--health-url', required=True)
+    p.add_argument('--expected-old-deployment-sha')
     p.add_argument('--confirm-frozen', required=True, choices=['all-known-writers-frozen'])
     p.add_argument('--confirm-quiescent', required=True, choices=['pm2-daemon-and-rpc-quiescent'])
     p.add_argument('--production', action='store_true')
@@ -64,7 +65,7 @@ def run():
     expected_args = json.loads(args.expected_args_json)
     if not isinstance(expected_args, list) or not all(isinstance(x, str) for x in expected_args): raise RuntimeError('invalid PM2 arguments')
     _, health_path = base.validate_health_url(args.health_url)
-    if args.production and health_path != '/api/health': raise RuntimeError('production health path mismatch')
+    if args.production and (health_path != '/api/health' or not base.re.fullmatch(r'[a-f0-9]{40}', args.expected_old_deployment_sha or '')): raise RuntimeError('production health identity required')
     if args.production:
         if os.geteuid() != 0 or root != pathlib.Path('/var/www/getprio') or home != pathlib.Path('/root/.pm2'):
             raise RuntimeError('production host paths or owner mismatch')
@@ -95,7 +96,7 @@ def run():
     os.environ['PM2_HOME'] = str(home)
     check_stopped(args.pm2, root, args.expected_executable, expected_args)
     manifest = load_manifest(maint, args.manifest_sha256)
-    if manifest.get('root') != str(root) or manifest.get('pm2_home') != str(home): raise RuntimeError('manifest target mismatch')
+    if manifest.get('root') != str(root) or manifest.get('pm2_home') != str(home) or manifest.get('old_deployment_sha') != args.expected_old_deployment_sha: raise RuntimeError('manifest target mismatch')
     marker, _ = base.read_regular(maint / 'phase-prepared')
     if marker != b'1\n': raise RuntimeError('missing prepared phase')
     before, backupst = base.read_regular(maint / 'env.before')
@@ -143,7 +144,7 @@ def run():
     base.run_pm2(args.pm2, ['restart', 'getprio-api'])
     _, pid = base.verify_pm2(args.pm2, root, args.expected_executable, expected_args)
     for _ in range(50):
-        if base.healthy(args.health_url): break
+        if base.healthy(args.health_url, expected_sha=args.expected_old_deployment_sha): break
         time.sleep(.1)
     else: raise RuntimeError('recovered service unhealthy')
     base.validate_listener(args.health_url, pid)

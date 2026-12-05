@@ -20,6 +20,27 @@ bounded = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(bounded)
 
 class BasicTests(unittest.TestCase):
+    def test_health_requires_complete_json_and_expected_revision(self):
+        sha = 'a' * 40
+        class Handler(BaseHTTPRequestHandler):
+            mode = 'valid'
+            def do_GET(self):
+                payload = json.dumps({'status':'ok', 'deploymentSha':sha}).encode()
+                self.send_response(200)
+                self.send_header('Content-Length', str(len(payload) + (10 if self.mode == 'truncated' else 0)))
+                self.end_headers(); self.wfile.write(payload)
+            def log_message(self, *args): pass
+        server = HTTPServer(('127.0.0.1', 0), Handler)
+        worker = threading.Thread(target=server.serve_forever, daemon=True); worker.start()
+        try:
+            url = f'http://127.0.0.1:{server.server_port}/api/health'
+            self.assertTrue(bounded.healthy(url, expected_sha=sha))
+            self.assertFalse(bounded.healthy(url, expected_sha='b' * 40))
+            Handler.mode = 'truncated'
+            self.assertFalse(bounded.healthy(url, expected_sha=sha))
+        finally:
+            server.shutdown(); worker.join(); server.server_close()
+
     def test_health_deadline_does_not_reset_for_trickled_headers(self):
         server = socket.socket(); server.bind(('127.0.0.1', 0)); server.listen(1)
         def trickle():
