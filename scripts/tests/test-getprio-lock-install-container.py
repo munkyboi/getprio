@@ -12,8 +12,9 @@ import unittest
 def require_disposable_container():
     if os.geteuid() != 0 or not pathlib.Path('/run/.containerenv').is_file():
         raise RuntimeError('disposable root container required')
-    uid_map = pathlib.Path('/proc/self/uid_map').read_text().splitlines()
-    if not uid_map or int(uid_map[0].split()[0]) != 0 or int(uid_map[0].split()[1]) == 0:
+    uid_map = [tuple(map(int, line.split())) for line in pathlib.Path('/proc/self/uid_map').read_text().splitlines()]
+    if (not uid_map or any(len(row) != 3 or row[0] < 0 or row[1] <= 0 or row[2] <= 0 for row in uid_map)
+            or not any(inside == 0 for inside, _, _ in uid_map)):
         raise RuntimeError('rootless user namespace required')
     mounts = {}
     for line in pathlib.Path('/proc/self/mountinfo').read_text().splitlines():
