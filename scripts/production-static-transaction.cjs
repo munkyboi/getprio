@@ -6,6 +6,8 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const SURFACES = Object.freeze({ frontend:'frontend/dist', customer:'frontend/dist-customer', vendor:'frontend/dist-vendor', platform:'platform-dashboard/dist', developer:'developer-portal/dist' });
 const PRODUCTION_ROOT='/var/www/getprio';
+// Independently observed host identity; revalidate before any future activation.
+const PRODUCTION_MACHINE_SHA='a1644e17f16f3cb9b6ee4de5b90a0132ddb461137949c9493d3168d5ce489e94';
 const PRODUCTION_STATE_PARENT='/root/getprio-runtime-lock';
 function productionPaths(ctx) {
   if (!ctx || ctx.root!==PRODUCTION_ROOT || typeof ctx.stage!=='string' || typeof ctx.state!=='string') throw Error('Production path identity mismatch');
@@ -21,9 +23,15 @@ function verifyProductionContext(ctx) {
   ownedDirectory(selected.stage,true);
   if(fs.realpathSync(selected.root)!==selected.root || fs.realpathSync(selected.stage)!==selected.stage) throw Error('Production path alias refused');
   if(fs.lstatSync(selected.state,{throwIfNoEntry:false})) ownedDirectory(selected.state,true);
-  if(!/^[a-f0-9]{64}$/.test(ctx.machineSha || '')) throw Error('Machine identity required');
+  for(const relative of Object.values(SURFACES)) {
+    let current=PRODUCTION_ROOT;
+    for(const component of relative.split('/')) {
+      current=path.join(current,component); ownedDirectory(current);
+      if(fs.realpathSync(current)!==current) throw Error('Production destination alias refused');
+    }
+  }
   const machine=regular('/etc/machine-id');
-  if(!machine || (machine.mode & 0o022) || hash(machine.bytes)!==ctx.machineSha) throw Error('Machine identity mismatch');
+  if(!machine || (machine.mode & 0o022) || hash(machine.bytes)!==PRODUCTION_MACHINE_SHA) throw Error('Machine identity mismatch');
   return selected;
 }
 const hash = (b) => crypto.createHash('sha256').update(b).digest('hex');
