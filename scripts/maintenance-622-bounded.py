@@ -172,6 +172,32 @@ def verify_pm2(binary, expected_cwd, expected_executable, expected_args):
     return {k: v for k, v in inherited.items() if isinstance(k, str) and isinstance(v, str)}, pid
 
 
+def wait_for_stopped(binary, root, executable, arguments, old_pid, url, timeout=10):
+    lsof = shutil.which('lsof')
+    if not lsof: raise RuntimeError('listener identity tool unavailable')
+    deadline = time.monotonic() + timeout
+    while True:
+        result = subprocess.run([binary, 'jlist'], capture_output=True, timeout=20, check=True)
+        processes = json.loads(result.stdout)
+        if len(processes) != 1 or processes[0].get('name') != 'getprio-api': raise RuntimeError('PM2 identity changed after stop')
+        meta = processes[0].get('pm2_env') or {}
+        if pathlib.Path(meta.get('pm_cwd', '')).resolve() != root or meta.get('pm_exec_path') != executable or meta.get('args', []) != arguments:
+            raise RuntimeError('PM2 identity changed after stop')
+        try:
+            os.kill(old_pid, 0)
+            exited = False
+        except ProcessLookupError:
+            exited = True
+        except PermissionError:
+            raise RuntimeError('cannot verify old process exit') from None
+        scan = subprocess.run([lsof, '-nP', '-t', f'-iTCP:{urlsplit(url).port}', '-sTCP:LISTEN'], capture_output=True, timeout=10)
+        if scan.returncode not in (0, 1) or (scan.returncode == 1 and scan.stderr.strip()): raise RuntimeError('cannot verify listener exit')
+        listener_absent = scan.returncode == 1 and not scan.stdout.strip()
+        if meta.get('status') == 'stopped' and exited and listener_absent: return
+        if time.monotonic() >= deadline: raise RuntimeError('PM2 stop not confirmed; preserve before-images and quiesce manually')
+        time.sleep(.2)
+
+
 def validate_effective_config(root, inherited):
     source = root / 'backend' / 'src' / 'config' / 'env.js'
     regular(source)
@@ -330,6 +356,7 @@ def main():
     write_exclusive(maint / 'manifest.json', json.dumps(manifest, sort_keys=True).encode())
     phase(maint, 'prepared')
     run_pm2(args.pm2, ['stop', 'getprio-api'])
+    wait_for_stopped(args.pm2, root, args.expected_executable, expected_args, baseline_pid, args.health_url)
     phase(maint, 'stopped')
     if tree_hash(src) != args.expected_old or tree_hash(candidate) != args.expected_candidate or read_regular(env)[0] != before: raise RuntimeError('drift before swap')
     old = maint / 'old-src'

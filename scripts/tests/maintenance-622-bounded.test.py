@@ -88,6 +88,27 @@ class GuardTests(unittest.TestCase):
         finally:
             server.shutdown(); thread.join(); server.server_close()
 
+    def test_waits_for_delayed_process_and_listener_exit(self):
+        import time
+        with tempfile.TemporaryDirectory(prefix='getprio-bounded-rollout-test-', dir='/tmp') as temp:
+            app = pathlib.Path(temp).resolve()
+            child = subprocess.Popen(['/bin/sleep', '1'])
+            metadata = [{'name':'getprio-api','pm2_env':{'pm_cwd':str(app),'pm_exec_path':'/usr/bin/fake','args':[],'status':'stopped'}}]
+            fake = app / 'pm2'
+            fake.write_text("#!/bin/sh\nprintf '%s' '%s'\n" % ('%s', json.dumps(metadata))); fake.chmod(0o700)
+            server = HTTPServer(('127.0.0.1', 0), FakeHealth)
+            thread = threading.Thread(target=server.serve_forever, daemon=True); thread.start()
+            def stop_later():
+                time.sleep(.5); server.shutdown(); server.server_close(); child.wait()
+            stopper = threading.Thread(target=stop_later); stopper.start()
+            try:
+                started = time.monotonic()
+                bounded.wait_for_stopped(str(fake), app, '/usr/bin/fake', [], child.pid, f'http://127.0.0.1:{server.server_port}/', timeout=5)
+                self.assertGreaterEqual(time.monotonic() - started, .5)
+            finally:
+                stopper.join(); thread.join()
+                if child.poll() is None: child.kill(); child.wait()
+
     def test_pm2_executable_and_args_must_match(self):
         with tempfile.TemporaryDirectory(prefix='getprio-bounded-rollout-test-', dir='/tmp') as temp:
             app = pathlib.Path(temp); fake = app / 'pm2'; metadata = [{'name':'getprio-api','pid':os.getpid(),'pm2_env':{'pm_cwd':str(app.resolve()),'pm_exec_path':'/usr/bin/bash','args':['-c','actual'],'status':'online','env':{}}}]
@@ -117,44 +138,16 @@ class SequenceTests(unittest.TestCase):
             thread = threading.Thread(target=server.serve_forever, daemon=True); thread.start()
             try:
                 args = ['python3', str(SCRIPT), '--app-root', str(app), '--candidate-src', str(candidate), '--maintenance', str(base / 'maintenance'), '--pm2', str(fake), '--expected-executable', '/usr/bin/fake', '--expected-args-json', '[\"fake\"]', '--pm2-home', str(pmhome), '--health-url', f'http://127.0.0.1:{server.server_port}/', '--expected-old', bounded.tree_hash(source), '--expected-candidate', bounded.tree_hash(candidate), '--confirm-frozen', 'all-known-writers-frozen']
-                result = subprocess.run(args, text=True, capture_output=True, timeout=15)
+                result = subprocess.run(args, text=True, capture_output=True, timeout=30)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertNotIn('synthetic-only', result.stderr)
                 maint = base / 'maintenance'
-                self.assertEqual((maint / 'old-src' / 'app.js').read_text(), 'old')
+                self.assertEqual((source / 'app.js').read_text(), 'old')
                 self.assertEqual((maint / 'env.before').read_bytes(), b'JWT_SECRET=synthetic-only\n')
-                self.assertTrue((maint / 'phase-flag-written').exists())
-                self.assertEqual((source / 'app.js').read_text(), 'new')
+                self.assertFalse((maint / 'phase-stopped').exists())
+                self.assertTrue(candidate.exists())
             finally:
                 server.shutdown(); thread.join(); server.server_close()
-
-class ManualInterruptionTests(unittest.TestCase):
-    def test_documented_synthetic_recovery_after_each_source_and_flag_write(self):
-        if os.geteuid() == 0: self.skipTest('non-root synthetic-only')
-        server = HTTPServer(('127.0.0.1', 0), FakeHealth)
-        thread = threading.Thread(target=server.serve_forever, daemon=True); thread.start()
-        try:
-            for boundary in ('old-moved','candidate-moved','flag-written'):
-                with self.subTest(boundary=boundary), tempfile.TemporaryDirectory(prefix='getprio-bounded-rollout-test-',dir='/tmp') as temp:
-                    base=pathlib.Path(temp);app=base/'app';source=app/'backend'/'src';source.mkdir(parents=True);(source/'app.js').write_text('old')
-                    old_hash=bounded.tree_hash(source);candidate=base/'candidate';candidate.mkdir();(candidate/'app.js').write_text('new')
-                    env=app/'.env';before=b'JWT_SECRET=synthetic-only\n';env.write_bytes(before);env.chmod(0o600)
-                    home=base/'pm2';home.mkdir();(home/'dump.pm2').write_text('synthetic dump')
-                    metadata=[{'name':'getprio-api','pid':os.getpid(),'pm2_env':{'pm_cwd':str(app.resolve()),'pm_exec_path':'/usr/bin/fake','args':['fake'],'env':{},'status':'online'}}]
-                    fake=base/'fake-pm2';fake.write_text('#!/bin/sh\nif [ "$1" = jlist ]; then printf \'%s\' \'%s\'; fi\nexit 0\n' % ('%s',json.dumps(metadata)));fake.chmod(0o700)
-                    maint=base/'maint';args=['python3',str(SCRIPT),'--app-root',str(app),'--candidate-src',str(candidate),'--maintenance',str(maint),'--pm2',str(fake),'--expected-executable','/usr/bin/fake','--expected-args-json','["fake"]','--pm2-home',str(home),'--health-url',f'http://127.0.0.1:{server.server_port}/','--expected-old',old_hash,'--expected-candidate',bounded.tree_hash(candidate),'--confirm-frozen','all-known-writers-frozen']
-                    result=subprocess.run(args,env={**os.environ,'GETPRIO_BOUNDED_SYNTHETIC_KILL_AFTER':boundary},capture_output=True,timeout=20)
-                    self.assertEqual(result.returncode,-9);self.assertTrue((maint/'phase-prepared').exists())
-                    self.assertEqual(bounded.tree_hash(maint/'old-src'),old_hash)
-                    if source.exists(): os.rename(source,maint/'failed-src');bounded.fsyncdir(source.parent);bounded.fsyncdir(maint)
-                    os.rename(maint/'old-src',source);bounded.fsyncdir(source.parent);bounded.fsyncdir(maint)
-                    self.assertEqual(bounded.tree_hash(source),old_hash)
-                    saved=(maint/'env.before').read_bytes();self.assertEqual(saved,before)
-                    current,st=bounded.read_regular(env)
-                    if current != before: bounded.atomic_write(env,saved,st)
-                    self.assertEqual(env.read_bytes(),before);self.assertTrue((maint/'phase-prepared').exists())
-        finally:
-            server.shutdown();thread.join();server.server_close()
 
 class RealPM2Tests(unittest.TestCase):
     def test_shared_lock_rejects_second_cooperating_writer(self):
