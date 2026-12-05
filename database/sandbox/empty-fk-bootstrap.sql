@@ -8,6 +8,7 @@ DO $$
 DECLARE
   item RECORD;
   actual_count INTEGER;
+  expected_count INTEGER;
   old_name TEXT;
   populated BOOLEAN;
 BEGIN
@@ -48,13 +49,19 @@ BEGIN
     ('developer_project_rate_limits','updated_by_user_id','users','r','sandbox_actor_identity','actor_user_id','RESTRICT')
   ) AS v(table_name, column_name, old_target, delete_code, new_target, new_column, delete_action)
   LOOP
-    SELECT count(*), min(c.conname) INTO actual_count, old_name
+    SELECT count(*), count(*) FILTER (WHERE
+        c.confrelid = to_regclass('public.' || item.old_target)
+        AND c.conkey = ARRAY[a.attnum]::smallint[]
+        AND c.confkey = ARRAY[(SELECT id.attnum FROM pg_attribute id
+          WHERE id.attrelid = to_regclass('public.' || item.old_target) AND id.attname = 'id')]::smallint[]
+        AND c.confdeltype = item.delete_code::"char" AND c.confupdtype = 'a'
+        AND c.confmatchtype = 's' AND NOT c.condeferrable AND NOT c.condeferred AND c.convalidated)
+      INTO actual_count, expected_count
       FROM pg_constraint c
       JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attname = item.column_name
       WHERE c.contype = 'f' AND c.conrelid = to_regclass('public.' || item.table_name)
-        AND c.confrelid = to_regclass('public.' || item.old_target)
-        AND c.conkey = ARRAY[a.attnum]::smallint[] AND c.confdeltype = item.delete_code::"char";
-    IF actual_count <> 1 THEN RAISE EXCEPTION 'Sandbox bootstrap encountered unexpected foreign key shape'; END IF;
+        AND a.attnum = ANY(c.conkey);
+    IF actual_count <> 1 OR expected_count <> 1 THEN RAISE EXCEPTION 'Sandbox bootstrap encountered unexpected foreign key shape'; END IF;
   END LOOP;
   FOR item IN SELECT * FROM (VALUES
     ('developer_api_profiles','developer_project_id','developer_projects','sandbox_project_identity','project_id','CASCADE'),
