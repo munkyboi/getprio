@@ -122,13 +122,13 @@ class PrivateInstall(unittest.TestCase):
     def test_competing_installers_do_not_replace_the_lock(self):
         with tempfile.TemporaryDirectory(prefix='getprio-lock-install-') as name:
             root = pathlib.Path(name).resolve()
-            code = 'import importlib.util,sys; s=importlib.util.spec_from_file_location("i",sys.argv[1]); m=importlib.util.module_from_spec(s); s.loader.exec_module(m); m.private_install(sys.argv[2],sys.argv[3])'
+            code = 'import importlib.util,sys\ns=importlib.util.spec_from_file_location("i",sys.argv[1]); m=importlib.util.module_from_spec(s); s.loader.exec_module(m)\ntry: m.private_install(sys.argv[2],sys.argv[3])\nexcept FileExistsError: sys.exit(17)'
             children = []
             try:
                 for _ in range(2):
                     children.append(subprocess.Popen([sys.executable, '-c', code, str(SCRIPT), str(root), str(HELPER)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
                 statuses = [child.wait(timeout=10) for child in children]
-                self.assertEqual(sum(status == 0 for status in statuses), 1)
+                self.assertEqual(sorted(statuses), [0, 17])
                 lock = root / 'runtime' / 'writer.lock'
                 before = lock.stat()
                 self.assertTrue((lock.parent / 'installation.complete').is_file())
