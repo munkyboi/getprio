@@ -1,9 +1,11 @@
 import importlib.util
 import os
 import pathlib
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -16,10 +18,21 @@ spec.loader.exec_module(installer)
 
 
 class EntryPoint(unittest.TestCase):
-    def test_public_entry_point_is_held(self):
+    def test_public_entry_point_requires_root_and_acknowledgement(self):
         process = subprocess.run([sys.executable, str(SCRIPT)], capture_output=True, text=True, timeout=5)
         self.assertNotEqual(process.returncode, 0)
-        self.assertIn('freeze is not implemented', process.stderr)
+        self.assertIn('root and explicit operator freeze acknowledgement required', process.stderr)
+
+    def test_host_gate_rejects_missing_ack_and_wrong_machine_before_install(self):
+        with mock.patch.object(installer.os, 'geteuid', return_value=0), mock.patch.object(installer, 'install') as install:
+            with self.assertRaisesRegex(ValueError, 'acknowledgement'):
+                installer.host_install([])
+            install.assert_not_called()
+            info = mock.Mock(st_mode=0o100644, st_uid=0)
+            with mock.patch.object(installer.os, 'open', return_value=123), mock.patch.object(installer.os, 'fstat', return_value=info), mock.patch.object(installer.os, 'read', return_value=b'wrong-host'), mock.patch.object(installer.os, 'close'):
+                with self.assertRaisesRegex(ValueError, 'host identity mismatch'):
+                    installer.host_install(['--operator-confirmed-writers-frozen'])
+            install.assert_not_called()
 
 
 @unittest.skipIf(os.geteuid() == 0, 'private fixture requires nonroot')
@@ -45,6 +58,11 @@ class PrivateInstall(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'digest mismatch'):
                 installer.private_install(root, fake)
             self.assertFalse((root / 'runtime').exists())
+            alias = root / 'alias'
+            alias.symlink_to(HELPER)
+            with self.assertRaises(OSError):
+                installer.private_install(root, alias)
+            self.assertFalse((root / 'runtime').exists())
             with mock.patch.object(installer.os, 'fsync', side_effect=OSError('injected failure')):
                 with self.assertRaises(OSError):
                     installer.private_install(root, HELPER)
@@ -66,6 +84,30 @@ class PrivateInstall(unittest.TestCase):
                 installer.private_install(root, HELPER)
             after = (runtime / 'writer.lock').stat()
             self.assertEqual((before.st_dev, before.st_ino), (after.st_dev, after.st_ino))
+
+    def test_sigkill_retains_lock_and_pending(self):
+        with tempfile.TemporaryDirectory(prefix='getprio-lock-install-') as name:
+            root = pathlib.Path(name).resolve()
+            code = 'import importlib.util,sys; s=importlib.util.spec_from_file_location("i",sys.argv[1]); m=importlib.util.module_from_spec(s); s.loader.exec_module(m); m.private_install(sys.argv[2],sys.argv[3],fault="hang-after-lock")'
+            child = subprocess.Popen([sys.executable, '-c', code, str(SCRIPT), str(root), str(HELPER)])
+            try:
+                lock = root / 'runtime' / 'writer.lock'
+                end = time.monotonic() + 10
+                while not lock.exists() and time.monotonic() < end:
+                    time.sleep(.01)
+                self.assertTrue(lock.exists())
+                before = lock.stat()
+                child.send_signal(signal.SIGKILL)
+                self.assertEqual(child.wait(timeout=5), -signal.SIGKILL)
+                self.assertTrue((lock.parent / 'installation.pending').exists())
+                with self.assertRaises(FileExistsError):
+                    installer.private_install(root, HELPER)
+                after = lock.stat()
+                self.assertEqual((before.st_dev, before.st_ino), (after.st_dev, after.st_ino))
+            finally:
+                if child.poll() is None:
+                    child.kill()
+                    child.wait(timeout=5)
 
 
 if __name__ == '__main__':
