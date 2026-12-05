@@ -1,6 +1,7 @@
 "use strict";
 const path = require("node:path");
 const { startSandboxKeyControlPlane, createPrimaryQuery, createPrimaryClientFactory } = require("./services/sandboxKeyControlPlane");
+const { createSandboxKeyAuthorization } = require("./services/sandboxKeyAuthorization");
 
 // This dedicated process receives only the authority DB credential, key
 // pepper and private transport token. It is never started by the main app.
@@ -30,6 +31,9 @@ async function startControlFromEnv(source, { Client, start = startSandboxKeyCont
   const query = queryFactory({ createClient });
   const result = await query("SELECT 1 AS ready", []);
   if (!result || !Array.isArray(result.rows) || result.rows.length !== 1 || result.rows[0].ready !== 1) throw new Error("Sandbox control readiness failed.");
+  // Exercise the exact joins and column privileges without disclosing records.
+  const authorize = createSandboxKeyAuthorization({ query });
+  if (await authorize("0".repeat(64)) !== null) throw new Error("Sandbox control readiness failed.");
   return start({ ...config, Client });
 }
 

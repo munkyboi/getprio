@@ -6,7 +6,7 @@ const base = { SANDBOX_CONTROL_SOCKET_DIR: "/private/control", SANDBOX_CONTROL_G
 test("only explicitly starts with dedicated config and uses issuance pepper precedence", async () => {
   let actual;
   class FakeClient {}
-  const result = await startControlFromEnv(base, { Client: FakeClient, queryFactory: () => async () => ({ rows: [{ ready: 1 }] }), start: async (options) => { actual = options; return "started"; } });
+  const result = await startControlFromEnv(base, { Client: FakeClient, queryFactory: () => async (sql) => sql.includes("developer_api_keys") ? ({ rows: [] }) : ({ rows: [{ ready: 1 }] }), start: async (options) => { actual = options; return "started"; } });
   assert.equal(result, "started");
   assert.equal(actual.pepper, "dedicated-pepper");
   assert.equal(actual.groupId, 123);
@@ -34,4 +34,13 @@ test("fails closed on invalid readiness response", async () => {
   class FakeClient {}
   await assert.rejects(startControlFromEnv(base, { Client: FakeClient,
     queryFactory: () => async () => ({ rows: [{ ready: 0 }] }), start: async () => {} }), /readiness/);
+});
+
+test("does not listen if authority lookup privileges are missing", async () => {
+  let opened = false;
+  class FakeClient {}
+  await assert.rejects(startControlFromEnv(base, { Client: FakeClient,
+    queryFactory: () => async (sql) => { if (sql.includes("developer_api_keys")) throw new Error("denied"); return { rows: [{ ready: 1 }] }; },
+    start: async () => { opened = true; } }));
+  assert.equal(opened, false);
 });
