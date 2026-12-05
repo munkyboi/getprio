@@ -18,6 +18,24 @@ bounded = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(bounded)
 
 class BasicTests(unittest.TestCase):
+    def test_health_probe_disables_proxy_and_curl_config(self):
+        with mock.patch.object(bounded, 'trusted_tool', return_value='/usr/bin/curl'), \
+             mock.patch.object(bounded.subprocess, 'run', return_value=mock.Mock(returncode=0)) as run:
+            self.assertTrue(bounded.healthy('http://127.0.0.1:1234/api/health'))
+        argv = run.call_args.args[0]
+        self.assertEqual(argv[1:4], ['-q', '--noproxy', '*'])
+        self.assertIn('env', run.call_args.kwargs)
+
+    def test_root_effective_config_refuses_interpreter_injection(self):
+        with tempfile.TemporaryDirectory() as temp:
+            source = pathlib.Path(temp) / 'backend/src/config/env.js'
+            source.parent.mkdir(parents=True); source.write_text('')
+            with mock.patch.object(bounded.os, 'geteuid', return_value=0), \
+                 mock.patch.object(bounded.subprocess, 'run', side_effect=AssertionError('must fail before subprocess')):
+                for key in ('NODE_OPTIONS', 'NODE_PATH', 'LD_PRELOAD', 'DYLD_INSERT_LIBRARIES'):
+                    with self.subTest(key=key), self.assertRaisesRegex(RuntimeError, 'unsafe inherited interpreter environment'):
+                        bounded.validate_effective_config(pathlib.Path(temp), {key:'hostile'})
+
     def test_root_pm2_environment_excludes_interpreter_injection(self):
         with mock.patch.object(bounded.os, 'geteuid', return_value=0), \
              mock.patch.dict(bounded.os.environ, {'PATH':'/tmp/hostile', 'NODE_OPTIONS':'--require /tmp/hostile', 'LD_PRELOAD':'/tmp/hostile', 'PM2_HOME':'/root/.pm2'}):

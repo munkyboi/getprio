@@ -75,8 +75,7 @@ def run():
             raise RuntimeError('unsafe production maintenance path')
         pm = pathlib.Path(args.pm2)
         if not pm.is_absolute(): raise RuntimeError('PM2 executable must be absolute')
-        pmst = base.regular(pm.resolve(strict=True))
-        if pmst.st_uid != 0 or stat.S_IMODE(pmst.st_mode) & 0o022: raise RuntimeError('unsafe PM2 executable')
+        base.trusted_executable(pm)
     elif os.geteuid() == 0 or not str(root).startswith(str(pathlib.Path('/tmp').resolve() / 'getprio-bounded-rollout-test-')):
         raise RuntimeError('synthetic-only root required')
     st = os.lstat(maint)

@@ -155,7 +155,10 @@ def trusted_tool(name):
         candidate = shutil.which(name)
         if not candidate: raise RuntimeError('required system tool unavailable')
         return candidate
-    candidate = pathlib.Path('/usr/bin') / name
+    return trusted_executable(pathlib.Path('/usr/bin') / name)
+
+
+def trusted_executable(candidate):
     resolved = candidate.resolve(strict=True)
     for item in (resolved, *resolved.parents):
         info = os.stat(item)
@@ -171,14 +174,18 @@ def pm2_command(binary, args):
     return ([trusted_tool('node'), binary, *args] if os.geteuid() == 0 else [binary, *args])
 
 
-def pm2_environment():
-    env = dict(os.environ)
+def safe_environment(source):
+    env = dict(source)
     if os.geteuid() == 0:
         env['PATH'] = '/usr/bin:/bin'
         for name in list(env):
             if name in ('NODE_OPTIONS', 'NODE_PATH') or name.startswith(('LD_', 'DYLD_')):
                 env.pop(name, None)
     return env
+
+
+def pm2_environment():
+    return safe_environment(os.environ)
 
 
 def run_pm2(binary, args):
@@ -223,7 +230,7 @@ def wait_for_stopped(binary, root, executable, arguments, old_pid, url, timeout=
             exited = True
         except PermissionError:
             raise RuntimeError('cannot verify old process exit') from None
-        scan = subprocess.run([lsof, '-nP', '-t', f'-iTCP:{urlsplit(url).port}', '-sTCP:LISTEN'], capture_output=True, timeout=10)
+        scan = subprocess.run([lsof, '-nP', '-t', f'-iTCP:{urlsplit(url).port}', '-sTCP:LISTEN'], env=pm2_environment(), capture_output=True, timeout=10)
         if scan.returncode not in (0, 1) or (scan.returncode == 1 and scan.stderr.strip()): raise RuntimeError('cannot verify listener exit')
         listener_absent = scan.returncode == 1 and not scan.stdout.strip()
         if meta.get('status') == 'stopped' and exited and listener_absent: return
@@ -243,13 +250,16 @@ def validate_effective_config(root, inherited):
             "&&e.mfaRecoveryPepper===e.jwtSecret&&e.developerApiKeyPepper===e.jwtSecret;"
             "process.exit(ok?0:1)")
     child_env = {'PATH': os.environ.get('PATH', '/usr/bin:/bin'), **inherited}
+    if os.geteuid() == 0 and any(value and (key in ('NODE_OPTIONS', 'NODE_PATH') or key.startswith(('LD_', 'DYLD_'))) for key, value in inherited.items()):
+        raise RuntimeError('unsafe inherited interpreter environment')
+    child_env = safe_environment(child_env)
     result = subprocess.run([trusted_tool('node'), '-e', code, str(source)], cwd=root, env=child_env,
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
     if result.returncode: raise RuntimeError('effective candidate configuration failed')
 
 
 def healthy(url):
-    result = subprocess.run([trusted_tool('curl'), '--fail', '--silent', '--show-error', '--max-time', '5', url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=8)
+    result = subprocess.run([trusted_tool('curl'), '-q', '--noproxy', '*', '--fail', '--silent', '--show-error', '--max-time', '5', url], env=pm2_environment(), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=8)
     return result.returncode == 0
 
 
@@ -267,7 +277,7 @@ def validate_listener(url, pm2_pid):
     port = urlsplit(url).port
     lsof = trusted_tool('lsof')
     scan = subprocess.run([lsof, '-nP', '-t', f'-iTCP:{port}', '-sTCP:LISTEN'],
-                          capture_output=True, timeout=10)
+                          env=pm2_environment(), capture_output=True, timeout=10)
     if scan.returncode or not scan.stdout.strip(): raise RuntimeError('health listener unavailable')
     try: listeners = {int(p) for p in scan.stdout.split()}
     except ValueError: raise RuntimeError('invalid listener identity') from None
@@ -276,7 +286,7 @@ def validate_listener(url, pm2_pid):
         while current != pm2_pid and current > 1 and current not in seen:
             seen.add(current)
             parent = subprocess.run([trusted_tool('ps'), '-o', 'ppid=', '-p', str(current)],
-                                    capture_output=True, timeout=5)
+                                    env=pm2_environment(), capture_output=True, timeout=5)
             try: current = int(parent.stdout.strip())
             except ValueError: raise RuntimeError('listener ancestry unavailable') from None
         if current != pm2_pid: raise RuntimeError('health listener is not owned by PM2 API')
@@ -326,9 +336,7 @@ def main():
             raise RuntimeError('production PM2 command mismatch')
         pm2_path = pathlib.Path(args.pm2)
         if not pm2_path.is_absolute(): raise RuntimeError('PM2 executable must be absolute')
-        info = regular(pm2_path.resolve(strict=True))
-        if info.st_uid != 0 or stat.S_IMODE(info.st_mode) & 0o022:
-            raise RuntimeError('unsafe PM2 executable')
+        trusted_executable(pm2_path)
         if args.maintenance.parent.resolve(strict=True) != root / 'backend' or not args.maintenance.name.startswith('.maintenance-622-'):
             raise RuntimeError('unsafe production maintenance path')
         if args.candidate_src.resolve(strict=True).parent != root / 'backend':
