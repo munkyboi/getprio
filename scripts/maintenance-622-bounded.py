@@ -3,6 +3,28 @@
 
 Not production recovery tooling: no PM2 identity preflight, process fencing or
 complete manual recovery exists. Never run on a real host or real credentials.
+
+Synthetic interruption response (not production instructions):
+1. Retain the private maintenance directory and stop all test writers. A timeout
+   from a PM2 CLI is an uncertain outcome; ensure its daemon has completed or
+   been stopped before touching source, dotenv files or dump metadata.
+2. Compare the on-disk names and hashes to manifest.json. An old-src directory
+   must hash to the recorded old source; a current src must hash to either the
+   recorded old or candidate source. Any other result is a manual hold.
+3. Preserve the candidate separately; never delete the only copy. Restore the
+   verified old-src as a whole directory on the same filesystem, including when
+   the interrupted state has no current src. Sync both parent directories.
+4. Compare env.before to its recorded digest and restore its saved uid, gid and
+   mode via an exclusive same-directory temporary file, fsync and rename. Check
+   other dotenv files and dump against their before-images; do not overwrite a
+   drifted file without determining its owner and the cause.
+5. Only after verifying source, configuration and a quiescent PM2 daemon,
+   restart the original API and verify health, effective settings and stability.
+   Keep phase records and before-images until separate review is complete.
+
+These steps intentionally require a human and are not an executable or proven
+recovery procedure. Any unrecognized file, uncertain PM2 work or identity
+drift must remain stopped for investigation.
 """
 import argparse
 import fcntl
