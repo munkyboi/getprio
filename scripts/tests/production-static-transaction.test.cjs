@@ -77,3 +77,23 @@ scenario='good';assert.equal(txn.verifyProductionContext({...ctx,machineSha:'0'.
  const result=cp.spawnSync(process.execPath,['-e',code,require.resolve('../production-static-transaction.cjs')],{encoding:'utf8',timeout:5000});
  assert.equal(result.status,0,result.stderr);
 });
+test('inherited descriptor must share an already held exclusive flock',()=>{
+ const c=fixture();try{
+  const lock=path.join(c.root,'writer.lock'); fs.writeFileSync(lock,'',{mode:0o600});
+  const py=String.raw`
+import fcntl,os,subprocess,sys
+lock,node,module,mode=sys.argv[1:]
+a=os.open(lock,os.O_RDWR)
+if mode in ('same','other'): fcntl.flock(a,fcntl.LOCK_EX)
+if mode=='shared': fcntl.flock(a,fcntl.LOCK_SH)
+b=os.open(lock,os.O_RDWR) if mode=='other' else a
+js="try{require(process.argv[1]).verifyInheritedFlock(process.argv[2],Number(process.argv[3]));process.exit(0)}catch{process.exit(7)}"
+r=subprocess.run([node,'-e',js,module,lock,str(b)],pass_fds=(b,),timeout=10)
+sys.exit(r.returncode)
+`;
+  for(const mode of ['same','other','shared','unlocked']) {
+   const r=cp.spawnSync('/usr/bin/python3',['-I','-c',py,lock,process.execPath,require.resolve('../production-static-transaction.cjs'),mode],{encoding:'utf8',timeout:15000});
+   assert.equal(r.status,mode==='same'?0:7,`${mode}: ${r.stderr}`);
+  }
+ }finally{fs.rmSync(c.root,{recursive:true,force:true});}
+});

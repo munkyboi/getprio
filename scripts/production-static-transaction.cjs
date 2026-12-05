@@ -4,6 +4,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const {spawnSync}=require('node:child_process');
 const SURFACES = Object.freeze({ frontend:'frontend/dist', customer:'frontend/dist-customer', vendor:'frontend/dist-vendor', platform:'platform-dashboard/dist', developer:'developer-portal/dist' });
 const PRODUCTION_ROOT='/var/www/getprio';
 // Independently observed host identity; revalidate before any future activation.
@@ -88,6 +89,28 @@ function writeAtomic(file, bytes, mode) {
   fs.renameSync(tmp,file); syncDir(path.dirname(file));
 }
 function stateOf(file) { const f=regular(file); return f ? {sha:hash(f.bytes),mode:f.mode} : null; }
+// This checks that the inherited descriptor shares an already-held exclusive
+// flock with the coordinator. It does not fence non-cooperating writers.
+function verifyInheritedFlock(lockPath, fd) {
+  if(!Number.isInteger(fd) || fd<3) throw Error('Inherited lock descriptor required');
+  if(process.geteuid()===0 && lockPath!=='/root/getprio-runtime-lock/writer.lock') throw Error('Production lock path mismatch');
+  const named=fs.lstatSync(lockPath), held=fs.fstatSync(fd);
+  if(!named.isFile() || named.isSymbolicLink() || named.uid!==process.geteuid() || named.nlink!==1 || (named.mode & 0o777)!==0o600 || named.ino!==held.ino || named.dev!==held.dev) throw Error('Inherited lock identity mismatch');
+  const python=fs.realpathSync('/usr/bin/python3');
+  if(process.geteuid()===0) {
+    const tool=regular(python);
+    if(!tool || (tool.mode & 0o022)) throw Error('Unsafe lock verifier executable');
+    let parent=path.dirname(python);
+    for(;;) { ownedDirectory(parent); if(parent==='/') break; parent=path.dirname(parent); }
+  }
+  const probe=fs.openSync(lockPath,fs.constants.O_RDWR|fs.constants.O_NOFOLLOW);
+  try {
+    const code="import fcntl,os,sys\na,b=os.fstat(3),os.fstat(4)\nif (a.st_dev,a.st_ino)!=(b.st_dev,b.st_ino): sys.exit(4)\ntry:\n fcntl.flock(4,fcntl.LOCK_SH|fcntl.LOCK_NB)\nexcept BlockingIOError: pass\nelse: sys.exit(2)\ntry: fcntl.flock(3,fcntl.LOCK_EX|fcntl.LOCK_NB)\nexcept BlockingIOError: sys.exit(3)";
+    const result=spawnSync(python,['-I','-c',code],{stdio:['ignore','ignore','ignore',fd,probe],env:{PATH:'/usr/bin:/bin'},timeout:5000});
+    const after=fs.lstatSync(lockPath), current=fs.fstatSync(fd);
+    if(result.status!==0 || after.dev!==named.dev || after.ino!==named.ino || current.dev!==named.dev || current.ino!==named.ino) throw Error('Inherited exclusive lock not verified');
+  } finally { fs.closeSync(probe); }
+}
 function validateContext(ctx) {
   if(!ctx || !ctx.root || !ctx.stage || !ctx.state) throw Error('Missing context');
   const root=fs.realpathSync(ctx.root), stage=fs.realpathSync(ctx.stage);
@@ -171,4 +194,4 @@ function withLock(input, action) {
 const prepare=(ctx,...args)=>withLock(ctx,()=>prepareUnlocked(ctx,...args));
 const publish=(ctx,...args)=>withLock(ctx,()=>publishUnlocked(ctx,...args));
 const recover=(ctx,...args)=>withLock(ctx,()=>recoverUnlocked(ctx,...args));
-module.exports={SURFACES,productionPaths,verifyProductionContext,stagedInventory,prepare,publish,recover};
+module.exports={SURFACES,productionPaths,verifyProductionContext,verifyInheritedFlock,stagedInventory,prepare,publish,recover};
