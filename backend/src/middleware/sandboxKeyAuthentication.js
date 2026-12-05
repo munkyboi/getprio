@@ -2,8 +2,8 @@
 
 // Sandbox-only middleware. Callers must mount it exclusively on the isolated
 // sandbox API and supply a sandbox-database-backed rate limiter.
-function createSandboxKeyAuthentication({ lookup, consume }) {
-  if (typeof lookup !== "function" || typeof consume !== "function") throw new TypeError("Sandbox lookup and rate limiter are required.");
+function createSandboxKeyAuthentication({ lookup, project, consume }) {
+  if (typeof lookup !== "function" || typeof project !== "function" || typeof consume !== "function") throw new TypeError("Sandbox lookup, projection and rate limiter are required.");
   function error(message, code, statusCode) {
     return Object.assign(new Error(message), { code, statusCode });
   }
@@ -29,6 +29,9 @@ function createSandboxKeyAuthentication({ lookup, consume }) {
         identity.profileAccess !== (identity.profileSlugs.length ? "selected" : "all")) {
       return next(error("Sandbox authorization is unavailable.", "SANDBOX_AUTH_UNAVAILABLE", 503));
     }
+    // Projection is sandbox-local data only; authority must be checked on
+    // every request before it can be created or reused.
+    try { await project(identity); } catch { return next(error("Sandbox authorization is unavailable.", "SANDBOX_AUTH_UNAVAILABLE", 503)); }
     const kind = ["GET", "HEAD", "OPTIONS"].includes(String(req.method || "").toUpperCase()) ? "read" : "write";
     try {
       const rate = await consume({ projectId: identity.projectId, environment: "sandbox", kind });
