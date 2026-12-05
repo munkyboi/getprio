@@ -4,6 +4,7 @@ on:
     paths:
       - 'scripts/sandbox-db-provision-fixture.cjs'
       - 'scripts/tests/sandbox-db-provision-fixture.test.cjs'
+      - 'scripts/tests/helpers/sandbox-pg-fixture.cjs'
       - 'database/**'
       - '.github/workflows/sandbox-db-provision-fixture-tests.yml'
 permissions:
