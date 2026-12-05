@@ -35,7 +35,11 @@ class EntryPoint(unittest.TestCase):
             install.assert_not_called()
 
     def test_documented_shell_clears_loader_and_python_environment(self):
-        command = "for name in ${!LD_@} ${!PYTHON@}; do unset \"$name\"; done; unset GLIBC_TUNABLES; /usr/bin/env -i PATH=/usr/bin:/bin /usr/bin/python3 -I -c 'import os; assert not any(k.startswith((\"LD_\", \"PYTHON\")) or k == \"GLIBC_TUNABLES\" for k in os.environ)'"
+        runbook = (SCRIPTS / 'GETPRIO-LOCK-INSTALL-RUNBOOK.md').read_text()
+        lines = [line.strip() for line in runbook.split('```bash\n', 1)[1].split('```', 1)[0].strip().splitlines()]
+        expected = '/usr/bin/env -i PATH=/usr/bin:/bin /usr/bin/python3 -I /root/getprio-lock-install-stage/getprio-lock-install.py --operator-confirmed-writers-frozen'
+        self.assertEqual(lines[-1], expected)
+        command = '\n'.join(lines[:-1]) + "\n/usr/bin/env -i PATH=/usr/bin:/bin /usr/bin/python3 -I -c 'import os; assert not any(k.startswith((\"LD_\", \"PYTHON\")) or k == \"GLIBC_TUNABLES\" for k in os.environ)'"
         env = dict(os.environ, PYTHONPATH='/invalid/synthetic', PYTHONFAKE='synthetic', LD_FAKE='synthetic', GLIBC_TUNABLES='synthetic')
         process = subprocess.run(['/bin/bash', '-c', command], env=env, capture_output=True, text=True, timeout=10)
         self.assertEqual(process.returncode, 0, process.stderr)

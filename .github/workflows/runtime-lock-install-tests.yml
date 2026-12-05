@@ -4,6 +4,7 @@ on:
     paths:
       - 'scripts/getprio-lock-install.py'
       - 'scripts/getprio-runtime-lock.py'
+      - 'scripts/GETPRIO-LOCK-INSTALL-RUNBOOK.md'
       - 'scripts/tests/test-getprio-lock-install.py'
       - '.github/workflows/runtime-lock-install-tests.yml'
 permissions:
