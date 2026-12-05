@@ -55,3 +55,10 @@ test('SIGKILL during publication holds lock until quiescence and recovers',()=>{
   for(const [s,d] of Object.entries(txn.SURFACES))assert.equal(fs.readFileSync(path.join(c.root,d,'index.html'),'utf8'),'old-'+s);
  }finally{fs.rmSync(c.root,{recursive:true,force:true});}
 });
+
+test('production paths require fixed roots and matching 24-hex transaction IDs',()=>{
+ const id='a'.repeat(24), good={root:'/var/www/getprio',stage:'/root/getprio-runtime-lock/static-stage.'+id,state:'/root/getprio-runtime-lock/static-state.'+id};
+ assert.deepEqual(txn.productionPaths(good),good);
+ for(const c of [{...good,root:'/tmp'}, {...good,stage:good.stage+'/..'}, {...good,state:'/root/getprio-runtime-lock/static-state.'+'b'.repeat(24)}, {...good,stage:'/tmp/static-stage.'+id}, {...good,stage:'/root/getprio-runtime-lock/static-stage.'+'A'.repeat(24)}]) assert.throws(()=>txn.productionPaths(c),/identity/);
+ if(process.geteuid()!==0) assert.throws(()=>txn.verifyProductionContext(good),/Root required/);
+});

@@ -5,6 +5,27 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const SURFACES = Object.freeze({ frontend:'frontend/dist', customer:'frontend/dist-customer', vendor:'frontend/dist-vendor', platform:'platform-dashboard/dist', developer:'developer-portal/dist' });
+const PRODUCTION_ROOT='/var/www/getprio';
+const PRODUCTION_STATE_PARENT='/root/getprio-runtime-lock';
+function productionPaths(ctx) {
+  if (!ctx || ctx.root!==PRODUCTION_ROOT || typeof ctx.stage!=='string' || typeof ctx.state!=='string') throw Error('Production path identity mismatch');
+  const stageName=path.basename(ctx.stage), stateName=path.basename(ctx.state);
+  const match=/^static-stage\.([a-f0-9]{24})$/.exec(stageName);
+  if(!match || ctx.stage!==path.join(PRODUCTION_STATE_PARENT,stageName) || ctx.state!==path.join(PRODUCTION_STATE_PARENT,`static-state.${match[1]}`) || stateName!==`static-state.${match[1]}`) throw Error('Production path identity mismatch');
+  return {root:PRODUCTION_ROOT,stage:ctx.stage,state:ctx.state};
+}
+function verifyProductionContext(ctx) {
+  if(process.geteuid()!==0) throw Error('Root required');
+  const selected=productionPaths(ctx);
+  for(const dir of ['/','/root',PRODUCTION_STATE_PARENT,'/var','/var/www',PRODUCTION_ROOT]) ownedDirectory(dir,dir===PRODUCTION_STATE_PARENT);
+  ownedDirectory(selected.stage,true);
+  if(fs.realpathSync(selected.root)!==selected.root || fs.realpathSync(selected.stage)!==selected.stage) throw Error('Production path alias refused');
+  if(fs.lstatSync(selected.state,{throwIfNoEntry:false})) ownedDirectory(selected.state,true);
+  if(!/^[a-f0-9]{64}$/.test(ctx.machineSha || '')) throw Error('Machine identity required');
+  const machine=regular('/etc/machine-id');
+  if(!machine || (machine.mode & 0o022) || hash(machine.bytes)!==ctx.machineSha) throw Error('Machine identity mismatch');
+  return selected;
+}
 const hash = (b) => crypto.createHash('sha256').update(b).digest('hex');
 function syncDir(dir) { const fd=fs.openSync(dir,'r'); try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); } }
 function ownedDirectory(dir, privateOnly=false) {
@@ -142,4 +163,4 @@ function withLock(input, action) {
 const prepare=(ctx,...args)=>withLock(ctx,()=>prepareUnlocked(ctx,...args));
 const publish=(ctx,...args)=>withLock(ctx,()=>publishUnlocked(ctx,...args));
 const recover=(ctx,...args)=>withLock(ctx,()=>recoverUnlocked(ctx,...args));
-module.exports={SURFACES,stagedInventory,prepare,publish,recover};
+module.exports={SURFACES,productionPaths,verifyProductionContext,stagedInventory,prepare,publish,recover};
