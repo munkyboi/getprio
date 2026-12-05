@@ -222,18 +222,18 @@ async function sendDeveloperQueueMovedSignals(req, sourceTicket) {
   }
 }
 
-async function mutate(req, res, { scope, payload, status = 200, run, notificationName, nearTurnQueue }) {
+async function mutateWithEffects(req, res, { scope, payload, status = 200, run, notificationName, nearTurnQueue }, effects) {
   let result;
   try {
     result = await db.withTransaction(async (client) => {
     const operation = await developerApiOperations.claim({ projectId: req.apiKey.projectId, environment: req.apiKey.environment, apiKeyId: req.apiKey.id, scope, key: req.get("Idempotency-Key"), payload }, { client });
     if (operation.state === "replay") return operation;
     const data = await run(client);
-    if (nearTurnQueue) {
+    if (effects && nearTurnQueue) {
       data.nearTurnTickets = await developerQueues.claimNearTurnTickets(nearTurnQueue.id, nearTurnQueue.notificationThreshold, { client });
     }
-    if (data.ticket?.event) await developerWebhookService.enqueueDeveloperTicketEvent({ event: data.ticket.event, ticket: data.ticket }, { client });
-    for (const queueEvent of data.queueEvents || []) {
+    if (effects && data.ticket?.event) await developerWebhookService.enqueueDeveloperTicketEvent({ event: data.ticket.event, ticket: data.ticket }, { client });
+    for (const queueEvent of effects ? (data.queueEvents || []) : []) {
       await developerWebhookService.enqueueDeveloperQueueEvent({ event: queueEvent.event, queue: queueEvent.queue }, { client });
     }
     const publicData = { ...data };
@@ -254,13 +254,13 @@ async function mutate(req, res, { scope, payload, status = 200, run, notificatio
     if (mutationError.code === "23505") throw error(409, "RESOURCE_CONFLICT", "A resource with this value already exists.");
     throw mutationError;
   }
-  if (result.notificationTicket) {
+  if (effects && result.notificationTicket) {
     sendDeveloperQueueMovedSignals(req, result.notificationTicket).catch((notificationError) => {
       console.warn("[developer-queue-moved-signal-skipped]", notificationError.message);
     });
   }
   const linkedUserId = result.notificationTicket?.linkedUserId;
-  if (linkedUserId && result.body?.data?.ticket?.status) {
+  if (effects && linkedUserId && result.body?.data?.ticket?.status) {
     const ticket = result.body.data.ticket;
     const action = ticket.status === "called" ? "called" : ticket.status;
     const copy = developerTicketNotificationCopy(result.notificationName, ticket);
@@ -278,7 +278,7 @@ async function mutate(req, res, { scope, payload, status = 200, run, notificatio
     }).catch((notificationError) => {
       console.warn("[developer-ticket-push-skipped]", notificationError.message);
     });
-  } else if (result.notificationTicket?.invitationUserId && result.body?.data?.ticket?.status === "waiting") {
+  } else if (effects && result.notificationTicket?.invitationUserId && result.body?.data?.ticket?.status === "waiting") {
     const ticket = result.body.data.ticket;
     const copy = developerTicketInvitationCopy(result.notificationName);
     const pushNotificationService = require("../services/pushNotificationService");
@@ -296,7 +296,7 @@ async function mutate(req, res, { scope, payload, status = 200, run, notificatio
       console.warn("[developer-ticket-invitation-push-skipped]", notificationError.message);
     });
   }
-  if ((result.nearTurnTickets || []).length) {
+  if (effects && (result.nearTurnTickets || []).length) {
     const pushNotificationService = require("../services/pushNotificationService");
     for (const ticket of result.nearTurnTickets || []) {
       const copy = developerNearTurnNotificationCopy(result.notificationName, ticket);
@@ -334,8 +334,10 @@ const MAX_STREAMS = 100;
 
 // The default router retains production authentication. A separately created
 // sandbox router can supply its isolated authoritative-key middleware.
-function createDeveloperApiRouter({ authenticate = authenticateDeveloperApiKey } = {}) {
+function createDeveloperApiRouter({ authenticate = authenticateDeveloperApiKey, effects } = {}) {
   if (typeof authenticate !== "function") throw new TypeError("API authentication middleware is required.");
+  if (effects !== "enabled" && effects !== "disabled") throw new TypeError("Explicit API side-effect policy is required.");
+  const mutate = (req, res, options) => mutateWithEffects(req, res, options, effects === "enabled");
   const router = express.Router();
 router.get("/", (req, res) => {
   const environment = getEnvironment(req);
@@ -506,7 +508,7 @@ router.get(queuePaths("/stream"), authenticate, requireApiScope("queues:read"), 
 }));
   return router;
 }
-const router = createDeveloperApiRouter();
+const router = createDeveloperApiRouter({ effects: "enabled" });
 module.exports = router;
 module.exports.createDeveloperApiRouter = createDeveloperApiRouter;
 
