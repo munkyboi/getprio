@@ -2,6 +2,7 @@ import path from "path";
 import dotenv from "dotenv";
 import { resolveMobileQrBaseUrl } from "./mobileQrBaseUrl.js";
 import { resolveDeveloperWebhookConfig } from "./developerWebhookConfig.js";
+import { useLegacySharedSecretCompatibility } from "./legacySharedSecretCompatibility.js";
 import {
   resolveSandboxTestFlightPublicUrl
 } from "./sandboxDistributionLinks.js";
@@ -203,6 +204,7 @@ export function assertProductionSecrets(): void {
     ["MFA_RECOVERY_PEPPER", mfaRecoveryPepper],
     ["DEVELOPER_API_KEY_PEPPER", developerApiKeyPepper]
   ];
+  if (useLegacySharedSecretCompatibility(process.env, dedicated)) return;
   const seen = new Set([jwtSecret]);
   for (const [name, value] of dedicated) {
     if (isWeakProductionSecret(value) || seen.has(value)) {

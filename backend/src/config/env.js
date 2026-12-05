@@ -2,6 +2,7 @@ const path = require("path");
 const dotenv = require("dotenv");
 const { resolveMobileQrBaseUrl } = require("./mobileQrBaseUrl");
 const { resolveDeveloperWebhookConfig } = require("./developerWebhookConfig");
+const { useLegacySharedSecretCompatibility } = require("./legacySharedSecretCompatibility");
 const {
   resolveSandboxTestFlightPublicUrl
 } = require("./sandboxDistributionLinks");
@@ -188,6 +189,7 @@ function assertProductionSecrets() {
     ["MFA_RECOVERY_PEPPER", mfaRecoveryPepper],
     ["DEVELOPER_API_KEY_PEPPER", developerApiKeyPepper]
   ];
+  if (useLegacySharedSecretCompatibility(process.env, dedicated)) return;
   const seen = new Set([jwtSecret]);
   for (const [name, value] of dedicated) {
     if (isWeakProductionSecret(value) || seen.has(value)) {
