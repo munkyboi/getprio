@@ -19,11 +19,13 @@ function createSandboxMigrationInventory({ createClient }) {
   const seen = new WeakSet();
   return async function inventory() {
     let client;
+    let owned = false;
     let started = false;
     try {
       client = createClient();
       if (!client || typeof client !== "object" || seen.has(client) || typeof client.connect !== "function" || typeof client.query !== "function" || typeof client.end !== "function") throw new Error("invalid client");
       seen.add(client);
+      owned = true;
       await client.connect();
       await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
       started = true;
@@ -48,7 +50,7 @@ function createSandboxMigrationInventory({ createClient }) {
       if (started) { try { await client.query("ROLLBACK"); } catch { /* Close the dedicated client below. */ } }
       throw new Error("Sandbox migration inventory is unavailable.");
     } finally {
-      if (client && typeof client.end === "function") { try { await client.end(); } catch { /* Keep failures generic. */ } }
+      if (owned && client && typeof client.end === "function") { try { await client.end(); } catch { /* Keep failures generic. */ } }
     }
   };
 }

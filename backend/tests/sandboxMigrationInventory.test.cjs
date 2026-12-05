@@ -31,3 +31,21 @@ test("rejects replica, invalid counts, unavailable clients and reuse without lea
   await assert.rejects(inventory(), /unavailable/);
   await assert.rejects(createSandboxMigrationInventory({ createClient: () => { throw new Error("private-secret"); } })(), (error) => !error.message.includes("private-secret"));
 });
+
+test("concurrent reused client is rejected without closing the active snapshot", async () => {
+  const client = makeClient();
+  let release;
+  const original = client.query;
+  client.query = async (sql) => {
+    if (sql.startsWith("SELECT\n")) await new Promise((resolve) => { release = resolve; });
+    return original(sql);
+  };
+  const inventory = createSandboxMigrationInventory({ createClient: () => client });
+  const active = inventory();
+  while (!release) await new Promise((resolve) => setImmediate(resolve));
+  await assert.rejects(inventory(), /unavailable/);
+  assert.equal(client.closed, false);
+  release();
+  assert.equal((await active).profiles, 1);
+  assert.equal(client.closed, true);
+});
