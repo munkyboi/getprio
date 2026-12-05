@@ -111,6 +111,7 @@ test('writer lock remains held by executor if supervisor is killed',async()=>{
 
 test('state parent fsync failure stops preparation before publishing',()=>{
  const c=fixture(), original=fs.fsyncSync;
+ fs.mkdirSync(path.join(c.root,'state-parent'),{mode:0o700}); c.state=path.join(c.root,'state-parent','state');
  try {
   const parent=fs.statSync(path.dirname(c.state)); let injected=false;
   fs.fsyncSync=(fd)=>{const info=fs.fstatSync(fd); if(!injected && fs.existsSync(c.state) && info.dev===parent.dev && info.ino===parent.ino){injected=true;throw new Error('injected state parent fsync failure');} return original(fd);};
