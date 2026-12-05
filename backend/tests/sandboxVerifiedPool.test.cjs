@@ -5,11 +5,11 @@ const { createSandboxVerifiedPool } = require("../src/services/sandboxVerifiedPo
 const baseline = { clusterId: "11", databaseId: "22", roleId: "33", productionClusterId: "11", productionDatabaseId: "44", expiresAt: Date.now() + 60000 };
 const good = { cluster_id: "11", database_id: "22", role_id: "33", rolsuper: false, rolcreatedb: false, rolcreaterole: false, rolreplication: false, rolbypassrls: false, replica: false, can_create: false, inherited_elevated: false };
 function fixture() {
-  const calls = []; let state = { ...good }; let policy = { ...baseline };
-  const client = { async query(sql) { calls.push(sql); if (sql === "work") return { rows: ["ok"] }; return { rows: [state] }; }, release(value) { calls.push(["release", value]); } };
+  const calls = []; let state = { ...good }; let policy = { ...baseline }; let waitMs = 0;
+  const client = { async query(sql) { calls.push(sql); if (sql === "work") return { rows: ["ok"] }; if (waitMs) await new Promise((resolve) => setTimeout(resolve, waitMs)); return { rows: [state] }; }, release(value) { calls.push(["release", value]); } };
   const pool = { async connect() { calls.push("checkout"); return client; }, async end() { calls.push("end"); } };
   const wrapper = createSandboxVerifiedPool({ pool, loadBaseline: async () => { calls.push("baseline"); return policy; } });
-  return { calls, wrapper, setState: (v) => { state = v; }, setPolicy: (v) => { policy = v; } };
+  return { calls, wrapper, setState: (v) => { state = v; }, setPolicy: (v) => { policy = v; }, setDelay: (v) => { waitMs = v; } };
 }
 test("checks each checkout before work and does not expose the raw pool", async () => {
   const { wrapper, calls } = fixture(); assert.deepEqual(await wrapper.query("work"), { rows: ["ok"] });
@@ -30,5 +30,5 @@ test("destroys checked-out client if baseline cannot be loaded", async () => {
 });
 
 test("destroys client if baseline expires while identity is checked", async () => {
-  const f = fixture(); f.setPolicy({ ...baseline, expiresAt: Date.now() - 1 }); await assert.rejects(f.wrapper.connect()); assert.deepEqual(f.calls.at(-1), ["release", true]);
+  const f = fixture(); f.setPolicy({ ...baseline, expiresAt: Date.now() + 10 }); f.setDelay(30); await assert.rejects(f.wrapper.connect()); assert.deepEqual(f.calls.at(-1), ["release", true]);
 });
