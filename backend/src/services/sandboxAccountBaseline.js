@@ -17,7 +17,11 @@ function loadSandboxAccountBaseline(release) {
     fd = fs.openSync(ROLE_FILE, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
     const opened = fs.fstatSync(fd);
     if (!safe(opened) || opened.dev !== before.dev || opened.ino !== before.ino || opened.size !== before.size) throw new Error();
-    const raw = fs.readFileSync(fd, "utf8"), role = JSON.parse(raw);
+    const raw = fs.readFileSync(fd, "utf8");
+    const after = fs.fstatSync(fd);
+    if (!safe(after) || after.dev !== opened.dev || after.ino !== opened.ino || after.size !== opened.size ||
+        !Number.isFinite(opened.mtimeMs) || !Number.isFinite(opened.ctimeMs) || after.mtimeMs !== opened.mtimeMs || after.ctimeMs !== opened.ctimeMs) throw new Error();
+    const role = JSON.parse(raw);
     if (raw !== JSON.stringify(role) || !role || Object.keys(role).sort().join(",") !== "expiresAt,issuedAt,release,roleId,version" ||
         role.version !== 1 || role.release !== release || typeof role.roleId !== "string" || !decimal.test(role.roleId) ||
         !Number.isSafeInteger(role.issuedAt) || !Number.isSafeInteger(role.expiresAt) || role.issuedAt > Date.now() ||

@@ -6,7 +6,7 @@ const { loadSandboxAccountBaseline, verifySandboxAccountConnection } = require("
 const release = "a".repeat(40);
 function fixture(changes = {}) {
   const now = Date.now(), value = { version: 1, release, roleId: "33", issuedAt: now - 1000, expiresAt: now + 60000, ...changes };
-  const stat = () => ({ uid: 0, mode: 0o600, nlink: 1, size: 100, dev: 1, ino: 2, isFile: () => true, isSymbolicLink: () => false });
+  const stat = () => ({ uid: 0, mode: 0o600, nlink: 1, size: 100, dev: 1, ino: 2, mtimeMs: 1, ctimeMs: 1, isFile: () => true, isSymbolicLink: () => false });
   const old = {}; for (const [name, fn] of Object.entries({ lstatSync: stat, fstatSync: stat, openSync: () => 9, readFileSync: () => JSON.stringify(value), closeSync: () => {} })) { old[name] = fs[name]; fs[name] = fn; }
   return () => { for (const [name, fn] of Object.entries(old)) fs[name] = fn; };
 }
@@ -22,4 +22,8 @@ test("rejects replaced or writable role file and close failures", () => {
 });
 test("fails if role evidence expires during the identity query", async () => {
   const restore = fixture({ expiresAt: Date.now() + 20 }); try { const baseline = loadSandboxAccountBaseline(release); await assert.rejects(verifySandboxAccountConnection({ query: async () => { await new Promise(done => setTimeout(done, 30)); return { rows: [{ cluster_id: "11", database_id: "22", role_id: "33", replica: false }] }; } }, baseline)); } finally { restore(); }
+});
+
+test("rejects a role file rewritten during the read", () => {
+  const restore = fixture(); try { let calls = 0; const original = fs.fstatSync; fs.fstatSync = () => { const value = original(); if (++calls === 2) value.ctimeMs++; return value; }; assert.throws(() => loadSandboxAccountBaseline(release), /unavailable/); } finally { restore(); }
 });
