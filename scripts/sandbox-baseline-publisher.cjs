@@ -42,7 +42,12 @@ function publishFixture({ directory, raw, previousDigest }) {
     if (previous() !== previousDigest) throw new Error();
     verifyPublishedBytes(tempPath);
     fs.renameSync(tempPath, dest); tempPath = undefined;
-    verifyPublishedBytes(dest);
+    try { verifyPublishedBytes(dest); } catch {
+      // Fixture-only quarantine: retain suspect bytes for reconciliation.
+      const quarantine = path.join(directory, `.quarantine-${crypto.randomBytes(16).toString("hex")}`);
+      fs.renameSync(dest, quarantine);
+      throw new Error();
+    }
     const directoryIdentity = fs.lstatSync(directory);
     const directoryFd = fs.openSync(directory, fs.constants.O_RDONLY | fs.constants.O_DIRECTORY | fs.constants.O_NOFOLLOW);
     try {

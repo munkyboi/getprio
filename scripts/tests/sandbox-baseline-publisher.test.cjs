@@ -34,7 +34,7 @@ test("directory sync failure is reported after publication", (t) => {
 
 test("detects substituted temp bytes during rename without claiming success", (t) => {
   const directory = fixture(t); const original = fs.renameSync;
-  fs.renameSync = (from, to) => { fs.unlinkSync(from); fs.writeFileSync(from, '{"evil":true}', { mode: 0o600 }); return original(from, to); };
-  try { assert.throws(() => publishFixture({ directory, raw: '{}', previousDigest: null })); assert.equal(fs.readFileSync(path.join(directory, "baseline.json"), "utf8"), '{"evil":true}'); }
+  fs.renameSync = (from, to) => { if (to.endsWith('/baseline.json')) { fs.unlinkSync(from); fs.writeFileSync(from, '{"evil":true}', { mode: 0o600 }); } return original(from, to); };
+  try { assert.throws(() => publishFixture({ directory, raw: '{}', previousDigest: null })); assert.equal(fs.existsSync(path.join(directory, "baseline.json")), false); const quarantine = fs.readdirSync(directory).find((name) => name.startsWith('.quarantine-')); assert.ok(quarantine); assert.equal(fs.readFileSync(path.join(directory, quarantine), "utf8"), '{"evil":true}'); }
   finally { fs.renameSync = original; }
 });
