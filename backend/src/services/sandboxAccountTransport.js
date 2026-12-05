@@ -45,7 +45,10 @@ function createSandboxAccountHandler({ token, resolve, maxConcurrent = 8, timeou
       let expired = false;
       timer = setTimeout(() => { expired = true; reply(res, 503, { error: "Unavailable." }); }, timeoutMs);
       const result = await resolve(input.identifier);
-      if (!expired) validIdentity(result) ? reply(res, 200, { identity: result }) : reply(res, 503, { error: "Unavailable." });
+      if (!expired) {
+        if (validIdentity(result)) reply(res, 200, { identity: result });
+        else reply(res, 503, { error: "Unavailable." });
+      }
     } catch { reply(res, 503, { error: "Unavailable." }); }
     finally { clearTimeout(timer); inFlight--; }
   };
