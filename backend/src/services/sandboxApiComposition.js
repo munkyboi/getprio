@@ -18,7 +18,7 @@ async function composeSandboxApi({ environment, preflight, lookup, project, cons
     }
     const authenticate = modules.createSandboxKeyAuthentication({ lookup, project, consume });
     if (typeof authenticate !== "function") throw new Error("Sandbox authentication is required.");
-    return modules.createSandboxDeveloperApiRouter({ authenticate });
+    return await modules.createSandboxDeveloperApiRouter({ authenticate });
   } catch {
     throw new Error("Sandbox API preparation failed.");
   }

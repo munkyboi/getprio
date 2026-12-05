@@ -47,3 +47,8 @@ test("factory errors are sanitized", async () => {
   const load = async () => ({ createSandboxKeyAuthentication() { throw Error("private value"); }, createSandboxDeveloperApiRouter() {} });
   await assert.rejects(composeSandboxApi({ ...deps(), load }), (error) => error.message === "Sandbox API preparation failed.");
 });
+
+test("asynchronous router failure is sanitized", async () => {
+  const load = async () => ({ createSandboxKeyAuthentication() { return () => {}; }, async createSandboxDeveloperApiRouter() { throw Error("private async value"); } });
+  await assert.rejects(composeSandboxApi({ ...deps(), load }), (error) => error.message === "Sandbox API preparation failed.");
+});
