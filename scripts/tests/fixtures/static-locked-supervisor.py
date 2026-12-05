@@ -26,4 +26,5 @@ module = pathlib.Path(__file__).resolve().parents[2] / 'production-static-transa
 context = json.dumps({'root':str(root),'stage':str(root/'stage'),'state':str(root/'state')})
 code = "const fs=require('fs'),t=require(process.argv[1]),c=JSON.parse(process.argv[2]);fs.fstatSync(Number(process.argv[4]));fs.writeFileSync(c.root+'/child-ready','1');Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,1200);t.publish(c,process.argv[3]);fs.writeFileSync(c.root+'/child-done','1');"
 child = subprocess.Popen([node, '-e', code, str(module), context, anchor, str(fd)], pass_fds=(fd,))
+(root / 'child-pid').write_text(str(child.pid))
 sys.exit(child.wait())

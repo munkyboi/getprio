@@ -98,17 +98,26 @@ sys.exit(r.returncode)
  }finally{fs.rmSync(c.root,{recursive:true,force:true});}
 });
 test('writer lock remains held by executor if supervisor is killed',async()=>{
- const c=fixture(); let supervisor;
+ const c=fixture(); let supervisor, executorPid;
+ const wait=async(fn,ms)=>{const end=Date.now()+ms;while(Date.now()<end){if(fn())return;await new Promise(r=>setTimeout(r,20));}throw Error('fixture timeout');};
+ const alive=(pid)=>{try{process.kill(pid,0);return true;}catch(e){if(e.code==='ESRCH')return false;throw e;}};
  try {
   const anchor=setup(c), script=path.join(__dirname,'fixtures/static-locked-supervisor.py');
   supervisor=cp.spawn('/usr/bin/python3',['-I',script,c.root,anchor,process.execPath],{stdio:'ignore'});
-  const wait=async(fn,ms)=>{const end=Date.now()+ms;while(Date.now()<end){if(fn())return;await new Promise(r=>setTimeout(r,20));}throw Error('fixture timeout');};
-  await wait(()=>fs.existsSync(path.join(c.root,'child-ready')),10000);
+  await wait(()=>fs.existsSync(path.join(c.root,'child-ready')) && fs.existsSync(path.join(c.root,'child-pid')),10000);
+  executorPid=Number(fs.readFileSync(path.join(c.root,'child-pid'),'utf8'));
+  if(!Number.isSafeInteger(executorPid)||executorPid<=1)throw Error('invalid owned fixture child');
   supervisor.kill('SIGKILL'); await new Promise(r=>supervisor.once('exit',r));
   const probe="import fcntl,os,sys; f=os.open(sys.argv[1],os.O_RDWR);\ntry: fcntl.flock(f,fcntl.LOCK_EX|fcntl.LOCK_NB)\nexcept BlockingIOError: sys.exit(7)";
   assert.equal(cp.spawnSync('/usr/bin/python3',['-I','-c',probe,path.join(c.root,'writer.lock')],{timeout:5000}).status,7);
   await wait(()=>fs.existsSync(path.join(c.root,'child-done')),10000);
   await wait(()=>cp.spawnSync('/usr/bin/python3',['-I','-c',probe,path.join(c.root,'writer.lock')],{timeout:5000}).status===0,5000);
   assert.equal(fs.readFileSync(path.join(c.root,txn.SURFACES.frontend,'index.html'),'utf8'),'new-frontend');
- } finally {fs.rmSync(c.root,{recursive:true,force:true});}
+ } finally {
+  if(supervisor && supervisor.exitCode===null && supervisor.signalCode===null) {supervisor.kill('SIGTERM');await new Promise(r=>supervisor.once('exit',r));}
+  if(!executorPid && fs.existsSync(path.join(c.root,'child-pid'))) executorPid=Number(fs.readFileSync(path.join(c.root,'child-pid'),'utf8'));
+  if(!executorPid || !Number.isSafeInteger(executorPid) || executorPid<=1) throw Error('Fixture child identity uncertain; retain '+c.root);
+  try {await wait(()=>!alive(executorPid),10000);} catch {throw Error('Fixture child still alive; retain '+c.root);}
+  fs.rmSync(c.root,{recursive:true,force:true});
+ }
 });
