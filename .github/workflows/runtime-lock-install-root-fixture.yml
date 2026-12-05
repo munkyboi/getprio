@@ -17,6 +17,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          test "$(readlink /proc/self/ns/user)" = "$(readlink /proc/1/ns/user)"
+          awk 'NF != 3 || $1 != 0 || $2 != 0 || $3 != 4294967295 { exit 1 } END { if (NR != 1) exit 1 }' /proc/self/uid_map
+          test "$(id -u)" -ne 0
           context="$(mktemp -d "${RUNNER_TEMP}/lock-root-fixture.XXXXXXXX")"
           cp scripts/getprio-lock-install.py scripts/getprio-runtime-lock.py "$context/"
           cp scripts/tests/test-getprio-lock-install-container.py "$context/test.py"
