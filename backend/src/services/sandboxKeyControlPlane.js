@@ -40,10 +40,10 @@ function createPrimaryQuery({ createClient, timeoutMs = 3000 }) {
       transactionStarted = false;
       return result;
     } catch {
-      if (transactionStarted) { try { await client.query("ROLLBACK"); } catch {} }
+      if (transactionStarted) { try { await client.query("ROLLBACK"); } catch { /* Preserve the original generic failure. */ } }
       throw new Error("Sandbox authorization is unavailable.");
     } finally {
-      if (client && typeof client.end === "function") { try { await client.end(); } catch {} }
+      if (client && typeof client.end === "function") { try { await client.end(); } catch { /* Preserve the original generic failure. */ } }
     }
   };
 }
