@@ -22,8 +22,9 @@ def require_disposable_container():
     for mount in ('/root', '/etc'):
         if mounts.get(mount, (set(), ''))[1] != 'tmpfs':
             raise RuntimeError('private tmpfs required')
-        if any(path.startswith(mount + '/') for path in mounts):
-            raise RuntimeError('nested host mounts are forbidden')
+        nested = sorted((path, value[1]) for path, value in mounts.items() if path.startswith(mount + '/'))
+        if nested:
+            raise RuntimeError(f'nested mounts are forbidden: {nested!r}')
     if set(os.listdir('/sys/class/net')) != {'lo'}:
         raise RuntimeError('container must have no network interface')
     if os.listdir('/root') or os.listdir('/etc'):
