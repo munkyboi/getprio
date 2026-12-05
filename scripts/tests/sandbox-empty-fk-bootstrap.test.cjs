@@ -26,6 +26,23 @@ INSERT INTO developer_projects VALUES ('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa');
 INSERT INTO developer_api_keys VALUES ('bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb');`;
 const project = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
 const key = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb";
+function cleanupOwnedCluster({ identify, expected, stop, remove }) {
+  let actual;
+  try { actual = identify(); } catch { return false; }
+  if (actual !== expected) return false;
+  stop();
+  remove();
+  return true;
+}
+test("cleanup never stops or removes a cluster with unknown identity", () => {
+  let actions = 0;
+  const options = { expected: "owned", stop: () => { actions++; }, remove: () => { actions++; } };
+  assert.equal(cleanupOwnedCluster({ ...options, identify: () => { throw new Error("unavailable"); } }), false);
+  assert.equal(cleanupOwnedCluster({ ...options, identify: () => "different" }), false);
+  assert.equal(actions, 0);
+  assert.equal(cleanupOwnedCluster({ ...options, identify: () => "owned" }), true);
+  assert.equal(actions, 2);
+});
 const populated = {
   developer_api_profiles: `'${project}',1`, developer_api_tickets: `'${project}'`,
   developer_api_ticket_events: `'${project}'`, developer_api_operations: `'${project}','${key}'`,
@@ -44,17 +61,25 @@ test("empty sandbox bootstrap preserves data and refuses schema drift", { skip: 
   const started = run(pgctl, ["-D", data, "-l", path.join(dir, "log"), "-o", `-c listen_addresses='' -c unix_socket_directories='${socket}' -p 55432`, "-w", "start"]);
   assert.equal(started.status, 0, started.stderr);
   const sql = (db, text) => run(psql, ["-X", "-q", "-A", "-t", "-v", "ON_ERROR_STOP=1", "-h", socket, "-p", "55432", "-U", os.userInfo().username, "-d", db], { input: text });
+  // Register immediately after successful start, before any identity probe.
+  // If identity is unknown, leave the owned fixture intact rather than risk
+  // stopping or deleting a different runtime.
+  t.after(() => cleanupOwnedCluster({
+    expected: fs.realpathSync(data),
+    identify: () => {
+      const check = sql("postgres", "SHOW data_directory;");
+      if (check.status !== 0) throw new Error("identity unavailable");
+      return fs.realpathSync(check.stdout.trim());
+    },
+    stop: () => {
+      const stopped = run(pgctl, ["-D", data, "-m", "fast", "-w", "stop"]);
+      assert.equal(stopped.status, 0, stopped.stderr);
+    },
+    remove: () => fs.rmSync(dir, { recursive: true, force: true })
+  }));
   const identity = sql("postgres", "SHOW data_directory;");
   assert.equal(identity.status, 0, identity.stderr);
   assert.equal(fs.realpathSync(identity.stdout.trim()), fs.realpathSync(data));
-  t.after(() => {
-    const check = sql("postgres", "SHOW data_directory;");
-    if (check.status === 0 && fs.realpathSync(check.stdout.trim()) === fs.realpathSync(data)) {
-      const stopped = run(pgctl, ["-D", data, "-m", "fast", "-w", "stop"]);
-      assert.equal(stopped.status, 0, stopped.stderr);
-      fs.rmSync(dir, { recursive: true, force: true });
-    }
-  });
   let next = 0;
   const create = () => {
     const db = `fixture_${next++}`;
