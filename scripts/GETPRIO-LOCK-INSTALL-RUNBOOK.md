@@ -18,9 +18,20 @@ disabled until their writers use the same verified lock and recovery protocol.
    the independently reviewed exact installer and helper; verify both file hashes,
    ownership, modes, file type and link count against external anchors. The helper
    must match the installer's pinned SHA-256. Preserve all existing recovery data.
-3. Once the independent freeze evidence has been reviewed and remains valid,
-   the intended command is `python3 /root/getprio-lock-install-stage/getprio-lock-install.py --operator-confirmed-writers-frozen`.
-   The flag is an operator acknowledgement, not a technical proof of the freeze.
+3. Verify `/usr/bin/env`, `/usr/bin/python3`, the resolved Python executable and
+   each parent directory are root-owned, not group/other-writable, and match
+   independently pinned executable identities. In a trusted Bash operator shell,
+   remove loader and Python variables with shell builtins before starting an
+   external executable, then invoke Python in isolated mode with an empty env:
+
+   ```bash
+   for name in ${!LD_@} ${!PYTHON@}; do unset "$name"; done
+   unset GLIBC_TUNABLES
+   /usr/bin/env -i PATH=/usr/bin:/bin /usr/bin/python3 -I /root/getprio-lock-install-stage/getprio-lock-install.py --operator-confirmed-writers-frozen
+   ```
+
+   Do this only once the independent freeze evidence has been reviewed and
+   remains valid. The flag is an acknowledgement, not proof of the freeze.
    No production invocation is authorized by the existence of this document.
 4. Verify the new directory, helper bytes, empty lock inode, complete marker and
    absence of pending marker. Record its device/inode under the same freeze. Test

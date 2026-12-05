@@ -34,6 +34,12 @@ class EntryPoint(unittest.TestCase):
                     installer.host_install(['--operator-confirmed-writers-frozen'])
             install.assert_not_called()
 
+    def test_documented_shell_clears_loader_and_python_environment(self):
+        command = "for name in ${!LD_@} ${!PYTHON@}; do unset \"$name\"; done; unset GLIBC_TUNABLES; /usr/bin/env -i PATH=/usr/bin:/bin /usr/bin/python3 -I -c 'import os; assert not any(k.startswith((\"LD_\", \"PYTHON\")) or k == \"GLIBC_TUNABLES\" for k in os.environ)'"
+        env = dict(os.environ, PYTHONPATH='/invalid/synthetic', PYTHONFAKE='synthetic', LD_FAKE='synthetic', GLIBC_TUNABLES='synthetic')
+        process = subprocess.run(['/bin/bash', '-c', command], env=env, capture_output=True, text=True, timeout=10)
+        self.assertEqual(process.returncode, 0, process.stderr)
+
 
 @unittest.skipIf(os.geteuid() == 0, 'private fixture requires nonroot')
 class PrivateInstall(unittest.TestCase):
