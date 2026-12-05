@@ -1,0 +1,38 @@
+"use strict";
+const { createPrimaryQuery, createPrimaryClientFactory } = require("./sandboxKeyControlPlane");
+const { createSandboxAccountAuthority } = require("./sandboxAccountAuthority");
+
+// Unmounted. The caller must independently prove the effective primary/role
+// identities, protect credentials and enforce service/socket limits.
+const GUARD = `SELECT NOT EXISTS (
+  SELECT 1 FROM unnest(ARRAY['users','developer_project_test_accounts','developer_projects','developer_accounts']) AS t(name)
+  WHERE has_table_privilege(current_user, name, 'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+     OR has_any_column_privilege(current_user, name, 'INSERT,UPDATE,REFERENCES')
+) AND NOT EXISTS (
+  SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+  WHERE n.nspname = 'public' AND c.relkind IN ('r','p','v','m','f')
+    AND c.relname NOT IN ('users','developer_project_test_accounts','developer_projects','developer_accounts')
+    AND (has_table_privilege(current_user, c.oid, 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+         OR has_any_column_privilege(current_user, c.oid, 'SELECT,INSERT,UPDATE,REFERENCES'))
+) AND NOT EXISTS (
+  SELECT 1 FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid JOIN pg_namespace n ON n.oid = c.relnamespace
+  WHERE n.nspname = 'public' AND a.attnum > 0 AND NOT a.attisdropped
+    AND c.relname IN ('users','developer_project_test_accounts','developer_projects','developer_accounts')
+    AND has_column_privilege(current_user, c.oid, a.attnum, 'SELECT')
+    AND NOT ((c.relname = 'users' AND a.attname = ANY(ARRAY['id','username','email','is_sandbox_test_account','sandbox_test_account_expires_at']))
+      OR (c.relname = 'developer_project_test_accounts' AND a.attname = ANY(ARRAY['developer_project_id','user_id','status']))
+      OR (c.relname = 'developer_projects' AND a.attname = ANY(ARRAY['id','developer_account_id','status']))
+      OR (c.relname = 'developer_accounts' AND a.attname = ANY(ARRAY['id','status'])))
+) AS safe`;
+function createSandboxAccountControlPlane({ connectionString, Client, timeoutMs = 3000 } = {}) {
+  const createClient = createPrimaryClientFactory({ connectionString, Client, timeoutMs });
+  const primaryQuery = createPrimaryQuery({ createClient, timeoutMs });
+  const query = async (sql, params) => {
+    const wrapped = `WITH guard AS (${GUARD}) SELECT guard.safe, result.* FROM guard LEFT JOIN LATERAL (${sql}) result ON guard.safe`;
+    const response = await primaryQuery(wrapped, params);
+    if (!response || !Array.isArray(response.rows) || response.rows.length < 1 || response.rows.some((row) => row.safe !== true)) throw new Error("Sandbox account authority unavailable.");
+    return { rows: response.rows.filter((row) => row.project_id !== null).map(({ safe, ...row }) => row) };
+  };
+  return createSandboxAccountAuthority({ query });
+}
+module.exports = { createSandboxAccountControlPlane };
