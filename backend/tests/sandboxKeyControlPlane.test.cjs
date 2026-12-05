@@ -5,7 +5,7 @@ const fs = require("node:fs/promises");
 const os = require("node:os");
 const path = require("node:path");
 const crypto = require("node:crypto");
-const { startSandboxKeyControlPlane, createPrimaryQuery } = require("../src/services/sandboxKeyControlPlane");
+const { startSandboxKeyControlPlane, createPrimaryQuery, createPrimaryClientFactory } = require("../src/services/sandboxKeyControlPlane");
 const { createSandboxKeyClient } = require("../src/services/sandboxKeyTransport");
 const token = "T".repeat(43);
 const raw = "gpk_sbx_" + "a".repeat(43);
@@ -18,6 +18,7 @@ function clients(state) {
     query: async (sql, params) => {
       state.queries.push(sql);
       if (sql.startsWith("SELECT pg_is_in_recovery")) return { rows: [{ is_replica: !!state.replica }] };
+      if (sql.startsWith("SELECT r.rolsuper")) return { rows: [{ rolsuper: false, rolcreatedb: false, rolcreaterole: false, rolreplication: false, rolbypassrls: false, elevated_member: false, can_write: !!state.canWrite }] };
       if (sql.includes("FROM developer_api_keys")) {
         assert.deepEqual(params, [hash]);
         return { rows: state.revoked ? [] : [row] };
@@ -31,7 +32,8 @@ test("private socket composes fresh primary reads, hash parity and immediate rev
   await fs.chmod(dir, 0o710);
   t.after(() => fs.rm(dir, { force: true, recursive: true }));
   const state = { queries: [] };
-  const { server, socketPath } = await startSandboxKeyControlPlane({ directory: dir, groupId: process.getgid(), token, pepper, createClient: clients(state) });
+  class SyntheticClient { constructor() { return clients(state)(); } }
+  const { server, socketPath } = await startSandboxKeyControlPlane({ directory: dir, groupId: process.getgid(), token, pepper, connectionString: "synthetic", Client: SyntheticClient });
   t.after(() => new Promise((resolve) => server.close(resolve)));
   const lookup = createSandboxKeyClient({ socketPath, token });
   assert.equal((await lookup(raw)).projectId, "2");
@@ -51,4 +53,17 @@ test("replicas, reused clients and query failures fail closed without leaking de
   await assert.rejects(reused("SELECT 1", []), /unavailable/);
   const unavailable = createPrimaryQuery({ createClient: () => ({ connect: async () => { throw new Error(raw); }, query: async () => {}, end: async () => {} }) });
   await assert.rejects(unavailable("SELECT 1", []), (error) => !error.message.includes(raw));
+});
+
+test("sets bounded client/server timeouts and rejects write-capable roles", async () => {
+  let options;
+  class SyntheticClient { constructor(value) { options = value; return clients({ queries: [] })(); } }
+  createPrimaryClientFactory({ connectionString: "synthetic", Client: SyntheticClient, timeoutMs: 500 })();
+  assert.equal(options.connectionTimeoutMillis, 500);
+  assert.equal(options.query_timeout, 500);
+  assert.equal(options.statement_timeout, 500);
+  assert.equal(options.idle_in_transaction_session_timeout, 500);
+  const state = { queries: [], canWrite: true };
+  await assert.rejects(createPrimaryQuery({ createClient: clients(state) })("SELECT 1", []), /unavailable/);
+  assert.ok(state.queries.includes("ROLLBACK"));
 });

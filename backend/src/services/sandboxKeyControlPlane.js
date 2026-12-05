@@ -22,6 +22,15 @@ function createPrimaryQuery({ createClient }) {
       transactionStarted = true;
       const primary = await client.query("SELECT pg_is_in_recovery() AS is_replica");
       if (!primary || !Array.isArray(primary.rows) || primary.rows.length !== 1 || primary.rows[0].is_replica !== false) throw new Error("not a primary");
+      const privileges = await client.query(`SELECT r.rolsuper, r.rolcreatedb, r.rolcreaterole, r.rolreplication, r.rolbypassrls,
+        EXISTS (SELECT 1 FROM pg_roles p WHERE (p.rolsuper OR p.rolcreatedb OR p.rolcreaterole OR p.rolreplication OR p.rolbypassrls)
+          AND pg_has_role(current_user, p.oid, 'MEMBER')) AS elevated_member,
+        EXISTS (SELECT 1 FROM unnest(ARRAY['developer_api_keys', 'developer_projects', 'developer_accounts']) AS t(name)
+          WHERE has_table_privilege(current_user, name, 'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+             OR has_any_column_privilege(current_user, name, 'INSERT,UPDATE,REFERENCES')) AS can_write
+        FROM pg_roles r WHERE r.rolname = current_user`);
+      const role = privileges?.rows?.length === 1 ? privileges.rows[0] : null;
+      if (!role || ["rolsuper", "rolcreatedb", "rolcreaterole", "rolreplication", "rolbypassrls", "elevated_member", "can_write"].some((field) => role[field] !== false)) throw new Error("unsafe role");
       const result = await client.query(sql, params);
       await client.query("COMMIT");
       transactionStarted = false;
@@ -35,12 +44,22 @@ function createPrimaryQuery({ createClient }) {
   };
 }
 
+// Construct clients with bounded connection, query and server-side statement
+// timeouts. A fresh Client is required per authorization; never use a pool.
+function createPrimaryClientFactory({ connectionString, Client, timeoutMs = 3000 }) {
+  if (typeof connectionString !== "string" || !connectionString || typeof Client !== "function" ||
+      !Number.isSafeInteger(timeoutMs) || timeoutMs < 100 || timeoutMs > 30000) throw new TypeError("Invalid primary client configuration.");
+  return () => new Client({ connectionString, connectionTimeoutMillis: timeoutMs,
+    query_timeout: timeoutMs, statement_timeout: timeoutMs, idle_in_transaction_session_timeout: timeoutMs });
+}
+
 // Explicit startup only: this module does not mount routes or start itself.
-async function startSandboxKeyControlPlane({ directory, groupId, token, pepper, createClient, timeoutMs = 3000 }) {
+async function startSandboxKeyControlPlane({ directory, groupId, token, pepper, connectionString, Client, timeoutMs = 3000 }) {
+  const createClient = createPrimaryClientFactory({ connectionString, Client, timeoutMs });
   const query = createPrimaryQuery({ createClient });
   const authorize = createSandboxKeyAuthorization({ query });
   const hashKey = createSandboxKeyHasher({ pepper, maxConcurrent: 1 });
   const handler = createSandboxKeyHandler({ token, hashKey, authorize, maxConcurrent: 8, timeoutMs });
   return startSandboxKeyListener({ directory, groupId, handler, timeoutMs });
 }
-module.exports = { createPrimaryQuery, startSandboxKeyControlPlane };
+module.exports = { createPrimaryQuery, createPrimaryClientFactory, startSandboxKeyControlPlane };
