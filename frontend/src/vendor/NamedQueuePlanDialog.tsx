@@ -518,7 +518,7 @@ export function NamedQueuePlanDialog({
         }
         description="Resources keep configured durations and recorded identities. Availability is provisional until Call."
         onClose={close}
-        bodyOverlay={v4Options ? <RequestHoursNotice key={requestHoursNoticeKey({scope: availabilityScope, window: v4Options.serviceHoursWindow, state: hoursReadFailed ? "read_failed" : hoursFit?.state, message: hoursIssue})} message={hoursIssue} closesLabel={hoursFit && "closesLabel" in hoursFit ? hoursFit.closesLabel : undefined} remainingMs={hoursFit?.state === "open" ? hoursFit.remainingMs : undefined} duration={hoursFit?.state === "open" ? hoursFit.duration : undefined} /> : null}
+        bodyOverlay={v4Options && selectedResources.length > 0 ? <RequestHoursNotice key={requestHoursNoticeKey({scope: availabilityScope, window: v4Options.serviceHoursWindow, state: hoursReadFailed ? "read_failed" : hoursFit?.state, message: hoursIssue})} message={hoursIssue} closesLabel={hoursFit && "closesLabel" in hoursFit ? hoursFit.closesLabel : undefined} remainingMs={hoursFit?.state === "open" ? hoursFit.remainingMs : undefined} duration={hoursFit?.state === "open" ? hoursFit.duration : undefined} /> : null}
         footer={
           <>
             <Button

@@ -88,6 +88,6 @@ test('the dialog clock stays pure across a fresh hours anchor and includes respo
 
 test('hours notices remain mounted for hidden fixed-duration selections',()=>{
  const source=require('node:fs').readFileSync(require('node:path').join(__dirname,'../src/vendor/NamedQueuePlanDialog.tsx'),'utf8');
- assert.match(source,/bodyOverlay=\{v4Options \? <RequestHoursNotice/);
+ assert.match(source,/bodyOverlay=\{v4Options && selectedResources\.length > 0 \? <RequestHoursNotice/);
  assert.doesNotMatch(source,/bodyOverlay=\{v4Options && durationPolicy/);
 });
