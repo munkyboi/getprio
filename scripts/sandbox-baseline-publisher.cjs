@@ -1,0 +1,44 @@
+"use strict";
+// Fixture-only publication exercise. Never an operator or production publisher.
+const fs = require("node:fs"); const path = require("node:path"); const crypto = require("node:crypto");
+const BASE = path.resolve(__dirname, "../.sandbox-baseline-fixtures");
+const hash = (value) => crypto.createHash("sha256").update(value).digest("hex");
+function fixtureDirectory(directory) {
+  if (typeof process.getuid !== "function" || process.getuid() === 0 || typeof directory !== "string" || path.dirname(path.resolve(directory)) !== BASE || !path.basename(directory).startsWith("fixture-")) throw new Error();
+  for (const item of [BASE, directory]) {
+    const stat = fs.lstatSync(item);
+    if (!stat.isDirectory() || stat.isSymbolicLink() || stat.uid !== process.getuid() || (stat.mode & 0o077) !== 0) throw new Error();
+  }
+  if (fs.readFileSync(path.join(directory, ".fixture"), "utf8") !== "sandbox-baseline-fixture-v1") throw new Error();
+}
+function publishFixture({ directory, raw, previousDigest }) {
+  let lock; let lockPath; let tempPath;
+  try {
+    fixtureDirectory(directory);
+    if (typeof raw !== "string" || Buffer.byteLength(raw) > 4096 || JSON.stringify(JSON.parse(raw)) !== raw ||
+        (previousDigest !== null && (typeof previousDigest !== "string" || !/^[a-f0-9]{64}$/.test(previousDigest)))) throw new Error();
+    const dest = path.join(directory, "baseline.json"); lockPath = path.join(directory, ".publish.lock");
+    lock = fs.openSync(lockPath, fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_WRONLY | fs.constants.O_NOFOLLOW, 0o600);
+    const previous = () => {
+      try {
+        const st = fs.lstatSync(dest);
+        if (!st.isFile() || st.isSymbolicLink() || st.uid !== process.getuid() || (st.mode & 0o077) !== 0 || st.nlink !== 1) throw new Error();
+        return hash(fs.readFileSync(dest));
+      } catch (error) { if (error.code === "ENOENT") return null; throw error; }
+    };
+    if (previous() !== previousDigest) throw new Error();
+    tempPath = path.join(directory, `.baseline-${crypto.randomBytes(16).toString("hex")}`);
+    const fd = fs.openSync(tempPath, fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_WRONLY | fs.constants.O_NOFOLLOW, 0o600);
+    try { fs.writeFileSync(fd, raw); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+    fixtureDirectory(directory);
+    if (previous() !== previousDigest) throw new Error();
+    fs.renameSync(tempPath, dest); tempPath = undefined;
+    return hash(raw);
+  } catch {
+    throw new Error("Sandbox baseline fixture publication failed.");
+  } finally {
+    if (tempPath) { try { fs.unlinkSync(tempPath); } catch {} }
+    if (lock !== undefined) { try { fs.closeSync(lock); } catch {} try { fs.unlinkSync(lockPath); } catch {} }
+  }
+}
+module.exports = { publishFixture, BASE };
