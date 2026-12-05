@@ -63,3 +63,12 @@ test('database check requires an explicit target and refuses PG environment over
   }
   assert.throws(() => assertExplicitDatabaseTarget('postgresql://user@host:5432/app', [{ PGHOST: 'other' }]));
 });
+
+test('privileged schema execution remains disabled', async () => {
+  const { assertTargetSchema } = require('../production-deploy-preflight.cjs');
+  const original = process.geteuid;
+  try {
+    process.geteuid = () => 0;
+    await assert.rejects(assertTargetSchema('/not-used', '/not-used', {}), /not integrated/);
+  } finally { process.geteuid = original; }
+});
