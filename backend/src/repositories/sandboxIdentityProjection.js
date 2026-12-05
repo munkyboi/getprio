@@ -13,11 +13,13 @@ function createSandboxIdentityProjection({ connect }) {
         BigInt(identity.createdByUserId) > MAX_BIGINT) throw new Error("Sandbox identity projection failed.");
     let client;
     let started = false;
+    let beginAttempted = false;
     let committing = false;
     let discard = false;
     try {
       client = await connect();
       if (!client || typeof client.query !== "function" || typeof client.release !== "function") throw new Error("invalid client");
+      beginAttempted = true;
       await client.query("BEGIN");
       started = true;
       await client.query(`INSERT INTO sandbox_project_identity (project_id) VALUES ($1)
@@ -36,7 +38,7 @@ function createSandboxIdentityProjection({ connect }) {
       committing = false;
       started = false;
     } catch {
-      if (committing) discard = true; // Commit outcome may be unknown; retry is idempotent.
+      if (committing || (beginAttempted && !started)) discard = true; // Transaction outcome may be unknown.
       if (started) { try { await client.query("ROLLBACK"); } catch { discard = true; } }
       throw new Error("Sandbox identity projection failed.");
     } finally {

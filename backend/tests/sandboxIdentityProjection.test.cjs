@@ -39,7 +39,7 @@ test("sanitizes database failures", async () => {
 });
 
 test("discards pooled connection when rollback fails or commit outcome is uncertain", async () => {
-  for (const failure of ["ROLLBACK", "COMMIT"]) {
+  for (const failure of ["BEGIN", "ROLLBACK", "COMMIT"]) {
     let releasedWith;
     const client = { query: async (sql) => {
       if (sql === failure) throw new Error("sensitive failure");
