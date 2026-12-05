@@ -24,6 +24,9 @@ test('effective legacy configuration follows dotenv override precedence and fail
   assert.throws(() => assertLegacyConfig(effectiveEnvironment({ JWT_SECRET: jwt }, [{ LEGACY_SHARED_SECRET_COMPATIBILITY: 'true' }, {}, { LEGACY_SHARED_SECRET_COMPATIBILITY: 'false' }, {}])));
   assert.throws(() => assertLegacyConfig({ ...effective, MFA_RECOVERY_PEPPER: 'different' }));
   assert.throws(() => assertLegacyConfig({ ...effective, SANDBOX_ISOLATED_RUNTIME: 'true' }));
+  const isolated = effectiveEnvironment({ JWT_SECRET: jwt, SANDBOX_ISOLATED_RUNTIME: 'true' }, [{ LEGACY_SHARED_SECRET_COMPATIBILITY: 'true' }, {}, { SANDBOX_ISOLATED_RUNTIME: 'false' }, {}]);
+  assert.equal(isolated.SANDBOX_ISOLATED_RUNTIME, 'true');
+  assert.throws(() => assertLegacyConfig(isolated));
 });
 
 test('recovery directory rejects dangling symlinks', () => {

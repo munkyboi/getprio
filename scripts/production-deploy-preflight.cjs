@@ -36,6 +36,7 @@ function assertPreservedRoot(root, relative) {
 
 function effectiveEnvironment(inherited, files) {
   const effective = { ...inherited };
+  if (inherited.SANDBOX_ISOLATED_RUNTIME === 'true') return effective;
   for (const values of files.slice(0, 2)) {
     for (const [key, value] of Object.entries(values)) if (effective[key] === undefined) effective[key] = value;
   }
