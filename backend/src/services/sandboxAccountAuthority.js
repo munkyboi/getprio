@@ -4,12 +4,12 @@
 // this does not verify passwords, create sessions or establish a trust boundary.
 const IDENTIFIER = /^(?:sb_[a-z0-9]{8}|sb-[a-z0-9]{8}@test\.getprio\.invalid|test-[a-z0-9-]+@sandbox\.invalid)$/;
 const SQL = `SELECT ta.developer_project_id::text AS project_id, ta.user_id::text AS user_id,
-       u.is_sandbox_test_account, u.sandbox_test_account_expires_at > statement_timestamp() AS unexpired,
+       u.is_sandbox_test_account, u.sandbox_test_account_expires_at > pg_catalog.statement_timestamp() AS unexpired,
        p.status = 'active' AS project_active, a.status = 'active' AS developer_active
-  FROM developer_project_test_accounts ta JOIN users u ON u.id = ta.user_id
-  LEFT JOIN developer_projects p ON p.id = ta.developer_project_id
-  LEFT JOIN developer_accounts a ON a.id = p.developer_account_id
- WHERE ta.status = 'active' AND (LOWER(u.email) = $1 OR LOWER(u.username) = $1)
+  FROM public.developer_project_test_accounts ta JOIN public.users u ON u.id = ta.user_id
+  LEFT JOIN public.developer_projects p ON p.id = ta.developer_project_id
+  LEFT JOIN public.developer_accounts a ON a.id = p.developer_account_id
+ WHERE ta.status = 'active' AND (pg_catalog.lower(u.email) = $1 OR pg_catalog.lower(u.username) = $1)
  LIMIT 2`;
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const id = /^[1-9][0-9]*$/;
