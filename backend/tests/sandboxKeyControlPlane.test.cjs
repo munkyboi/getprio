@@ -1,0 +1,54 @@
+"use strict";
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs/promises");
+const os = require("node:os");
+const path = require("node:path");
+const crypto = require("node:crypto");
+const { startSandboxKeyControlPlane, createPrimaryQuery } = require("../src/services/sandboxKeyControlPlane");
+const { createSandboxKeyClient } = require("../src/services/sandboxKeyTransport");
+const token = "T".repeat(43);
+const raw = "gpk_sbx_" + "a".repeat(43);
+const pepper = "synthetic-pepper";
+const hash = crypto.scryptSync(raw, pepper, 32).toString("hex");
+const row = { id: 1, developer_project_id: 2, created_by_user_id: 3, scopes: ["read"], profile_slugs: [] };
+function clients(state) {
+  return () => ({
+    connect: async () => {}, end: async () => {},
+    query: async (sql, params) => {
+      state.queries.push(sql);
+      if (sql.startsWith("SELECT pg_is_in_recovery")) return { rows: [{ is_replica: !!state.replica }] };
+      if (sql.includes("FROM developer_api_keys")) {
+        assert.deepEqual(params, [hash]);
+        return { rows: state.revoked ? [] : [row] };
+      }
+      return { rows: [] };
+    }
+  });
+}
+test("private socket composes fresh primary reads, hash parity and immediate revocation", async (t) => {
+  const dir = await fs.mkdtemp(path.join(await fs.realpath(os.tmpdir()), "sandbox-control-"));
+  await fs.chmod(dir, 0o710);
+  t.after(() => fs.rm(dir, { force: true, recursive: true }));
+  const state = { queries: [] };
+  const { server, socketPath } = await startSandboxKeyControlPlane({ directory: dir, groupId: process.getgid(), token, pepper, createClient: clients(state) });
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  const lookup = createSandboxKeyClient({ socketPath, token });
+  assert.equal((await lookup(raw)).projectId, "2");
+  state.revoked = true;
+  assert.equal(await lookup(raw), null);
+  assert.equal(state.queries.filter((sql) => sql.startsWith("BEGIN")).length, 2);
+  assert.equal(state.queries.filter((sql) => sql === "COMMIT").length, 2);
+});
+test("replicas, reused clients and query failures fail closed without leaking details", async () => {
+  const state = { replica: true, queries: [] };
+  const query = createPrimaryQuery({ createClient: clients(state) });
+  await assert.rejects(query("SELECT secret", [raw]), (error) => !error.message.includes(raw));
+  assert.ok(state.queries.includes("ROLLBACK"));
+  const client = clients({ queries: [] })();
+  const reused = createPrimaryQuery({ createClient: () => client });
+  await reused("SELECT 1", []);
+  await assert.rejects(reused("SELECT 1", []), /unavailable/);
+  const unavailable = createPrimaryQuery({ createClient: () => ({ connect: async () => { throw new Error(raw); }, query: async () => {}, end: async () => {} }) });
+  await assert.rejects(unavailable("SELECT 1", []), (error) => !error.message.includes(raw));
+});
