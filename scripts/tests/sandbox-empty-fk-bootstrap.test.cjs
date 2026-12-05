@@ -26,6 +26,10 @@ INSERT INTO developer_projects VALUES ('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa');
 INSERT INTO developer_api_keys VALUES ('bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb');`;
 const project = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
 const key = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb";
+function startOwnedCluster({ register, cleanup, start }) {
+  register(cleanup);
+  return start();
+}
 function cleanupOwnedCluster({ identify, expected, stop, remove }) {
   let actual;
   try { actual = identify(); } catch { return false; }
@@ -34,6 +38,17 @@ function cleanupOwnedCluster({ identify, expected, stop, remove }) {
   remove();
   return true;
 }
+test("cleanup is registered before an uncertain startup", () => {
+  let cleanup;
+  let actions = 0;
+  assert.throws(() => startOwnedCluster({
+    register: (handler) => { cleanup = handler; },
+    cleanup: () => cleanupOwnedCluster({ expected: "owned", identify: () => "owned", stop: () => { actions++; }, remove: () => { actions++; } }),
+    start: () => { throw new Error("startup result unavailable"); }
+  }));
+  cleanup();
+  assert.equal(actions, 2);
+});
 test("cleanup never stops or removes a cluster with unknown identity", () => {
   let actions = 0;
   const options = { expected: "owned", stop: () => { actions++; }, remove: () => { actions++; } };
@@ -58,13 +73,10 @@ test("empty sandbox bootstrap preserves data and refuses schema drift", { skip: 
   const run = (program, args, opts = {}) => spawnSync(program, args, { env, encoding: "utf8", timeout: 30000, ...opts });
   const initialized = run(initdb, ["-D", data, "-A", "trust", "--no-instructions"]);
   assert.equal(initialized.status, 0, initialized.stderr);
-  const started = run(pgctl, ["-D", data, "-l", path.join(dir, "log"), "-o", `-c listen_addresses='' -c unix_socket_directories='${socket}' -p 55432`, "-w", "start"]);
-  assert.equal(started.status, 0, started.stderr);
   const sql = (db, text) => run(psql, ["-X", "-q", "-A", "-t", "-v", "ON_ERROR_STOP=1", "-h", socket, "-p", "55432", "-U", os.userInfo().username, "-d", db], { input: text });
-  // Register immediately after successful start, before any identity probe.
-  // If identity is unknown, leave the owned fixture intact rather than risk
-  // stopping or deleting a different runtime.
-  t.after(() => cleanupOwnedCluster({
+  // Register before start: pg_ctl can time out after launching the daemon.
+  // If identity is unknown, retain the fixture instead of touching another runtime.
+  const cleanup = () => cleanupOwnedCluster({
     expected: fs.realpathSync(data),
     identify: () => {
       const check = sql("postgres", "SHOW data_directory;");
@@ -76,7 +88,10 @@ test("empty sandbox bootstrap preserves data and refuses schema drift", { skip: 
       assert.equal(stopped.status, 0, stopped.stderr);
     },
     remove: () => fs.rmSync(dir, { recursive: true, force: true })
-  }));
+  });
+  const started = startOwnedCluster({ register: (handler) => t.after(handler), cleanup,
+    start: () => run(pgctl, ["-D", data, "-l", path.join(dir, "log"), "-o", `-c listen_addresses='' -c unix_socket_directories='${socket}' -p 55432`, "-w", "start"]) });
+  assert.equal(started.status, 0, started.stderr);
   const identity = sql("postgres", "SHOW data_directory;");
   assert.equal(identity.status, 0, identity.stderr);
   assert.equal(fs.realpathSync(identity.stdout.trim()), fs.realpathSync(data));
