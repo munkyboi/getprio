@@ -11,6 +11,15 @@ function fixtureDirectory(directory) {
   }
   if (fs.readFileSync(path.join(directory, ".fixture"), "utf8") !== "sandbox-baseline-fixture-v1") throw new Error();
 }
+function syncDirectory(directory) {
+  const expected = fs.lstatSync(directory);
+  const fd = fs.openSync(directory, fs.constants.O_RDONLY | fs.constants.O_DIRECTORY | fs.constants.O_NOFOLLOW);
+  try {
+    const opened = fs.fstatSync(fd);
+    if (!opened.isDirectory() || opened.dev !== expected.dev || opened.ino !== expected.ino) throw new Error();
+    fs.fsyncSync(fd);
+  } finally { fs.closeSync(fd); }
+}
 function publishFixture({ directory, raw, previousDigest }) {
   let lock; let lockPath; let lockIdentity; let tempPath; let tempIdentity; let backupPath; let backupIdentity; let result; let failed = false;
   try {
@@ -34,6 +43,7 @@ function publishFixture({ directory, raw, previousDigest }) {
       backupPath = path.join(directory, `.backup-${crypto.randomBytes(16).toString("hex")}`);
       const backup = fs.openSync(backupPath, fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_WRONLY | fs.constants.O_NOFOLLOW, 0o600);
       try { backupIdentity = fs.fstatSync(backup); fs.writeFileSync(backup, old); fs.fsyncSync(backup); } finally { fs.closeSync(backup); }
+      syncDirectory(directory);
     }
     tempPath = path.join(directory, `.baseline-${crypto.randomBytes(16).toString("hex")}`);
     const fd = fs.openSync(tempPath, fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_WRONLY | fs.constants.O_NOFOLLOW, 0o600);
@@ -59,15 +69,10 @@ function publishFixture({ directory, raw, previousDigest }) {
         fs.renameSync(backupPath, dest); backupPath = undefined;
         if (previous() !== previousDigest) throw new Error();
       }
+      syncDirectory(directory);
       throw new Error();
     }
-    const directoryIdentity = fs.lstatSync(directory);
-    const directoryFd = fs.openSync(directory, fs.constants.O_RDONLY | fs.constants.O_DIRECTORY | fs.constants.O_NOFOLLOW);
-    try {
-      const opened = fs.fstatSync(directoryFd);
-      if (!opened.isDirectory() || opened.dev !== directoryIdentity.dev || opened.ino !== directoryIdentity.ino) throw new Error();
-      fs.fsyncSync(directoryFd);
-    } finally { fs.closeSync(directoryFd); }
+    syncDirectory(directory);
     result = hash(raw);
   } catch {
     failed = true;

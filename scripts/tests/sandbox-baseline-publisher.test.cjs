@@ -46,3 +46,10 @@ test("restores prior fixture baseline after detected substitution", (t) => {
   try { assert.throws(() => publishFixture({ directory, raw: '{"new":true}', previousDigest: digest })); assert.equal(fs.readFileSync(path.join(directory, "baseline.json"), "utf8"), '{"old":true}'); assert.ok(fs.readdirSync(directory).some((name) => name.startsWith('.quarantine-'))); }
   finally { fs.renameSync = original; }
 });
+
+test("backup directory sync failure preserves existing baseline", (t) => {
+  const directory = fixture(t); const digest = publishFixture({ directory, raw: '{"old":true}', previousDigest: null });
+  const original = fs.fsyncSync; let count = 0; fs.fsyncSync = (fd) => { if (++count === 2) throw Error("failure"); return original(fd); };
+  try { assert.throws(() => publishFixture({ directory, raw: '{"new":true}', previousDigest: digest })); assert.equal(fs.readFileSync(path.join(directory, "baseline.json"), "utf8"), '{"old":true}'); assert.ok(fs.readdirSync(directory).some((name) => name.startsWith('.backup-'))); }
+  finally { fs.fsyncSync = original; }
+});
