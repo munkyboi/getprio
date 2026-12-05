@@ -104,8 +104,9 @@ def command():
 def main():
     if os.geteuid() != 0:
         raise ValueError('root required')
-    args, env = command()
-    os.execve(args[0], args, env)
+    # Refuse root execution until lock-held source/dependency identity and the
+    # producer trust chain are integrated and independently verified.
+    raise ValueError('trusted producer chain is not installed')
 
 
 if __name__ == '__main__':

@@ -30,6 +30,11 @@ class SupervisorTest(unittest.TestCase):
         with patch.object(module, 'secure_read_manifest', return_value=manifest()), patch.object(module, 'verify_pin', side_effect=FileNotFoundError):
             with self.assertRaises(FileNotFoundError): module.command()
 
+    def test_root_is_also_refused_until_trust_chain_exists(self):
+        with patch.object(module.os, 'geteuid', return_value=0), patch.object(module.os, 'execve') as execute:
+            with self.assertRaises(ValueError): module.main()
+            execute.assert_not_called()
+
     def test_nonroot_never_attempts_exec(self):
         with patch.object(module.os, 'geteuid', return_value=1000), patch.object(module.os, 'execve') as execute:
             with self.assertRaises(ValueError): module.main()
