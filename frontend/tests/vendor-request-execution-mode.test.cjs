@@ -35,7 +35,7 @@ test('sequential duration sums selected resources and tightens closing bounds', 
   assert.equal(parallel.countBounds.max,4);
   assert.equal(sequential.state,'open');
   assert.equal(sequential.duration,360);
-  assert.equal(sequential.countBounds.max,1);
+  assert.equal(sequential.countBounds,null);
   assert.match(sequential.message,/shorter duration/);
   assert.equal(JSON.stringify(initial),JSON.stringify(rows()));
   assert.equal(requestDurationFit(initial,{...options,workflow:{mode:'multi_station',stages:[]}},0,0,'sequential').state,'unknown');
@@ -71,4 +71,15 @@ test('V4 draft save sends selected scheduling mode; legacy save omits it', async
   context.editor={plan:{id:'legacy',contractVersion:3,planRevision:2}};
   await context.exports.save(draft);
   assert.equal('executionMode' in sent[1].body,false);
+});
+
+
+test('back-to-back accepts differing valid policies without a common count intersection', () => {
+  const fixed = {...policy, revision:'fixed', mode:'fixed',visible:false,minCount:1,maxCount:1,defaultCount:1};
+  const longer = {...policy, revision:'longer', minCount:3,maxCount:6,defaultCount:3};
+  const choices = {...options,services:[{id:'courts',durationPolicy:fixed,extras:[]},{id:'coaches',durationPolicy:longer,extras:[]}]};
+  const selections = [{serviceSelectionId:'a',serviceId:'courts',courts:[{...resource('a','1'),durationPolicyRevision:'fixed'}]},{serviceSelectionId:'b',serviceId:'coaches',courts:[{...resource('b','3'),durationPolicyRevision:'longer'}]}];
+  assert.equal(requestDurationFit(selections,choices,0,0,'sequential').state,'open');
+  assert.equal(requestDurationFit(selections,choices,0,0,'sequential').duration,240);
+  assert.equal(requestDurationFit(selections,choices,0,0,'parallel').state,'incompatible');
 });

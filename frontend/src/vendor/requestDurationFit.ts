@@ -50,6 +50,12 @@ export function requestDurationFit(rows: NamedQueueServiceDraft[], options: Queu
   if (!Number.isSafeInteger(base) || base<=0 || (Number.isFinite(duration) && !Number.isSafeInteger(duration))) return unknown;
   let closesLabel: string;
   try { closesLabel = new Intl.DateTimeFormat(undefined,{hour:"numeric",minute:"2-digit",timeZone:window.timezone}).format(new Date(closes)); } catch {return unknown;}
+  // Sequential resources retain independent counts and policy bounds. A shared
+  // intersection is only meaningful when all selections use the same count.
+  if (executionMode === "sequential") {
+    if (resources.some(resource => resource.base > remaining)) return {state:"no_fit" as const,message:"There isn't enough time for this request before closing. Save it as a draft or choose different resources.",closesLabel,remaining,remainingMs,policies};
+    return {state:"open" as const,message:Number.isFinite(duration)&&duration<=remaining?undefined:Number.isFinite(duration)?"There isn't enough time before closing. Choose a shorter duration.":"Enter a valid duration to check whether this request fits before closing.",closesLabel,remaining,remainingMs,policies,countBounds:null,duration,maximumMinutes:remaining};
+  }
   if (!countPolicyIntersection(policies)) return {state:"incompatible" as const,message:"These resources need different durations. Review your selections.",closesLabel,remaining,remainingMs,policies};
   const countBounds=countPolicyIntersection(policies,Math.floor(remaining/base));
   if(!countBounds) return {state:"no_fit" as const,message:"There isn't enough time for this request before closing. Save it as a draft or choose different resources.",closesLabel,remaining,remainingMs,policies};
