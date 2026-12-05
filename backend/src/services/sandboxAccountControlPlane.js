@@ -7,6 +7,16 @@ const { createSandboxAccountAuthority } = require("./sandboxAccountAuthority");
 const GUARD = `SELECT current_schemas(false) = ARRAY['public']::name[]
  AND pg_my_temp_schema() = 0
  AND NOT has_schema_privilege(current_user, 'public', 'CREATE')
+ AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_roles r WHERE r.rolname = ANY(ARRAY[
+   'pg_read_all_data','pg_write_all_data','pg_read_server_files','pg_write_server_files',
+   'pg_execute_server_program','pg_signal_backend','pg_monitor','pg_read_all_settings',
+   'pg_read_all_stats','pg_stat_scan_tables','pg_checkpoint','pg_maintain','pg_create_subscription'
+ ]) AND pg_catalog.pg_has_role(current_user, r.oid, 'MEMBER'))
+ AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
+   WHERE n.nspname = 'pg_catalog' AND p.proname = ANY(ARRAY['pg_read_file','pg_read_binary_file',
+     'pg_ls_dir','pg_stat_file','lo_import','lo_export','pg_reload_conf','pg_rotate_logfile',
+     'pg_create_restore_point','pg_switch_wal','pg_backup_start','pg_backup_stop','pg_promote'])
+   AND pg_catalog.has_function_privilege(current_user, p.oid, 'EXECUTE'))
  AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_namespace n WHERE n.nspname NOT IN ('public','pg_catalog','information_schema')
    AND n.nspname NOT LIKE 'pg_toast%' AND n.nspname NOT LIKE 'pg_temp_%'
    AND (has_schema_privilege(current_user, n.oid, 'USAGE') OR has_schema_privilege(current_user, n.oid, 'CREATE')))
