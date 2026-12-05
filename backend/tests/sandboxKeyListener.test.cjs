@@ -62,14 +62,18 @@ test("closes incomplete trickled headers by an absolute deadline", async (t) => 
   const { server, socketPath } = await startSandboxKeyListener({ directory, groupId: process.getgid(), handler: handler(), timeoutMs: 100, maxConnections: 1 });
   t.after(() => new Promise((resolve) => server.close(resolve)));
   const socket = net.createConnection(socketPath);
+  let unexpectedError;
+  socket.on("error", (error) => { if (error.code !== "EPIPE") unexpectedError = error; });
   await new Promise((resolve) => socket.once("connect", resolve));
   socket.write("POST /authorize HTTP/1.1\r\n");
   const closed = new Promise((resolve) => socket.once("close", resolve));
-  const trickle = setInterval(() => socket.write("x"), 20);
+  const trickle = setInterval(() => { if (!socket.destroyed) socket.write("x"); }, 20);
+  socket.once("close", () => clearInterval(trickle));
   const didClose = await Promise.race([closed.then(() => true), new Promise((resolve) => setTimeout(() => resolve(false), 700))]);
   clearInterval(trickle);
   socket.destroy();
   assert.equal(didClose, true);
+  assert.equal(unexpectedError, undefined);
   // A normal request can use the released connection slot.
   assert.deepEqual(await createSandboxKeyClient({ socketPath, token })(raw), result);
 });
