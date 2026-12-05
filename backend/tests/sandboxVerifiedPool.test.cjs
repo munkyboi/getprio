@@ -2,7 +2,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { createSandboxVerifiedPool } = require("../src/services/sandboxVerifiedPool");
-const baseline = { clusterId: "11", databaseId: "22", roleId: "33", productionClusterId: "11", productionDatabaseId: "44" };
+const baseline = { clusterId: "11", databaseId: "22", roleId: "33", productionClusterId: "11", productionDatabaseId: "44", expiresAt: Date.now() + 60000 };
 const good = { cluster_id: "11", database_id: "22", role_id: "33", rolsuper: false, rolcreatedb: false, rolcreaterole: false, rolreplication: false, rolbypassrls: false, replica: false, can_create: false, inherited_elevated: false };
 function fixture() {
   const calls = []; let state = { ...good }; let policy = { ...baseline };
@@ -27,4 +27,8 @@ test("rejects changed baseline and releases its checked-out client", async () =>
 test("destroys checked-out client if baseline cannot be loaded", async () => {
   let destroyed = false; const pool = { async connect() { return { release(value) { destroyed = value === true; } }; }, async end() {} }; const wrapper = createSandboxVerifiedPool({ pool, loadBaseline: async () => { throw Error("private"); } });
   await assert.rejects(wrapper.connect(), { message: "Sandbox database connection unavailable." }); assert.equal(destroyed, true);
+});
+
+test("destroys client if baseline expires while identity is checked", async () => {
+  const f = fixture(); f.setPolicy({ ...baseline, expiresAt: Date.now() - 1 }); await assert.rejects(f.wrapper.connect()); assert.deepEqual(f.calls.at(-1), ["release", true]);
 });

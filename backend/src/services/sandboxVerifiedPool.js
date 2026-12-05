@@ -14,6 +14,7 @@ function createSandboxVerifiedPool({ pool, loadBaseline }) {
       if (!client || typeof client.release !== "function") throw new Error();
       const baseline = await loadBaseline();
       await verifySandboxConnection(client, baseline);
+      if (!Number.isSafeInteger(baseline.expiresAt) || baseline.expiresAt <= Date.now()) throw new Error();
       return client;
     } catch {
       if (client && typeof client.release === "function") { try { client.release(true); } catch { /* Failure remains generic. */ } }
