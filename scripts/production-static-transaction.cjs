@@ -65,6 +65,7 @@ function validateContext(ctx) {
   return {root,stage,state:path.join(root,'state')};
 }
 function stagedInventory(ctx) {
+  if(!same(fs.readdirSync(ctx.stage).sort(),Object.keys(SURFACES).sort())) throw Error('Unexpected stage surface inventory');
   const entries=[];
   for(const surface of Object.keys(SURFACES)) {
     const src=dirPath(ctx.stage,surface), files=enumerate(src);

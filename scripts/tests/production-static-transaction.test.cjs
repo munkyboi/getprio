@@ -43,3 +43,7 @@ test('stale or active cooperative lock preserves data',()=>{
 test('requires an index for each surface before transaction creation',()=>{
  const c=fixture();try{fs.unlinkSync(path.join(c.stage,'developer/index.html'));assert.throws(()=>setup(c),/index missing/);assert.equal(fs.existsSync(c.state),false);}finally{fs.rmSync(c.root,{recursive:true,force:true});}
 });
+
+test('rejects extra staged surface before transaction creation',()=>{
+ const c=fixture();try{fs.mkdirSync(path.join(c.stage,'unexpected'));assert.throws(()=>setup(c),/Unexpected stage surface/);assert.equal(fs.existsSync(c.state),false);}finally{fs.rmSync(c.root,{recursive:true,force:true});}
+});
