@@ -147,6 +147,24 @@ def synthetic_kill_after(value):
         os.kill(os.getpid(), signal.SIGKILL)
 
 
+def trusted_tool(name):
+    """Resolve trusted host tools without inheriting an untrusted root PATH."""
+    if name not in ('lsof', 'node', 'curl', 'ps'):
+        raise RuntimeError('unsupported system tool')
+    if os.geteuid() != 0:
+        candidate = shutil.which(name)
+        if not candidate: raise RuntimeError('required system tool unavailable')
+        return candidate
+    candidate = pathlib.Path('/usr/bin') / name
+    resolved = candidate.resolve(strict=True)
+    for item in (resolved, *resolved.parents):
+        info = os.stat(item)
+        if info.st_uid != 0 or stat.S_IMODE(info.st_mode) & 0o022:
+            raise RuntimeError('unsafe system tool ownership or permissions')
+    if not stat.S_ISREG(os.stat(resolved).st_mode): raise RuntimeError('system tool must be regular')
+    return str(resolved)
+
+
 def run_pm2(binary, args):
     result = subprocess.run([binary, *args], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60)
     if result.returncode: raise RuntimeError('PM2 command failed; outcome may be uncertain')
@@ -173,8 +191,7 @@ def verify_pm2(binary, expected_cwd, expected_executable, expected_args):
 
 
 def wait_for_stopped(binary, root, executable, arguments, old_pid, url, timeout=10):
-    lsof = shutil.which('lsof')
-    if not lsof: raise RuntimeError('listener identity tool unavailable')
+    lsof = trusted_tool('lsof')
     deadline = time.monotonic() + timeout
     while True:
         result = subprocess.run([binary, 'jlist'], capture_output=True, timeout=20, check=True)
@@ -210,13 +227,13 @@ def validate_effective_config(root, inherited):
             "&&e.mfaRecoveryPepper===e.jwtSecret&&e.developerApiKeyPepper===e.jwtSecret;"
             "process.exit(ok?0:1)")
     child_env = {'PATH': os.environ.get('PATH', '/usr/bin:/bin'), **inherited}
-    result = subprocess.run(['node', '-e', code, str(source)], cwd=root, env=child_env,
+    result = subprocess.run([trusted_tool('node'), '-e', code, str(source)], cwd=root, env=child_env,
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
     if result.returncode: raise RuntimeError('effective candidate configuration failed')
 
 
 def healthy(url):
-    result = subprocess.run(['curl', '--fail', '--silent', '--show-error', '--max-time', '5', url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=8)
+    result = subprocess.run([trusted_tool('curl'), '--fail', '--silent', '--show-error', '--max-time', '5', url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=8)
     return result.returncode == 0
 
 
@@ -232,8 +249,7 @@ def validate_health_url(url):
 
 def validate_listener(url, pm2_pid):
     port = urlsplit(url).port
-    lsof = shutil.which('lsof')
-    if not lsof: raise RuntimeError('listener identity tool unavailable')
+    lsof = trusted_tool('lsof')
     scan = subprocess.run([lsof, '-nP', '-t', f'-iTCP:{port}', '-sTCP:LISTEN'],
                           capture_output=True, timeout=10)
     if scan.returncode or not scan.stdout.strip(): raise RuntimeError('health listener unavailable')
@@ -243,7 +259,7 @@ def validate_listener(url, pm2_pid):
         current, seen = listener, set()
         while current != pm2_pid and current > 1 and current not in seen:
             seen.add(current)
-            parent = subprocess.run(['ps', '-o', 'ppid=', '-p', str(current)],
+            parent = subprocess.run([trusted_tool('ps'), '-o', 'ppid=', '-p', str(current)],
                                     capture_output=True, timeout=5)
             try: current = int(parent.stdout.strip())
             except ValueError: raise RuntimeError('listener ancestry unavailable') from None

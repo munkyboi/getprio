@@ -10,6 +10,7 @@ import subprocess
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import unittest
+from unittest import mock
 
 SCRIPT = pathlib.Path(__file__).resolve().parents[1] / 'maintenance-622-bounded.py'
 spec = importlib.util.spec_from_file_location('bounded', SCRIPT)
@@ -17,6 +18,22 @@ bounded = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(bounded)
 
 class BasicTests(unittest.TestCase):
+    def test_root_tools_ignore_path_and_reject_unsafe_executables(self):
+        good = os.stat_result((0o100755, 1, 1, 1, 0, 0, 0, 0, 0, 0))
+        unsafe = os.stat_result((0o100777, 1, 1, 1, 0, 0, 0, 0, 0, 0))
+        with mock.patch.object(bounded.os, 'geteuid', return_value=0), \
+             mock.patch.object(bounded.pathlib.Path, 'resolve', return_value=pathlib.Path('/usr/bin/curl')), \
+             mock.patch.object(bounded.os, 'stat', return_value=good), \
+             mock.patch.object(bounded.shutil, 'which', side_effect=AssertionError('root PATH must not be used')):
+            self.assertEqual(bounded.trusted_tool('curl'), '/usr/bin/curl')
+        with mock.patch.object(bounded.os, 'geteuid', return_value=0), \
+             mock.patch.object(bounded.pathlib.Path, 'resolve', return_value=pathlib.Path('/usr/bin/curl')), \
+             mock.patch.object(bounded.os, 'stat', return_value=unsafe):
+            with self.assertRaisesRegex(RuntimeError, 'unsafe system tool'):
+                bounded.trusted_tool('curl')
+        with self.assertRaisesRegex(RuntimeError, 'unsupported system tool'):
+            bounded.trusted_tool('unrecognized')
+
     def test_existing_true_legacy_flag_is_preserved_and_invalid_forms_refused(self):
         flag = b'JWT_SECRET=synthetic-only\nLEGACY_SHARED_SECRET_COMPATIBILITY=true\n'
         self.assertEqual(bounded.preserve_or_add_legacy_flag(flag), flag)
