@@ -1,0 +1,21 @@
+name: Static transaction prerequisite tests
+on:
+  pull_request:
+    paths:
+      - 'scripts/production-static-transaction.cjs'
+      - 'scripts/tests/production-static-transaction.test.cjs'
+      - 'scripts/getprio-runtime-lock.py'
+      - '.github/workflows/static-transaction-tests.yml'
+permissions:
+  contents: read
+jobs:
+  synthetic-static:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Run isolated static transaction tests
+        run: node --test scripts/tests/production-static-transaction.test.cjs
