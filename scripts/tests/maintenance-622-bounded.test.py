@@ -22,6 +22,13 @@ bounded = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(bounded)
 
 class BasicTests(unittest.TestCase):
+    def test_shared_core_refuses_synthetic_mode_without_fixture_validator(self):
+        with tempfile.TemporaryDirectory(prefix='getprio-bounded-rollout-test-') as temp:
+            args = mock.Mock(production=False, app_root=pathlib.Path(temp), pm2_home=pathlib.Path(temp))
+            with mock.patch.object(bounded.os, 'geteuid', return_value=501):
+                with self.assertRaisesRegex(RuntimeError, 'synthetic-only root required'):
+                    bounded.execute(args)
+
     def test_production_entrypoint_rejects_synthetic_mode(self):
         args = mock.Mock(production=False)
         with mock.patch.object(bounded, 'parse_args', return_value=args), \

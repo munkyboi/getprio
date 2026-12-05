@@ -402,10 +402,9 @@ def parse_args():
     return parser.parse_args()
 
 
-def execute(args):
+def execute(args, *, synthetic_validator=None):
     root = args.app_root.resolve(strict=True)
     pm2_home = args.pm2_home.resolve(strict=True)
-    synthetic_root = str(pathlib.Path('/tmp').resolve() / 'getprio-bounded-rollout-test-')
     if args.production:
         if os.geteuid() != 0 or args.app_root != PRODUCTION_ROOT or root != PRODUCTION_ROOT:
             raise RuntimeError('production root identity mismatch')
@@ -422,8 +421,10 @@ def execute(args):
         args.health_url = PRODUCTION_HEALTH_URL
         args.maintenance = production_child(args.maintenance, '.maintenance-622-')
         args.candidate_src = production_child(args.candidate_src, '.candidate-622-')
-    elif os.geteuid() == 0 or not str(root).startswith(synthetic_root):
+    elif os.geteuid() == 0 or synthetic_validator is None:
         raise RuntimeError('synthetic-only root required')
+    else:
+        synthetic_validator(root)
     _, health_path = validate_health_url(args.health_url)
     if args.production and (health_path != '/api/health' or not all(re.fullmatch(r'[a-f0-9]{40}', x or '') for x in (args.expected_old_deployment_sha, args.expected_candidate_deployment_sha))): raise RuntimeError('production health identity required')
     lock_path = shared_lock_path(root, args.production)

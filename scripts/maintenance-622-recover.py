@@ -61,7 +61,7 @@ def parse_args():
     return p.parse_args()
 
 
-def execute(args):
+def execute(args, *, synthetic_validator=None):
     root = args.app_root.resolve(strict=True)
     maint = args.maintenance.resolve(strict=True)
     home = args.pm2_home.resolve(strict=True)
@@ -81,8 +81,10 @@ def execute(args):
             raise RuntimeError('production process identity mismatch')
         args.pm2 = base.trusted_executable(pathlib.Path(base.PRODUCTION_PM2))
         args.health_url = base.PRODUCTION_HEALTH_URL
-    elif os.geteuid() == 0 or not str(root).startswith(str(pathlib.Path('/tmp').resolve() / 'getprio-bounded-rollout-test-')):
+    elif os.geteuid() == 0 or synthetic_validator is None:
         raise RuntimeError('synthetic-only root required')
+    else:
+        synthetic_validator(root)
     st = os.lstat(maint)
     if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.geteuid() or stat.S_IMODE(st.st_mode) != 0o700:
         raise RuntimeError('unsafe maintenance directory')
