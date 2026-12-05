@@ -12,13 +12,14 @@ function fixtureDirectory(directory) {
   if (fs.readFileSync(path.join(directory, ".fixture"), "utf8") !== "sandbox-baseline-fixture-v1") throw new Error();
 }
 function publishFixture({ directory, raw, previousDigest }) {
-  let lock; let lockPath; let tempPath;
+  let lock; let lockPath; let lockIdentity; let tempPath; let tempIdentity; let result; let failed = false;
   try {
     fixtureDirectory(directory);
     if (typeof raw !== "string" || Buffer.byteLength(raw) > 4096 || JSON.stringify(JSON.parse(raw)) !== raw ||
         (previousDigest !== null && (typeof previousDigest !== "string" || !/^[a-f0-9]{64}$/.test(previousDigest)))) throw new Error();
     const dest = path.join(directory, "baseline.json"); lockPath = path.join(directory, ".publish.lock");
     lock = fs.openSync(lockPath, fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_WRONLY | fs.constants.O_NOFOLLOW, 0o600);
+    lockIdentity = fs.fstatSync(lock);
     const previous = () => {
       try {
         const st = fs.lstatSync(dest);
@@ -29,16 +30,26 @@ function publishFixture({ directory, raw, previousDigest }) {
     if (previous() !== previousDigest) throw new Error();
     tempPath = path.join(directory, `.baseline-${crypto.randomBytes(16).toString("hex")}`);
     const fd = fs.openSync(tempPath, fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_WRONLY | fs.constants.O_NOFOLLOW, 0o600);
-    try { fs.writeFileSync(fd, raw); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+    try { tempIdentity = fs.fstatSync(fd); fs.writeFileSync(fd, raw); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
     fixtureDirectory(directory);
     if (previous() !== previousDigest) throw new Error();
     fs.renameSync(tempPath, dest); tempPath = undefined;
-    return hash(raw);
+    result = hash(raw);
   } catch {
-    throw new Error("Sandbox baseline fixture publication failed.");
+    failed = true;
   } finally {
-    if (tempPath) { try { fs.unlinkSync(tempPath); } catch {} }
-    if (lock !== undefined) { try { fs.closeSync(lock); } catch {} try { fs.unlinkSync(lockPath); } catch {} }
+    const unlinkOwned = (name, identity) => {
+      const current = fs.lstatSync(name);
+      if (!identity || current.dev !== identity.dev || current.ino !== identity.ino || !current.isFile() || current.isSymbolicLink()) throw new Error();
+      fs.unlinkSync(name);
+    };
+    if (tempPath) { try { unlinkOwned(tempPath, tempIdentity); } catch { failed = true; } }
+    if (lock !== undefined) {
+      try { fs.closeSync(lock); } catch { failed = true; }
+      try { unlinkOwned(lockPath, lockIdentity); } catch { failed = true; }
+    }
   }
+  if (failed) throw new Error("Sandbox baseline fixture publication failed.");
+  return result;
 }
 module.exports = { publishFixture, BASE };

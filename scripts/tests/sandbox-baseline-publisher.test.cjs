@@ -17,3 +17,10 @@ test("rejects outside paths, ambiguous JSON and held lock", (t) => {
   fs.writeFileSync(path.join(directory, ".publish.lock"), "held", { mode: 0o600 }); assert.throws(() => publishFixture({ directory, raw: '{}', previousDigest: null }));
   assert.equal(fs.readFileSync(path.join(directory, ".publish.lock"), "utf8"), "held");
 });
+
+test("retains a replaced lock and reports failure", (t) => {
+  const directory = fixture(t); const lock = path.join(directory, ".publish.lock"); const original = fs.renameSync;
+  fs.renameSync = (...args) => { fs.unlinkSync(lock); fs.writeFileSync(lock, "replacement", { mode: 0o600 }); return original(...args); };
+  try { assert.throws(() => publishFixture({ directory, raw: '{}', previousDigest: null })); assert.equal(fs.readFileSync(lock, "utf8"), "replacement"); }
+  finally { fs.renameSync = original; }
+});
