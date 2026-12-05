@@ -1,0 +1,27 @@
+name: Sandbox database provisioning fixture
+on:
+  pull_request:
+    paths:
+      - 'scripts/sandbox-db-provision-fixture.cjs'
+      - 'scripts/tests/sandbox-db-provision-fixture.test.cjs'
+      - 'database/**'
+      - '.github/workflows/sandbox-db-provision-fixture-tests.yml'
+permissions:
+  contents: read
+jobs:
+  fixture-postgres:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: sudo apt-get update && sudo apt-get install -y postgresql-16
+      - run: npm install --prefix "$RUNNER_TEMP/sandbox-fixture-deps" --no-save --ignore-scripts pg@8.13.3
+      - run: node --test scripts/tests/sandbox-db-provision-fixture.test.cjs
+        env:
+          NODE_PATH: ${{ runner.temp }}/sandbox-fixture-deps/node_modules
+          GETPRIO_FIXTURE_PG_BIN: /usr/lib/postgresql/16/bin
+          REQUIRE_SANDBOX_FIXTURE_PG: '1'

@@ -3,6 +3,7 @@ const test = require("node:test"); const assert = require("node:assert/strict");
 const { Client } = require("pg"); const { orderedMigrationFiles } = require("../helpers/migration-order.cjs"); const { provisionFixture, BASE, SOCKET_BASE } = require("../sandbox-db-provision-fixture.cjs");
 const bin = process.env.GETPRIO_FIXTURE_PG_BIN || "/opt/homebrew/opt/postgresql@18/bin";
 const available = ["initdb", "pg_ctl", "psql", "postgres"].every(name => fs.existsSync(path.join(bin, name))) && process.getuid?.() !== 0;
+test("required fixture PostgreSQL tools are available", { skip: available || process.env.REQUIRE_SANDBOX_FIXTURE_PG !== "1" }, () => { assert.fail("Required fixture PostgreSQL tools unavailable."); });
 function run(name, args) { return spawnSync(path.join(bin, name), args, { encoding: "utf8", timeout: 120000, env: { PATH: process.env.PATH, HOME: os.homedir(), LC_ALL: "C" } }); }
 test("refuses nonfixture and invalid targets before database access", async () => {
   await assert.rejects(provisionFixture({ fixture: "/tmp", port: 55432 }), /retain fixture/);
