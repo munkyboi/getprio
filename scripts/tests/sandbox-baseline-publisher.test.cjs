@@ -53,3 +53,11 @@ test("backup directory sync failure preserves existing baseline", (t) => {
   try { assert.throws(() => publishFixture({ directory, raw: '{"new":true}', previousDigest: digest })); assert.equal(fs.readFileSync(path.join(directory, "baseline.json"), "utf8"), '{"old":true}'); assert.ok(fs.readdirSync(directory).some((name) => name.startsWith('.backup-'))); }
   finally { fs.fsyncSync = original; }
 });
+test("restoration sync failure reports uncertainty without deleting restored bytes", (t) => {
+  const directory = fixture(t); const digest = publishFixture({ directory, raw: '{"old":true}', previousDigest: null });
+  const oldRename = fs.renameSync, oldSync = fs.fsyncSync; let count = 0;
+  fs.renameSync = (from, to) => { if (path.basename(from).startsWith('.baseline-') && to.endsWith('/baseline.json')) { fs.unlinkSync(from); fs.writeFileSync(from, '{"evil":true}', { mode: 0o600 }); } return oldRename(from, to); };
+  fs.fsyncSync = (fd) => { if (++count === 4) throw Error("failure"); return oldSync(fd); };
+  try { assert.throws(() => publishFixture({ directory, raw: '{"new":true}', previousDigest: digest })); assert.equal(count, 4); assert.equal(fs.readFileSync(path.join(directory, "baseline.json"), "utf8"), '{"old":true}'); }
+  finally { fs.renameSync = oldRename; fs.fsyncSync = oldSync; }
+});
