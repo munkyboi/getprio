@@ -123,7 +123,7 @@ def pinned_file_digest(item):
 
 def closure_digest():
     trees = [ROOT / 'backend', ROOT / 'scripts']
-    if (ROOT / 'node_modules').exists(): trees.append(ROOT / 'node_modules')
+    if os.path.lexists(ROOT / 'node_modules'): trees.append(ROOT / 'node_modules')
     for tree in trees: ancestors(tree)
     parts = [tree_digest(tree) for tree in trees]
     parts.extend(pinned_file_digest(ROOT / name) for name in ('package.json', 'package-lock.json'))
