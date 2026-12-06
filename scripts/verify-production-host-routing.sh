@@ -120,6 +120,12 @@ for server, hostnames in servers:
         if server['children'] or len(redirects) != 1 or redirects[0] not in (["return", "301", "https://$host$request_uri"], ["return", "308", "https://$host$request_uri"]):
             raise ValueError('unverified API server')
         continue
+    for chain in chains:
+        context = chain[-1]
+        if any(d[0] in ('return', 'rewrite', 'error_page', 'try_files', 'root', 'alias') for d in context['directives']):
+            raise ValueError('unsupported API path handler')
+        if context['words'][0] == 'location' and not any(d[0] == 'proxy_pass' for nested in descend([context]) for d in nested['directives']):
+            raise ValueError('unverified API location')
     for chain, proxy in proxied:
         if proxy != ['proxy_pass', 'http://127.0.0.1:5000']:
             raise ValueError('unexpected API upstream')
