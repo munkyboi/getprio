@@ -125,6 +125,11 @@ class ProvisionRealPG(unittest.TestCase):
             self.assertEqual(receipt['ownerId'],query('postgres',"SELECT oid FROM pg_roles WHERE rolname='getprio_sandbox_owner'"))
             self.assertEqual(receipt['runtimeId'],query('postgres',"SELECT oid FROM pg_roles WHERE rolname='getprio_sandbox_runtime'"))
             self.assertEqual((receipt['markerDev'],receipt['markerIno']),(3,4))
+            if os.environ.get('GETPRIO_TEST_SANDBOX_RECOVERY') == '1':
+                recovery_js = r"""const {Client}=require('pg');const {verifySandboxRecovery}=require('./scripts/getprio-sandbox-recovery.cjs');let input='';process.stdin.on('data',x=>input+=x);process.stdin.on('end',async()=>{let clients=[];try{const v=JSON.parse(input);clients=['postgres','fixture_production','getprio_sandbox'].map(name=>new Client({...v.config,database:name}));for(const c of clients)await c.connect();const result=await verifySandboxRecovery({admin:clients[0],production:clients[1],target:clients[2],receipt:v.receipt});if(result.safeToClear!==false)throw Error();for(const c of clients)await c.end();process.exit(0)}catch{for(const c of clients)try{await c.end()}catch{}process.exit(1)}});"""
+                child_input=json.dumps({'config':{'host':'127.0.0.1','port':port,'user':user,'password':password},'receipt':receipt}).encode()
+                result=subprocess.run([str(NODE),'-e',recovery_js],cwd=REPO,input=child_input,env={'PATH':'/usr/bin:/bin','NODE_PATH':str(DEPENDENCIES)},stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=120)
+                self.assertEqual(result.returncode,0,'sandbox recovery verification refused synthetic fixture')
             self.assertTrue(pending.exists()); self.assertEqual(query('fixture_production','SELECT value FROM synthetic_sentinel'),'preserved')
             self.assertEqual(query('postgres',"SELECT count(*) FROM pg_database WHERE datname='getprio_sandbox'"),'1')
             self.assertEqual(query('postgres',"SELECT count(*) FROM pg_roles WHERE rolname IN ('getprio_sandbox_owner','getprio_sandbox_runtime') AND NOT rolcanlogin"),'2')
