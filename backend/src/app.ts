@@ -1,5 +1,6 @@
 import express from "express";
 import { createRequire } from "node:module";
+import { realpathSync } from "node:fs";
 import cors from "cors";
 import morgan from "morgan";
 import { ipKeyGenerator, rateLimit } from "express-rate-limit";
@@ -32,6 +33,18 @@ import browserSurfaceUrlsModule from "./services/browserSurfaceUrls";
 import developerApiEnvironmentModule from "./services/developerApiEnvironment";
 import localRateLimitPolicy from "./services/localRateLimitPolicy";
 import platformRateLimitMiddleware from "./services/platformRateLimitMiddleware";
+
+// This observes source files once during application initialization. It does
+// not establish which modules were loaded or prevent later filesystem changes.
+const sourceTreeObservation: { algorithm: string; digest: string; files: number } | undefined = (() => {
+  if (process.env.RELEASE_SOURCE_OBSERVATION !== "1") return undefined;
+  try {
+    const { measureSourceTree } = createRequire(__filename)("./services/releaseSourceTreeMeasurement");
+    return measureSourceTree(realpathSync(__dirname));
+  } catch {
+    throw new Error("Release source observation failed");
+  }
+})();
 
 const allowedOrigins = new Set([
   ...browserSurfaceUrlsModule.browserAllowedOrigins(env),
@@ -107,7 +120,8 @@ app.use(
 app.get("/api/health", (_req, res) => {
   res.json({
     status: "ok",
-    deploymentSha: process.env.DEPLOY_SHA || null
+    deploymentSha: process.env.DEPLOY_SHA || null,
+    ...(sourceTreeObservation ? { sourceTreeObservation } : {})
   });
 });
 
