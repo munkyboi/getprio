@@ -10,6 +10,29 @@ import subprocess
 import sys
 import time
 
+BOOTSTRAP_COMPLETE = b'getprio-runtime-lock-v1\n'
+
+
+def verify_bootstrap(directory):
+    """Refuse incomplete installation; this does not replace writer freeze."""
+    parent = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        try:
+            os.stat('installation.pending', dir_fd=parent, follow_symlinks=False)
+        except FileNotFoundError:
+            pass
+        else:
+            raise ValueError('runtime lock installation incomplete')
+        fd = os.open('installation.complete', os.O_RDONLY | os.O_NOFOLLOW, dir_fd=parent)
+        try:
+            marker = os.fstat(fd)
+            if not stat.S_ISREG(marker.st_mode) or marker.st_uid != os.geteuid() or marker.st_mode & 0o077 or marker.st_nlink != 1 or os.read(fd, 128) != BOOTSTRAP_COMPLETE:
+                raise ValueError('unsafe runtime lock completion marker')
+        finally:
+            os.close(fd)
+    finally:
+        os.close(parent)
+
 
 def cleanup_abandoned_stages(directory):
     """Remove only validated private staging left by a previous lock holder."""
@@ -92,6 +115,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--lock-file', required=True)
     parser.add_argument('--timeout', type=int, default=300)
+    parser.add_argument('--require-bootstrap', action='store_true', help='exercise bootstrap fence in a private fixture')
     parser.add_argument('command', nargs=argparse.REMAINDER)
     args = parser.parse_args()
     command = args.command[1:] if args.command[:1] == ['--'] else args.command
@@ -102,14 +126,18 @@ def main():
     if os.geteuid() == 0 and args.lock_file != '/root/getprio-runtime-lock/writer.lock':
         raise ValueError('unexpected privileged lock path')
     directory = os.path.dirname(args.lock_file)
-    try:
-        os.mkdir(directory, 0o700)
-    except FileExistsError:
-        pass
+    require_bootstrap = os.geteuid() == 0 or args.require_bootstrap
+    if not require_bootstrap:
+        try:
+            os.mkdir(directory, 0o700)
+        except FileExistsError:
+            pass
     directory_stat = os.stat(directory, follow_symlinks=False)
     if not stat.S_ISDIR(directory_stat.st_mode) or directory_stat.st_uid != os.geteuid() or directory_stat.st_mode & 0o022:
         raise ValueError('lock directory must be private to its owner')
-    fd = os.open(args.lock_file, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    if require_bootstrap:
+        verify_bootstrap(directory)
+    fd = os.open(args.lock_file, os.O_RDWR | os.O_NOFOLLOW | (0 if require_bootstrap else os.O_CREAT), 0o600)
     try:
         metadata = os.fstat(fd)
         if not stat.S_ISREG(metadata.st_mode) or metadata.st_uid != os.geteuid() or metadata.st_mode & 0o077 or metadata.st_nlink != 1:
@@ -125,6 +153,8 @@ def main():
         named = os.stat(args.lock_file, follow_symlinks=False)
         if (metadata.st_dev, metadata.st_ino) != (named.st_dev, named.st_ino):
             raise ValueError('lock inode changed')
+        if require_bootstrap:
+            verify_bootstrap(directory)
         if os.path.lexists(os.path.join(directory, 'operation.pending')):
             raise ValueError('previous runtime operation requires operator review')
         cleanup_abandoned_stages(directory)

@@ -72,6 +72,7 @@ test("oauth service exposes configured provider availability and callback URLs",
       oauthStateTtlMinutes: 10,
       jwtSecret: "test-secret",
       appleClientId: "com.getprio.getprioMobile",
+      appleWebClientId: "online.getprio.web",
       appleTeamId: "apple-team",
       appleKeyId: "apple-key",
       applePrivateKey: "-----BEGIN PRIVATE KEY-----\nnot-a-real-key\n-----END PRIVATE KEY-----"
@@ -313,6 +314,7 @@ test("oauth service verifies Apple identity and exchanges the authorization code
       facebookAppId: "",
       facebookAppSecret: "",
       appleClientId: "com.getprio.getprioMobile",
+      appleWebClientId: "online.getprio.web",
       appleTeamId: "apple-team",
       appleKeyId: keyId,
       applePrivateKey: `"${applePrivateKey.replace(/\n/g, "\\n")}"`,
@@ -349,9 +351,50 @@ test("oauth service verifies Apple identity and exchanges the authorization code
       name: "Apple Customer"
     });
     assert.equal(new URLSearchParams(nativeTokenRequest.body).has("redirect_uri"), false);
+    assert.equal(new URLSearchParams(nativeTokenRequest.body).get("client_id"), "com.getprio.getprioMobile");
+    const nativeSecret = jwt.verify(new URLSearchParams(nativeTokenRequest.body).get("client_secret"), crypto.createPublicKey(applePrivateKey), { algorithms: ["ES256"], audience: "https://appleid.apple.com", issuer: "apple-team" });
+    assert.equal(nativeSecret.sub, "com.getprio.getprioMobile");
   } finally {
     global.fetch = originalFetch;
   }
+});
+
+test("Apple web flow binds authorization, exchange and token audience to web identity", async () => {
+  const rsa = crypto.generateKeyPairSync("rsa", { modulusLength: 2048 });
+  const ec = crypto.generateKeyPairSync("ec", { namedCurve: "prime256v1" });
+  const nonce = "web-nonce";
+  let token = jwt.sign({ iss: "https://appleid.apple.com", aud: "online.getprio.web", sub: "web-user", nonce }, rsa.privateKey, { algorithm: "RS256", keyid: "key" });
+  const oauth = requireWithMocks("../src/services/oauthService.js", { "../config/env": {
+    appleClientId: "com.getprio.getprioMobile", appleWebClientId: "online.getprio.web",
+    appleTeamId: "team", appleKeyId: "key", applePrivateKey: ec.privateKey.export({ type: "pkcs8", format: "pem" }),
+    serverUrl: "https://api.example.com"
+  } });
+  assert.equal(new URL(oauth.buildAuthorizationUrl("apple", "state")).searchParams.get("client_id"), "online.getprio.web");
+  const originalFetch = global.fetch;
+  global.fetch = async (url, options) => {
+    if (url === "https://appleid.apple.com/auth/keys") return { ok: true, text: async () => JSON.stringify({ keys: [{ ...rsa.publicKey.export({ format: "jwk" }), kid: "key" }] }) };
+    assert.equal(url, "https://appleid.apple.com/auth/token");
+    const body = new URLSearchParams(options.body);
+    assert.equal(body.get("client_id"), "online.getprio.web");
+    const clientSecret = jwt.verify(body.get("client_secret"), ec.publicKey, { algorithms: ["ES256"], audience: "https://appleid.apple.com", issuer: "team" });
+    assert.equal(clientSecret.sub, "online.getprio.web");
+    assert.equal(body.get("redirect_uri"), "https://api.example.com/callback");
+    return { ok: true, text: async () => JSON.stringify({ id_token: token }) };
+  };
+  try {
+    const profile = await oauth.exchangeCodeForProfile({ provider: "apple", code: "code", redirectUri: "https://api.example.com/callback", nonce });
+    assert.equal(profile.providerUserId, "web-user");
+    token = jwt.sign({ iss: "https://appleid.apple.com", aud: "com.getprio.getprioMobile", sub: "web-user", nonce }, rsa.privateKey, { algorithm: "RS256", keyid: "key" });
+    await assert.rejects(oauth.exchangeCodeForProfile({ provider: "apple", code: "code", redirectUri: "https://api.example.com/callback", nonce }), /could not be verified/);
+  } finally { global.fetch = originalFetch; }
+});
+
+test("Apple web-only configuration cannot enable native credentials", async () => {
+  const oauth = requireWithMocks("../src/services/oauthService.js", { "../config/env": {
+    appleClientId: "", appleWebClientId: "online.getprio.web", appleTeamId: "team", appleKeyId: "key", applePrivateKey: "private"
+  } });
+  assert.equal(oauth.buildProviderAvailability().apple, true);
+  await assert.rejects(oauth.exchangeAppleCredential({ identityToken: "token", authorizationCode: "code", nonce: "nonce" }), /native sign-in is not configured/);
 });
 
 test('signed surface selects its configured callback and never transports credentials in URL', () => {
