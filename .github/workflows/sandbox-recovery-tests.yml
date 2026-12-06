@@ -1,0 +1,36 @@
+name: Sandbox recovery verification fixture
+on:
+  pull_request:
+    paths:
+      - 'scripts/getprio-sandbox-recovery.cjs'
+      - 'scripts/tests/getprio-sandbox-recovery.test.cjs'
+      - 'scripts/tests/test-getprio-sandbox-provision-operator-pg.py'
+      - 'scripts/getprio-sandbox-provision-operator.py'
+      - 'scripts/getprio-sandbox-provisioner.cjs'
+      - 'scripts/db-verify-schema.sh'
+      - 'scripts/helpers/**'
+      - 'backend/src/**'
+      - 'database/**'
+      - '.github/workflows/sandbox-recovery-tests.yml'
+permissions:
+  contents: read
+jobs:
+  synthetic-recovery:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --test scripts/tests/getprio-sandbox-recovery.test.cjs
+      - run: sudo apt-get update && sudo apt-get install -y postgresql-16
+      - run: npm ci --prefix backend --ignore-scripts
+      - run: python3 scripts/tests/test-getprio-sandbox-provision-operator-pg.py
+        env:
+          GETPRIO_RUN_PRIVATE_PG: '1'
+          GETPRIO_TEST_SANDBOX_RECOVERY: '1'
+          GETPRIO_PRIVATE_FIXTURE_BASE: ${{ runner.temp }}
+          GETPRIO_FIXTURE_PG_BIN: /usr/lib/postgresql/16/bin
+          GETPRIO_FIXTURE_DEPS: ${{ github.workspace }}/backend/node_modules

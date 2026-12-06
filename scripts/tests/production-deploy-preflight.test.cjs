@@ -29,6 +29,27 @@ test('effective legacy configuration follows dotenv override precedence and fail
   assert.throws(() => assertLegacyConfig(isolated));
 });
 
+test('OAuth guard refuses changes without revealing values and respects dotenv overrides', () => {
+  const { effectiveEnvironment, assertOAuthConfigPreserved, protectedOAuthKeys } = require('../production-deploy-preflight.cjs');
+  const before = Object.fromEntries(protectedOAuthKeys.map((key) => [key, `synthetic-${key}`]));
+  assert.doesNotThrow(() => assertOAuthConfigPreserved(before, { ...before }));
+  for (const key of protectedOAuthKeys) {
+    const after = { ...before, [key]: 'private-synthetic-change' };
+    assert.throws(() => assertOAuthConfigPreserved(before, after), (error) => {
+      assert.doesNotMatch(error.message, /private-synthetic-change|synthetic-/);
+      return /OAuth configuration changed/.test(error.message);
+    });
+    const removed = { ...before }; delete removed[key];
+    assert.throws(() => assertOAuthConfigPreserved(before, removed));
+  }
+  assert.throws(() => assertOAuthConfigPreserved({}, { GOOGLE_CLIENT_SECRET: '' }));
+  assert.throws(() => assertOAuthConfigPreserved(before, { ...before, APPLE_PRIVATE_KEY: null }));
+  const inherited = { GOOGLE_CLIENT_SECRET: 'old' };
+  const effectiveBefore = effectiveEnvironment(inherited, [{}, {}, {}, {}]);
+  const effectiveAfter = effectiveEnvironment(inherited, [{}, {}, {}, { GOOGLE_CLIENT_SECRET: 'new' }]);
+  assert.throws(() => assertOAuthConfigPreserved(effectiveBefore, effectiveAfter));
+});
+
 test('recovery directory rejects dangling symlinks', () => {
   const fs = require('node:fs');
   const os = require('node:os');
@@ -54,7 +75,7 @@ test('deployment patch requires one safe entry per expected key', () => {
 test('target migration inventory must exactly match the recorded schema', () => {
   const { assertMigrationInventory } = require('../production-deploy-preflight.cjs');
   assert.doesNotThrow(() => assertMigrationInventory(['a.sql', 'b.sql'], ['a.sql', 'b.sql']));
-  for (const [repo, applied] of [[['a.sql'], []], [['a.sql'], ['a.sql', 'b.sql']], [[], []], [['a.sql', 'a.sql'], ['a.sql']], [['a.sql'], ['a.sql', ' a.sql ']]]) {
+  for (const [repo, applied] of [[['a.sql'], []], [['a.sql'], ['a.sql', 'b.sql']], [[], []], [['a.sql', 'a.sql'], ['a.sql']], [['a.sql'], ['a.sql', ' a.sql ']], [['a.sql'], [' a.sql ']], [['a.sql'], [null]], [[' a.sql'], [' a.sql']]]) {
     assert.throws(() => assertMigrationInventory(repo, applied));
   }
 });
