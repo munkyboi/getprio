@@ -31,8 +31,16 @@ fi
 tmp_file="$(mktemp)"
 old_site="$(mktemp)"
 old_realip="$(mktemp)"
+expanded_config="$(mktemp)"
 had_realip=0
-trap 'rm -f "$tmp_file" "$old_site" "$old_realip"' EXIT
+trap 'rm -f "$tmp_file" "$old_site" "$old_realip" "$expanded_config"' EXIT
+if [[ "${NGINX_SKIP_RELOAD:-0}" != 1 ]] && {
+  ! run_privileged nginx -T > "$expanded_config" 2>/dev/null ||
+  ! python3 "$(dirname "$0")/nginx-document-security.py" guard-global "$expanded_config";
+}; then
+  echo "Cannot safely preserve global Nginx headers; routing was not changed." >&2
+  exit 1
+fi
 cp -p "$site_file" "$old_site"
 if [[ -f "$realip_include" ]]; then
   cp -p "$realip_include" "$old_realip"
@@ -60,7 +68,7 @@ if grep -Fq 'proxy_pass http://127.0.0.1:5000;' "$site_file"; then
   run_privileged python3 "$(dirname "$0")/install-cloudflare-realip.py" "${realip_args[@]}"
 fi
 
-python3 - "$site_file" "$app_root" "$tmp_file" "$realip_include" <<'PY'
+if ! python3 - "$site_file" "$app_root" "$tmp_file" "$realip_include" <<'PY'
 import pathlib
 import re
 import sys
@@ -173,6 +181,16 @@ if os.environ.get("NGINX_REQUIRE_HTTPS", "0") == "1":
         )
 pathlib.Path(target).write_text("".join(out))
 PY
+then
+  restore_realip
+  exit 1
+fi
+
+# Refuse to install configurations whose inherited headers cannot be inspected.
+if ! python3 "$(dirname "$0")/nginx-document-security.py" apply "$tmp_file"; then
+  restore_realip
+  exit 1
+fi
 
 if ! run_privileged install -m 644 "$tmp_file" "$site_file"; then
   restore_realip
