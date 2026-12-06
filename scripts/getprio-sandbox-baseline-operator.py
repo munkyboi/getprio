@@ -92,11 +92,30 @@ def tree_digest(directory, *, owner=0):
     return digest.hexdigest()
 
 
+def pinned_file_digest(item):
+    before = protected(item, False)
+    fd = os.open(item, os.O_RDONLY | os.O_NOFOLLOW)
+    try:
+        opened = os.fstat(fd)
+        identity = lambda st: (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+        if identity(before) != identity(opened): raise ValueError('source changed')
+        digest = hashlib.sha256()
+        while True:
+            chunk = os.read(fd, 1024 * 1024)
+            if not chunk: break
+            digest.update(chunk)
+        if identity(os.fstat(fd)) != identity(opened): raise ValueError('source changed')
+        return digest.hexdigest()
+    finally: os.close(fd)
+
+
 def closure_digest():
     trees = [ROOT / 'backend', ROOT / 'scripts']
     if (ROOT / 'node_modules').exists(): trees.append(ROOT / 'node_modules')
     for tree in trees: ancestors(tree)
-    return hashlib.sha256(''.join(tree_digest(tree) for tree in trees).encode('ascii')).hexdigest()
+    parts = [tree_digest(tree) for tree in trees]
+    parts.extend(pinned_file_digest(ROOT / name) for name in ('package.json', 'package-lock.json'))
+    return hashlib.sha256(''.join(parts).encode('ascii')).hexdigest()
 
 
 def validate_result(raw, release, now):
