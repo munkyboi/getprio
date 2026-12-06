@@ -85,8 +85,12 @@ function validatePatch(text) {
 
 function assertMigrationInventory(repo, applied) {
   if (!repo.length) throw new Error('Target migration inventory is empty');
+  if (repo.some((name) => typeof name !== 'string' || !name || name.trim() !== name) ||
+      applied.some((name) => typeof name !== 'string' || !name || name.trim() !== name)) {
+    throw new Error('Target database migration status is not verified clean; refusing deployment');
+  }
   const expected = new Set(repo);
-  const recorded = new Set(applied.map((name) => name.trim()));
+  const recorded = new Set(applied);
   if (expected.size !== repo.length || recorded.size !== applied.length || repo.some((name) => !recorded.has(name)) || [...recorded].some((name) => !expected.has(name))) {
     throw new Error('Target database migration status is not verified clean; refusing deployment');
   }
@@ -116,7 +120,7 @@ async function assertTargetSchema(root, targetSchemaDir, current) {
     await client.query('BEGIN READ ONLY');
     const exists = await client.query("SELECT to_regclass('public.schema_migrations') AS name");
     if (!exists.rows[0]?.name) throw new Error('Migration history is missing');
-    const result = await client.query('SELECT TRIM(filename) AS filename FROM public.schema_migrations ORDER BY TRIM(filename)');
+    const result = await client.query('SELECT filename FROM public.schema_migrations ORDER BY filename');
     assertMigrationInventory(repo, result.rows.map((row) => row.filename));
     await client.query('ROLLBACK');
   } finally { await client.end(); }

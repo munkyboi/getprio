@@ -75,7 +75,7 @@ test('deployment patch requires one safe entry per expected key', () => {
 test('target migration inventory must exactly match the recorded schema', () => {
   const { assertMigrationInventory } = require('../production-deploy-preflight.cjs');
   assert.doesNotThrow(() => assertMigrationInventory(['a.sql', 'b.sql'], ['a.sql', 'b.sql']));
-  for (const [repo, applied] of [[['a.sql'], []], [['a.sql'], ['a.sql', 'b.sql']], [[], []], [['a.sql', 'a.sql'], ['a.sql']], [['a.sql'], ['a.sql', ' a.sql ']]]) {
+  for (const [repo, applied] of [[['a.sql'], []], [['a.sql'], ['a.sql', 'b.sql']], [[], []], [['a.sql', 'a.sql'], ['a.sql']], [['a.sql'], ['a.sql', ' a.sql ']], [['a.sql'], [' a.sql ']], [['a.sql'], [null]], [[' a.sql'], [' a.sql']]]) {
     assert.throws(() => assertMigrationInventory(repo, applied));
   }
 });
