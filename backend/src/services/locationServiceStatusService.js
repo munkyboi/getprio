@@ -68,6 +68,18 @@ async function setLocationServiceStatuses(tenant, serviceSlug, changes, options 
 
     const selected = await resolveLocations(client, tenant._id, branchIds, entries);
 
+    if (options.expected) {
+      if (typeof options.expected.isActive !== 'boolean' || options.expected.isActive !== service.isActive || !Array.isArray(options.expected.locations) || options.expected.locations.length !== selected.length) {
+        throw Object.assign(new Error('Service availability changed. Reload before saving.'), { statusCode: 409, code: 'SERVICE_AVAILABILITY_CONFLICT' });
+      }
+      for (let i = 0; i < selected.length; i++) {
+        const current = await mappings.findLocationServiceByLocationAndServiceId(tenant._id, selected[i].locationId, service._id, { client });
+        if (options.expected.locations[i]?.locationSlug !== selected[i].locationSlug || options.expected.locations[i]?.isActive !== (current ? current.isActive : null)) {
+          throw Object.assign(new Error('Service availability changed. Reload before saving.'), { statusCode: 409, code: 'SERVICE_AVAILABILITY_CONFLICT' });
+        }
+      }
+    }
+
     const normalizeLegacy = !service.isActive && selected.some(entry => entry.isActive);
     if (normalizeLegacy && options.reactivateLegacy !== true) {
       throw Object.assign(new Error("Explicit service reactivation is required."), { statusCode: 409, code: "LEGACY_SERVICE_REACTIVATION_REQUIRED" });

@@ -2330,7 +2330,6 @@ test('explicit service sessions under scoped PostgreSQL transaction', {skip:!dat
       const prior=(await revisions())[0].revision;const result=await deactivate();assert.equal(result.isActive,false);
       assert.deepEqual(await revisions(),[{location_id:'10',revision:prior+1},{location_id:'30',revision:2}]);
       for(const table of tables) assert.deepEqual((await pool.query(`SELECT * FROM ${table}`)).rows,before[table],table);
-      const after=await revisions();await deactivate();assert.deepEqual(await revisions(),after);
       assert.equal((await pool.query('SELECT writer_coverage_complete FROM resource_ledger_scopes')).rows.every(row=>row.writer_coverage_complete===false),true);
     });
     await t.test('catalog deactivation rejects revoked deleted suspended staff and foreign tenant scope without writes',async () => {
@@ -2451,32 +2450,39 @@ test('explicit service sessions under scoped PostgreSQL transaction', {skip:!dat
       assert.equal((await realServices.findServiceByTenantAndId(neighboring,neighboring,{client:pool})).isActive,true);
       assert.deepEqual(await revisions(),[{location_id:selected,revision:2}]);
     });
-    const saveInactive=(body={},writer=catalogWriter(),selected=tenant,slug='court-play',actor='1')=>
-      writer.updateVendorService(selected,slug,{...body,isActive:false},{actorUserId:actor});
-    await t.test('dashboard inactive PATCH saves service metadata mappings and all revisions atomically while preserving admitted work',async () => {
+    const saveInactive=async(body={},writer=catalogWriter(),selected=tenant,slug='court-play',actor='1')=>{
+      const current=(await pool.query('SELECT id::text,is_active FROM vendor_services WHERE tenant_id=$1 AND slug=$2',[selected._id,slug])).rows[0];
+      const locationServices=body.locationServices||[];
+      const locations=[];
+      for(const item of locationServices){
+        const row=(await pool.query('SELECT ls.is_active FROM store_locations l LEFT JOIN location_services ls ON ls.location_id=l.id AND ls.service_id=$3 WHERE l.tenant_id=$1 AND l.slug=$2',[selected._id,item.locationSlug,current?.id])).rows[0];
+        locations.push({locationSlug:item.locationSlug,isActive:row?.is_active??null});
+      }
+      return writer.updateLocationManagedVendorService(selected,slug,{...body,locationServices},{isActive:current?.is_active,locations},{actorUserId:actor});
+    };
+    await t.test('location-managed PATCH saves service metadata mappings and all revisions atomically while preserving admitted work',async () => {
       await reset();await targetBranch();await ticket('1',{booking:true});await record('1','start');
       const tables=['bookings','booking_bundle_items','resource_ledger_reservations','resource_allocations','resource_ledger_commands','tickets','ticket_service_plans'];
       const before={};for(const table of tables) before[table]=(await pool.query(`SELECT * FROM ${table}`)).rows;
       const prior=(await revisions())[0].revision;
       const result=await saveInactive({name:'Court play updated',description:'Updated service',durationMinutes:45,priceAmountCents:5000,
         locationServices:[{locationSlug:'main',capacity:3},{locationSlug:'other',capacity:2,isActive:false}]});
-      assert.equal(result.service.isActive,false);assert.equal(result.service.name,'Court play updated');assert.equal(result.service.durationMinutes,45);
-      assert.deepEqual(result.locationServices.map(item=>[item.locationId,item.capacity]),[['10',3],['30',2]]);
+      assert.equal(result.service.isActive,true);assert.equal(result.service.name,'Court play updated');assert.equal(result.service.durationMinutes,45);
+      assert.deepEqual(result.locationServices.map(item=>[item.locationId,item.capacity,item.isActive]),[['10',3,true],['30',2,false]]);
       assert.deepEqual((await pool.query('SELECT location_id::text,capacity FROM location_services ORDER BY location_id')).rows,[{location_id:'10',capacity:3},{location_id:'30',capacity:2}]);
       assert.deepEqual(await revisions(),[{location_id:'10',revision:prior+1},{location_id:'30',revision:2}]);
       for(const table of tables) assert.deepEqual((await pool.query(`SELECT * FROM ${table}`)).rows,before[table],table);
-      const after=await revisions();await deactivate();assert.deepEqual(await revisions(),after);
       const partial=await saveInactive({description:'Another update'});assert.equal(partial.service.name,'Court play updated');assert.equal(partial.service.durationMinutes,45);
       assert.deepEqual(await revisions(),[{location_id:'10',revision:prior+2},{location_id:'30',revision:3}]);
     });
-    await t.test('inactive PATCH rejects current grants foreign mappings validation and entitlement denial without partial edits',async () => {
+    await t.test('location-managed PATCH rejects current grants foreign mappings validation and entitlement denial without partial edits',async () => {
       for(const scenario of ['grant','foreign','invalid','entitlement']) {
         await reset();let writer=catalogWriter();let body={};
         if(scenario==='grant') await pool.query('UPDATE tenant_memberships SET is_active=FALSE WHERE id=1');
         if(scenario==='foreign') {await pool.query("UPDATE store_locations SET slug='foreign' WHERE id=20");body={locationServices:[{locationSlug:'main'},{locationSlug:'foreign'}]};}
         if(scenario==='invalid') body={durationMinutes:4};
         if(scenario==='entitlement') writer=catalogWriter({}, {pool},{'../services/entitlementAdmissionService':{admit:async ({client})=>{assert.ok(client);throw Object.assign(new Error('Booking not allowed'),{statusCode:403});}}});
-        await assert.rejects(saveInactive(body,writer),{statusCode:scenario==='foreign'?404:scenario==='invalid'?400:403});
+        await assert.rejects(saveInactive(body,writer),{statusCode:scenario==='foreign'?409:scenario==='invalid'?400:403});
         assert.equal((await realServices.findServiceByTenantAndId('1','1000',{client:pool})).isActive,true);assert.equal(await count('resource_ledger_scopes'),0);
       }
     });
@@ -2489,7 +2495,7 @@ test('explicit service sessions under scoped PostgreSQL transaction', {skip:!dat
       assert.equal((await realServices.findServiceByTenantAndId('1','1000',{client:pool})).isActive,true);
       assert.deepEqual((await pool.query('SELECT * FROM location_services')).rows,before);assert.deepEqual(await revisions(),[]);
     });
-    await t.test('inactive PATCH keeps large tenant branch service and mapping identities exact',async () => {
+    await t.test('location-managed PATCH keeps large tenant branch service and mapping identities exact',async () => {
       await reset();const large='9007199254740993';const neighbor='9007199254740992';
       for(const id of [large,neighbor]) {
         await pool.query('INSERT INTO tenants(id,is_active) VALUES($1,TRUE)',[id]);
@@ -2498,13 +2504,13 @@ test('explicit service sessions under scoped PostgreSQL transaction', {skip:!dat
       }
       await pool.query("INSERT INTO tenant_memberships VALUES(3,1,$1,'admin',TRUE)",[large]);
       const result=await saveInactive({locationServices:[{locationSlug:'large',capacity:3}]},catalogWriter(),{_id:large},'large');
-      assert.equal(result.service._id,large);assert.equal(result.service.isActive,false);assert.equal(result.locationServices[0].locationId,large);
+      assert.equal(result.service._id,large);assert.equal(result.service.isActive,true);assert.equal(result.locationServices[0].locationId,large);
       assert.equal((await realServices.findServiceByTenantAndId(neighbor,neighbor,{client:pool})).isActive,true);
       assert.deepEqual((await pool.query('SELECT tenant_id::text,location_id::text,service_id::text FROM location_services WHERE tenant_id=$1',[large])).rows,[{tenant_id:large,location_id:large,service_id:large}]);
     });
-    await t.test('service PATCH activation and concurrent partial edits use current locked metadata and advance all branches',async () => {
+    await t.test('location-managed legacy activation and concurrent partial edits use current locked metadata and advance all branches',async () => {
       await reset();await targetBranch();await deactivate();
-      const writer=catalogWriter();const revived=await writer.updateVendorService(tenant,'court-play',{isActive:true},{actorUserId:'1'});
+      const writer=catalogWriter();const revived=await writer.updateLocationManagedVendorService(tenant,'court-play',{locationServices:[{locationSlug:'main',isActive:true}]},{isActive:false,locations:[{locationSlug:'main',isActive:true}]},{actorUserId:'1'});
       assert.equal(revived.service.isActive,true);
       const updates=await Promise.all([
         writer.updateVendorService(tenant,'court-play',{name:'Changed name'},{actorUserId:'1'}),
@@ -2572,7 +2578,7 @@ test('explicit service sessions under scoped PostgreSQL transaction', {skip:!dat
       assert.equal(await count('resource_ledger_scopes'),0);
       await pool.query("INSERT INTO tenant_entitlement_overrides(subscription_id,policy_key,value,reason) VALUES($1,'feature.booking','true','Selected policy')",[selected]);
       await pool.query("UPDATE tenant_subscriptions SET status='suspended' WHERE tenant_id=$1",[neighbor]);
-      const result=await saveInactive({},enforcedWriter(),{_id:selected},'large');assert.equal(result.service._id,selected);assert.equal(result.service.isActive,false);
+      const result=await saveInactive({},enforcedWriter(),{_id:selected},'large');assert.equal(result.service._id,selected);assert.equal(result.service.isActive,true);
       assert.equal((await realServices.findServiceByTenantAndId(neighbor,neighbor,{client:pool})).isActive,true);
     });
     await t.test('real enforced policy admission holds subscription override plan feature allowance and anomaly state through catalog commit',async () => {

@@ -6,6 +6,7 @@ const locations = require("../repositories/storeLocations");
 const mappings = require("../repositories/locationServices");
 const { normalizeServicePayload } = require("../routes/vendorRouteHelpers");
 const { advanceBranchRevisions } = require("../repositories/resourceLedger");
+const cutover = require("./serviceLocationCutover");
 
 const SERVICE_FIELDS = ["name", "slug", "imageUrl", "description", "durationMinutes", "isActive", "sortOrder"];
 const LOCATION_FIELDS = ["locationSlug", "isActive", "sortOrder"];
@@ -58,6 +59,16 @@ function createQueueService(tenant,body,{actorUserId}) {
   return catalog.withCatalog(tenant,actorUserId,(client,branches)=>save(client,branches,tenant,body,null));
 }
 function updateQueueService(tenant,slug,body,{actorUserId}) {
-  return catalog.withCatalogService(tenant,slug,actorUserId,(client,branches,current)=>save(client,branches,tenant,body,current));
+  return catalog.withCatalogService(tenant,slug,actorUserId,async(client,branches,current)=>{
+    await cutover.checkLegacyStatus(client,tenant,current,body,{preserveOmitted:true});
+    return save(client,branches,tenant,body,current);
+  });
 }
-module.exports={createQueueService,updateQueueService,validateQueuePayload,SERVICE_FIELDS,LOCATION_FIELDS};
+function updateLocationManagedQueueService(tenant,slug,body,expected,{actorUserId}) {
+  return catalog.withCatalogService(tenant,slug,actorUserId,async(client,branches,current)=>{
+    const normalize=await cutover.checkManagedStatus(client,tenant,current,expected,body);
+    if(normalize) await mappings.disableServiceMappings(tenant._id,current._id,{client});
+    return save(client,branches,tenant,{...body,isActive:normalize||current.isActive},current);
+  });
+}
+module.exports={createQueueService,updateQueueService,updateLocationManagedQueueService,validateQueuePayload,SERVICE_FIELDS,LOCATION_FIELDS};
