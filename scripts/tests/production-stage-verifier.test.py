@@ -52,8 +52,9 @@ class ChangedDependencyIntegration(unittest.TestCase):
             moved = git('rev-parse', 'HEAD')
             with self.assertRaisesRegex(ValueError, 'dependency manifests changed'):
                 release.assert_dependency_manifests_unchanged(root, app, moved)
+            tree = git('rev-parse', base + '^{tree}')
             with self.assertRaisesRegex(ValueError, 'commit objects required'):
-                release.git_changed_paths(root, git('rev-parse', base + '^{tree}'), moved)
+                release.git_changed_paths(root, tree, moved)
             with self.assertRaisesRegex(ValueError, 'full lowercase'):
                 release.git_changed_paths(root, 'HEAD', moved)
             self.assertEqual(git('status', '--porcelain'), '')

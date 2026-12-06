@@ -17,16 +17,17 @@ const TABLE_SQL = `SELECT c.relkind, c.relpersistence, c.relrowsecurity, a.attty
   JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid
   WHERE n.nspname = 'public' AND c.relname = 'schema_migrations' AND a.attname = 'filename'
     AND a.attnum > 0 AND NOT a.attisdropped`;
-const decimal = (value) => typeof value === 'string' && /^[1-9][0-9]*$/.test(value);
+const decimal = (value) => typeof value === 'string' && /^[1-9]\d*$/.test(value);
+const exactKeys = (object, keys) => object && typeof object === 'object' && !Array.isArray(object) &&
+  Object.keys(object).length === keys.length && keys.every((key) => Object.hasOwn(object, key));
 
 function parseRequest(raw, environ = process.env) {
   if (typeof raw !== 'string' || Buffer.byteLength(raw) > 65536) throw new Error('invalid request');
   const request = JSON.parse(raw);
-  if (!request || Array.isArray(request) || JSON.stringify(request) !== raw ||
-      Object.keys(request).sort().join(',') !== 'database,expected,id') throw new Error('invalid request');
+  if (!exactKeys(request, ['database', 'expected', 'id']) || JSON.stringify(request) !== raw) throw new Error('invalid request');
   if (!/^[a-f0-9]{24}$/.test(request.id || '') || !request.database || !request.expected ||
-      Object.keys(request.database).sort().join(',') !== 'ca,caFile,ssl,url' ||
-      Object.keys(request.expected).sort().join(',') !== 'clusterId,databaseId,roleId' ||
+      !exactKeys(request.database, ['ca', 'caFile', 'ssl', 'url']) ||
+      !exactKeys(request.expected, ['clusterId', 'databaseId', 'roleId']) ||
       !Object.values(request.database).every((value) => typeof value === 'string') ||
       !Object.values(request.expected).every(decimal) || !['true', 'false'].includes(request.database.ssl)) throw new Error('invalid request');
   assertExplicitDatabaseTarget(request.database.url, [environ]);
