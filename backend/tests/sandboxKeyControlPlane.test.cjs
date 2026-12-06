@@ -111,3 +111,9 @@ test("duplicate client rejection cannot close an active authorization", async ()
   await active;
   assert.equal(ended, 1);
 });
+
+test("optional connection verifier fences query and preserves normal key defaults", async () => {
+  const state = { queries: [] }; let checks = 0;
+  const query = createPrimaryQuery({ createClient: clients(state), verifyClient: async () => { checks++; return checks < 2; } });
+  await assert.rejects(query("SELECT 1", []), /unavailable/); assert.equal(checks, 2); assert.ok(state.queries.includes("ROLLBACK")); assert.ok(!state.queries.includes("COMMIT"));
+});
