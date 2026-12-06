@@ -47,7 +47,7 @@ function buildAccessToken(user, session) {
   return jwt.sign(
     claims,
     env.jwtSecret,
-    { expiresIn: `${isPersistentDeveloperSession(session.surface) ? env.developerSessionNoExpiryDays * 24 * 60 : env.accessTokenTtlMinutes}m` }
+    { algorithm: "HS256", expiresIn: `${isPersistentDeveloperSession(session.surface) ? env.developerSessionNoExpiryDays * 24 * 60 : env.accessTokenTtlMinutes}m` }
   );
 }
 

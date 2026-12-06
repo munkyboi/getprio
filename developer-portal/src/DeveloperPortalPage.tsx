@@ -1,5 +1,5 @@
 import { coreApiBase, sandboxApiBase, marketingOrigin } from "./surfaceUrls";
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Badge, Button, Paper, PasswordInput, Select, Tabs, TextInput } from "@mantine/core";
 import QRCodeStyling from "qr-code-styling";
 import { DeveloperPasswordField, PasswordRequirement } from "./components/DeveloperPasswordField";
@@ -101,7 +101,7 @@ function MfaQrCode({ value }: { value: string }) {
 }
 
 const developerPasswordPolicy = [
-  { id: "length", label: "6–32 characters", test: (value: string) => value.length >= 6 && value.length <= 32 },
+  { id: "length", label: "8–32 characters", test: (value: string) => value.length >= 8 && value.length <= 32 },
   { id: "uppercase", label: "1 uppercase letter", test: (value: string) => /[A-Z]/.test(value) },
   { id: "numbers", label: "2 numbers", test: (value: string) => (value.match(/[0-9]/g) || []).length >= 2 },
   { id: "special", label: "1 special character", test: (value: string) => /[^A-Za-z0-9]/.test(value) },
@@ -593,8 +593,25 @@ function ForgotPasswordScreen() {
   </section>;
 }
 
+export function readDeveloperResetLink(href: string): { token: string; cleanPath: string | null } {
+  const url = new URL(href);
+  const fragment = new URLSearchParams(url.hash.slice(1));
+  const token = fragment.get("token") || url.searchParams.get("token") || "";
+  if (!token) return { token: "", cleanPath: null };
+  url.searchParams.delete("token");
+  fragment.delete("token");
+  url.hash = fragment.size ? `#${fragment.toString()}` : "";
+  return { token, cleanPath: `${url.pathname}${url.search}${url.hash}` };
+}
+
 function ResetPasswordScreen({ onResetComplete }: { onResetComplete: () => void }) {
-  const token = new URLSearchParams(window.location.search).get("token") || "";
+  const [token] = useState(() => readDeveloperResetLink(window.location.href).token);
+  useLayoutEffect(() => {
+    const current = readDeveloperResetLink(window.location.href);
+    if (current.token === token && current.cleanPath) {
+      window.history.replaceState(window.history.state, "", current.cleanPath);
+    }
+  }, [token]);
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [busy, setBusy] = useState(false);
@@ -606,7 +623,7 @@ function ResetPasswordScreen({ onResetComplete }: { onResetComplete: () => void 
     setError("");
     if (!token) { setError("This reset link is missing its token. Request a new one."); return; }
     if (!getDeveloperPasswordChecks(newPassword).every((rule) => rule.passed)) {
-      setError("Use a password with 1 special character, 2 numbers, 1 uppercase letter, and 6–32 characters.");
+      setError("Use a password with 1 special character, 2 numbers, 1 uppercase letter, and 8–32 characters.");
       return;
     }
     if (newPassword !== confirmPassword) { setError("New password and confirmation do not match."); return; }
@@ -631,10 +648,10 @@ function ResetPasswordScreen({ onResetComplete }: { onResetComplete: () => void 
       <p className="developer-portal-lede">Use a new password that only you know.</p>
       <form className="developer-portal-auth-form" onSubmit={(event) => void submit(event)}>
         <div className="developer-password-field">
-          <DeveloperPasswordField label="New password" autoComplete="new-password" minLength={6} maxLength={32} value={newPassword} onChange={(event) => setNewPassword(event.currentTarget.value)} aria-describedby="developer-reset-password-policy" required />
+          <DeveloperPasswordField label="New password" autoComplete="new-password" minLength={8} maxLength={32} value={newPassword} onChange={(event) => setNewPassword(event.currentTarget.value)} aria-describedby="developer-reset-password-policy" required />
           <DeveloperPasswordPolicy id="developer-reset-password-policy" value={newPassword} />
         </div>
-        <DeveloperPasswordField label="Confirm new password" autoComplete="new-password" minLength={6} maxLength={32} value={confirmPassword} onChange={(event) => setConfirmPassword(event.currentTarget.value)} required />
+        <DeveloperPasswordField label="Confirm new password" autoComplete="new-password" minLength={8} maxLength={32} value={confirmPassword} onChange={(event) => setConfirmPassword(event.currentTarget.value)} required />
         {error && <p className="developer-portal-auth-error" role="alert">{error}</p>}
         <Button type="submit" className="developer-portal-primary" loading={busy} disabled={!token}>{busy ? "Resetting…" : "Reset password"}</Button>
       </form>
@@ -747,7 +764,7 @@ function AuthScreen({ mode, onAuthenticated }: { mode: "login" | "register"; onA
       {enrolling && !challenge && <TextInput label="Name" name="name" autoComplete="name" minLength={2} maxLength={120} required />}
       {!challenge && !loginMfa && <TextInput label="Email" name="email" type="email" autoComplete="email" required />}
       {enrolling && challenge && <div className="developer-portal-otp-field"><div className="developer-portal-otp-label-row"><label htmlFor="developer-registration-code">Verification code</label><Button type="button" variant="light" className="developer-portal-otp-resend" disabled={busy} onClick={() => void resendCode()} leftSection={<IconRefresh size={16} aria-hidden="true" />}>{busy ? "Resending…" : "Resend code"}</Button></div><DeveloperInputOtp id="developer-registration-code" value={verificationCode} onChange={setVerificationCode} onComplete={(code) => void verifyCode(code)} disabled={busy} invalid={Boolean(error)} /></div>}
-      {enrolling && !challenge && <div className="developer-password-field"><DeveloperPasswordField label="Password" key="developer-registration-password" name="password" autoComplete="new-password" minLength={6} maxLength={32} value={registrationPassword} onChange={(event) => setRegistrationPassword(event.currentTarget.value)} aria-describedby="developer-registration-password-policy" required /><DeveloperPasswordPolicy id="developer-registration-password-policy" value={registrationPassword} /></div>}
+      {enrolling && !challenge && <div className="developer-password-field"><DeveloperPasswordField label="Password" key="developer-registration-password" name="password" autoComplete="new-password" minLength={8} maxLength={32} value={registrationPassword} onChange={(event) => setRegistrationPassword(event.currentTarget.value)} aria-describedby="developer-registration-password-policy" required /><DeveloperPasswordPolicy id="developer-registration-password-policy" value={registrationPassword} /></div>}
       {!enrolling && loginMfa && <>
         <Select label="Verification method" value={loginMfaMethod} onChange={(value) => { const next = (value || "totp") as MfaLoginMethod; setLoginMfaMethod(next); setLoginMfaCode(""); setLoginRecoveryCode(""); setLoginMfaDelivery(""); }} data={loginMfaOptions.map((method) => ({ value: method, label: method === "totp" ? "Authenticator app" : method === "email" ? "Email OTP" : "Recovery code" }))} />
         {loginMfaMethod === "email" && !loginMfaDelivery ? <Button type="submit" className="developer-portal-secondary" disabled={busy} loading={busy}>Send code to my email</Button> : loginMfaMethod === "recovery" ? <TextInput label="Recovery code" value={loginRecoveryCode} onChange={(event) => setLoginRecoveryCode(event.currentTarget.value)} autoComplete="one-time-code" placeholder="ABCDE-12345" /> : <TextInput label={loginMfaMethod === "email" ? "Email OTP" : "Authenticator code"} value={loginMfaCode} onChange={(event) => setLoginMfaCode(event.currentTarget.value.replace(/\D/g, "").slice(0, 6))} inputMode="numeric" maxLength={6} autoComplete="one-time-code" placeholder="123456" />}
@@ -864,7 +881,7 @@ function DeveloperAccountProfile({ session, embedded = false, onPasswordChanged,
     setPasswordSuccess("");
     try {
       if (!getDeveloperPasswordChecks(newPassword).every((rule) => rule.passed)) {
-        throw new Error("Use a password with 1 special character, 2 numbers, 1 uppercase letter, and 6–32 characters.");
+        throw new Error("Use a password with 1 special character, 2 numbers, 1 uppercase letter, and 8–32 characters.");
       }
       const result = await developerApi.changePassword(currentPassword, newPassword, confirmPassword, session.csrfToken);
       setPasswordSuccess(result.message);
@@ -908,10 +925,10 @@ function DeveloperAccountProfile({ session, embedded = false, onPasswordChanged,
             <div className="developer-account-profile-fields">
               <DeveloperPasswordField label="Current password" name="currentPassword" placeholder="Enter current password" autoComplete="current-password" required />
               <div className="developer-password-field">
-                <DeveloperPasswordField label="New password" name="newPassword" placeholder="Enter new password" autoComplete="new-password" minLength={6} maxLength={32} value={newPasswordValue} onChange={(event) => setNewPasswordValue(event.currentTarget.value)} aria-describedby="developer-account-password-policy" required />
+                <DeveloperPasswordField label="New password" name="newPassword" placeholder="Enter new password" autoComplete="new-password" minLength={8} maxLength={32} value={newPasswordValue} onChange={(event) => setNewPasswordValue(event.currentTarget.value)} aria-describedby="developer-account-password-policy" required />
                 <DeveloperPasswordPolicy id="developer-account-password-policy" value={newPasswordValue} />
               </div>
-              <DeveloperPasswordField label="Confirm new password" name="confirmPassword" placeholder="Repeat new password" autoComplete="new-password" minLength={6} maxLength={32} required />
+              <DeveloperPasswordField label="Confirm new password" name="confirmPassword" placeholder="Repeat new password" autoComplete="new-password" minLength={8} maxLength={32} required />
             </div>
             {passwordError && <p className="developer-workspace-error" role="alert">{passwordError}</p>}
             {passwordSuccess && <p className="developer-account-profile-success" role="status">{passwordSuccess}</p>}

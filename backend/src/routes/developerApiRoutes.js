@@ -9,7 +9,6 @@ const { generateTicketQr } = require("../services/ticketQrCodeService");
 const { authenticateDeveloperApiKey, requireApiScope } = require("../middleware/developerApiKeyAuth");
 const { normalizeDeveloperQueueSettings } = require("../utils/developerQueueSettings");
 
-const router = express.Router();
 const { resolveDeveloperApiEnvironment: getEnvironment } = require("../services/developerApiEnvironment");
 const INTERNAL_TICKET = Symbol("developerApiInternalTicket");
 const QUEUE_MOVING_EVENT_TYPES = new Set([
@@ -223,18 +222,18 @@ async function sendDeveloperQueueMovedSignals(req, sourceTicket) {
   }
 }
 
-async function mutate(req, res, { scope, payload, status = 200, run, notificationName, nearTurnQueue }) {
+async function mutateWithEffects(req, res, { scope, payload, status = 200, run, notificationName, nearTurnQueue }, effects) {
   let result;
   try {
     result = await db.withTransaction(async (client) => {
     const operation = await developerApiOperations.claim({ projectId: req.apiKey.projectId, environment: req.apiKey.environment, apiKeyId: req.apiKey.id, scope, key: req.get("Idempotency-Key"), payload }, { client });
     if (operation.state === "replay") return operation;
     const data = await run(client);
-    if (nearTurnQueue) {
+    if (effects && nearTurnQueue) {
       data.nearTurnTickets = await developerQueues.claimNearTurnTickets(nearTurnQueue.id, nearTurnQueue.notificationThreshold, { client });
     }
-    if (data.ticket?.event) await developerWebhookService.enqueueDeveloperTicketEvent({ event: data.ticket.event, ticket: data.ticket }, { client });
-    for (const queueEvent of data.queueEvents || []) {
+    if (effects && data.ticket?.event) await developerWebhookService.enqueueDeveloperTicketEvent({ event: data.ticket.event, ticket: data.ticket }, { client });
+    for (const queueEvent of effects ? (data.queueEvents || []) : []) {
       await developerWebhookService.enqueueDeveloperQueueEvent({ event: queueEvent.event, queue: queueEvent.queue }, { client });
     }
     const publicData = { ...data };
@@ -255,13 +254,13 @@ async function mutate(req, res, { scope, payload, status = 200, run, notificatio
     if (mutationError.code === "23505") throw error(409, "RESOURCE_CONFLICT", "A resource with this value already exists.");
     throw mutationError;
   }
-  if (result.notificationTicket) {
+  if (effects && result.notificationTicket) {
     sendDeveloperQueueMovedSignals(req, result.notificationTicket).catch((notificationError) => {
       console.warn("[developer-queue-moved-signal-skipped]", notificationError.message);
     });
   }
   const linkedUserId = result.notificationTicket?.linkedUserId;
-  if (linkedUserId && result.body?.data?.ticket?.status) {
+  if (effects && linkedUserId && result.body?.data?.ticket?.status) {
     const ticket = result.body.data.ticket;
     const action = ticket.status === "called" ? "called" : ticket.status;
     const copy = developerTicketNotificationCopy(result.notificationName, ticket);
@@ -279,7 +278,7 @@ async function mutate(req, res, { scope, payload, status = 200, run, notificatio
     }).catch((notificationError) => {
       console.warn("[developer-ticket-push-skipped]", notificationError.message);
     });
-  } else if (result.notificationTicket?.invitationUserId && result.body?.data?.ticket?.status === "waiting") {
+  } else if (effects && result.notificationTicket?.invitationUserId && result.body?.data?.ticket?.status === "waiting") {
     const ticket = result.body.data.ticket;
     const copy = developerTicketInvitationCopy(result.notificationName);
     const pushNotificationService = require("../services/pushNotificationService");
@@ -297,7 +296,7 @@ async function mutate(req, res, { scope, payload, status = 200, run, notificatio
       console.warn("[developer-ticket-invitation-push-skipped]", notificationError.message);
     });
   }
-  if ((result.nearTurnTickets || []).length) {
+  if (effects && (result.nearTurnTickets || []).length) {
     const pushNotificationService = require("../services/pushNotificationService");
     for (const ticket of result.nearTurnTickets || []) {
       const copy = developerNearTurnNotificationCopy(result.notificationName, ticket);
@@ -330,6 +329,16 @@ async function mutate(req, res, { scope, payload, status = 200, run, notificatio
   res.status(result.statusCode).setHeader("Cache-Control", "no-store").setHeader("X-API-Version", "v1").json(result.body);
 }
 
+let activeStreamCount = 0;
+const MAX_STREAMS = 100;
+
+// The default router retains production authentication. A separately created
+// sandbox router can supply its isolated authoritative-key middleware.
+function createDeveloperApiRouter({ authenticate = authenticateDeveloperApiKey, effects } = {}) {
+  if (typeof authenticate !== "function") throw new TypeError("API authentication middleware is required.");
+  if (effects !== "enabled" && effects !== "disabled") throw new TypeError("Explicit API side-effect policy is required.");
+  const mutate = (req, res, options) => mutateWithEffects(req, res, options, effects === "enabled");
+  const router = express.Router();
 router.get("/", (req, res) => {
   const environment = getEnvironment(req);
   send(req, res, { service: "getprio-queue-api", version: "v1", environment, base_url: environment === "sandbox" ? "https://sandbox-api.getprio.online/v1" : environment === "production" ? "https://api.getprio.online/v1" : null, documentation_url: "https://developers.getprio.online" });
@@ -337,18 +346,18 @@ router.get("/", (req, res) => {
 router.get("/health", (req, res) => send(req, res, { status: "ok", service: "getprio-queue-api", version: "v1", environment: getEnvironment(req) }));
 router.get("/openapi.json", (_req, res) => res.setHeader("Cache-Control", "public, max-age=300").type("application/json").json(openApiDocument));
 
-router.get("/profiles", authenticateDeveloperApiKey, requireApiScope("profiles:read"), asyncHandler(async (req, res) => {
+router.get("/profiles", authenticate, requireApiScope("profiles:read"), asyncHandler(async (req, res) => {
   const profiles = await developerQueues.listProfiles(req.apiKey.projectId, req.apiKey.environment);
   const visible = req.apiKey.profileAccess === "selected" ? profiles.filter((profile) => req.apiKey.profileSlugs.includes(profile.slug)) : profiles;
   send(req, res, { profiles: visible.map(profileView) });
 }));
-router.post("/profiles", authenticateDeveloperApiKey, requireApiScope("profiles:write"), asyncHandler(async (req, res) => {
+router.post("/profiles", authenticate, requireApiScope("profiles:write"), asyncHandler(async (req, res) => {
   if (req.apiKey.profileAccess === "selected") throw error(403, "API_PROFILE_ACCESS_RESTRICTED", "A key limited to selected profiles cannot create new profiles.");
   only(req.body, new Set(["slug", "display_name", "displayName"]));
   const profileSlug = slug(req.body?.slug); const displayName = text(req.body?.display_name ?? req.body?.displayName, "display_name", 120, true);
   await mutate(req, res, { scope: "developer_api.profile.create", payload: { profileSlug, displayName }, status: 201, run: async (client) => ({ profile: profileView(await developerQueues.createProfile({ projectId: req.apiKey.projectId, environment: req.apiKey.environment, slug: profileSlug, displayName, userId: req.apiKey.createdByUserId }, { client })) }) });
 }));
-router.patch("/profiles/:profileSlug", authenticateDeveloperApiKey, requireApiScope("profiles:write"), asyncHandler(async (req, res) => {
+router.patch("/profiles/:profileSlug", authenticate, requireApiScope("profiles:write"), asyncHandler(async (req, res) => {
   only(req.body, new Set(["display_name", "displayName", "directory_content", "directoryContent"]));
   const profile = await scopedProfile(req);
   const changes = {};
@@ -366,10 +375,10 @@ router.patch("/profiles/:profileSlug", authenticateDeveloperApiKey, requireApiSc
     return { profile: profileView(updated) };
   } });
 }));
-router.get("/profiles/:profileSlug/queues", authenticateDeveloperApiKey, requireApiScope("queues:read"), asyncHandler(async (req, res) => {
+router.get("/profiles/:profileSlug/queues", authenticate, requireApiScope("queues:read"), asyncHandler(async (req, res) => {
   const profile = await scopedProfile(req); send(req, res, { profile: profileView(profile), queues: (await developerQueues.listQueues(profile.id)).map(queueView) });
 }));
-router.post("/profiles/:profileSlug/queues", authenticateDeveloperApiKey, requireApiScope("queues:write"), asyncHandler(async (req, res) => {
+router.post("/profiles/:profileSlug/queues", authenticate, requireApiScope("queues:write"), asyncHandler(async (req, res) => {
   only(req.body, new Set(["slug", "display_name", "displayName", "session_state", "sessionState", "intake_enabled", "intakeEnabled", "queue_prefix", "queuePrefix", "average_service_minutes", "averageServiceMinutes", "notification_threshold", "notificationThreshold"]));
   const profile = await scopedProfile(req); const queueSlug = slug(req.body?.slug); const displayName = text(req.body?.display_name ?? req.body?.displayName, "display_name", 120, true);
   const sessionState = req.body?.session_state ?? req.body?.sessionState ?? "closed"; if (!["open", "paused", "closing", "closed"].includes(sessionState)) throw error(400, "INVALID_REQUEST", "session_state is invalid.");
@@ -377,7 +386,7 @@ router.post("/profiles/:profileSlug/queues", authenticateDeveloperApiKey, requir
   const settings = normalizeDeveloperQueueSettings(req.body, queueSlug);
   await mutate(req, res, { scope: "developer_api.queue.create", payload: { profileId: profile.id, queueSlug, displayName, sessionState, intakeEnabled, settings }, status: 201, run: async (client) => ({ queue: queueView(await developerQueues.createQueue({ profileId: profile.id, slug: queueSlug, displayName, sessionState, intakeEnabled, ...settings }, { client })) }) });
 }));
-router.patch("/profiles/:profileSlug/queues/:queueSlug", authenticateDeveloperApiKey, requireApiScope("queues:write"), asyncHandler(async (req, res) => {
+router.patch("/profiles/:profileSlug/queues/:queueSlug", authenticate, requireApiScope("queues:write"), asyncHandler(async (req, res) => {
   only(req.body, new Set(["display_name", "displayName", "session_state", "sessionState", "intake_enabled", "intakeEnabled", "queue_prefix", "queuePrefix", "average_service_minutes", "averageServiceMinutes", "notification_threshold", "notificationThreshold", "resource_version", "resourceVersion"]));
   const profile = await scopedProfile(req);
   const queue = await developerQueues.findQueue(profile.id, slug(req.params.queueSlug, "queue slug"));
@@ -411,7 +420,7 @@ router.patch("/profiles/:profileSlug/queues/:queueSlug", authenticateDeveloperAp
 }));
 
 const queuePaths = (suffix) => [`/queues/:tenantSlug${suffix}`, `/queues/:tenantSlug/locations/:locationSlug${suffix}`];
-router.post(queuePaths("/tickets"), authenticateDeveloperApiKey, requireApiScope("queues:write"), asyncHandler(async (req, res) => {
+router.post(queuePaths("/tickets"), authenticate, requireApiScope("queues:write"), asyncHandler(async (req, res) => {
   only(req.body, new Set(["display_label", "displayLabel", "external_reference", "externalReference", "recipient_email", "recipientEmail"]));
   const { profile, queue } = await context(req);
   const displayLabel = text(req.body?.display_label ?? req.body?.displayLabel, "display_label", 120);
@@ -422,11 +431,11 @@ router.post(queuePaths("/tickets"), authenticateDeveloperApiKey, requireApiScope
     if (!ticket) throw notFound("Queue not found."); return { ticket: ticketView(ticket) };
   }});
 }));
-router.post(queuePaths("/call-next"), authenticateDeveloperApiKey, requireApiScope("queues:write"), asyncHandler(async (req, res) => {
+router.post(queuePaths("/call-next"), authenticate, requireApiScope("queues:write"), asyncHandler(async (req, res) => {
   const { profile, queue } = await context(req);
   await mutate(req, res, { scope: "developer_api.queue.call_next", payload: { profileId: profile.id, queueId: queue.id }, notificationName: profile.displayName, nearTurnQueue: queue, run: async (client) => ({ ticket: ticketView(await developerQueues.callNextTicket({ projectId: req.apiKey.projectId, environment: req.apiKey.environment, profileId: profile.id, queueId: queue.id, queueSlug: queue.slug }, { client })) }) });
 }));
-router.post(queuePaths("/current/confirm"), authenticateDeveloperApiKey, requireApiScope("queues:write"), asyncHandler(async (req, res) => {
+router.post(queuePaths("/current/confirm"), authenticate, requireApiScope("queues:write"), asyncHandler(async (req, res) => {
   only(req.body, new Set(["verification_code", "verificationCode"]));
   const suppliedCode = verificationCode(req.body?.verification_code ?? req.body?.verificationCode);
   const { profile, queue } = await context(req);
@@ -437,7 +446,7 @@ router.post(queuePaths("/current/confirm"), authenticateDeveloperApiKey, require
   }});
 }));
 function currentTransition(suffix, toStatus) {
-  router.post(queuePaths(suffix), authenticateDeveloperApiKey, requireApiScope("queues:write"), asyncHandler(async (req, res) => {
+  router.post(queuePaths(suffix), authenticate, requireApiScope("queues:write"), asyncHandler(async (req, res) => {
     const { profile, queue } = await context(req);
     await mutate(req, res, { scope: `developer_api.queue.${toStatus}`, payload: { profileId: profile.id, queueId: queue.id }, notificationName: profile.displayName, nearTurnQueue: queue, run: async (client) => {
       const snapshot = await developerQueues.queueSnapshot(queue.id, { client });
@@ -448,32 +457,30 @@ function currentTransition(suffix, toStatus) {
 }
 currentTransition("/current/serve", "served"); currentTransition("/current/skip", "skipped");
 function ticketTransition(action, fromStatus, toStatus) {
-  router.post(queuePaths(`/tickets/:ticketId/${action}`), authenticateDeveloperApiKey, requireApiScope("queues:write"), asyncHandler(async (req, res) => {
+  router.post(queuePaths(`/tickets/:ticketId/${action}`), authenticate, requireApiScope("queues:write"), asyncHandler(async (req, res) => {
     const { profile, queue } = await context(req); const ticket = await scopedTicket(req, queue);
     await mutate(req, res, { scope: `developer_api.ticket.${toStatus}`, payload: { profileId: profile.id, queueId: queue.id, ticketId: ticket.id }, notificationName: profile.displayName, nearTurnQueue: queue, run: async (client) => ({ ticket: ticketView(await developerQueues.transitionTicket({ projectId: req.apiKey.projectId, environment: req.apiKey.environment, queueId: queue.id, ticketId: ticket.id, fromStatus, toStatus, ...(action === "restore" ? { eventType: "ticket.restored" } : {}) }, { client })) }) });
   }));
 }
 ticketTransition("cancel", "waiting", "cancelled"); ticketTransition("restore", "skipped", "waiting");
-router.get(queuePaths("/tickets/:ticketId"), authenticateDeveloperApiKey, requireApiScope("queues:read"), asyncHandler(async (req, res) => { const { queue } = await context(req); send(req, res, { ticket: ticketView(await scopedTicket(req, queue)) }); }));
-router.get(queuePaths("/tickets/:ticketId/qr"), authenticateDeveloperApiKey, requireApiScope("queues:read"), asyncHandler(async (req, res) => {
+router.get(queuePaths("/tickets/:ticketId"), authenticate, requireApiScope("queues:read"), asyncHandler(async (req, res) => { const { queue } = await context(req); send(req, res, { ticket: ticketView(await scopedTicket(req, queue)) }); }));
+router.get(queuePaths("/tickets/:ticketId/qr"), authenticate, requireApiScope("queues:read"), asyncHandler(async (req, res) => {
   if (req.apiKey.environment !== SANDBOX_ENVIRONMENT) throw error(404, "SANDBOX_TICKET_QR_ONLY", "Ticket QR claims are only available in Sandbox.");
   const { queue } = await context(req);
   const ticket = await scopedTicket(req, queue);
   send(req, res, { qr: await ticketQrView(ticket, req.apiKey.environment) });
 }));
-router.get(queuePaths("/tickets/:ticketId/events"), authenticateDeveloperApiKey, requireApiScope("queues:read"), asyncHandler(async (req, res) => {
+router.get(queuePaths("/tickets/:ticketId/events"), authenticate, requireApiScope("queues:read"), asyncHandler(async (req, res) => {
   const { queue } = await context(req); const ticket = await scopedTicket(req, queue);
   const result = await developerQueues.listTicketEvents(req.apiKey.projectId, req.apiKey.environment, queue.id, ticket.id, eventLimit(req.query.limit), eventCursor(req.query.cursor));
   send(req, res, { events: result.events.map((event) => ({ id: event.id, ticket_id: event.ticketId, queue_id: event.queueId, type: event.type, resource_version: event.resourceVersion, from_status: event.fromStatus, to_status: event.toStatus, occurred_at: event.occurredAt })), next_cursor: result.nextCursor });
 }));
-router.get("/queues/:tenantSlug/locations", authenticateDeveloperApiKey, requireApiScope("queues:read"), asyncHandler(async (req, res) => { const profile = await scopedProfile(req); send(req, res, { profile: profileView(profile), queues: (await developerQueues.listQueues(profile.id)).map(queueView) }); }));
-router.get(queuePaths(""), authenticateDeveloperApiKey, requireApiScope("queues:read"), asyncHandler(async (req, res) => {
+router.get("/queues/:tenantSlug/locations", authenticate, requireApiScope("queues:read"), asyncHandler(async (req, res) => { const profile = await scopedProfile(req); send(req, res, { profile: profileView(profile), queues: (await developerQueues.listQueues(profile.id)).map(queueView) }); }));
+router.get(queuePaths(""), authenticate, requireApiScope("queues:read"), asyncHandler(async (req, res) => {
   const { profile, queue } = await context(req); const snapshot = await developerQueues.queueSnapshot(queue.id);
   send(req, res, { profile: profileView(profile), queue: queueView(snapshot.queue), queue_intake: { state: snapshot.queue.sessionState === "open" && snapshot.queue.intakeEnabled ? "open" : "closed" }, stats: snapshot.stats, current: ticketView(snapshot.current), next_up: snapshot.nextUp.map(ticketView), overflow: snapshot.overflow.map(ticketView), skipped: (snapshot.skipped || []).map(ticketView) });
 }));
-let activeStreamCount = 0;
-const MAX_STREAMS = 100;
-router.get(queuePaths("/stream"), authenticateDeveloperApiKey, requireApiScope("queues:read"), asyncHandler(async (req, res) => {
+router.get(queuePaths("/stream"), authenticate, requireApiScope("queues:read"), asyncHandler(async (req, res) => {
   const { profile, queue } = await context(req);
   if (activeStreamCount >= MAX_STREAMS) throw error(429, "STREAM_LIMIT_REACHED", "Too many active queue streams. Please retry later.");
   activeStreamCount += 1;
@@ -499,4 +506,16 @@ router.get(queuePaths("/stream"), authenticateDeveloperApiKey, requireApiScope("
     publish().catch(() => {}).finally(() => { refreshInFlight = false; });
   }, 2000);
 }));
+  return router;
+}
+function createSandboxDeveloperApiRouter(options) {
+  if (!options || Object.keys(options).some((key) => key !== "authenticate") || typeof options.authenticate !== "function") {
+    throw new TypeError("Sandbox requires only its authentication middleware.");
+  }
+  return createDeveloperApiRouter({ authenticate: options.authenticate, effects: "disabled" });
+}
+const router = createDeveloperApiRouter({ effects: "enabled" });
 module.exports = router;
+module.exports.createDeveloperApiRouter = createDeveloperApiRouter;
+module.exports.createSandboxDeveloperApiRouter = createSandboxDeveloperApiRouter;
+

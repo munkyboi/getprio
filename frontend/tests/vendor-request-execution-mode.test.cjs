@@ -35,7 +35,7 @@ test('sequential duration sums selected resources and tightens closing bounds', 
   assert.equal(parallel.countBounds.max,4);
   assert.equal(sequential.state,'open');
   assert.equal(sequential.duration,360);
-  assert.equal(sequential.countBounds.max,1);
+  assert.equal(sequential.countBounds,null);
   assert.match(sequential.message,/shorter duration/);
   assert.equal(JSON.stringify(initial),JSON.stringify(rows()));
   assert.equal(requestDurationFit(initial,{...options,workflow:{mode:'multi_station',stages:[]}},0,0,'sequential').state,'unknown');
@@ -71,4 +71,36 @@ test('V4 draft save sends selected scheduling mode; legacy save omits it', async
   context.editor={plan:{id:'legacy',contractVersion:3,planRevision:2}};
   await context.exports.save(draft);
   assert.equal('executionMode' in sent[1].body,false);
+});
+
+
+test('back-to-back accepts differing valid policies without a common count intersection', () => {
+  const fixed = {...policy, revision:'fixed', mode:'fixed',visible:false,minCount:1,maxCount:1,defaultCount:1};
+  const longer = {...policy, revision:'longer', minCount:3,maxCount:6,defaultCount:3};
+  const choices = {...options,services:[{id:'courts',durationPolicy:fixed,extras:[]},{id:'coaches',durationPolicy:longer,extras:[]}]};
+  const selections = [{serviceSelectionId:'a',serviceId:'courts',courts:[{...resource('a','1'),durationPolicyRevision:'fixed'}]},{serviceSelectionId:'b',serviceId:'coaches',courts:[{...resource('b','3'),durationPolicyRevision:'longer'}]}];
+  assert.equal(requestDurationFit(selections,choices,0,0,'sequential').state,'open');
+  assert.equal(requestDurationFit(selections,choices,0,0,'sequential').duration,240);
+  assert.equal(requestDurationFit(selections,choices,0,0,'parallel').state,'open');
+  assert.equal(requestDurationFit(selections,choices,0,0,'parallel').duration,180);
+  assert.equal(requestDurationFit(selections,choices,0,0,'parallel').countBounds.max,4);
+});
+
+
+test('parallel visible duration bounds ignore a hidden fixed count but retain its total time', () => {
+ const hidden={...policy,revision:'fixed',mode:'fixed',visible:false,baseMinutes:60,minCount:1,maxCount:1,defaultCount:1};
+ const visible={...policy,revision:'variable',baseMinutes:30,minCount:1,maxCount:8,defaultCount:2};
+ const choices={...options,services:[{id:'courts',durationPolicy:hidden,extras:[]},{id:'coaches',durationPolicy:visible,extras:[]}]};
+ const selections=[{serviceSelectionId:'a',serviceId:'courts',courts:[{...resource('a','1'),durationPolicyRevision:'fixed'}]},{serviceSelectionId:'b',serviceId:'coaches',courts:[{...resource('b','2'),durationPolicyRevision:'variable'}]}];
+ const fit=requestDurationFit(selections,choices,0,0,'parallel'); assert.equal(fit.state,'open');assert.equal(fit.duration,60);assert.equal(fit.countBounds.max,8);
+ assert.equal(selectionInputV4(selections)[0].resources[0].durationCount,1);assert.equal(selectionInputV4(selections)[1].resources[0].durationCount,2);
+});
+
+test('parallel staged bounds account for hidden fixed durations independently', () => {
+ const fixed={...policy,revision:'fixed',mode:'fixed',visible:false,baseMinutes:60,minCount:1,maxCount:1,defaultCount:1};
+ const variable={...policy,revision:'variable',baseMinutes:30,minCount:1,maxCount:8,defaultCount:2};
+ const window={...hours,closesAt:'2026-11-30T02:00:00Z',remainingWholeMinutes:120};
+ const choices={...options,serviceHoursWindow:window,workflow:{mode:'multi_station',stages:[{stageId:'one',serviceIds:['courts']},{stageId:'two',serviceIds:['coaches']}]},services:[{id:'courts',durationPolicy:variable,extras:[]},{id:'coaches',durationPolicy:fixed,extras:[]}]};
+ const selections=[{serviceSelectionId:'a',serviceId:'courts',courts:[{...resource('a','2'),durationPolicyRevision:'variable'}]},{serviceSelectionId:'b',serviceId:'coaches',courts:[{...resource('b','1'),durationPolicyRevision:'fixed'}]}];
+ const fit=requestDurationFit(selections,choices,0,0,'parallel'); assert.equal(fit.state,'open'); assert.equal(fit.duration,120);assert.equal(fit.countBounds.max,2);assert.equal(fit.maximumMinutes,120);assert.equal(fit.message,undefined);
 });

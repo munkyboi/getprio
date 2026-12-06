@@ -126,7 +126,7 @@ test("customer registration password validation enforces the client requirements
   );
   assert.throws(
     () => service.assertValidPassword("Upper!1234567890123456789012345678"),
-    /6-32 characters/
+    /8-32 characters/
   );
 });
 

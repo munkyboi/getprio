@@ -16,7 +16,7 @@ function buildProviderAvailability() {
   return {
     google: Boolean(env.googleClientId && env.googleClientSecret),
     facebook: Boolean(env.facebookAppId && env.facebookAppSecret),
-    apple: Boolean(env.appleClientId && env.appleTeamId && env.appleKeyId && env.applePrivateKey)
+    apple: Boolean((env.appleWebClientId || env.appleClientId) && env.appleTeamId && env.appleKeyId && env.applePrivateKey)
   };
 }
 
@@ -77,6 +77,7 @@ function buildClientCallbackUrl({ next, error, surface }) {
 
 function createOAuthState(payload) {
   return jwt.sign(payload, env.jwtSecret, {
+    algorithm: "HS256",
     expiresIn: `${env.oauthStateTtlMinutes}m`
   });
 }
@@ -89,7 +90,7 @@ function readOAuthState(value) {
   }
 
   try {
-    return jwt.verify(value, env.jwtSecret);
+    return jwt.verify(value, env.jwtSecret, { algorithms: ["HS256"] });
   } catch {
     const error = new Error("OAuth session expired. Please try again.");
     error.statusCode = 400;
@@ -129,7 +130,7 @@ function buildAuthorizationUrl(provider, state, options = {}) {
     case "apple": {
       const url = new URL("https://appleid.apple.com/auth/authorize");
       url.search = new URLSearchParams({
-        client_id: env.appleClientId,
+        client_id: env.appleWebClientId || env.appleClientId,
         redirect_uri: redirectUri,
         response_type: "code",
         response_mode: "form_post",
@@ -258,7 +259,7 @@ async function exchangeFacebookCode(code, redirectUri) {
   };
 }
 
-function buildAppleClientSecret() {
+function buildAppleClientSecret(clientId) {
   const now = Math.floor(Date.now() / 1000);
   return jwt.sign(
     {
@@ -266,7 +267,7 @@ function buildAppleClientSecret() {
       iat: now,
       exp: now + 60 * 60 * 24 * 180,
       aud: "https://appleid.apple.com",
-      sub: env.appleClientId
+      sub: clientId
     },
     getApplePrivateKey(),
     { algorithm: "ES256", keyid: env.appleKeyId }
@@ -283,7 +284,7 @@ async function getAppleKeys() {
   return keys;
 }
 
-async function verifyAppleIdentityToken(identityToken, nonce) {
+async function verifyAppleIdentityToken(identityToken, nonce, clientId) {
   const decoded = jwt.decode(identityToken, { complete: true });
   const keyId = decoded?.header?.kid;
   if (!keyId || decoded?.header?.alg !== "RS256") {
@@ -296,12 +297,12 @@ async function verifyAppleIdentityToken(identityToken, nonce) {
     if (!refreshedJwk) {
       throw Object.assign(new Error("Apple identity token key is unavailable."), { statusCode: 401 });
     }
-    return verifyAppleIdentityTokenWithKey(identityToken, nonce, refreshedJwk);
+    return verifyAppleIdentityTokenWithKey(identityToken, nonce, refreshedJwk, clientId);
   }
-  return verifyAppleIdentityTokenWithKey(identityToken, nonce, jwk);
+  return verifyAppleIdentityTokenWithKey(identityToken, nonce, jwk, clientId);
 }
 
-function verifyAppleIdentityTokenWithKey(identityToken, nonce, jwk) {
+function verifyAppleIdentityTokenWithKey(identityToken, nonce, jwk, clientId) {
   let payload;
   try {
     payload = jwt.verify(
@@ -310,7 +311,7 @@ function verifyAppleIdentityTokenWithKey(identityToken, nonce, jwk) {
       {
         algorithms: ["RS256"],
         issuer: "https://appleid.apple.com",
-        audience: env.appleClientId
+        audience: clientId
       }
     );
   } catch {
@@ -325,10 +326,10 @@ function verifyAppleIdentityTokenWithKey(identityToken, nonce, jwk) {
   return payload;
 }
 
-async function exchangeAppleAuthorizationCode(authorizationCode, redirectUri) {
+async function exchangeAppleAuthorizationCode(authorizationCode, redirectUri, clientId) {
   const body = {
-    client_id: env.appleClientId,
-    client_secret: buildAppleClientSecret(),
+    client_id: clientId,
+    client_secret: buildAppleClientSecret(clientId),
     code: authorizationCode,
     grant_type: "authorization_code"
   };
@@ -342,15 +343,18 @@ async function exchangeAppleAuthorizationCode(authorizationCode, redirectUri) {
 
 async function exchangeAppleCredential({ identityToken, authorizationCode, nonce, givenName, familyName }) {
   ensureConfiguredProvider("apple");
+  if (!env.appleClientId) {
+    throw Object.assign(new Error("Apple native sign-in is not configured yet."), { statusCode: 503 });
+  }
   if (!identityToken || !authorizationCode || !nonce) {
     const error = new Error("Apple sign-in returned incomplete credentials.");
     error.statusCode = 400;
     throw error;
   }
-  const identity = await verifyAppleIdentityToken(identityToken, nonce);
-  const exchanged = await exchangeAppleAuthorizationCode(authorizationCode);
+  const identity = await verifyAppleIdentityToken(identityToken, nonce, env.appleClientId);
+  const exchanged = await exchangeAppleAuthorizationCode(authorizationCode, undefined, env.appleClientId);
   if (exchanged.id_token) {
-    const exchangedIdentity = await verifyAppleIdentityToken(exchanged.id_token, nonce);
+    const exchangedIdentity = await verifyAppleIdentityToken(exchanged.id_token, nonce, env.appleClientId);
     if (exchangedIdentity.sub !== identity.sub) {
       throw Object.assign(new Error("Apple credentials belong to different users."), { statusCode: 401 });
     }
@@ -380,9 +384,10 @@ async function exchangeCodeForProfile({ provider, code, redirectUri, nonce }) {
     case "facebook":
       return exchangeFacebookCode(code, redirectUri);
     case "apple": {
-      const exchanged = await exchangeAppleAuthorizationCode(code, redirectUri);
+      const clientId = env.appleWebClientId || env.appleClientId;
+      const exchanged = await exchangeAppleAuthorizationCode(code, redirectUri, clientId);
       if (!exchanged.id_token) throw Object.assign(new Error("Apple sign-in returned no identity token."), { statusCode: 401 });
-      const identity = await verifyAppleIdentityToken(exchanged.id_token, nonce);
+      const identity = await verifyAppleIdentityToken(exchanged.id_token, nonce, clientId);
       return {
         provider: "apple",
         providerUserId: String(identity.sub),

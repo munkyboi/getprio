@@ -1,5 +1,6 @@
 import { DurationHoursRefresh, RequestHoursNotice, requestHoursNoticeKey } from "./RequestDurationPresentation";
 import { queueResourceCatalog } from "./queueResourceCatalog";
+import { serviceRequestGroups } from "./serviceRequestGroups";
 import { ResourceSetupPanel } from "./ResourceSetupPanel";
 import type { ReactNode } from "react";
 import {
@@ -193,6 +194,10 @@ export function NamedQueuePlanDialog({
   const [invalidStep, setInvalidStep] = useState<RequestStep | null>(null);
   const [resourceSearch, setResourceSearch] = useState("");
   const [resourceFilter, setResourceFilter] = useState("all");
+  const [expandedServices, setExpandedServices] = useState<string[]>(() => initial.selections.flatMap(selection => {
+    if (!selection.directResource) return [`service:${selection.serviceId}`];
+    return (resourceCatalog || []).filter(item=>item.extraServiceId===selection.serviceId).map(item=>`extra:${item.parentServiceId}:${item.extraServiceId}`);
+  }));
   const notifications = useVendorNotifications();
   const lastResponseError = useRef("");
   useEffect(() => {
@@ -254,8 +259,8 @@ export function NamedQueuePlanDialog({
     if (!v4Options || busy || uncertain) return;
     const policy = v4Options.services.find((service) => service.id === serviceId);
     if (!policy) return;
-    const existingResources = draft.selections.flatMap(selection => selection.courts);
-    const durationCount = existingResources.length ? existingResources[0].durationCount ?? "" : policy.durationPolicy.defaultCount;
+    const shared = draft.selections.find(selection => selectionDurationPolicy(selection, v4Options)?.visible !== false)?.courts[0]?.durationCount;
+    const durationCount = draft.executionMode !== "sequential" && policy.durationPolicy.visible !== false && shared ? shared : policy.durationPolicy.defaultCount;
     const resource = {
       courtSelectionId: crypto.randomUUID(),
       resourceMemberId: memberId,
@@ -264,7 +269,18 @@ export function NamedQueuePlanDialog({
       durationCount: String(durationCount),
       durationPolicyRevision: policy.durationPolicy.revision,
       durationBaseMinutes: policy.durationPolicy.baseMinutes,
-      extras: [],
+      extras: policy.extras.flatMap(extra => {
+        if (extra.selectionRequirement !== "required" || !extra.configured) return [];
+        return [{
+        extraSelectionId: crypto.randomUUID(),
+        serviceId: extra.serviceId,
+        quantity: String(extra.quantityMin),
+        durationMinutes: "",
+        durationCount: String(extra.durationPolicy.defaultCount),
+        durationPolicyRevision: extra.durationPolicy.revision,
+        durationBaseMinutes: extra.durationPolicy.baseMinutes,
+        ...(extra.assignmentPolicy.mode === "named" ? {resourceMemberIds: []} : {}),
+      }]; }),
     };
     const existing = draft.selections.find((selection) => selection.serviceId === serviceId);
     if (existing?.courts.some((item) => item.resourceMemberId === memberId)) return;
@@ -282,8 +298,8 @@ export function NamedQueuePlanDialog({
       : undefined;
     const policy = parentPolicy?.extras.find((choice) => choice.serviceId === item.extraServiceId);
     if (!policy?.configured || !policy.resourceReady || !policy.durationPolicy) return;
-    const existingResources = draft.selections.flatMap(selection => selection.courts);
-    const durationCount = existingResources.length ? existingResources[0].durationCount ?? "" : policy.durationPolicy.defaultCount;
+    const shared = draft.selections.find(selection => selectionDurationPolicy(selection, v4Options)?.visible !== false)?.courts[0]?.durationCount;
+    const durationCount = draft.executionMode !== "sequential" && policy.durationPolicy.visible !== false && shared ? shared : policy.durationPolicy.defaultCount;
     const serviceId = item.extraServiceId;
     const existing = draft.selections.find((selection) => (selection.directResource || selection.serviceId === serviceId) && selection.serviceId === serviceId);
     if (existing?.courts.some((resource) => resource.resourceMemberId === (item.assignmentMode === "automatic" ? null : item.id))) return;
@@ -434,18 +450,25 @@ export function NamedQueuePlanDialog({
     const service = v4Options?.services.find((choice) => choice.id === (item.extraServiceId || item.serviceId));
     return service?.capacity;
   };
+  const serviceGroups = v4Options ? serviceRequestGroups(catalogItems, v4Options, effectiveResourceFilter, resourceSearch) : [];
   const [durationNow, setDurationNow] = useState(() => performance.now());
   useEffect(() => { setDurationNow(performance.now()); const timer = window.setInterval(() => setDurationNow(performance.now()), 1000); return () => window.clearInterval(timer); }, [hoursRequestStartedAt]);
   const selectedResources = draft.selections.flatMap(row => row.courts.map(resource => ({resource,policy:v4Options ? selectionDurationPolicy(row,v4Options) : undefined})));
-  const durationPolicy = selectedResources[0]?.policy;
-  const selectedPolicies = selectedResources.flatMap(item => item.policy ? [item.policy] : []);
-  const currentCounts = new Set(selectedResources.map(item => item.resource.durationCount || ""));
+  const durationPolicy = selectedResources.find(item=>item.policy?.visible)?.policy;
+  const currentCounts = new Set(selectedResources.filter(item=>item.policy?.visible).map(item => item.resource.durationCount || ""));
   const durationCount = currentCounts.size === 1 ? [...currentCounts][0] : "";
   const hoursFit = v4Options && !hoursReadFailed ? requestDurationFit(draft.selections,v4Options,hoursRequestStartedAt,Math.max(durationNow,hoursRequestStartedAt ?? durationNow),draft.executionMode) : undefined;
   const durationBounds = hoursFit?.state === "open" ? hoursFit.countBounds : null;
   const durationIssue = selectedResources.some(item=>!item.policy || item.resource.durationPolicyRevision!==item.policy.revision)
     ? "Duration policies changed. Review the selected resources before continuing."
-    : selectedPolicies.map(policy=>durationCountIssue(durationCount,policy)).find(Boolean);
+    : draft.executionMode === "sequential"
+      ? selectedResources.map(item=>item.policy ? durationCountIssue(item.resource.durationCount || "",item.policy) : undefined).find(Boolean)
+      : selectedResources.map(item=>item.policy ? durationCountIssue(item.policy.visible ? durationCount : item.resource.durationCount || "",item.policy) : undefined).find(Boolean);
+  const updateOneDurationCount = (selectionId:string, resourceId:string, value:string) => {
+    setDraft({...draft, selections:draft.selections.map(row=>row.serviceSelectionId===selectionId ? {...row,courts:row.courts.map(resource=>resource.courtSelectionId===resourceId ? {...resource,durationCount:value} : resource)} : row),catalogRevision:null});
+    setAgreement(false);
+    setValidation("");
+  };
   const hoursIssue = hoursReadFailed ? "We couldn't check the opening hours. Refresh hours to try again." : hoursFit?.message;
   const validatedCompleted = completed.filter((completedStep) => {
     if (completedStep === "services") {
@@ -466,7 +489,7 @@ export function NamedQueuePlanDialog({
         ...service,
         courts: service.courts.map((resource) => ({
           ...resource,
-          durationCount: value,
+          durationCount: v4Options && selectionDurationPolicy(service,v4Options)?.visible ? value : resource.durationCount,
           // Duration edits retain recorded child selections. Any removal must
           // be explicit and still pass the policy and amendment review guards.
         })),
@@ -495,7 +518,7 @@ export function NamedQueuePlanDialog({
         }
         description="Resources keep configured durations and recorded identities. Availability is provisional until Call."
         onClose={close}
-        bodyOverlay={v4Options && durationPolicy ? <RequestHoursNotice key={requestHoursNoticeKey({scope: availabilityScope, window: v4Options.serviceHoursWindow, state: hoursReadFailed ? "read_failed" : hoursFit?.state, message: hoursIssue})} message={hoursIssue} closesLabel={hoursFit && "closesLabel" in hoursFit ? hoursFit.closesLabel : undefined} remainingMs={hoursFit?.state === "open" ? hoursFit.remainingMs : undefined} duration={hoursFit?.state === "open" ? hoursFit.duration : undefined} /> : null}
+        bodyOverlay={v4Options && selectedResources.length > 0 ? <RequestHoursNotice key={requestHoursNoticeKey({scope: availabilityScope, window: v4Options.serviceHoursWindow, state: hoursReadFailed ? "read_failed" : hoursFit?.state, message: hoursIssue})} message={hoursIssue} closesLabel={hoursFit && "closesLabel" in hoursFit ? hoursFit.closesLabel : undefined} remainingMs={hoursFit?.state === "open" ? hoursFit.remainingMs : undefined} duration={hoursFit?.state === "open" ? hoursFit.duration : undefined} /> : null}
         footer={
           <>
             <Button
@@ -762,16 +785,23 @@ export function NamedQueuePlanDialog({
                 ) : null}
                 {v4Options ? (
                   <div className="service-selection-pos-layout">
-                    <aside className="service-resource-catalog" aria-label="Available resources">
+                    <aside className="service-resource-catalog" aria-label="Available services">
                       <div className="service-resource-catalog-heading">
-                        <div><strong>Choose a resource</strong><span className="ops-muted">Select from the configured pool</span></div>
+                        <div><strong>Choose services</strong><span className="ops-muted">Select a service, then choose its available resources</span></div>
                       </div>
-                      <ConfigurationInput label="Search resources" type="search" placeholder="Search resources…" value={resourceSearch} onChange={(event) => setResourceSearch(event.currentTarget.value)} />
+                      <ConfigurationInput label="Search services" type="search" placeholder="Search services or resources…" value={resourceSearch} onChange={(event) => setResourceSearch(event.currentTarget.value)} />
                       <div className="service-resource-filters" aria-label="Resource pool filters">
                         {resourceFilters.map((filter) => <button key={filter.id} type="button" className={`service-resource-filter${effectiveResourceFilter === filter.id ? " is-active" : ""}`} onClick={() => setResourceFilter(filter.id)}>{filter.name}</button>)}
                       </div>
                       <div className="service-resource-cards">
-                        {catalogItems.filter((item) => (effectiveResourceFilter === "all" || item.poolId === effectiveResourceFilter) && item.name.toLowerCase().includes(resourceSearch.toLowerCase())).map((item) => {
+                        {serviceGroups.map(group => {
+                          const opened = expandedServices.includes(group.key);
+                          const selectedCount = group.items.filter(item => Boolean(selectedResourceCard(item))).length;
+                          return <section className="request-service-group v:min-w-0 v:rounded-lg v:border v:border-border v:overflow-hidden" key={group.key}>
+                            <button type="button" className="request-service-heading v:w-full v:min-h-12 v:flex v:items-center v:justify-between v:gap-4 v:px-4 v:py-3 v:text-left v:focus-visible:outline-2 v:focus-visible:outline-offset-[-3px]" aria-expanded={opened} onClick={() => setExpandedServices(current=>opened ? current.filter(key=>key!==group.key) : [...current,group.key])}>
+                              <span><strong>{group.name}</strong><span className="ops-muted">{selectedCount ? `${selectedCount} selected` : "Choose resources"}</span></span><span aria-hidden="true">{opened ? "−" : "+"}</span>
+                            </button>
+                            {opened ? <div className="request-service-resources v:grid v:gap-2 v:p-3">{group.items.map((item) => {
                           const service = v4Options.services.find((choice) => choice.id === item.serviceId);
                           const selectedResource = selectedResourceCard(item);
                           const interval = availabilityFor(item, selectedResource?.resource.courtSelectionId);
@@ -804,13 +834,19 @@ export function NamedQueuePlanDialog({
                           // Drafts describe demand; Call rechecks capacity and protects resources.
                           const selectable = chosen || (item.active && Boolean(service) && (mode === "draft" || available));
                           const unavailable = !chosen && !selectable;
-                          return <button type="button" className={`service-resource-card${chosen ? " is-selected" : ""}${selectedUnavailable ? ` is-selected-unavailable is-${availabilityTone}` : ""}${unavailable ? " is-unavailable" : ""}`} key={`${item.serviceId}-${item.extraServiceId || "resource"}-${item.id}`} aria-pressed={chosen} disabled={busy || uncertain || !selectable} onClick={() => toggleResourceCard(item)}>
+                          const selectedPolicy = selectedResource && selectionDurationPolicy(selectedResource.row, v4Options);
+                          return <div style={{cursor:"default"}} className={`service-resource-card${chosen ? " is-selected" : ""}${selectedUnavailable ? ` is-selected-unavailable is-${availabilityTone}` : ""}${unavailable ? " is-unavailable" : ""}`} key={`${item.serviceId}-${item.extraServiceId || "resource"}-${item.id}`}><button type="button" className="service-resource-card__select v:grid v:w-full v:min-w-0 v:gap-2 v:border-0 v:bg-transparent v:p-0 v:text-left v:text-inherit v:focus-visible:outline-2 v:focus-visible:outline-offset-4" aria-pressed={chosen} disabled={busy || uncertain || !selectable} onClick={() => toggleResourceCard(item)}>
                             {checking ? <span className="service-resource-card__spinner" role="status" aria-label="Checking availability"><IconLoader aria-hidden="true" /></span> : null}
-                            <div><strong>{item.name}</strong><span className={selectedUnavailable || (!chosen && !available) ? "resource-availability is-unavailable" : "resource-availability"}>{availabilityLabel}</span>{availabilityDetail ? <span className="resource-availability-reason">{availabilityDetail}</span> : null}</div>
+                            <div className="v:flex v:min-w-0 v:flex-col v:gap-0.5"><strong>{item.name}</strong><span className={selectedUnavailable || (!chosen && !available) ? "resource-availability is-unavailable" : "resource-availability"}>{availabilityLabel}</span>{availabilityDetail ? <span className="resource-availability-reason">{availabilityDetail}</span> : null}</div>
                             <strong>Configured rate</strong>
                             <span className="ops-muted">{item.category} · {item.durationBaseMinutes} min base{item.extraServiceId ? " · Extra" : ""}</span>
-                          </button>;
+                          </button>
+                            {draft.executionMode === "sequential" && selectedResource && selectedPolicy?.visible ? <section className="request-item-duration v:min-w-0"><QueueDurationCount label={`Duration count for ${item.name}`} value={selectedResource.resource.durationCount || ""} policy={selectedPolicy} capturedRevision={selectedResource.resource.durationPolicyRevision || ""} capturedBaseMinutes={selectedResource.resource.durationBaseMinutes} disabled={busy || uncertain} onChange={value=>updateOneDurationCount(selectedResource.row.serviceSelectionId,selectedResource.resource.courtSelectionId,value)} /></section> : null}
+                          </div>;
+                            })}</div> : null}
+                          </section>;
                         })}
+                        {!serviceGroups.length ? <p className="ops-muted">No services match your search.</p> : null}
                       </div>
                       <ResourceSetupPanel setup={v4Options.resourceSetup} poolFilter={effectiveResourceFilter} onReviewSetup={onReviewQueueSetup} managementActions={managementActions}/>
                     </aside>
@@ -831,7 +867,7 @@ export function NamedQueuePlanDialog({
                   </div> : null}
                   <div className="service-current-request-heading"><div><strong>Order</strong><span className="ops-muted">Selected resources</span></div><span className="service-request-count">{draft.selections.reduce((count, service) => count + service.courts.length, 0)} item{draft.selections.reduce((count, service) => count + service.courts.length, 0) === 1 ? "" : "s"}</span></div>
                   <div className="service-order-items">
-                    {draft.selections.flatMap((selection, serviceIndex) => { const policy = selection.directResource ? v4Options.services.flatMap((service) => service.extras).find((extra) => extra.serviceId === selection.serviceId) : v4Options.services.find((service) => service.id === selection.serviceId); return selection.courts.map((resource, resourceIndex) => ({ policy, resource, selectionId: selection.serviceSelectionId, selection, serviceIndex, resourceIndex })); }).map(({ policy, resource, selectionId, selection, serviceIndex, resourceIndex }, itemIndex) => { const catalogItem = catalogItems.find((item) => (item.extraServiceId ? item.extraServiceId === selection.serviceId : item.serviceId === selection.serviceId) && (item.assignmentMode === "automatic" ? resource.resourceMemberId === null : item.id === resource.resourceMemberId)); const pooled = catalogItem?.assignmentMode === "automatic" || (!resource.resourceMemberId && policy?.assignmentPolicy?.mode === "automatic"); const orderAvailability = catalogItem ? availabilityFor(catalogItem, resource.courtSelectionId) : undefined; const orderUnavailable = catalogItem?.active === false || (mode === "amend" && orderAvailability?.state === "unavailable"); const orderTone = availabilityIntent(orderAvailability?.reasonCode); const name = catalogItem?.name || (pooled ? policy?.name : policy?.resourceMembers.find((member) => member.id === resource.resourceMemberId)?.name) || "Selected resource"; const quantityMin = policy?.quantityMin ?? 1; const configuredQuantityMax = policy?.quantityMax ?? quantityMin; const availableUnits = pooled && catalogItem ? pooledAvailabilityUnits(catalogItem) : undefined; const quantityMax = mode === "draft" || availableUnits == null ? configuredQuantityMax : Math.min(configuredQuantityMax, Math.max(quantityMin, availableUnits)); const quantity = Number(resource.resourceQuantity || quantityMin); return <div className={`service-order-item${orderUnavailable ? ` is-unavailable is-${orderTone}` : ""}`} key={resource.courtSelectionId}><div><strong>{draft.executionMode === "sequential" ? `${itemIndex + 1}. ` : ""}{name}</strong><span className="ops-muted">{catalogItem?.category || policy?.labels?.resources || "Resource"}</span>{orderUnavailable ? <span className="service-order-item-warning">Selected resource unavailable</span> : null}</div>{draft.executionMode === "sequential" && mode === "draft" ? <div className="service-order-controls">
+                    {draft.selections.flatMap((selection, serviceIndex) => { const policy = selection.directResource ? v4Options.services.flatMap((service) => service.extras).find((extra) => extra.serviceId === selection.serviceId) : v4Options.services.find((service) => service.id === selection.serviceId); return selection.courts.map((resource, resourceIndex) => ({ policy, resource, selectionId: selection.serviceSelectionId, selection, serviceIndex, resourceIndex })); }).map(({ policy, resource, selectionId, selection, serviceIndex, resourceIndex }, itemIndex) => { const catalogItem = catalogItems.find((item) => (item.extraServiceId ? item.extraServiceId === selection.serviceId : item.serviceId === selection.serviceId) && (item.assignmentMode === "automatic" ? resource.resourceMemberId === null : item.id === resource.resourceMemberId)); const pooled = catalogItem?.assignmentMode === "automatic" || (!resource.resourceMemberId && policy?.assignmentPolicy?.mode === "automatic"); const orderAvailability = catalogItem ? availabilityFor(catalogItem, resource.courtSelectionId) : undefined; const orderUnavailable = catalogItem?.active === false || (mode === "amend" && orderAvailability?.state === "unavailable"); const orderTone = availabilityIntent(orderAvailability?.reasonCode); const name = catalogItem?.name || (pooled ? policy?.name : policy?.resourceMembers.find((member) => member.id === resource.resourceMemberId)?.name) || "Selected resource"; const quantityMin = policy?.quantityMin ?? 1; const configuredQuantityMax = policy?.quantityMax ?? quantityMin; const availableUnits = pooled && catalogItem ? pooledAvailabilityUnits(catalogItem) : undefined; const quantityMax = mode === "draft" || availableUnits == null ? configuredQuantityMax : Math.min(configuredQuantityMax, Math.max(quantityMin, availableUnits)); const quantity = Number(resource.resourceQuantity || quantityMin); return <div className={`service-order-item${orderUnavailable ? ` is-unavailable is-${orderTone}` : ""}`} key={resource.courtSelectionId}><div><strong>{draft.executionMode === "sequential" ? `${itemIndex + 1}. ` : ""}{name}</strong><span className="ops-muted">{policy?.name ? `${policy.name} · ` : ""}{catalogItem?.category || policy?.labels?.resources || "Resource"}</span>{orderUnavailable ? <span className="service-order-item-warning">Selected resource unavailable</span> : null}</div>{draft.executionMode === "sequential" && mode === "draft" ? <div className="service-order-controls">
   {resourceIndex === 0 && draft.selections.length > 1 ? <span className="service-order-move-pair" aria-label={`Move ${policy?.name || name} service group`}><span className="ops-muted">Service</span>
     <Button type="button" variant="outline" size="icon" aria-label={`Move ${policy?.name || name} service group up`} disabled={busy || uncertain || serviceIndex === 0} onClick={() => reorderSelection(selectionId, null, -1)}>↑</Button>
     <Button type="button" variant="outline" size="icon" aria-label={`Move ${policy?.name || name} service group down`} disabled={busy || uncertain || serviceIndex === draft.selections.length - 1} onClick={() => reorderSelection(selectionId, null, 1)}>↓</Button>
@@ -841,16 +877,16 @@ export function NamedQueuePlanDialog({
     <Button type="button" variant="outline" size="icon" aria-label={`Move ${name} down`} disabled={busy || uncertain || resourceIndex === selection.courts.length - 1} onClick={() => reorderSelection(selectionId, resource.courtSelectionId, 1)}>↓</Button>
   </span> : null}
 </div> : null}<div className="service-order-item-meta">{pooled ? <div className="service-order-stepper" aria-label={`${name} quantity`}><Button type="button" variant="ghost" size="icon" aria-label={`Decrease ${name} quantity`} disabled={busy || uncertain || quantity <= quantityMin} onClick={() => updateResourceQuantity(selectionId, resource.courtSelectionId, Math.max(quantityMin, quantity - 1))}>−</Button><span aria-live="polite">{quantity}</span><Button type="button" variant="ghost" size="icon" aria-label={`Increase ${name} quantity`} disabled={busy || uncertain || quantity >= quantityMax} onClick={() => updateResourceQuantity(selectionId, resource.courtSelectionId, Math.min(quantityMax, quantity + 1))}>+</Button></div> : null}<span className="service-order-duration">{resource.durationCount || "1"} × {resource.durationBaseMinutes || policy?.durationPolicy?.baseMinutes || catalogItem?.durationBaseMinutes || 1} min</span><Button type="button" variant="ghost" size="icon" aria-label={`Remove ${name}`} disabled={busy || uncertain} onClick={() => removeResourceCard(selectionId, resource.courtSelectionId)}>×</Button></div></div>; })}
-                    {!draft.selections.some((selection) => selection.courts.length) ? <p className="ops-muted">Click a resource card to add it to the order.</p> : null}
+                    {!draft.selections.some((selection) => selection.courts.length) ? <p className="ops-muted">Choose a service and add its resources to the order.</p> : null}
                   </div>
                   <div className="service-order-footer">
-                    {durationPolicy ? <div className="request-duration-control"><QueueDurationCount label="Duration count" value={durationCount} policy={durationPolicy} capturedRevision={durationPolicy.revision}
+                    {draft.executionMode !== "sequential" && durationPolicy?.visible ? <div className="request-duration-control"><QueueDurationCount label="Duration count" value={durationCount} policy={durationPolicy} capturedRevision={durationPolicy.revision}
                       disabled={busy || uncertain} onChange={updateDurationCount} withStepper bounds={durationBounds} validationIssue={durationIssue}
-                      inputSuffix="per resource" totalLabel={!durationIssue && hoursFit?.state === "open" && Number.isFinite(hoursFit.duration) ? <><strong>{durationTotalLabel(hoursFit.duration)}</strong><span className="ops-muted">{draft.executionMode === "sequential" ? "Earliest-start duration · each resource runs after the previous one" : "Earliest-start duration · parallel resources run together"}</span></> : currentCounts.size > 1 ? "Selected resources have different counts. Enter a count to update them together." : "Review each resource's duration below."}
+                      inputSuffix="per resource" totalLabel={!durationIssue && hoursFit?.state === "open" && Number.isFinite(hoursFit.duration) ? <><strong>{durationTotalLabel(hoursFit.duration)}</strong><span className="ops-muted">Earliest-start duration · parallel resources run together</span></> : currentCounts.size > 1 ? "Selected resources have different counts. Enter a count to update them together." : "Review each resource's duration below."}
                       summaryAction={onRefreshPolicies ? <DurationHoursRefresh disabled={busy || uncertain} onRefresh={onRefreshPolicies} /> : undefined}/></div> : null}
                     <div className="service-order-total"><span className="ops-muted">Total due</span><strong>Configured at call</strong><span className="ops-muted">Pricing is not configured for this local preview.</span></div>
                   </div>
-                  <div className="service-legacy-config" aria-hidden="true"><QueueSelectionFieldsV4
+                  {v4Options.services.some(service=>service.extras.length > 0) || draft.selections.some(service=>service.courts.some(resource=>resource.extras.length > 0)) ? <details className="request-advanced-options"><summary>Configure extras and advanced selections</summary><QueueSelectionFieldsV4
                     availabilityScope={availabilityScope}
                     validationRequest={validationRequest}
                     rows={draft.selections}
@@ -861,7 +897,7 @@ export function NamedQueuePlanDialog({
                       setAgreement(false);
                       setValidation("");
                     }}
-                  /></div>
+                  /></details> : null}
                     </div>
                   </div>
                 ) : (

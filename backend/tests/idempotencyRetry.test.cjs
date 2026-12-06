@@ -21,7 +21,7 @@ test('retryable response waits for claim release and actual error handling does 
   res.json({ code: 'SUBSCRIPTION_BUSY' });
   assert.equal(sent.length, 0); assert.equal(completed, 0);
   rejectRelease(new Error('release unavailable')); await tick();
-  assert.match(failure.message, /release unavailable/); assert.deepEqual(sent, [{ status: 500, body: { message: 'release unavailable' } }]); assert.equal(completed, 0);
+  assert.match(failure.message, /release unavailable/); assert.deepEqual(sent, [{ status: 500, body: { message: 'Internal server error.' } }]); assert.equal(completed, 0);
 });
 
 for (const scenario of [
