@@ -13,6 +13,17 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+      - name: Diagnose runner namespace visibility
+        shell: bash
+        run: |
+          set -euo pipefail
+          own="$(readlink /proc/self/ns/user)"
+          if anchor="$(sudo -n readlink /proc/1/ns/user 2>/dev/null)"; then
+            echo 'PID 1 user namespace readable with sudo'
+            if test "$own" = "$anchor"; then echo 'PID 1 namespace matches runner'; else echo 'PID 1 namespace differs from runner'; fi
+          else
+            echo 'PID 1 user namespace unavailable with sudo'
+          fi
       - name: Build and run disconnected root fixture
         shell: bash
         run: |
