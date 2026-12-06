@@ -41,3 +41,9 @@ test('rejects passwords beyond bcrypt 72-byte boundary including multibyte input
   assert.equal(calls,0);
   assert.deepEqual(await auth({...input,password:'é'.repeat(36)}),{projectId,userId:'12'});
 });
+
+test('missing accounts use a generated reusable dummy hash', async()=>{
+  const seen=[]; const auth=createSandboxPasswordAuthority({query:async()=>({rows:[]}),compare:async(_password,value)=>{seen.push(value);return false;}});
+  assert.equal(await auth(input),null); assert.equal(await auth(input),null);
+  assert.match(seen[0],/^\$2[ab]\$10\$/); assert.equal(seen[0],seen[1]);
+});
