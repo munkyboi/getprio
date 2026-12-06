@@ -83,6 +83,8 @@ for (const host of ['api.getprio.online', 'sandbox-api.getprio.online']) {
 fs.writeFileSync(inactive, 'server { server_name api.getprio.online; location / { proxy_pass http://127.0.0.1:5000; proxy_set_header X-Real-IP $remote_addr; } }\n');
 setActive(site, developer, includes, inactive);
 assert.throws(() => execFileSync(script, { env: activeEnv, stdio: "pipe" }));
+fs.writeFileSync(inactive, `server { server_name api.getprio.online; include ${realip}; location / { proxy_pass http://127.0.0.1:5000; } location /unrelated { proxy_set_header X-GetPrio-Ingress-Host $host; proxy_set_header X-Real-IP $remote_addr; proxy_set_header X-Forwarded-For $remote_addr; proxy_set_header CF-Connecting-IP $remote_addr; proxy_set_header X-Forwarded-Host $host; proxy_set_header X-Forwarded-Proto $scheme; proxy_set_header X-Forwarded-Port $server_port; proxy_set_header Forwarded ""; } }\n`);
+assert.throws(() => execFileSync(script, { env: activeEnv, stdio: "pipe" }));
 setActive(site, developer, includes);
 assert.throws(() => execFileSync(script, { env: { ...activeEnv, NGINX_REQUIRE_HTTPS: "1" }, stdio: "pipe" }));
 fs.writeFileSync(includes, "server { listen 443 ssl; server_name getprio.online; root /wrong/frontend/dist; }\n"); protect(includes);
