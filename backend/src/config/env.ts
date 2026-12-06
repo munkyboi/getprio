@@ -88,6 +88,7 @@ export const googleClientSecret = process.env.GOOGLE_CLIENT_SECRET || "";
 export const facebookAppId = process.env.FACEBOOK_APP_ID || "";
 export const facebookAppSecret = process.env.FACEBOOK_APP_SECRET || "";
 export const appleClientId = process.env.APPLE_CLIENT_ID || "";
+export const appleWebClientId = process.env.APPLE_WEB_CLIENT_ID || "";
 export const appleTeamId = process.env.APPLE_TEAM_ID || "";
 export const appleKeyId = process.env.APPLE_KEY_ID || "";
 export const applePrivateKey = (process.env.APPLE_PRIVATE_KEY || "").replace(/\\n/g, "\n");
@@ -260,6 +261,7 @@ const env = {
   facebookAppId,
   facebookAppSecret,
   appleClientId,
+  appleWebClientId,
   appleTeamId,
   appleKeyId,
   applePrivateKey,
