@@ -51,6 +51,25 @@ function assertLegacyConfig(effective) {
   }
 }
 
+const protectedOAuthKeys = Object.freeze([
+  'GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET',
+  'FACEBOOK_APP_ID', 'FACEBOOK_APP_SECRET',
+  'APPLE_CLIENT_ID', 'APPLE_WEB_CLIENT_ID', 'APPLE_TEAM_ID', 'APPLE_KEY_ID', 'APPLE_PRIVATE_KEY',
+]);
+
+function assertOAuthConfigPreserved(before, after) {
+  for (const env of [before, after]) {
+    if (!env || typeof env !== 'object' || Array.isArray(env)) throw new Error('Effective OAuth configuration unavailable');
+  }
+  for (const key of protectedOAuthKeys) {
+    const hadBefore = Object.hasOwn(before, key), hasAfter = Object.hasOwn(after, key);
+    if ((hadBefore && typeof before[key] !== 'string') || (hasAfter && typeof after[key] !== 'string') ||
+        hadBefore !== hasAfter || (hadBefore && before[key] !== after[key])) {
+      throw new Error('Effective OAuth configuration changed; refusing deployment');
+    }
+  }
+}
+
 const allowedPatchKeys = new Set(['CUSTOMER_APP_URL', 'VENDOR_RESOURCE_ACTIVATION_ENABLED', 'VENDOR_RESOURCE_ACTIVATION_PRODUCTION_SCOPES', 'BOOKING_SELECTION_V4_ENABLED', 'BOOKING_SELECTION_V4_PRODUCTION_SCOPES', 'BOOKING_RESOURCE_PRICE_CONFIRMATION_ENABLED', 'BOOKING_RESOURCE_PRICE_CONFIRMATION_SCOPES', 'PAYMONGO_MODE', 'PAYMONGO_SANDBOX_SECRET_KEY', 'PAYMONGO_SANDBOX_WEBHOOK_SECRET', 'PAYMONGO_LIVE_SECRET_KEY', 'PAYMONGO_LIVE_WEBHOOK_SECRET', 'TURNSTILE_SITE_KEY', 'FCM_PROJECT_ID', 'FCM_CLIENT_EMAIL', 'FCM_PRIVATE_KEY', 'FCM_SANDBOX_PROJECT_ID', 'FCM_SANDBOX_CLIENT_EMAIL', 'FCM_SANDBOX_PRIVATE_KEY', 'DEVELOPER_WEBHOOK_ENCRYPTION_KEY', 'SANDBOX_TESTFLIGHT_PUBLIC_URL', 'PLATFORM_RELEASE_EVIDENCE_SECRET']);
 
 function validatePatch(text) {
@@ -107,4 +126,4 @@ if (require.main === module) {
   console.error('Production preflight is not integrated; deployment remains held');
   process.exitCode = 1;
 }
-module.exports = { classifyStatus, assertPreservedRoot, effectiveEnvironment, assertLegacyConfig, validatePatch, allowedPatchKeys, assertMigrationInventory, assertTargetSchema, assertExplicitDatabaseTarget };
+module.exports = { classifyStatus, assertPreservedRoot, effectiveEnvironment, assertLegacyConfig, assertOAuthConfigPreserved, protectedOAuthKeys, validatePatch, allowedPatchKeys, assertMigrationInventory, assertTargetSchema, assertExplicitDatabaseTarget };
