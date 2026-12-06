@@ -178,6 +178,7 @@ def write_new(directory, name, data):
             if written <= 0: raise OSError('short write')
             remaining = remaining[written:]
         os.fsync(fd)
+        return os.fstat(fd)
     finally: os.close(fd)
 
 
@@ -219,9 +220,8 @@ def main():
         release = credentials['release']
         environment = {'PATH': '/usr/bin:/bin', 'HOME': '/nonexistent'}
         directory = os.open(CONTROL, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-        try: write_new(directory, 'operation.pending', b'Sandbox baseline operation requires recovery review.\n'); os.fsync(directory)
+        try: marker = write_new(directory, 'operation.pending', b'Sandbox baseline operation requires recovery review.\n'); os.fsync(directory)
         finally: os.close(directory)
-        marker = os.lstat(CONTROL / 'operation.pending')
         try:
             evidence = {'productionUrl': credentials['productionUrl'], 'sandboxUrl': credentials['sandboxUrl'],
                         'productionDatabaseFingerprint': PRODUCTION_DB, 'productionRoleFingerprint': PRODUCTION_ROLE, 'release': release}
