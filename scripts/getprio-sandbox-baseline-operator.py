@@ -135,7 +135,7 @@ def main():
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         named = protected(CONTROL / 'writer.lock', False, private=True)
         if (opened.st_dev, opened.st_ino) != (named.st_dev, named.st_ino): raise ValueError('lock changed')
-        if read_private(CONTROL / 'installation.complete', 128) != b'getprio-runtime-lock-v1\n' or (CONTROL / 'installation.pending').exists(): raise ValueError('lock unavailable')
+        if read_private(CONTROL / 'installation.complete', 128) != b'getprio-runtime-lock-v1\n' or os.path.lexists(CONTROL / 'installation.pending'): raise ValueError('lock unavailable')
         directory = os.open(CONTROL, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
         try: write_new(directory, 'operation.pending', b'Sandbox baseline operation requires recovery review.\n'); os.fsync(directory)
         finally: os.close(directory)
