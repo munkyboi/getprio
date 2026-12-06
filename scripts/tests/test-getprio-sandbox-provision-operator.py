@@ -48,13 +48,21 @@ class ProvisionOperator(unittest.TestCase):
             pg = backend / 'node_modules/pg'; pg.mkdir(parents=True)
             (pg / 'index.js').write_text('exports.Client=class Client {};')
             service = backend / 'src/services'; service.mkdir(parents=True)
-            (service / 'sandboxKeyControlPlane.js').write_text("exports.createPrimaryClientFactory=({connectionString})=>()=>({async connect(){},async end(){},url:connectionString});")
+            (service / 'sandboxKeyControlPlane.js').write_text("exports.createPrimaryClientFactory=({connectionString})=>()=>({async connect(){},async end(){},async query(q){if(q.startsWith('SELECT oid::text AS id FROM pg_catalog.pg_roles'))return {rows:[{id:'4'}]};if(q.includes('production_id'))return {rows:[{cluster_id:'1',production_id:'2'}]};return {rows:[{cluster_id:'1',sandbox_id:'3',owner_id:'5',runtime_id:'6'}]}},url:connectionString});")
             scripts = root / 'scripts'; scripts.mkdir()
             (scripts / 'getprio-sandbox-provisioner.cjs').write_text("exports.provisionSandbox=async o=>{if(!await o.persistMarker())throw Error();const c=await o.connectTarget('getprio_sandbox');const u=new URL(c.url);if(u.protocol!=='postgres:'||u.hostname!=='127.0.0.1'||u.pathname!=='/getprio_sandbox'||u.search||u.hash)throw Error();return {pendingReview:true}};")
-            data = json.dumps({'adminUrl':'postgres://fixture@127.0.0.1/postgres','productionUrl':'postgres://fixture@127.0.0.1/production','db':'a'*64,'role':'b'*64}).encode()
+            data = json.dumps({'adminUrl':'postgres://fixture@127.0.0.1/postgres','productionUrl':'postgres://fixture@127.0.0.1/production','db':'a'*64,'role':hashlib.sha256(b'1:4').hexdigest()}).encode()
             result = subprocess.run([node, '-e', operator.JS], cwd=root, input=data, stdout=subprocess.PIPE,
                                     stderr=subprocess.DEVNULL, env={'PATH':os.environ.get('PATH','')}, timeout=10)
-            self.assertEqual(result.returncode, 0); self.assertEqual(result.stdout, b'pending-review')
+            self.assertEqual(result.returncode, 0); self.assertEqual(json.loads(result.stdout), {'clusterId':'1','sandboxId':'3','ownerId':'5','runtimeId':'6','productionId':'2','productionRoleId':'4'})
+
+    def test_evidence_rejects_wrong_identity_and_role_alias(self):
+        evidence = {'clusterId':'1','sandboxId':'3','ownerId':'5','runtimeId':'6','productionId':'2','productionRoleId':'4'}
+        with patch.object(operator, 'PROD_DB', hashlib.sha256(b'1:2').hexdigest()), patch.object(operator, 'PROD_ROLE', hashlib.sha256(b'1:4').hexdigest()):
+            self.assertEqual(operator.validate_evidence(json.dumps(evidence).encode()), evidence)
+            for key, value in [('productionId','9'),('sandboxId','2'),('ownerId','4'),('runtimeId','5')]:
+                invalid = dict(evidence, **{key:value})
+                with self.assertRaises(ValueError): operator.validate_evidence(json.dumps(invalid).encode())
 
     def test_simulated_private_operation_keeps_pending_and_hides_credentials(self):
         # No host/root access: all fixed paths are redirected into our temp dir,
@@ -84,7 +92,7 @@ class ProvisionOperator(unittest.TestCase):
             with ExitStack() as stack:
                 for key, value in {'ROOT':checkout, 'LOCK':lock, 'PENDING':marker, 'MANIFEST':manifest, 'NODE':node,
                                    'NODE_SHA256':hashlib.sha256(b'synthetic-node').hexdigest(),
-                                   'MACHINE_SHA256':hashlib.sha256(b'synthetic-machine').hexdigest(), '__file__':str(fixture_script)}.items():
+                                   'MACHINE_SHA256':hashlib.sha256(b'synthetic-machine').hexdigest(), 'PROD_DB':hashlib.sha256(b'1:2').hexdigest(), 'PROD_ROLE':hashlib.sha256(b'1:4').hexdigest(), '__file__':str(fixture_script)}.items():
                     stack.enter_context(patch.object(operator, key, value))
                 stack.enter_context(patch.object(operator.os, 'geteuid', return_value=0))
                 stack.enter_context(patch.object(operator.sys, 'argv', ['fixture','--writers-independently-frozen']))
@@ -101,9 +109,17 @@ class ProvisionOperator(unittest.TestCase):
                           'productionUrl':'postgres://fixture:secret@127.0.0.1/production',
                           'sourceDigest':operator.closure_digest(), 'release':'a'*40}
                 manifest.write_text(json.dumps(config)); manifest.chmod(0o600)
-                with patch.object(operator.subprocess, 'run', return_value=SimpleNamespace(stdout=b'pending-review')) as child:
+                evidence = {'clusterId':'1','sandboxId':'3','ownerId':'5','runtimeId':'6','productionId':'2','productionRoleId':'4'}
+                with patch.object(operator.subprocess, 'run', return_value=SimpleNamespace(stdout=json.dumps(evidence).encode())) as child:
                     self.assertEqual(operator.main(),75)
                 self.assertTrue(marker.exists()); self.assertIn(7, child.call_args.kwargs['pass_fds'])
+                receipt = root / 'provision-receipt.json'
+                self.assertEqual(json.loads(receipt.read_text())['sandboxId'], '3')
+                self.assertEqual(receipt.stat().st_mode & 0o777, 0o600)
+                self.assertNotIn('secret', receipt.read_text())
+                with patch.object(operator.subprocess, 'run') as duplicate:
+                    with self.assertRaises(ValueError): operator.main()
+                    duplicate.assert_not_called()
                 self.assertNotIn('fixture:secret', ' '.join(child.call_args.args[0]))
                 config['productionUrl']='postgres://fixture:secret@outside.invalid/production'
                 manifest.write_text(json.dumps(config)); manifest.chmod(0o600)
