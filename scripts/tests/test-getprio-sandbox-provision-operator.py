@@ -94,5 +94,11 @@ class ProvisionOperator(unittest.TestCase):
                     with self.assertRaises(ValueError): operator.main()
                     child.assert_not_called()
                 self.assertTrue(marker.exists())
+                config['productionUrl']='postgres://fixture:secret@127.0.0.1/production?host=outside.invalid'
+                manifest.write_text(json.dumps(config)); manifest.chmod(0o600)
+                with patch.object(operator.subprocess, 'run') as child:
+                    with self.assertRaises(ValueError): operator.main()
+                    child.assert_not_called()
+                self.assertTrue(marker.exists())
 
 if __name__ == '__main__': unittest.main()

@@ -142,7 +142,8 @@ def main():
             not all(isinstance(x, str) and x for x in manifest.values()) or (not re.fullmatch(r'[a-f0-9]{64}', manifest['sourceDigest']) or not re.fullmatch(r'[a-f0-9]{40}', manifest['release']))): raise ValueError('invalid manifest')
     for key in ('adminUrl', 'productionUrl'):
         parsed = urlsplit(manifest[key])
-        if parsed.scheme not in ('postgres', 'postgresql') or parsed.hostname not in ('127.0.0.1', '::1'): raise ValueError('database must be local')
+        if (parsed.scheme not in ('postgres', 'postgresql') or parsed.hostname not in ('127.0.0.1', '::1') or
+                parsed.query or parsed.fragment): raise ValueError('database must be local')
     if urlsplit(manifest['adminUrl']).path != '/postgres': raise ValueError('admin database mismatch')
     if closure_digest() != manifest['sourceDigest'] or verify_lock(fd) != lock_identity: raise ValueError('preflight changed')
     input_data = json.dumps({'adminUrl':manifest['adminUrl'], 'productionUrl':manifest['productionUrl'], 'db':PROD_DB, 'role':PROD_ROLE}).encode()
