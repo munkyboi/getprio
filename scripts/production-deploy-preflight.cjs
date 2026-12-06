@@ -85,8 +85,8 @@ function validatePatch(text) {
 
 function assertMigrationInventory(repo, applied) {
   if (!repo.length) throw new Error('Target migration inventory is empty');
-  if (repo.some((name) => typeof name !== 'string' || !name || name.trim() !== name) ||
-      applied.some((name) => typeof name !== 'string' || !name || name.trim() !== name)) {
+  if (repo.some((name) => typeof name !== 'string' || name?.trim() !== name || name.length === 0) ||
+      applied.some((name) => typeof name !== 'string' || name?.trim() !== name || name.length === 0)) {
     throw new Error('Target database migration status is not verified clean; refusing deployment');
   }
   const expected = new Set(repo);

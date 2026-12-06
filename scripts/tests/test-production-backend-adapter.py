@@ -84,6 +84,17 @@ class BackendAdapter(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'unsafe source tree'): self.apply(anchor)
         self.assertFalse(self.runtime.stopped)
 
+    def test_anchored_move_rejects_state_symlink_and_path_escape(self):
+        self.prepare()
+        self.state.rename(self.backend / '.saved-state')
+        self.state.symlink_to(self.root, target_is_directory=True)
+        with self.assertRaises(OSError):
+            adapter._move(self.state, 'src', 'old-src', target_state=True)
+        self.assertEqual((self.source / 'app.js').read_text(), 'old source')
+        self.assertFalse((self.root / 'old-src').exists())
+        with self.assertRaisesRegex(ValueError, 'unsafe fixture state'):
+            adapter._move(self.backend / '.saved-state', '../outside', 'src')
+
     def test_unreadable_directory_refused_before_prepare(self):
         real_walk = adapter.os.walk
         def unreadable(path, *, followlinks, onerror):

@@ -24,8 +24,11 @@ function invoke(operation, { lockFd, id, anchor }, spawn = spawnSync) {
   const output = result.stdout;
   if (typeof output !== 'string' || !output.endsWith('\n')) throw new Error('Invalid backend response');
   const value = output.slice(0, -1);
-  if (operation === 'prepare' ? !/^[a-f0-9]{64}$/.test(value) :
-      operation === 'apply' ? !['released', 'recovered'].includes(value) : value !== 'verified') {
+  let valid;
+  if (operation === 'prepare') valid = /^[a-f0-9]{64}$/.test(value);
+  else if (operation === 'apply') valid = ['released', 'recovered'].includes(value);
+  else valid = value === 'verified';
+  if (!valid) {
     throw new Error('Invalid backend response');
   }
   return value;

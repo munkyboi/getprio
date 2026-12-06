@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Two-phase backend transaction under development; no production entrypoint.
+"""Two-phase backend transaction under development; not approved for production.
 
-Private fixtures only. The caller must eventually provide the trusted shared
-lock, staged source provenance, schema check, and real PM2/config adapter.
+The fixed-path root entry requires a trusted launcher, staged source provenance,
+schema check and effective configuration verification before any actual use.
 """
 import hashlib
+import contextlib
 import importlib.util
 import json
 import os
@@ -18,6 +19,9 @@ base = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(base)
 PRODUCTION_MACHINE_SHA = 'a1644e17f16f3cb9b6ee4de5b90a0132ddb461137949c9493d3168d5ce489e94'
 DOTENV = ('.env', '.env.local', 'backend/.env', 'backend/.env.local')
+SOURCE_PATH = 'backend/src'
+MANIFEST = 'manifest.json'
+UNSAFE_STATE = 'unsafe fixture state'
 
 
 def _fixture(root, validate):
@@ -84,8 +88,61 @@ def _backend(root):
     return directory
 
 
+@contextlib.contextmanager
+def _state_fds(state):
+    backend_fd = os.open(state.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    state_fd = None
+    try:
+        backend_info = os.fstat(backend_fd)
+        if backend_info.st_uid != os.geteuid() or backend_info.st_mode & 0o022:
+            raise ValueError(UNSAFE_STATE)
+        state_fd = os.open(state.name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=backend_fd)
+        info = os.fstat(state_fd)
+        if info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) != 0o700:
+            raise ValueError(UNSAFE_STATE)
+        yield backend_fd, state_fd
+    finally:
+        if state_fd is not None: os.close(state_fd)
+        os.close(backend_fd)
+
+
+def _write_state(state, name, data):
+    if name != MANIFEST and not re.fullmatch(r'phase-[a-z-]+', name):
+        raise ValueError(UNSAFE_STATE)
+    with _state_fds(state) as (_, state_fd):
+        fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=state_fd)
+        try:
+            with os.fdopen(fd, 'wb', closefd=False) as output:
+                output.write(data); output.flush(); os.fsync(fd)
+        finally: os.close(fd)
+        os.fsync(state_fd)
+
+
 def _phase(state, name):
-    base.write_exclusive(state / ('phase-' + name), b'1\n')
+    _write_state(state, 'phase-' + name, b'1\n')
+
+
+def _read_state(state, name):
+    if name != MANIFEST and not re.fullmatch(r'phase-[a-z-]+', name):
+        raise ValueError(UNSAFE_STATE)
+    with _state_fds(state) as (_, state_fd):
+        fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=state_fd)
+        try:
+            info = os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size > 65536:
+                raise ValueError(UNSAFE_STATE)
+            with os.fdopen(fd, 'rb', closefd=False) as source:
+                return source.read(), info
+        finally: os.close(fd)
+
+
+def _move(state, source, target, *, source_state=False, target_state=False):
+    if any(not isinstance(name, str) or not re.fullmatch(r'[A-Za-z0-9._-]+', name) or name in ('.', '..') for name in (source, target)):
+        raise ValueError(UNSAFE_STATE)
+    with _state_fds(state) as (backend_fd, state_fd):
+        os.rename(source, target, src_dir_fd=state_fd if source_state else backend_fd,
+                  dst_dir_fd=state_fd if target_state else backend_fd)
+        os.fsync(backend_fd); os.fsync(state_fd)
 
 
 def _trusted_tree(path):
@@ -109,7 +166,7 @@ def prepare_fixture(root, candidate, state, runtime, *, validate_fixture):
     if (candidate.parent != root / 'backend' or state.parent != root / 'backend' or
             candidate.is_symlink() or not candidate.is_dir() or os.path.lexists(state)):
         raise ValueError('unsafe fixture paths')
-    source = root / 'backend/src'
+    source = root / SOURCE_PATH
     _trusted_tree(source)
     _trusted_tree(candidate)
     old_hash, new_hash = base.tree_hash(source), base.tree_hash(candidate)
@@ -124,14 +181,25 @@ def prepare_fixture(root, candidate, state, runtime, *, validate_fixture):
     base.sync_tree(candidate)
     if base.tree_hash(candidate) != new_hash:
         raise ValueError('candidate drift')
-    state.mkdir(mode=0o700)
-    base.fsyncdir(state.parent)
+    backend_fd = os.open(state.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        os.mkdir(state.name, mode=0o700, dir_fd=backend_fd)
+        os.fsync(backend_fd)
+    finally: os.close(backend_fd)
     manifest = json.dumps({'old': old_hash, 'new': new_hash, 'dotenv': config,
                            'runtime': baseline, 'candidate': str(candidate)},
                           sort_keys=True, separators=(',', ':')).encode()
-    base.write_exclusive(state / 'manifest.json', manifest)
+    _write_state(state, MANIFEST, manifest)
     _phase(state, 'prepared')
     return hashlib.sha256(manifest).hexdigest()
+
+
+def _verify_before(root, source, candidate, manifest, runtime):
+    _trusted_tree(source)
+    _trusted_tree(candidate)
+    if (base.tree_hash(source) != manifest['old'] or base.tree_hash(candidate) != manifest['new'] or
+            _dotenv(root) != manifest['dotenv'] or runtime.snapshot_digest() != manifest['runtime']):
+        raise ValueError('before-image drift')
 
 
 def apply_fixture(root, state, anchor, runtime, *, validate_fixture):
@@ -139,34 +207,25 @@ def apply_fixture(root, state, anchor, runtime, *, validate_fixture):
     _backend(root)
     state = pathlib.Path(state)
     if state.parent != root / 'backend' or state.is_symlink():
-        raise ValueError('unsafe fixture state')
+        raise ValueError(UNSAFE_STATE)
     info = state.lstat()
     if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) != 0o700:
-        raise ValueError('unsafe fixture state')
-    data, info = base.read_regular(state / 'manifest.json')
+        raise ValueError(UNSAFE_STATE)
+    data, info = _read_state(state, MANIFEST)
     if info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) != 0o600 or hashlib.sha256(data).hexdigest() != anchor:
         raise ValueError('manifest anchor mismatch')
     manifest = json.loads(data)
     candidate = pathlib.Path(manifest['candidate'])
-    source = root / 'backend/src'
+    source = root / SOURCE_PATH
     if candidate.parent != root / 'backend' or candidate.is_symlink():
         raise ValueError('candidate identity mismatch')
-    def verify_before():
-        _trusted_tree(source)
-        _trusted_tree(candidate)
-        if (base.tree_hash(source) != manifest['old'] or base.tree_hash(candidate) != manifest['new'] or
-                _dotenv(root) != manifest['dotenv'] or runtime.snapshot_digest() != manifest['runtime']):
-            raise ValueError('before-image drift')
-    verify_before()
+    _verify_before(root, source, candidate, manifest, runtime)
     _phase(state, 'stop-intent')
     runtime.stop_and_verify()
-    verify_before()
+    _verify_before(root, source, candidate, manifest, runtime)
     _phase(state, 'swap-intent')
-    os.rename(source, state / 'old-src')
-    base.fsyncdir(source.parent)
-    base.fsyncdir(state)
-    os.rename(candidate, source)
-    base.fsyncdir(source.parent)
+    _move(state, 'src', 'old-src', target_state=True)
+    _move(state, candidate.name, 'src')
     _phase(state, 'start-intent')
     runtime.start_and_verify()
     if runtime.ready('candidate'):
@@ -179,10 +238,8 @@ def apply_fixture(root, state, anchor, runtime, *, validate_fixture):
     if base.tree_hash(source) != manifest['new'] or base.tree_hash(state / 'old-src') != manifest['old'] or _dotenv(root) != manifest['dotenv']:
         raise RuntimeError('rollback state uncertain')
     _phase(state, 'rollback-swap-intent')
-    os.rename(source, state / 'failed-src')
-    os.rename(state / 'old-src', source)
-    base.fsyncdir(source.parent)
-    base.fsyncdir(state)
+    _move(state, 'src', 'failed-src', target_state=True)
+    _move(state, 'old-src', 'src', source_state=True)
     runtime.start_and_verify()
     if not runtime.ready('old') or runtime.snapshot_digest() != manifest['runtime']:
         raise RuntimeError('restored runtime unverified')
@@ -195,15 +252,15 @@ def verify_recovered(root, state, anchor, runtime, runtime_module):
     _backend(root)
     info = state.lstat()
     if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or stat.S_IMODE(info.st_mode) != 0o700:
-        raise ValueError('unsafe fixture state')
-    data, info = base.read_regular(state / 'manifest.json')
+        raise ValueError(UNSAFE_STATE)
+    data, info = _read_state(state, MANIFEST)
     if info.st_uid != 0 or stat.S_IMODE(info.st_mode) != 0o600 or hashlib.sha256(data).hexdigest() != anchor:
         raise ValueError('manifest anchor mismatch')
-    marker, info = base.read_regular(state / 'phase-recovered')
+    marker, info = _read_state(state, 'phase-recovered')
     if marker != b'1\n' or info.st_uid != 0 or stat.S_IMODE(info.st_mode) != 0o600:
         raise ValueError('recovery marker unavailable')
     manifest = json.loads(data)
-    source = root / 'backend/src'
+    source = root / SOURCE_PATH
     _trusted_tree(source)
     _, runtime.pid = base.verify_pm2(runtime.pm2, root, runtime_module.EXECUTABLE, runtime_module.ARGUMENTS)
     if (base.tree_hash(source) != manifest['old'] or _dotenv(root) != manifest['dotenv'] or
@@ -212,18 +269,26 @@ def verify_recovered(root, state, anchor, runtime, runtime_module):
     return 'verified'
 
 
-def main():
+def _unique_pairs(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError('duplicate request key')
+        result[key] = value
+    return result
+
+
+def _valid_anchor(operation, anchor):
+    if operation == 'prepare':
+        return anchor is None
+    return isinstance(anchor, str) and bool(re.fullmatch(r'[a-f0-9]{64}', anchor))
+
+
+def _read_request():
     raw = sys.stdin.buffer.read(2049)
     if len(raw) > 2048:
         raise ValueError('request too large')
-    def unique_pairs(pairs):
-        result = {}
-        for key, value in pairs:
-            if key in result:
-                raise ValueError('duplicate request key')
-            result[key] = value
-        return result
-    request = json.loads(raw, object_pairs_hook=unique_pairs)
+    request = json.loads(raw, object_pairs_hook=_unique_pairs)
     if not isinstance(request, dict) or set(request) not in ({'operation', 'state'}, {'operation', 'state', 'anchor'}):
         raise ValueError('invalid request')
     operation, raw_state = request['operation'], request['state']
@@ -231,13 +296,18 @@ def main():
     if not match or operation not in ('prepare', 'apply', 'verify-recovered'):
         raise ValueError('invalid request')
     anchor = request.get('anchor')
-    if (operation == 'prepare' and anchor is not None) or (operation != 'prepare' and (not isinstance(anchor, str) or not re.fullmatch(r'[a-f0-9]{64}', anchor))):
+    if not _valid_anchor(operation, anchor):
         raise ValueError('invalid anchor')
-    root, state = pathlib.Path('/var/www/getprio'), pathlib.Path(raw_state)
+    return operation, pathlib.Path(raw_state), match.group(1), anchor
+
+
+def main():
+    operation, state, ident, anchor = _read_request()
+    root = pathlib.Path('/var/www/getprio')
     runtime_module, fd = _production_guard(root)
     runtime = runtime_module.ProductionPM2(fd)
     if operation == 'prepare':
-        candidate = root / 'backend' / ('.release-stage.' + match.group(1))
+        candidate = root / 'backend' / ('.release-stage.' + ident)
         result = prepare_fixture(root, candidate, state, runtime, validate_fixture=_production_guard)
     elif operation == 'apply':
         result = apply_fixture(root, state, anchor, runtime, validate_fixture=_production_guard)
