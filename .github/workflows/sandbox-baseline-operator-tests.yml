@@ -4,6 +4,8 @@ on:
     paths:
       - 'scripts/getprio-sandbox-baseline-operator.py'
       - 'scripts/tests/test-getprio-sandbox-baseline-operator.py'
+      - 'scripts/getprio-sandbox-provision-operator.py'
+      - 'scripts/tests/test-getprio-sandbox-provision-operator.py'
       - '.github/workflows/sandbox-baseline-operator-tests.yml'
 permissions:
   contents: read
@@ -18,3 +20,4 @@ jobs:
         with:
           node-version: '22'
       - run: python3 scripts/tests/test-getprio-sandbox-baseline-operator.py
+      - run: python3 scripts/tests/test-getprio-sandbox-provision-operator.py
