@@ -69,6 +69,24 @@ def read_protected(path, limit, private=False):
     finally: os.close(fd)
 
 
+def file_sha256(path, maximum):
+    before = protected(path, False)
+    if before.st_size > maximum: raise ValueError('protected file too large')
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    try:
+        opened = os.fstat(fd)
+        identity = lambda item: (item.st_dev, item.st_ino, item.st_size, item.st_mtime_ns, item.st_ctime_ns)
+        if identity(opened) != identity(before): raise ValueError('protected file changed')
+        digest = hashlib.sha256(); total = 0
+        while True:
+            chunk = os.read(fd, 1024 * 1024)
+            if not chunk: break
+            total += len(chunk); digest.update(chunk)
+        if total != opened.st_size or identity(os.fstat(fd)) != identity(opened): raise ValueError('protected file changed')
+        return digest.hexdigest()
+    finally: os.close(fd)
+
+
 def tree_digest(directory, owner=0):
     root = pathlib.Path(directory); digest = hashlib.sha256(); count = 0
     def fail_walk(error): raise error
@@ -136,7 +154,7 @@ def main():
     if read_protected(LOCK.parent / 'installation.complete', 128, private=True) != b'getprio-runtime-lock-v1\n' or os.path.lexists(LOCK.parent / 'installation.pending'):
         raise ValueError('lock installation incomplete')
     if hashlib.sha256(read_protected(pathlib.Path('/etc/machine-id'), 4096)).hexdigest() != MACHINE_SHA256: raise ValueError('host identity mismatch')
-    if hashlib.sha256(read_protected(NODE, 256 * 1024 * 1024)).hexdigest() != NODE_SHA256: raise ValueError('node identity mismatch')
+    if file_sha256(NODE, 256 * 1024 * 1024) != NODE_SHA256: raise ValueError('node identity mismatch')
     manifest = json.loads(read_protected(MANIFEST, 16384, private=True))
     if (not isinstance(manifest, dict) or set(manifest) != {'adminUrl','productionUrl','sourceDigest','release'} or
             not all(isinstance(x, str) and x for x in manifest.values()) or (not re.fullmatch(r'[a-f0-9]{64}', manifest['sourceDigest']) or not re.fullmatch(r'[a-f0-9]{40}', manifest['release']))): raise ValueError('invalid manifest')
