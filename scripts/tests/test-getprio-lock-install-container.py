@@ -31,8 +31,15 @@ def require_disposable_container():
             raise RuntimeError(f'nested mounts are forbidden: {nested!r}')
     if set(os.listdir('/sys/class/net')) != {'lo'}:
         raise RuntimeError('container must have no network interface')
-    if os.listdir('/root') or os.listdir('/etc'):
-        raise RuntimeError('private tmpfs must start empty')
+    root_entries = set(os.listdir('/root'))
+    etc_entries = set(os.listdir('/etc'))
+    if root_entries or etc_entries:
+        known = {'resolv.conf', 'hosts', 'hostname'}
+        raise RuntimeError('private tmpfs must start empty: '
+                           f'root_count={len(root_entries)} etc_count={len(etc_entries)} '
+                           f'resolv_conf={"resolv.conf" in etc_entries} '
+                           f'hosts={"hosts" in etc_entries} hostname={"hostname" in etc_entries} '
+                           f'other_etc_count={len(etc_entries - known)}')
 
 
 # This guard runs before importing installer code or writing any fixture file.
