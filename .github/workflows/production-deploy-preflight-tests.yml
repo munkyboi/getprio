@@ -1,0 +1,22 @@
+name: Production deployment preflight tests
+on:
+  pull_request:
+    paths:
+      - 'scripts/production-deploy-preflight.cjs'
+      - 'scripts/tests/production-deploy-preflight.test.cjs'
+      - '.github/workflows/production-deploy-preflight-tests.yml'
+permissions:
+  contents: read
+jobs:
+  preflight-fixtures:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Run preflight fixture tests
+        run: node --test scripts/tests/production-deploy-preflight.test.cjs
