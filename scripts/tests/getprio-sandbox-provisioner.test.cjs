@@ -5,6 +5,19 @@ const { Client } = require('pg'); const { available, createFixture } = require('
 const { provisionSandbox } = require('../getprio-sandbox-provisioner.cjs');
 const digest = (cluster, oid) => createHash('sha256').update(`${cluster}:${oid}`).digest('hex');
 test('required fixture PostgreSQL tools are available', { skip: available || process.env.REQUIRE_SANDBOX_FIXTURE_PG !== '1' }, () => { assert.fail('Required fixture PostgreSQL tools unavailable.'); });
+test('owner-only production access refuses database creation', async () => {
+  const calls = []; const cluster='11', prod='22', role='33';
+  const admin = { async query(sql) { calls.push(sql); if (sql.includes('current_database() AS database_name')) return {rows:[{cluster_id:cluster,database_id:'44',database_name:'postgres',replica:false}]};
+    if (sql.includes('EXISTS (SELECT 1 FROM pg_roles')) return {rows:[{roles:false,database:false}]}; return {rows:[]}; } };
+  const production = { async query(sql) {
+    if (sql.includes('current_database() AS database_name')) return {rows:[{cluster_id:cluster,database_id:prod,database_name:'production',replica:false}]};
+    if (sql.includes('SELECT oid::text AS id FROM pg_roles')) return {rows:[{id:role}]};
+    return {rows:[{prod_connect:false,production_member:false,owner_prod_connect:true,owner_production_member:false}]};
+  } };
+  await assert.rejects(provisionSandbox({admin,production,productionDatabaseFingerprint:digest(cluster,prod),productionRoleFingerprint:digest(cluster,role),
+    persistMarker:async()=>true,connectTarget:async()=>assert.fail('must not connect')}));
+  assert.equal(calls.some((sql)=>sql.startsWith('CREATE DATABASE')),false);
+});
 test('new-only sandbox provisioning preserves the production fixture', { skip: !available, timeout: 240000 }, async (t) => {
   const { fixture, socket, port, user, admin, identify } = await createFixture(t);
   const production = new Client({ host:socket, port, database:'fixture_production', user, ssl:false });
