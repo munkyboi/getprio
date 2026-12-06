@@ -101,19 +101,38 @@ required_headers = {
   'x-forwarded-host': '$host', 'x-forwarded-proto': '$scheme', 'x-forwarded-port': '$server_port',
   'forwarded': '', 'x-getprio-ingress-host': '$host',
 }
-checked = 0
+def paths(node, parents=()):
+    chain = (*parents, node)
+    yield chain
+    for child in node['children']:
+        yield from paths(child, chain)
+
+checked_hosts = set()
 for server, hostnames in servers:
-    if not api_hosts.intersection(hostnames): continue
-    contexts = list(descend([server]))
-    proxies = [d for context in contexts for d in context['directives'] if d[0] == 'proxy_pass' and len(d) == 2 and d[1] == 'http://127.0.0.1:5000']
-    if not proxies: continue
-    if len(proxies) != 1 or sum(d == ['include', realip] for context in contexts for d in context['directives']) != 1:
-        raise ValueError('API ingress or real IP include is ambiguous')
-    for name, value in required_headers.items():
-        values = [d[2].strip('"\'') for context in contexts for d in context['directives'] if len(d) == 3 and d[0] == 'proxy_set_header' and d[1].strip('"\'').lower() == name]
-        if values != [value]: raise ValueError('API ingress header missing or conflicting')
-    checked += 1
-if not checked: raise ValueError('API ingress proxy absent')
+    selected = api_hosts.intersection(hostnames)
+    if not selected: continue
+    chains = list(paths(server))
+    if any(d[0] in ('fastcgi_pass', 'uwsgi_pass', 'grpc_pass', 'scgi_pass', 'memcached_pass') for chain in chains for d in chain[-1]['directives']):
+        raise ValueError('unsupported API upstream')
+    proxied = [(chain, d) for chain in chains for d in chain[-1]['directives'] if d[0] == 'proxy_pass']
+    if not proxied:
+        redirects = [d for d in server['directives'] if d[0] == 'return']
+        if server['children'] or len(redirects) != 1 or redirects[0] not in (["return", "301", "https://$host$request_uri"], ["return", "308", "https://$host$request_uri"]):
+            raise ValueError('unverified API server')
+        continue
+    for chain, proxy in proxied:
+        if proxy != ['proxy_pass', 'http://127.0.0.1:5000']:
+            raise ValueError('unexpected API upstream')
+        if sum(d == ['include', realip] for context in chain for d in context['directives']) != 1:
+            raise ValueError('API real IP include is ambiguous')
+        if any(d[0] in ('set_real_ip_from', 'real_ip_header', 'real_ip_recursive') for context in chain for d in context['directives']):
+            raise ValueError('API real IP settings are overridden')
+        inherited = next(([d for d in context['directives'] if d[0] == 'proxy_set_header'] for context in reversed(chain) if any(d[0] == 'proxy_set_header' for d in context['directives'])), [])
+        for name, value in required_headers.items():
+            values = [d[2].strip('"\'') for d in inherited if len(d) == 3 and d[1].strip('"\'').lower() == name]
+            if values != [value]: raise ValueError('API ingress header missing or conflicting')
+    checked_hosts.update(selected)
+if checked_hosts != api_hosts: raise ValueError('API ingress proxy absent')
 PYCODE
 
 if [[ -n "$config_dir" ]]; then

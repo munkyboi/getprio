@@ -49,6 +49,12 @@ if (process.env.NGINX_TEST_BINARY) {
   fs.symlinkSync(unrelated, path.join(realEnabled, "duplicate.conf"));
   assert.throws(() => execFileSync(script, { env: realEnv, stdio: "pipe" }));
   fs.unlinkSync(path.join(realEnabled, "duplicate.conf"));
+  for (const host of ["api.getprio.online", "sandbox-api.getprio.online"]) {
+    fs.writeFileSync(unrelated, `server { server_name ${host}; location / { proxy_pass http://127.0.0.1:9999; } }\n`);
+    fs.symlinkSync(unrelated, path.join(realEnabled, "duplicate.conf"));
+    assert.throws(() => execFileSync(script, { env: realEnv, stdio: "pipe" }));
+    fs.unlinkSync(path.join(realEnabled, "duplicate.conf"));
+  }
   fs.writeFileSync(site, originalSite);
 }
 
@@ -66,6 +72,15 @@ const setActive = (...files) => fs.writeFileSync(list, files.join("\n") + "\n");
 const activeEnv = { ...env, PATH: `${bin}:${process.env.PATH}`, NGINX_FIXTURE_LIST: list, NGINX_CONFIG_DIR: root };
 setActive(site, developer, includes);
 execFileSync(script, { env: activeEnv, stdio: "pipe" }); // Inactive invalid file is ignored.
+setActive(site, developer, includes, inactive);
+assert.throws(() => execFileSync(script, { env: activeEnv, stdio: "pipe" }));
+setActive(site, developer, includes);
+for (const host of ['api.getprio.online', 'sandbox-api.getprio.online']) {
+  fs.writeFileSync(inactive, `server { server_name ${host}; location / { proxy_pass http://127.0.0.1:9999; } }\n`);
+  setActive(site, developer, includes, inactive);
+  assert.throws(() => execFileSync(script, { env: activeEnv, stdio: "pipe" }));
+}
+fs.writeFileSync(inactive, 'server { server_name api.getprio.online; location / { proxy_pass http://127.0.0.1:5000; proxy_set_header X-Real-IP $remote_addr; } }\n');
 setActive(site, developer, includes, inactive);
 assert.throws(() => execFileSync(script, { env: activeEnv, stdio: "pipe" }));
 setActive(site, developer, includes);
