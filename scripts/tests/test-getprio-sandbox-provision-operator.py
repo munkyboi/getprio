@@ -39,6 +39,23 @@ class ProvisionOperator(unittest.TestCase):
                                     stderr=subprocess.DEVNULL, env={'PATH':os.environ.get('PATH','')}, timeout=10)
             self.assertNotEqual(result.returncode, 0); self.assertFalse(marker.exists())
 
+    def test_node_entry_uses_in_tree_dependencies_and_target_database(self):
+        node = shutil.which('node')
+        if not node: self.skipTest('Node unavailable')
+        with tempfile.TemporaryDirectory(prefix='sandbox-child-') as directory:
+            root = pathlib.Path(directory); backend = root / 'backend'; backend.mkdir()
+            (backend / 'package.json').write_text('{}')
+            pg = backend / 'node_modules/pg'; pg.mkdir(parents=True)
+            (pg / 'index.js').write_text('exports.Client=class Client {};')
+            service = backend / 'src/services'; service.mkdir(parents=True)
+            (service / 'sandboxKeyControlPlane.js').write_text("exports.createPrimaryClientFactory=({connectionString})=>()=>({async connect(){},async end(){},url:connectionString});")
+            scripts = root / 'scripts'; scripts.mkdir()
+            (scripts / 'getprio-sandbox-provisioner.cjs').write_text("exports.provisionSandbox=async o=>{if(!await o.persistMarker())throw Error();const c=await o.connectTarget('getprio_sandbox');if(!c.url.includes('/getprio_sandbox'))throw Error();return {pendingReview:true}};")
+            data = json.dumps({'adminUrl':'postgres://fixture@127.0.0.1/postgres','productionUrl':'postgres://fixture@127.0.0.1/production','db':'a'*64,'role':'b'*64}).encode()
+            result = subprocess.run([node, '-e', operator.JS], cwd=root, input=data, stdout=subprocess.PIPE,
+                                    stderr=subprocess.DEVNULL, env={'PATH':os.environ.get('PATH','')}, timeout=10)
+            self.assertEqual(result.returncode, 0); self.assertEqual(result.stdout, b'pending-review')
+
     def test_simulated_private_operation_keeps_pending_and_hides_credentials(self):
         # No host/root access: all fixed paths are redirected into our temp dir,
         # identity and Node child are synthetic, and no database is contacted.
