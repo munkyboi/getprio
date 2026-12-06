@@ -13,7 +13,7 @@ function fixture() {
   express.json = () => 'json';
   const runtime = { router:'sandbox-router', async close() { closed++; calls.push('pool-close'); } };
   const args = { environment:env, uid:501, release:'a'.repeat(40), Pool:class {}, Client:class {}, express,
-    prepare: async () => runtime };
+    prepare: async () => runtime, createCors: () => "cors" };
   return { args, calls, closed:() => closed };
 }
 test('binds sandbox router only to loopback and closes its runtime', async () => {

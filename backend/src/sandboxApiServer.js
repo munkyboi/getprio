@@ -18,7 +18,12 @@ async function bounded(operation) {
   } finally { clearTimeout(timer); }
 }
 
-async function startSandboxApi({ environment, uid, release, Pool, Client, express, prepare = prepareSandboxRuntime } = {}) {
+function createBrowserCors() {
+  const { createBrowserCorsMiddleware } = require("./services/browserSurfaceUrls");
+  return createBrowserCorsMiddleware(require("./config/env"), require("cors"));
+}
+
+async function startSandboxApi({ environment, uid, release, Pool, Client, express, prepare = prepareSandboxRuntime, createCors = createBrowserCors } = {}) {
   let runtime;
   try {
     assertSandboxCredentialBoundary(environment);
@@ -39,6 +44,7 @@ async function startSandboxApi({ environment, uid, release, Pool, Client, expres
       query_timeout: 4000, statement_timeout: 3000, idle_in_transaction_session_timeout: 3000
     }) });
     const app = express();
+    app.use(createCors());
     app.use(express.json({ limit: "1mb" }));
     app.use("/v1", runtime.router);
     const server = await new Promise((resolve, reject) => {

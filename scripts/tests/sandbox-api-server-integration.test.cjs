@@ -29,7 +29,7 @@ test('actual sandbox entrypoint serves its router through an isolated pool', { s
       const basePath=backend.resolve('./src/services/sandboxBaseline.js');
       require.cache[basePath]={id:basePath,filename:basePath,loaded:true,exports:{loadSandboxBaseline:()=>baseline}};
       const envPath=backend.resolve('./src/config/env.js');
-      require.cache[envPath]={id:envPath,filename:envPath,loaded:true,exports:{}};
+      require.cache[envPath]={id:envPath,filename:envPath,loaded:true,exports:{nodeEnv:'production',developerPortalUrl:'https://developers.getprio.online'}};
       const transport=backend.resolve('./src/services/sandboxKeyTransport.js');
       require.cache[transport]={id:transport,filename:transport,loaded:true,exports:{createSandboxKeyClient:()=>async()=>({id:'dddddddd-dddd-dddd-dddd-dddddddddddd',projectId:'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',createdByUserId:'1',environment:'sandbox',scopes:['profiles:read'],profileAccess:'all',profileSlugs:[]})}};
       class FixturePool extends pg.Pool { constructor(){super({host:${JSON.stringify(socket)},port:${port},database:'fixture_sandbox',user:'fixture_sandbox_runtime',ssl:false})} }
@@ -37,6 +37,9 @@ test('actual sandbox entrypoint serves its router through an isolated pool', { s
       const {startSandboxApi}=backend('./src/sandboxApiServer.js');
       (async()=>{ const running=await startSandboxApi({environment:process.env,uid:process.getuid(),release:'a'.repeat(40),Pool:FixturePool,Client:pg.Client,express});
         try { assert.deepEqual(running.server.address().address,'127.0.0.1');
+          const preflight=await fetch('http://127.0.0.1:5051/v1/profiles',{method:'OPTIONS',headers:{origin:'https://developers.getprio.online','access-control-request-method':'GET','access-control-request-headers':'authorization'}});
+          assert.equal(preflight.status,204); assert.equal(preflight.headers.get('access-control-allow-origin'),'https://developers.getprio.online');
+          const denied=await fetch('http://127.0.0.1:5051/v1/profiles',{method:'OPTIONS',headers:{origin:'https://untrusted.invalid','access-control-request-method':'GET'}}); assert.equal(denied.status,403);
           const response=await fetch('http://127.0.0.1:5051/v1/profiles',{headers:{authorization:'Bearer gpk_sbx_fixture'}});
           assert.equal(response.status,200); assert.equal(response.headers.get('ratelimit-limit') !== null,true);
         } finally { await running.close(); }
