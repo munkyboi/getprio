@@ -13,6 +13,7 @@ const { createPrimaryClientFactory } = require('../backend/src/services/sandboxK
 
 export async function verifyTarget({ environment, release, loadBaseline, createClient, verifyConnection }) {
   let client;
+  let failed = false;
   try {
     assertSandboxCredentialBoundary(environment);
     if (!/^[a-f0-9]{40}$/.test(release) || typeof environment.DATABASE_URL !== 'string' || !environment.DATABASE_URL ||
@@ -23,11 +24,15 @@ export async function verifyTarget({ environment, release, loadBaseline, createC
     if (await verifyConnection(client, before) !== true) throw new Error();
     const after = loadBaseline(release);
     if (JSON.stringify(before) !== JSON.stringify(after)) throw new Error();
-  } catch {
-    throw new Error('Sandbox database target verification failed.');
-  } finally {
-    if (client) await client.end();
+  } catch { failed = true; }
+  if (client) {
+    let timer;
+    try {
+      await Promise.race([Promise.resolve().then(() => client.end()),
+        new Promise((_, reject) => { timer = setTimeout(() => reject(new Error()), 1000); })]);
+    } catch { failed = true; } finally { clearTimeout(timer); }
   }
+  if (failed) throw new Error('Sandbox database target verification failed.');
 }
 
 async function main() {
@@ -42,5 +47,5 @@ async function main() {
   console.log('PASS: sandbox database identity and limited role checks. Full isolation remains unverified.');
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  main().catch(() => { console.error('Sandbox database target verification failed.'); process.exitCode = 1; });
+  main().catch(() => { console.error('Sandbox database target verification failed.'); process.exit(1); });
 }

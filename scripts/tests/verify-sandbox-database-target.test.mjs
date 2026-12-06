@@ -33,3 +33,11 @@ test('fails closed for unsafe environment, baseline change and baseline failure'
   const unavailable = fixture({ loadBaseline: () => { throw new Error('private data'); } });
   await assert.rejects(verifyTarget(unavailable.args), { message: 'Sandbox database target verification failed.' });
 });
+
+test('cleanup failure and stalled cleanup fail generically', async () => {
+  for (const end of [async () => { throw new Error('private details'); }, () => new Promise(() => {})]) {
+    const f = fixture();
+    f.args.createClient = () => ({ async connect() {}, async query() { return { rows: [row] }; }, end });
+    await assert.rejects(verifyTarget(f.args), { message: 'Sandbox database target verification failed.' });
+  }
+});
