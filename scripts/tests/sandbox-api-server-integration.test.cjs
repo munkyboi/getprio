@@ -7,6 +7,8 @@ const { spawnSync } = require('node:child_process');
 const { available, createFixture } = require('./helpers/sandbox-pg-fixture.cjs');
 const { provisionFixture } = require('../sandbox-db-provision-fixture.cjs');
 
+test('required fixture PostgreSQL tools are available', { skip: available || process.env.REQUIRE_SANDBOX_FIXTURE_PG !== '1' }, () => { assert.fail('Required fixture PostgreSQL tools unavailable.'); });
+
 test('actual sandbox entrypoint serves its router through an isolated pool', { skip: !available, timeout: 240000 }, async (t) => {
   // Binding does not send data to or modify an existing listener. Refuse if busy.
   await new Promise((resolve, reject) => { const probe = net.createServer(); probe.once('error', reject); probe.listen(5051, '127.0.0.1', () => probe.close(resolve)); });
