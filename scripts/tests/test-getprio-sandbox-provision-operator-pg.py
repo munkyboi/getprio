@@ -130,6 +130,14 @@ class ProvisionRealPG(unittest.TestCase):
                 child_input=json.dumps({'config':{'host':'127.0.0.1','port':port,'user':user,'password':password},'receipt':receipt}).encode()
                 result=subprocess.run([str(NODE),'-e',recovery_js],cwd=REPO,input=child_input,env={'PATH':'/usr/bin:/bin','NODE_PATH':str(DEPENDENCIES)},stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=120)
                 self.assertEqual(result.returncode,0,'sandbox recovery verification refused synthetic fixture')
+            if os.environ.get('GETPRIO_TEST_SANDBOX_RECOVERY_CHILD') == '1':
+                (scripts/'getprio-sandbox-recovery.cjs').symlink_to(REPO/'scripts/getprio-sandbox-recovery.cjs')
+                (scripts/'db-verify-schema.sh').symlink_to(REPO/'scripts/db-verify-schema.sh')
+                shutil.copyfile(REPO/'scripts/getprio-sandbox-recovery-child.cjs',scripts/'getprio-sandbox-recovery-child.cjs')
+                child_input = json.dumps({'adminUrl':f'postgres://{authority}/postgres','productionUrl':f'postgres://{authority}/fixture_production','receipt':receipt}).encode()
+                result=subprocess.run([str(NODE),'--preserve-symlinks',str(scripts/'getprio-sandbox-recovery-child.cjs')],cwd=checkout,input=child_input,
+                                      env={'PATH':'/usr/bin:/bin','HOME':str(fixture)},stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=100)
+                self.assertEqual((result.returncode,result.stdout),(0,b'verified-hold'))
             self.assertTrue(pending.exists()); self.assertEqual(query('fixture_production','SELECT value FROM synthetic_sentinel'),'preserved')
             self.assertEqual(query('postgres',"SELECT count(*) FROM pg_database WHERE datname='getprio_sandbox'"),'1')
             self.assertEqual(query('postgres',"SELECT count(*) FROM pg_roles WHERE rolname IN ('getprio_sandbox_owner','getprio_sandbox_runtime') AND NOT rolcanlogin"),'2')
