@@ -5,6 +5,8 @@ import pathlib
 import glob
 import re
 import tempfile
+import subprocess
+import hashlib
 
 HOSTS = {'getprio.online', 'app.getprio.online', 'vendor.getprio.online', 'platform.getprio.online', 'developers.getprio.online'}
 CSP = 'add_header Content-Security-Policy "frame-ancestors \'none\'; base-uri \'self\'; object-src \'none\'" always;'
@@ -66,7 +68,17 @@ def browser_servers(nodes):
     for node in nodes:
         if node['words'] == ['server']:
             names = [d[1:] for d in node['directives'] if d[0] == 'server_name']
-            if any(HOSTS.intersection(v) for v in names): yield node
+            for group in names:
+                normalized = []
+                for name in group:
+                    if name.startswith(('"', "'")):
+                        name = name[1:-1]
+                    if '\\' in name or any(char in name for char in ('*', '~', '$')):
+                        raise ValueError('server name cannot be safely inspected')
+                    normalized.append(name.lower())
+                if HOSTS.intersection(normalized):
+                    yield node
+                    break
         yield from browser_servers(node['children'])
 
 def include_statements(contents):
@@ -153,16 +165,58 @@ def guard_global(original):
     if any(d[0] in ('add_header', 'add_header_inherit') for d in top): raise ValueError('unscoped included headers cannot be safely preserved')
     check_global_nodes(nodes)
 
+def active_files():
+    # nginx -T enumerates only files loaded for the invocation. Compare every
+    # emitted record with a bounded file before trusting any path; ambiguous
+    # marker-shaped content fails closed rather than hiding a section.
+    try:
+        result = subprocess.run(['nginx', '-T'], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=30, check=True)
+    except (OSError, subprocess.SubprocessError) as error:
+        raise ValueError('cannot inspect active Nginx configuration') from error
+    dump = result.stdout
+    if len(dump) > 16 * 1024 * 1024: raise ValueError('active configuration too large')
+    markers = list(re.finditer(rb'^# configuration file ([^\r\n]+):\n', dump, re.MULTILINE))
+    if not markers or markers[0].start() != 0: raise ValueError('ambiguous active configuration')
+    roots = (*INCLUDE_ROOTS, MODULE_ROOT, pathlib.Path(tempfile.gettempdir()))
+    paths = []
+    for index, marker in enumerate(markers):
+        name = marker.group(1).decode('utf-8')
+        if '\t' in name: raise ValueError('ambiguous active path')
+        file = bounded_file(name, roots)
+        original = file.read_bytes()
+        end = markers[index + 1].start() if index + 1 < len(markers) else len(dump)
+        if len(original) > 1024 * 1024 or dump[marker.end():end] != original + b'\n':
+            raise ValueError('active configuration changed or is ambiguous')
+        paths.append((name, file, original))
+    for name, file, original in paths:
+        if bounded_file(name, roots) != file or file.read_bytes() != original: raise ValueError('active configuration changed during inspection')
+    return paths
+
+def assert_server_names_scoped(nodes, directives):
+    if any(d[0] == 'server_name' for d in directives): raise ValueError('split server name cannot be safely inspected')
+    for node in nodes:
+        if node['words'] != ['server'] and any(d[0] == 'server_name' for d in node['directives']):
+            raise ValueError('split server name cannot be safely inspected')
+        assert_server_names_scoped(node['children'], [])
+
 def verify_module(original):
     nodes, directives = parse(original)
     if nodes or any(len(d) != 2 or d[0] != 'load_module' for d in directives):
         raise ValueError('module loader contains unsupported configuration')
 
 def main():
-    parser = argparse.ArgumentParser(); parser.add_argument('mode', choices=('apply', 'verify', 'guard-global', 'verify-module')); parser.add_argument('path')
+    parser = argparse.ArgumentParser(); parser.add_argument('mode', choices=('apply', 'verify', 'guard-global', 'verify-module', 'active-files')); parser.add_argument('path'); parser.add_argument('--require-active', action='append', default=[])
     args = parser.parse_args()
+    if args.mode == 'active-files':
+        records = active_files()
+        active = {file for _, file, _ in records}
+        for name in args.require_active:
+            if bounded_file(name, (*INCLUDE_ROOTS, MODULE_ROOT, pathlib.Path(tempfile.gettempdir()))) not in active:
+                raise ValueError('required configuration is not active')
+        for name, _, original in records: print(hashlib.sha256(original).hexdigest() + "\t" + name)
+        return
     roots = (CONFIG_ROOT, pathlib.Path(tempfile.gettempdir()))
-    if args.mode == 'verify-module': roots += (MODULE_ROOT,)
+    if args.mode in ('verify-module', 'verify'): roots += (MODULE_ROOT,)
     path = bounded_file(args.path, roots)
     original = path.read_text(errors='replace')
     if args.mode == 'verify-module':
@@ -171,8 +225,9 @@ def main():
     if args.mode == 'guard-global':
         guard_global(original)
         return
-    # Other config and certificate files may be present in the scanned tree.
-    if 'getprio.online' not in original: return
+    if args.mode == 'verify':
+        nodes, directives = parse(original)
+        assert_server_names_scoped(nodes, directives)
     updated = transform(original)
     if args.mode == 'verify':
         if updated != original: raise SystemExit('browser document security directives missing or not canonical')
