@@ -33,3 +33,31 @@ test('new-only sandbox provisioning preserves the production fixture', { skip: !
     assert.equal(markers,1); assert.equal((await production.query('SELECT value FROM synthetic_preserved')).rows[0].value,'preserved');
   } finally { await production.end(); await admin.end(); }
 });
+test('wrong authority causes no DDL and PUBLIC production access holds before database creation', { skip: !available, timeout: 120000 }, async (t) => {
+  const { fixture, socket, port, user, admin, identify } = await createFixture(t);
+  const production = new Client({host:socket,port,database:'fixture_production',user,ssl:false});
+  await production.connect();
+  try {
+    await identify();
+    const prod = (await production.query(`SELECT current_database() AS name, (pg_control_system()).system_identifier::text AS cluster,
+      (SELECT oid::text FROM pg_database WHERE datname=current_database()) AS db,
+      (SELECT oid::text FROM pg_roles WHERE rolname=current_user) AS role,
+      current_setting('data_directory') AS directory, inet_server_addr() IS NULL AS unix_socket`)).rows[0];
+    const adminCluster = (await admin.query('SELECT (pg_control_system()).system_identifier::text AS cluster')).rows[0].cluster;
+    assert.equal(prod.name,'fixture_production'); assert.equal(prod.cluster,adminCluster); assert.equal(prod.unix_socket,true);
+    assert.equal(fs.realpathSync(prod.directory),fs.realpathSync(path.join(fixture,'data')));
+    let markers = 0;
+    const args = {admin,production,productionDatabaseFingerprint:digest(prod.cluster,prod.db),productionRoleFingerprint:digest(prod.cluster,prod.role),
+      persistMarker:async () => { await identify(); const fd=fs.openSync(path.join(fixture,'.provision-operation-pending'),fs.constants.O_WRONLY|fs.constants.O_CREAT|fs.constants.O_EXCL|fs.constants.O_NOFOLLOW,0o600);
+        try { fs.writeFileSync(fd,'fixture pending\n'); fs.fsyncSync(fd); } finally { fs.closeSync(fd); } markers++; return true; },
+      connectTarget:async () => { throw new Error('must not connect'); }};
+    await assert.rejects(provisionSandbox({...args, productionDatabaseFingerprint:'0'.repeat(64)}));
+    assert.equal(markers,0);
+    await identify(); await admin.query('GRANT CONNECT ON DATABASE fixture_production TO PUBLIC');
+    await assert.rejects(provisionSandbox(args), {message:'Sandbox provisioning failed; retain state for review.'});
+    assert.equal(markers,1);
+    const state = (await admin.query(`SELECT EXISTS (SELECT 1 FROM pg_database WHERE datname='getprio_sandbox') AS database,
+      (SELECT count(*)::int FROM pg_roles WHERE rolname IN ('getprio_sandbox_owner','getprio_sandbox_runtime') AND NOT rolcanlogin) AS roles`)).rows[0];
+    assert.deepEqual(state,{database:false,roles:2});
+  } finally { await production.end(); await admin.end(); }
+});
