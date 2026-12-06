@@ -27,9 +27,11 @@ class BaselineOperator(unittest.TestCase):
     def raw(self, data): return json.dumps(data, separators=(',', ':')).encode()
 
     def test_result_validation_rejects_same_database_and_sensitive_extra(self):
-        data = self.baseline(); operator.validate_result(self.raw(data), data['release'], int(time.time()*1000))
-        for update in ({'productionDatabaseId':'2'}, {'secret':'private'}, {'version':True}, {'expiresAt':0}):
-            with self.assertRaises(ValueError): operator.validate_result(self.raw(dict(data, **update)), data['release'], int(time.time()*1000))
+        data = self.baseline()
+        with patch.object(operator, 'PRODUCTION_DB', hashlib.sha256(b'1:4').hexdigest()):
+            operator.validate_result(self.raw(data), data['release'], int(time.time()*1000))
+            for update in ({'productionDatabaseId':'2'}, {'secret':'private'}, {'version':True}, {'expiresAt':0}):
+                with self.assertRaises(ValueError): operator.validate_result(self.raw(dict(data, **update)), data['release'], int(time.time()*1000))
 
     def test_atomic_publish_retains_prior_baseline(self):
         with tempfile.TemporaryDirectory(prefix='sandbox-publisher-') as directory:
@@ -98,7 +100,8 @@ class BaselineOperator(unittest.TestCase):
                 for key, value in {'ROOT':checkout, 'CONTROL':control, 'CREDENTIALS':credentials,
                                    'DESTINATION':destination / 'sandbox-isolation-baseline.json', 'NODE':str(node),
                                    'MACHINE_SHA256':hashlib.sha256(b'synthetic-machine').hexdigest(),
-                                   'NODE_SHA256':hashlib.sha256(b'synthetic-node').hexdigest()}.items():
+                                   'NODE_SHA256':hashlib.sha256(b'synthetic-node').hexdigest(),
+                                   'PRODUCTION_DB':hashlib.sha256(b'1:4').hexdigest()}.items():
                     stack.enter_context(patch.object(operator, key, value))
                 stack.enter_context(patch.object(operator.os, 'geteuid', return_value=0))
                 stack.enter_context(patch.object(operator.sys, 'argv', ['fixture', '--writers-independently-frozen']))

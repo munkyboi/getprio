@@ -138,6 +138,8 @@ def validate_result(raw, release, now):
     if type(data['version']) is not int or data['version'] != 1 or data['release'] != release: raise ValueError('invalid baseline')
     for name in ('clusterId', 'databaseId', 'roleId', 'productionClusterId', 'productionDatabaseId'):
         if not isinstance(data[name], str) or not re.fullmatch(r'[1-9][0-9]*', data[name]): raise ValueError('invalid baseline')
+    observed = hashlib.sha256((data['productionClusterId'] + ':' + data['productionDatabaseId']).encode('ascii')).hexdigest()
+    if observed != PRODUCTION_DB: raise ValueError('unexpected production database')
     if data['clusterId'] == data['productionClusterId'] and data['databaseId'] == data['productionDatabaseId']:
         raise ValueError('invalid baseline')
     if (type(data['issuedAt']) is not int or type(data['expiresAt']) is not int or data['issuedAt'] > now or
