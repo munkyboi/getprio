@@ -30,7 +30,7 @@ class BaselineOperator(unittest.TestCase):
         data = self.baseline()
         with patch.object(operator, 'PRODUCTION_DB', hashlib.sha256(b'1:4').hexdigest()):
             operator.validate_result(self.raw(data), data['release'], int(time.time()*1000))
-            for update in ({'productionDatabaseId':'2'}, {'secret':'private'}, {'version':True}, {'expiresAt':0}):
+            for update in ({'productionDatabaseId':'2'}, {'productionDatabaseId':'5'}, {'secret':'private'}, {'version':True}, {'expiresAt':0}):
                 with self.assertRaises(ValueError): operator.validate_result(self.raw(dict(data, **update)), data['release'], int(time.time()*1000))
 
     def test_atomic_publish_retains_prior_baseline(self):
