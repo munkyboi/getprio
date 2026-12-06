@@ -1,5 +1,10 @@
 import importlib.util
 import json
+import io
+import hashlib
+from unittest.mock import patch
+from contextlib import ExitStack
+from types import SimpleNamespace
 import os
 import pathlib
 import shutil
@@ -65,6 +70,57 @@ class BaselineOperator(unittest.TestCase):
             original = marker.stat(); renamed = marker.with_name('prior'); marker.rename(renamed)
             marker.write_bytes(b'second'); marker.chmod(0o600)
             with self.assertRaises(ValueError): operator.verify_named_inode(marker, original, owner=os.getuid())
+
+    def test_private_simulated_transaction_publishes_and_retains_marker_on_failure(self):
+        # Every target is under this owned temporary root; no real process/host.
+        with tempfile.TemporaryDirectory(prefix='sandbox-transaction-') as directory:
+            root = pathlib.Path(directory); checkout = root / 'checkout'; control = root / 'control'
+            checkout.mkdir(); control.mkdir(); (checkout / 'backend').mkdir(); (checkout / 'scripts').mkdir()
+            (checkout / 'package.json').write_text('{}'); (checkout / 'package-lock.json').write_text('{}')
+            (control / 'writer.lock').write_bytes(b''); (control / 'writer.lock').chmod(0o600)
+            (control / 'installation.complete').write_bytes(b'getprio-runtime-lock-v1\n'); (control / 'installation.complete').chmod(0o600)
+            node = root / 'node'; node.write_bytes(b'synthetic-node'); node.chmod(0o600)
+            destination = root / 'output'; destination.mkdir(); credentials = root / 'credentials.json'
+            original_protected = operator.protected; original_digest = operator.tree_digest
+            original_publish = operator.publish; original_verify = operator.verify_named_inode
+            def private_path(path, directory, *, private=False):
+                path = pathlib.Path(path)
+                if path == pathlib.Path('/etc/machine-id'): return SimpleNamespace()
+                if root not in path.parents and path != root: raise AssertionError('unexpected path')
+                st = os.lstat(path)
+                if st.st_uid != os.getuid() or (directory and not path.is_dir()) or (not directory and not path.is_file()): raise ValueError('unsafe fixture')
+                return st
+            real_open = open
+            def fixture_open(file, *args, **kwargs):
+                if str(file) == '/etc/machine-id': return io.BytesIO(b'synthetic-machine')
+                return real_open(file, *args, **kwargs)
+            with ExitStack() as stack:
+                for key, value in {'ROOT':checkout, 'CONTROL':control, 'CREDENTIALS':credentials,
+                                   'DESTINATION':destination / 'sandbox-isolation-baseline.json', 'NODE':str(node),
+                                   'MACHINE_SHA256':hashlib.sha256(b'synthetic-machine').hexdigest(),
+                                   'NODE_SHA256':hashlib.sha256(b'synthetic-node').hexdigest()}.items():
+                    stack.enter_context(patch.object(operator, key, value))
+                stack.enter_context(patch.object(operator.os, 'geteuid', return_value=0))
+                stack.enter_context(patch.object(operator.sys, 'argv', ['fixture', '--writers-independently-frozen']))
+                stack.enter_context(patch.object(operator, 'protected', side_effect=private_path))
+                stack.enter_context(patch.object(operator, 'ancestors', return_value=None))
+                stack.enter_context(patch.object(operator, 'tree_digest', side_effect=lambda p: original_digest(p, owner=os.getuid())))
+                stack.enter_context(patch.object(operator, 'publish', side_effect=lambda d, r, owner: original_publish(d, r, owner=os.getuid())))
+                stack.enter_context(patch.object(operator, 'verify_named_inode', side_effect=lambda p, e, owner: original_verify(p, e, owner=os.getuid())))
+                stack.enter_context(patch('builtins.open', side_effect=fixture_open))
+                config = {'productionUrl':'postgres://fixture/a', 'sandboxUrl':'postgres://fixture/b',
+                          'release':'a'*40, 'sourceDigest':operator.closure_digest()}
+                credentials.write_text(json.dumps(config)); credentials.chmod(0o600)
+                result = self.raw(self.baseline())
+                with patch.object(operator.subprocess, 'run', return_value=SimpleNamespace(stdout=result)) as child:
+                    operator.main()
+                    self.assertNotIn(b'postgres://fixture', ' '.join(child.call_args.args[0]).encode())
+                self.assertEqual((destination / 'sandbox-isolation-baseline.json').read_bytes(), result)
+                self.assertFalse((control / 'operation.pending').exists())
+                with patch.object(operator.subprocess, 'run', side_effect=RuntimeError('private')):
+                    with self.assertRaises(RuntimeError): operator.main()
+                self.assertTrue((control / 'operation.pending').exists())
+                self.assertEqual((destination / 'sandbox-isolation-baseline.json').read_bytes(), result)
 
     def test_rejects_symlink_destination_without_touching_referent(self):
         with tempfile.TemporaryDirectory(prefix='sandbox-publisher-') as directory:

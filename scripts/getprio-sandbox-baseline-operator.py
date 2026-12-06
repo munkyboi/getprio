@@ -229,6 +229,7 @@ def main():
                                     stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=30, check=True)
             validate_result(result.stdout, release, int(time.time() * 1000))
             if closure_digest() != credentials['sourceDigest']: raise ValueError('source changed')
+            validate_result(result.stdout, release, int(time.time() * 1000))
             verify_named_inode(CONTROL / 'writer.lock', opened, owner=0)
             verify_named_inode(CONTROL / 'operation.pending', marker, owner=0)
             publish(DESTINATION.parent, result.stdout, owner=0)
