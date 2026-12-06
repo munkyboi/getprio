@@ -25,12 +25,12 @@ process.stdin.on('end', async () => {
     const value = JSON.parse(input);
     const target = new URL(value.adminUrl); target.pathname = '/getprio_sandbox';
     for (const connectionString of [value.adminUrl,value.productionUrl,target.href]) {
-      const client = createPrimaryClientFactory({ connectionString, Client, timeoutMs:30000 })();
-      clients.push(client); await client.connect();
+      clients.push(createPrimaryClientFactory({ connectionString, Client, timeoutMs:30000 })());
     }
+    await clients[0].connect(); await clients[1].connect(); await clients[2].connect();
     const result = await verifySandboxRecovery({ admin:clients[0], production:clients[1], target:clients[2], receipt:value.receipt });
-    if (!result || result.identityAndSchemaInvariantsVerified !== true || result.tableAclVerified !== true || result.safeToClear !== false) throw new Error('Invalid result');
-    for (const client of clients) await client.end();
+    if (result?.identityAndSchemaInvariantsVerified !== true || result.tableAclVerified !== true || result.safeToClear !== false) throw new Error('Invalid result');
+    await clients[0].end(); await clients[1].end(); await clients[2].end();
     clearTimeout(deadline); process.stdout.write('verified-hold', () => process.exit(0));
   } catch { process.exit(1); }
 });

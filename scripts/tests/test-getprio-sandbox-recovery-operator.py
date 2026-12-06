@@ -39,8 +39,10 @@ class RecoveryReceipt(unittest.TestCase):
             with self.subTest(data=data):
                 with self.assertRaises((ValueError,KeyError)): operator.parse_receipt(data,self.manifest,(1,2,3,4),self.helper)
     def test_noncanonical_receipt_and_boolean_identity_refuse(self):
-        with self.assertRaises(ValueError): operator.parse_receipt(json.dumps(self.receipt).encode(),self.manifest,(1,2,3,4),self.helper)
-        with self.assertRaises(ValueError): operator.parse_receipt(self.encode(dict(self.receipt,markerIno=True)),self.manifest,(1,2,3,True),self.helper)
+        raw = json.dumps(self.receipt).encode()
+        with self.assertRaises(ValueError): operator.parse_receipt(raw,self.manifest,(1,2,3,4),self.helper)
+        raw = self.encode(dict(self.receipt,markerIno=True))
+        with self.assertRaises(ValueError): operator.parse_receipt(raw,self.manifest,(1,2,3,True),self.helper)
 
     def test_private_lock_receipt_and_child_always_hold(self):
         with tempfile.TemporaryDirectory(prefix='sandbox-recovery-') as directory:
