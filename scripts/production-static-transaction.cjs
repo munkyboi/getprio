@@ -42,7 +42,7 @@ function verifyProductionBoundary(ctx, fd) {
   if(!Number.isSafeInteger(fd) || fd<3) throw new Error('Inherited lock descriptor required');
   if(fs.lstatSync(path.join(PRODUCTION_STATE_PARENT,'installation.pending'),{throwIfNoEntry:false})) throw new Error('Lock installation incomplete');
   const complete=regular(path.join(PRODUCTION_STATE_PARENT,'installation.complete'));
-  if(!complete || complete.mode!==0o600 || !complete.bytes.equals(Buffer.from('getprio-runtime-lock-v1\n'))) throw new Error('Lock installation unverified');
+  if(complete?.mode!==0o600 || !complete.bytes.equals(Buffer.from('getprio-runtime-lock-v1\n'))) throw new Error('Lock installation unverified');
   const lock=path.join(PRODUCTION_STATE_PARENT,'writer.lock');
   const opened=fs.fstatSync(fd), named=fs.lstatSync(lock);
   if(!opened.isFile() || !named.isFile() || named.isSymbolicLink() || opened.uid!==0 || named.uid!==0 ||
@@ -53,7 +53,7 @@ function verifyProductionBoundary(ctx, fd) {
   const locks=[...fdinfo.matchAll(/^lock:\s+\d+:\s+FLOCK\s+ADVISORY\s+WRITE\s+\d+\s+[0-9a-f]+:[0-9a-f]+:(\d+)\s+0\s+EOF\s*$/gm)];
   if(locks.length!==1 || BigInt(locks[0][1])!==BigInt(opened.ino)) throw new Error('Inherited exclusive flock required');
   const pending=regular(path.join(PRODUCTION_STATE_PARENT,'operation.pending'));
-  if(!pending || pending.mode!==0o600) throw new Error('Pending marker required');
+  if(pending?.mode!==0o600) throw new Error('Pending marker required');
   return selected;
 }
 const hash = (b) => crypto.createHash('sha256').update(b).digest('hex');

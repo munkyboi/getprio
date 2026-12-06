@@ -36,10 +36,10 @@ for family in ('-4', '-6'):
     if subprocess.check_output(['/usr/sbin/ip', family, 'route', 'show']).strip():
         raise SystemExit('network route refused')
 
-inputs = pathlib.Path('/tmp/getprio-static-root-fixture')
+inputs = pathlib.Path('/tmp/getprio-static-root-fixture-v2')
 source = inputs / 'static-redacted.cjs'
 wrapper = inputs / 'getprio-runtime-lock.py'
-if hashlib.sha256(source.read_bytes()).hexdigest() != 'd6f0db3ce1bf2444e7e2f108032a1f4b2795c6a4428c60d84c04cfa6440ccf9e':
+if hashlib.sha256(source.read_bytes()).hexdigest() != '1d05bd8938c18e2a05fd8eaac9fcfbf07862dac2d76a8bedfe1d17476a729644':
     raise SystemExit('static fixture source mismatch')
 if hashlib.sha256(wrapper.read_bytes()).hexdigest() != '632931590d559211a09e040824ee66bb658229d976da98023834e93c52c33caf':
     raise SystemExit('runtime wrapper mismatch')
