@@ -7,6 +7,7 @@ import re
 import tempfile
 import subprocess
 import hashlib
+import fnmatch
 
 HOSTS = {'getprio.online', 'app.getprio.online', 'vendor.getprio.online', 'platform.getprio.online', 'developers.getprio.online'}
 CSP = 'add_header Content-Security-Policy "frame-ancestors \'none\'; base-uri \'self\'; object-src \'none\'" always;'
@@ -73,9 +74,15 @@ def browser_servers(nodes):
                 for name in group:
                     if name.startswith(('"', "'")):
                         name = name[1:-1]
-                    if '\\' in name or any(char in name for char in ('*', '~', '$')):
+                    name = name.lower()
+                    if '\\' in name or any(char in name for char in ('~', '$')):
                         raise ValueError('server name cannot be safely inspected')
-                    normalized.append(name.lower())
+                    if '*' in name:
+                        if any(fnmatch.fnmatchcase(host, name) for host in HOSTS): raise ValueError('browser wildcard cannot be safely inspected')
+                        continue
+                    if name.startswith('.') and any(host == name[1:] or host.endswith(name) for host in HOSTS):
+                        raise ValueError('browser wildcard cannot be safely inspected')
+                    normalized.append(name)
                 if HOSTS.intersection(normalized):
                     yield node
                     break

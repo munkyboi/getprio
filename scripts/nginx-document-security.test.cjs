@@ -21,8 +21,10 @@ try {
     assert.throws(() => verify(site)); apply(site); verify(site);
     assert.match(fs.readFileSync(site, 'utf8'), /frame-ancestors 'none'/);
   }
-  fs.writeFileSync(site, 'server { server_name *.getprio.online; }');
-  assert.throws(() => apply(site));
+  for (const name of ['*.getprio.online', '.getprio.online']) {
+    fs.writeFileSync(site, `server { server_name ${name}; }`); assert.throws(() => apply(site));
+  }
+  fs.writeFileSync(site, 'server { server_name *.example.org; }'); apply(site); verify(site);
   for (const quotedName of ['"Referrer-Policy"', "'Referrer-Policy'"]) {
     fs.writeFileSync(site, `server { server_name app.getprio.online; add_header ${quotedName} "unsafe-url" always; }`);
     assert.throws(() => execFileSync('python3', [helper, 'apply', site], { stdio: 'pipe' }));

@@ -67,8 +67,13 @@ def names(server):
         if directive[0] != 'server_name': continue
         for name in directive[1:]:
             if name.startswith(('"', "'")): name = name[1:-1]
-            if any(char in name for char in ('\\', '*', '~', '$')): raise ValueError('unsupported server name')
-            result.append(name.lower())
+            name = name.lower()
+            if any(char in name for char in ('\\', '~', '$')): raise ValueError('unsupported server name')
+            if '*' in name:
+                if any(helper.fnmatch.fnmatchcase(host, name) for host in helper.HOSTS | {'api.getprio.online', 'sandbox-api.getprio.online'}): raise ValueError('unsupported target wildcard')
+                continue
+            if name.startswith('.') and any(host == name[1:] or host.endswith(name) for host in helper.HOSTS | {'api.getprio.online', 'sandbox-api.getprio.online'}): raise ValueError('unsupported target wildcard')
+            result.append(name)
     return result
 
 servers = []
