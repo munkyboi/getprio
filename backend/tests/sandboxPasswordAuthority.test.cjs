@@ -33,3 +33,11 @@ test('database and bcrypt errors are generic', async()=>{
   const auth=createSandboxPasswordAuthority({query:async()=>{throw Error('private');}});
   await assert.rejects(auth(input),{message:'Sandbox authentication unavailable.'});
 });
+
+test('rejects passwords beyond bcrypt 72-byte boundary including multibyte input', async()=>{
+  let calls=0; const auth=createSandboxPasswordAuthority({query:async()=>{calls++; return {rows:[row]};},compare:async()=>true});
+  assert.equal(await auth({...input,password:'x'.repeat(72)+'suffix'}),null);
+  assert.equal(await auth({...input,password:'é'.repeat(37)}),null);
+  assert.equal(calls,0);
+  assert.deepEqual(await auth({...input,password:'é'.repeat(36)}),{projectId,userId:'12'});
+});

@@ -27,7 +27,7 @@ function createSandboxPasswordAuthority({ query, compare = bcrypt.compare, timeo
   let inFlight = false;
   return async function authenticate({ projectId, identifier, password } = {}) {
     if (typeof projectId !== 'string' || !UUID.test(projectId) || typeof identifier !== 'string' ||
-        typeof password !== 'string' || !password || Buffer.byteLength(password) > 1024) return null;
+        typeof password !== 'string' || !password || Buffer.byteLength(password, 'utf8') > 72) return null;
     projectId = projectId.toLowerCase(); identifier = identifier.trim().toLowerCase();
     if (!IDENTIFIER.test(identifier)) return null;
     if (inFlight) throw new Error('Sandbox authentication unavailable.');
