@@ -53,6 +53,9 @@ test('wrong authority causes no DDL and PUBLIC production access holds before da
       connectTarget:async () => { throw new Error('must not connect'); }};
     await assert.rejects(provisionSandbox({...args, productionDatabaseFingerprint:'0'.repeat(64)}));
     assert.equal(markers,0);
+    await assert.rejects(provisionSandbox({...args, persistMarker:async () => false}));
+    const before = (await admin.query(`SELECT EXISTS (SELECT 1 FROM pg_roles WHERE rolname IN ('getprio_sandbox_owner','getprio_sandbox_runtime')) AS roles`)).rows[0];
+    assert.equal(before.roles,false);
     await identify(); await admin.query('GRANT CONNECT ON DATABASE fixture_production TO PUBLIC');
     await assert.rejects(provisionSandbox(args), {message:'Sandbox provisioning failed; retain state for review.'});
     assert.equal(markers,1);
