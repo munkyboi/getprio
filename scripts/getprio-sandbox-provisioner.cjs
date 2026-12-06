@@ -52,8 +52,10 @@ async function provisionSandbox({ admin, production, connectTarget, persistMarke
     await checkAdmin(); await admin.query(`CREATE ROLE ${OWNER} NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS`);
     await checkAdmin(); await admin.query(`CREATE ROLE ${RUNTIME} NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS`);
     const roleSafety = single(await production.query(`SELECT has_database_privilege($1, current_database(), 'CONNECT') AS prod_connect,
-      pg_has_role($1, $2::oid, 'MEMBER') AS production_member`, [RUNTIME, matching[0].id]));
-    if (roleSafety.prod_connect !== false || roleSafety.production_member !== false) throw new Error();
+      pg_has_role($1, $2::oid, 'MEMBER') AS production_member,
+      has_database_privilege($3, current_database(), 'CONNECT') AS owner_prod_connect,
+      pg_has_role($3, $2::oid, 'MEMBER') AS owner_production_member`, [RUNTIME, matching[0].id, OWNER]));
+    if (['prod_connect', 'production_member', 'owner_prod_connect', 'owner_production_member'].some((key) => roleSafety[key] !== false)) throw new Error();
     await checkAdmin(); await admin.query(`CREATE DATABASE ${DATABASE} OWNER ${OWNER}`);
     await checkAdmin(); await admin.query(`REVOKE ALL ON DATABASE ${DATABASE} FROM PUBLIC`);
     await checkAdmin(); await admin.query(`GRANT CONNECT ON DATABASE ${DATABASE} TO ${RUNTIME}`);
