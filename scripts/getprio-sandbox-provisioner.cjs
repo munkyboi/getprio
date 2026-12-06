@@ -25,7 +25,7 @@ function schemaFiles() {
     path.join(ROOT, 'database/sandbox/identity-projection.sql'), path.join(ROOT, 'database/sandbox/empty-fk-bootstrap.sql')];
 }
 async function provisionSandbox({ admin, production, connectTarget, persistMarker, productionDatabaseFingerprint, productionRoleFingerprint } = {}) {
-  let target;
+  let target; let completed = false; let failed = false;
   try {
     if (!admin || typeof admin.query !== 'function' || !production || typeof production.query !== 'function' || admin === production ||
         typeof connectTarget !== 'function' || typeof persistMarker !== 'function' ||
@@ -89,8 +89,14 @@ async function provisionSandbox({ admin, production, connectTarget, persistMarke
       GRANT EXECUTE ON FUNCTION pg_control_system() TO ${RUNTIME}`);
     // The marker is deliberately never removed here. Independent verification,
     // credentials, LOGIN and control-plane setup remain separate gated steps.
-    return { pendingReview: true };
-  } catch { throw new Error('Sandbox provisioning failed; retain state for review.'); }
-  finally { if (target) { try { await target.end(); } catch { /* caller must exit after uncertain cleanup */ } } }
+    completed = true;
+  } catch { failed = true; }
+  if (target) {
+    let timer;
+    try { await Promise.race([Promise.resolve().then(() => target.end()), new Promise((_, reject) => { timer = setTimeout(() => reject(new Error()), 1000); })]); }
+    catch { failed = true; } finally { clearTimeout(timer); }
+  }
+  if (failed || !completed) throw new Error('Sandbox provisioning failed; retain state for review.');
+  return { pendingReview: true };
 }
 module.exports = { provisionSandbox };
