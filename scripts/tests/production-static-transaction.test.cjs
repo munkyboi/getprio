@@ -77,6 +77,25 @@ scenario='good';assert.equal(txn.verifyProductionContext({...ctx,machineSha:'0'.
  const result=cp.spawnSync(process.execPath,['-e',code,require.resolve('../production-static-transaction.cjs')],{encoding:'utf8',timeout:5000});
  assert.equal(result.status,0,result.stderr);
 });
+test('production boundary requires inherited exclusive flock and bootstrap',()=>{
+ const code=String.raw`
+const assert=require('node:assert/strict'),fs=require('node:fs'),crypto=require('node:crypto'),txn=require(process.argv[1]);
+const id='a'.repeat(24),ctx={root:'/var/www/getprio',stage:'/root/getprio-runtime-lock/static-stage.'+id,state:'/root/getprio-runtime-lock/static-state.'+id};
+const expected=fs.readFileSync(require.resolve(process.argv[1]),'utf8').match(/const PRODUCTION_MACHINE_SHA='([a-f0-9]{64})';/)[1];
+let scenario='good';process.geteuid=()=>0;
+const file=(mode=0o600,ino=4)=>({isFile:()=>true,isDirectory:()=>false,isSymbolicLink:()=>false,uid:0,mode,nlink:1,dev:2,ino,size:64});
+fs.lstatSync=(p)=>{if(p===ctx.state||p.endsWith('/installation.pending'))return scenario==='install-pending'&&p.endsWith('/installation.pending')?file():undefined;if(p.endsWith('/writer.lock'))return file(0o600,scenario==='lock-replaced'?5:4);const priv=p==='/root/getprio-runtime-lock'||p===ctx.stage;return {isDirectory:()=>true,isSymbolicLink:()=>false,uid:0,mode:priv?0o700:0o755};};
+fs.realpathSync=p=>p;crypto.createHash=()=>({update(){return this},digest(){return expected}});
+fs.openSync=(p)=>String(p).endsWith('/machine-id')?901:String(p).endsWith('/installation.complete')?902:903;
+fs.fstatSync=fd=>fd===5?file():file(fd===901?0o644:0o600);
+fs.readFileSync=fd=>typeof fd==='string'?'pos:\t0\n'+(scenario==='no-lock'?'':'lock:\t1: FLOCK ADVISORY '+(scenario==='shared-lock'?'READ':'WRITE')+' 42 00:29:4 0 EOF\n'):fd===902?Buffer.from(scenario==='bad-complete'?'bad':'getprio-runtime-lock-v1\n'):Buffer.from('fixture');fs.closeSync=()=>{};
+assert.deepEqual(txn.verifyProductionBoundary(ctx,5),ctx);
+for(const value of ['lock-replaced','install-pending','bad-complete','no-lock','shared-lock']){scenario=value;assert.throws(()=>txn.verifyProductionBoundary(ctx,5));}
+scenario='good';assert.throws(()=>txn.verifyProductionBoundary(ctx,2),/descriptor/);assert.throws(()=>txn.prepare(ctx,'a'.repeat(64)),/not yet enabled/);
+`;
+ const result=cp.spawnSync(process.execPath,['-e',code,require.resolve('../production-static-transaction.cjs')],{encoding:'utf8',timeout:5000});
+ assert.equal(result.status,0,result.stderr);
+});
 test('writer lock remains held by executor if supervisor is killed',async()=>{
  const c=fixture(); let supervisor, executorPid;
  const wait=async(fn,ms)=>{const end=Date.now()+ms;while(Date.now()<end){if(fn())return;await new Promise(r=>setTimeout(r,20));}throw Error('fixture timeout');};
