@@ -50,7 +50,7 @@ class ProvisionOperator(unittest.TestCase):
             service = backend / 'src/services'; service.mkdir(parents=True)
             (service / 'sandboxKeyControlPlane.js').write_text("exports.createPrimaryClientFactory=({connectionString})=>()=>({async connect(){},async end(){},url:connectionString});")
             scripts = root / 'scripts'; scripts.mkdir()
-            (scripts / 'getprio-sandbox-provisioner.cjs').write_text("exports.provisionSandbox=async o=>{if(!await o.persistMarker())throw Error();const c=await o.connectTarget('getprio_sandbox');if(!c.url.includes('/getprio_sandbox'))throw Error();return {pendingReview:true}};")
+            (scripts / 'getprio-sandbox-provisioner.cjs').write_text("exports.provisionSandbox=async o=>{if(!await o.persistMarker())throw Error();const c=await o.connectTarget('getprio_sandbox');const u=new URL(c.url);if(u.protocol!=='postgres:'||u.hostname!=='127.0.0.1'||u.pathname!=='/getprio_sandbox'||u.search||u.hash)throw Error();return {pendingReview:true}};")
             data = json.dumps({'adminUrl':'postgres://fixture@127.0.0.1/postgres','productionUrl':'postgres://fixture@127.0.0.1/production','db':'a'*64,'role':'b'*64}).encode()
             result = subprocess.run([node, '-e', operator.JS], cwd=root, input=data, stdout=subprocess.PIPE,
                                     stderr=subprocess.DEVNULL, env={'PATH':os.environ.get('PATH','')}, timeout=10)
