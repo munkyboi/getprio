@@ -38,7 +38,17 @@ process.stdin.setEncoding('utf8');process.stdin.on('data',x=>input+=x);process.s
  await admin.connect();await production.connect();const targetUrl=new URL(v.adminUrl);targetUrl.pathname='/getprio_sandbox';
  await provisionSandbox({admin,production,productionDatabaseFingerprint:v.db,productionRoleFingerprint:v.role,
  persistMarker:async()=>true,connectTarget:async()=>{const c=createPrimaryClientFactory({connectionString:targetUrl.href,Client,timeoutMs:30000})();await c.connect();return c;}});
- await admin.end();admin=null;await production.end();production=null;process.stdout.write('pending-review',()=>process.exit(0));
+ const a=(await admin.query(`SELECT (pg_catalog.pg_control_system()).system_identifier::text AS cluster_id,
+ (SELECT oid::text FROM pg_catalog.pg_database WHERE datname='getprio_sandbox') AS sandbox_id,
+ (SELECT oid::text FROM pg_catalog.pg_roles WHERE rolname='getprio_sandbox_owner') AS owner_id,
+ (SELECT oid::text FROM pg_catalog.pg_roles WHERE rolname='getprio_sandbox_runtime') AS runtime_id`)).rows[0];
+ const b=(await production.query(`SELECT (pg_catalog.pg_control_system()).system_identifier::text AS cluster_id,
+ oid::text AS production_id FROM pg_catalog.pg_database WHERE datname=current_database()`)).rows[0];
+ const roles=(await admin.query('SELECT oid::text AS id FROM pg_catalog.pg_roles')).rows;
+ const hash=require('node:crypto').createHash;const matches=roles.filter(r=>hash('sha256').update(a.cluster_id+':'+r.id).digest('hex')===v.role);
+ if(!a||!b||a.cluster_id!==b.cluster_id||matches.length!==1)throw Error();
+ const evidence={clusterId:a.cluster_id,sandboxId:a.sandbox_id,ownerId:a.owner_id,runtimeId:a.runtime_id,productionId:b.production_id,productionRoleId:matches[0].id};
+ await admin.end();admin=null;await production.end();production=null;process.stdout.write(JSON.stringify(evidence),()=>process.exit(0));
  }catch{try{if(admin)await admin.end();if(production)await production.end()}catch{}process.exit(1)}});"""
 
 
@@ -142,6 +152,38 @@ def verify_lock(fd):
     return (opened.st_dev, opened.st_ino, marker.st_dev, marker.st_ino)
 
 
+def publish_receipt(path, receipt):
+    directory = protected(path.parent, True, private=True)
+    dirfd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        opened = os.fstat(dirfd)
+        if (opened.st_dev, opened.st_ino) != (directory.st_dev, directory.st_ino): raise ValueError('receipt directory changed')
+        fd = os.open(path.name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=dirfd)
+        try:
+            data = json.dumps(receipt, separators=(',', ':')).encode('ascii')
+            view = memoryview(data)
+            while view:
+                count = os.write(fd, view)
+                if count <= 0: raise ValueError('receipt write failed')
+                view = view[count:]
+            os.fsync(fd)
+        finally: os.close(fd)
+        os.fsync(dirfd)
+    finally: os.close(dirfd)
+
+
+def validate_evidence(raw):
+    if len(raw) > 4096: raise ValueError('invalid evidence')
+    result = json.loads(raw)
+    keys = ('clusterId', 'sandboxId', 'ownerId', 'runtimeId', 'productionId', 'productionRoleId')
+    if not isinstance(result, dict) or tuple(result) != keys or any(not isinstance(result[k], str) or not re.fullmatch(r'[0-9]{1,20}', result[k]) for k in keys): raise ValueError('invalid evidence')
+    fingerprint = lambda value: hashlib.sha256((result['clusterId'] + ':' + value).encode('ascii')).hexdigest()
+    if (fingerprint(result['productionId']) != PROD_DB or fingerprint(result['productionRoleId']) != PROD_ROLE or
+            result['sandboxId'] == result['productionId'] or len({result['ownerId'], result['runtimeId'], result['productionRoleId']}) != 3):
+        raise ValueError('evidence mismatch')
+    return result
+
+
 def main():
     if os.geteuid() != 0 or sys.argv[1:] != ['--writers-independently-frozen']:
         raise ValueError('root and independently verified freeze required')
@@ -164,10 +206,18 @@ def main():
                 parsed.query or parsed.fragment): raise ValueError('database must be local')
     if urlsplit(manifest['adminUrl']).path != '/postgres': raise ValueError('admin database mismatch')
     if closure_digest() != manifest['sourceDigest'] or verify_lock(fd) != lock_identity: raise ValueError('preflight changed')
+    receipt_path = MANIFEST.parent / 'provision-receipt.json'
+    if os.path.lexists(receipt_path): raise ValueError('receipt already exists')
     input_data = json.dumps({'adminUrl':manifest['adminUrl'], 'productionUrl':manifest['productionUrl'], 'db':PROD_DB, 'role':PROD_ROLE}).encode()
     result = subprocess.run([str(NODE), '-e', JS], cwd=ROOT, env={'PATH':'/usr/bin:/bin','HOME':'/nonexistent'}, input=input_data,
                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=240, check=True, pass_fds=(fd,))
-    if result.stdout != b'pending-review' or closure_digest() != manifest['sourceDigest'] or verify_lock(fd) != lock_identity: raise ValueError('outcome requires review')
+    evidence = validate_evidence(result.stdout)
+    if closure_digest() != manifest['sourceDigest'] or verify_lock(fd) != lock_identity: raise ValueError('outcome requires review')
+    receipt = {'version':1, 'release':manifest['release'], 'sourceDigest':manifest['sourceDigest'],
+               'productionDatabaseFingerprint':PROD_DB, 'productionRoleFingerprint':PROD_ROLE,
+               'markerDev':lock_identity[2], 'markerIno':lock_identity[3], **evidence}
+    publish_receipt(receipt_path, receipt)
+    if verify_lock(fd) != lock_identity: raise ValueError('outcome requires review')
     print('Sandbox database provisioned; operation remains pending independent review.')
     # Return nonzero intentionally so the merged wrapper preserves its marker.
     return 75
