@@ -46,7 +46,8 @@ test('actual sandbox entrypoint serves its router through an isolated pool', { s
       env:{ PATH:process.env.PATH, HOME:process.env.HOME, NODE_PATH:process.env.NODE_PATH || '', NODE_ENV:'production',
         API_ENVIRONMENT:'sandbox', SANDBOX_ISOLATED_RUNTIME:'true', DEVELOPER_WEBHOOK_DISPATCH_ENABLED:'false',
         DATABASE_URL:'postgres://fixture@127.0.0.1/synthetic', JWT_SECRET:'A'.repeat(40), CSRF_SECRET:'B'.repeat(40),
-        MFA_ENCRYPTION_SECRET:'C'.repeat(40), MFA_RECOVERY_PEPPER:'D'.repeat(40), DEVELOPER_API_KEY_PEPPER:'E'.repeat(40), SANDBOX_KEY_SOCKET_PATH:'/synthetic', SANDBOX_CONTROL_TOKEN:'synthetic' } });
+        MFA_ENCRYPTION_SECRET:'C'.repeat(40), MFA_RECOVERY_PEPPER:'D'.repeat(40), DEVELOPER_API_KEY_PEPPER:'E'.repeat(40),
+        DEVELOPER_WEBHOOK_ENCRYPTION_KEY:'F'.repeat(40), MOBILE_QR_BASE_URL:'https://app.example.invalid', SANDBOX_KEY_SOCKET_PATH:'/synthetic', SANDBOX_CONTROL_TOKEN:'synthetic' } });
     assert.equal(child.status, 0, child.stderr);
   } finally { await admin.end(); }
 });
