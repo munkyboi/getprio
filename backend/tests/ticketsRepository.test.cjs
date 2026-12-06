@@ -191,7 +191,23 @@ test("tickets repository includes the linked customer's display name in ticket l
   );
 
   assert.equal(ticket.customerDisplayName, "LexBoy");
+  assert.equal(ticket.linkedBookingEstimation, null);
+  assert.equal(ticket.linkedBookingReference, null);
   assert.match(calls[0].query, /users\.display_name/);
+});
+
+test("ticket lookup reads the linked booking's text ID alongside its public reference", async () => {
+  const bookingId = "9007199254740993";
+  const { calls, client } = createQueryClient([{ id: 8, tenant_id: 1, location_id: 2, linked_booking_estimation: { id: bookingId, reference: "BK-123" } }]);
+  const repository = requireWithMocks("../src/repositories/tickets.js", { "../config/db": { pool: client } });
+  const ticket = await repository.findTicketByTenantAndLookupCode(1, "LOOKUP", { client });
+
+  assert.equal(ticket.linkedBookingReference, "BK-123");
+  assert.equal(ticket.linkedBookingEstimation.id, bookingId);
+  assert.match(calls[0].query, /'id', bookings\.id::text/);
+  assert.match(calls[0].query, /bookings\.queue_ticket_id = tickets\.id/);
+  assert.match(calls[0].query, /bookings\.tenant_id = tickets\.tenant_id/);
+  assert.match(calls[0].query, /bookings\.location_id = tickets\.location_id/);
 });
 
 test("tickets repository calls checked-in booking tickets before normal tickets", async () => {

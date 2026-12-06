@@ -2,18 +2,21 @@ const path = require("path");
 const dotenv = require("dotenv");
 const { resolveMobileQrBaseUrl } = require("./mobileQrBaseUrl");
 const { resolveDeveloperWebhookConfig } = require("./developerWebhookConfig");
+const { useLegacySharedSecretCompatibility } = require("./legacySharedSecretCompatibility");
 const {
   resolveSandboxTestFlightPublicUrl
 } = require("./sandboxDistributionLinks");
 
+// Isolated sandbox configuration comes only from its verified process environment.
+const isolatedSandboxRuntime = process.env.SANDBOX_ISOLATED_RUNTIME === "true";
 const rootEnvPath = path.resolve(__dirname, "../../../.env");
-dotenv.config({ path: rootEnvPath });
+if (!isolatedSandboxRuntime) dotenv.config({ path: rootEnvPath });
 
 const backendEnvPath = path.resolve(__dirname, "../../.env");
-dotenv.config({ path: backendEnvPath, override: false });
+if (!isolatedSandboxRuntime) dotenv.config({ path: backendEnvPath, override: false });
 // Explicit local surface profiles are fully pinned by the guarded launcher.
 // Re-reading an overriding worktree file after validation would change its identity.
-if (!process.env.LOCAL_API_PROFILE) {
+if (!process.env.LOCAL_API_PROFILE && !isolatedSandboxRuntime) {
   dotenv.config({ path: path.resolve(__dirname, "../../../.env.local"), override: true });
   dotenv.config({ path: path.resolve(__dirname, "../../.env.local"), override: true });
 }
@@ -83,6 +86,7 @@ const googleClientSecret = process.env.GOOGLE_CLIENT_SECRET || "";
 const facebookAppId = process.env.FACEBOOK_APP_ID || "";
 const facebookAppSecret = process.env.FACEBOOK_APP_SECRET || "";
 const appleClientId = process.env.APPLE_CLIENT_ID || "";
+const appleWebClientId = process.env.APPLE_WEB_CLIENT_ID || "";
 const appleTeamId = process.env.APPLE_TEAM_ID || "";
 const appleKeyId = process.env.APPLE_KEY_ID || "";
 const applePrivateKey = (process.env.APPLE_PRIVATE_KEY || "").replace(/\\n/g, "\n");
@@ -170,6 +174,34 @@ const developerSessionNoExpiryDays = Number(process.env.DEVELOPER_SESSION_NO_EXP
 const mfaEncryptionSecret = process.env.MFA_ENCRYPTION_SECRET || jwtSecret;
 const mfaRecoveryPepper = process.env.MFA_RECOVERY_PEPPER || jwtSecret;
 const developerApiKeyPepper = process.env.DEVELOPER_API_KEY_PEPPER || jwtSecret;
+const productionLike = nodeEnv === "production" || nodeEnv === "staging";
+const placeholderSecrets = new Set(["", "change-me", "changeme", "secret", "default", "test"]);
+function isWeakProductionSecret(value) {
+  const normalized = String(value || "").trim();
+  return normalized.length < 32 || placeholderSecrets.has(normalized.toLowerCase()) ||
+    /^change[_-]?this(?:[_-]|$)/i.test(normalized);
+}
+function assertProductionSecrets() {
+  if (!productionLike) return;
+  if (isWeakProductionSecret(jwtSecret)) {
+    throw new Error("JWT_SECRET must be explicitly configured in production-like environments.");
+  }
+  const dedicated = [
+    ["CSRF_SECRET", csrfSecret],
+    ["MFA_ENCRYPTION_SECRET", mfaEncryptionSecret],
+    ["MFA_RECOVERY_PEPPER", mfaRecoveryPepper],
+    ["DEVELOPER_API_KEY_PEPPER", developerApiKeyPepper]
+  ];
+  if (useLegacySharedSecretCompatibility(process.env, dedicated)) return;
+  const seen = new Set([jwtSecret]);
+  for (const [name, value] of dedicated) {
+    if (isWeakProductionSecret(value) || seen.has(value)) {
+      throw new Error(`${name} must be a dedicated secret in production-like environments.`);
+    }
+    seen.add(value);
+  }
+}
+assertProductionSecrets();
 const developerApiReadRateLimitPerMinute = Number(process.env.DEVELOPER_API_READ_RATE_LIMIT_PER_MINUTE || 600);
 const developerApiWriteRateLimitPerMinute = Number(process.env.DEVELOPER_API_WRITE_RATE_LIMIT_PER_MINUTE || 120);
 const developerWebhookConfig = resolveDeveloperWebhookConfig(process.env, nodeEnv);
@@ -213,6 +245,7 @@ const env = {
   facebookAppId,
   facebookAppSecret,
   appleClientId,
+  appleWebClientId,
   appleTeamId,
   appleKeyId,
   applePrivateKey,

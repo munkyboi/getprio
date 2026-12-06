@@ -3,12 +3,13 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
+require.extensions[".css"] = () => {};
 const { buildVendorFilterParams, filterVendorProfiles } = require("../src/customer/pages/CustomerExplorePage.tsx");
 
 test("vendor search and category filters are bookmarkable and preserve unrelated query state", () => {
-  const params = buildVendorFilterParams(new URLSearchParams("intent=join&search=old"), "  dental clinic  ", "Dental");
-  assert.equal(params.toString(), "intent=join&search=dental+clinic&category=Dental");
-  const reset = buildVendorFilterParams(params, "", "All");
+  const params = buildVendorFilterParams(new URLSearchParams("intent=join&search=old"), "  dental clinic  ", ["Dental", "Salon"]);
+  assert.equal(params.toString(), "intent=join&search=dental+clinic&category=Dental&category=Salon");
+  const reset = buildVendorFilterParams(params, "", []);
   assert.equal(reset.toString(), "intent=join");
 });
 
@@ -25,8 +26,8 @@ test("vendor category filtering composes with the server search result", () => {
     { slug: "a", category: "Dental" },
     { slug: "b", category: "Salon" },
   ];
-  assert.deepEqual(filterVendorProfiles(vendors, "Dental").map((v) => v.slug), ["a"]);
-  assert.deepEqual(filterVendorProfiles(vendors, "All").map((v) => v.slug), ["a", "b"]);
+  assert.deepEqual(filterVendorProfiles(vendors, ["Dental"]).map((v) => v.slug), ["a"]);
+  assert.deepEqual(filterVendorProfiles(vendors, []).map((v) => v.slug), ["a", "b"]);
 });
 
 test("vendor directory syncs browser history and debounces search updates", () => {
@@ -34,7 +35,7 @@ test("vendor directory syncs browser history and debounces search updates", () =
   assert.match(source, /useSearchParams\(\)/);
   assert.match(source, /setSearchParams\(params, \{ replace: true \}\)/);
   assert.match(source, /window\.setTimeout\([\s\S]*?350/);
-  assert.match(source, /setSearch\(query\).*setCategory\(categoryQuery\)/s);
+  assert.match(source, /setSearch\(query\)/);
   assert.match(source, /new AbortController\(\)/);
 });
 

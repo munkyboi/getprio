@@ -44,7 +44,8 @@ import { OperationalAlerts } from "../vendor/OperationalAlerts";
 import { servedTicketIntervals } from "../vendor/reportState";
 import { VendorReportsSummary } from "../vendor/VendorReportsSummary";
 import { AccountPresentation, discardAccountTask } from "../vendor/AccountPresentation";
-import { Card as AccountCard, Stack as AccountStack, Group as AccountGroup, SimpleGrid as AccountGrid, Text as AccountText, Title as AccountTitle, Alert as AccountAlert, Badge as AccountBadge, Button as AccountButton, TextInput as AccountInput, PasswordInput as AccountPassword } from "../vendor/AccountFields";
+import { PasswordGuidance } from "../components/PasswordGuidance";
+import { ConfigurationPassword, Card as AccountCard, Stack as AccountStack, Group as AccountGroup, SimpleGrid as AccountGrid, Text as AccountText, Title as AccountTitle, Alert as AccountAlert, Badge as AccountBadge, Button as AccountButton, TextInput as AccountInput, PasswordInput as AccountPassword } from "../vendor/AccountFields";
 import { queueSettingsPayload, tenantSettingsFromSnapshot } from "../vendor/settingsState";
 import { StaffManagement } from "../vendor/StaffManagement";
 import { CounterStaffAssignments } from "../vendor/CounterStaffAssignments";
@@ -8795,7 +8796,7 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
             </div>
             <form onSubmit={handlePasswordChange}>
               <AccountStack gap="md">
-                <AccountPassword
+                <ConfigurationPassword
                   autoComplete="current-password"
                   label="Current password"
                   name="currentPassword"
@@ -8803,14 +8804,16 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
                   value={passwordForm.currentPassword}
                   onChange={(event) => setPasswordForm((current) => ({ ...current, currentPassword: event.target.value }))}
                 />
-                <AccountPassword
+                <ConfigurationPassword
                   autoComplete="new-password"
                   label="New password"
+                  aria-describedby="vendor-new-password-guidance"
                   name="newPassword"
                   required
                   value={passwordForm.newPassword}
                   onChange={(event) => setPasswordForm((current) => ({ ...current, newPassword: event.target.value }))}
                 />
+                <PasswordGuidance id="vendor-new-password-guidance" value={passwordForm.newPassword} />
                 <AccountButton
                   className="neura-primary-button"
                   loading={passwordBusy}

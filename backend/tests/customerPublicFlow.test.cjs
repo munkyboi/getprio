@@ -177,8 +177,8 @@ function buildPublicRouter(ticket, cancelTicketMock, publicCapabilities = {
     "../middleware/auth": buildPublicAuthMock(),
     "../middleware/asyncHandler": buildAsyncHandlerMock(),
     "../repositories/tenants": {
-      listPublicVendorProfiles: async ({ search } = {}) => {
-        const discoveryProfiles = vendorProfiles;
+      listPublicVendorProfiles: async ({ search, categories = [] } = {}) => {
+        const discoveryProfiles = categories.length ? vendorProfiles.filter((vendor) => categories.includes(vendor.category.toLowerCase())) : vendorProfiles;
         return search && !JSON.stringify(discoveryProfiles).toLowerCase().includes(String(search).toLowerCase())
           ? []
           : discoveryProfiles;
@@ -530,6 +530,22 @@ test("enterprise inquiries require verification and enforce anti-abuse controls"
   } finally {
     await stopServer(server);
   }
+});
+
+test("public vendor discovery validates category filters and combines choices", async () => {
+  const router = buildPublicRouter(null, async () => ({}));
+  const { server, baseUrl } = await startServer(router, "/api/public");
+  try {
+    const found = await fetch(`${baseUrl}/vendors?category=OTHER&category=%20CLINIC%20`);
+    assert.equal(found.status, 200);
+    assert.equal((await found.json()).vendors.length, 1);
+    const missing = await fetch(`${baseUrl}/vendors?category=OTHER`);
+    assert.equal((await missing.json()).vendors.length, 0);
+    const invalid = await fetch(`${baseUrl}/vendors?category=${"x".repeat(101)}`);
+    assert.equal(invalid.status, 400);
+    const many = await fetch(`${baseUrl}/vendors?${new URLSearchParams(Array.from({ length: 21 }, () => ["category", "Clinic"]))}`);
+    assert.equal(many.status, 400);
+  } finally { await stopServer(server); }
 });
 
 test("public vendor discovery returns approved public profile cards", async () => {

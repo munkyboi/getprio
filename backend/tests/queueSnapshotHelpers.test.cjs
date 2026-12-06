@@ -104,6 +104,8 @@ test("queue snapshot helpers prefer a ticket location when lookup code resolves"
     serviceEndedAt: new Date("2026-06-30T00:16:00Z"),
     serviceOutcome: "interrupted",
     servicePriorityBand: "carry_over",
+    linkedBookingReference: "BK-123",
+    linkedBookingEstimation: { id: "9007199254740993", reference: "BK-123" },
     carryOverCount: 1,
     createdAt: new Date("2026-06-30T00:00:00Z")
   });
@@ -137,6 +139,10 @@ test("queue snapshot helpers prefer a ticket location when lookup code resolves"
   assert.equal(result.focusTicket.carryOverCount, 1);
   assert.equal(result.focusTicket.servicePriorityBand, "carry_over");
   assert.equal(result.focusTicket.customerConfirmedAt.toISOString(), "2026-06-30T00:05:00.000Z");
+  assert.equal(result.focusTicket.linkedBookingReference, "BK-123");
+  assert.equal(result.focusTicket.linkedBookingId, "9007199254740993");
+  assert.equal(result.current?.linkedBookingId, undefined);
+  assert.equal(result.nextUp?.[0]?.linkedBookingId, undefined);
 });
 
 test("queue snapshot overflow includes tickets saved for future carry-over", async () => {

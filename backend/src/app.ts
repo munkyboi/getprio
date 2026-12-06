@@ -38,6 +38,14 @@ const allowedOrigins = new Set([
   ...browserSurfaceUrlsModule.surfaceOriginSet(env, "marketing")
 ]);
 const app = express();
+app.use((_req, res, next) => {
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("X-Frame-Options", "DENY");
+  res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
+  res.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
+  if (env.nodeEnv === "production") res.setHeader("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
+  next();
+});
 // Only the local Nginx hop may supply the sanitized visitor address. A direct
 // connection to Express cannot choose its own rate-limit identity via XFF.
 app.set("trust proxy", "loopback");

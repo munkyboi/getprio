@@ -3726,20 +3726,17 @@ html[data-customer-theme="dark"] .customer-empty-light {
 .customer-mobile-web .ticket-native-fields>div{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;padding-block:7px;align-items:start}
 .customer-mobile-web .ticket-native-fields dt{color:var(--muted-foreground);font-size:14px}
 .customer-mobile-web .ticket-native-fields dd{margin:0;font-size:14px;font-weight:600;text-align:left;overflow-wrap:anywhere}
-.customer-mobile-web .ticket-native-service{display:flex;justify-content:space-between;gap:16px;font-size:14px;padding-block:8px;margin:0}
-.customer-mobile-web .ticket-native-service span{color:var(--muted-foreground)}
-.customer-mobile-web .ticket-native-service strong{text-align:right;font-weight:600;overflow-wrap:anywhere;max-width:60%}
+.customer-mobile-web .ticket-native-fields dd a{color:var(--primary);text-decoration:underline;text-underline-offset:2px}
 .customer-mobile-web .ticket-native-lifecycle{margin-top:16px;display:flex;flex-direction:column;gap:16px}
 .customer-mobile-web .ticket-native-lifecycle h3{font:700 18px/1.35 var(--font-display);margin:0}
 .customer-mobile-web .ticket-native-lifecycle ol{list-style:none;padding:0;margin:0;display:flex;flex-direction:column;gap:12px}
 .customer-mobile-web .ticket-native-lifecycle li{display:flex;gap:12px;align-items:center}
 .customer-mobile-web .ticket-native-lifecycle li>svg{width:20px;height:20px;flex-shrink:0;color:var(--muted-foreground)}
 .customer-mobile-web .ticket-native-lifecycle li:first-child>svg,.customer-mobile-web .ticket-native-lifecycle li[data-complete=true]>svg{color:var(--success)}
-.customer-mobile-web .ticket-native-status{display:flex;gap:12px;padding:18px;background:var(--secondary);border-radius:18px}
-.customer-mobile-web .ticket-native-status>svg{width:20px;height:20px;flex:0 0 20px}
+.customer-mobile-web .ticket-native-status{display:flex;gap:12px;margin-top:16px;padding:18px;background:var(--secondary);border-radius:18px}
 .customer-mobile-web .ticket-native-status>div{min-width:0;flex:1;display:flex;flex-direction:column;gap:12px}
 .customer-mobile-web .ticket-native-status p{margin:0;font-size:14px;line-height:1.5}
-.customer-mobile-web .ticket-native-status dl{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;margin:4px 0 0;padding-top:12px;border-top:1px solid var(--border)}
+.customer-mobile-web .ticket-native-status dl{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;margin:0}
 .customer-mobile-web .ticket-native-status dl>div+div{border-left:1px solid var(--border);padding-left:16px}
 .customer-mobile-web .ticket-native-status dt{font-size:12px;color:var(--muted-foreground)}
 .customer-mobile-web .ticket-native-status dd{font-size:16px;font-weight:700;margin:4px 0 0;overflow-wrap:anywhere}
@@ -3780,7 +3777,17 @@ html[data-customer-theme="dark"] .customer-empty-light {
 .customer-mobile-web .customer-join-entry-actions>.customer-button{width:100%}
 .customer-mobile-web .inbox-row{display:flex;width:100%;border:0;background:transparent;color:var(--text);cursor:pointer}
 .customer-mobile-web .inbox-row:hover{background:var(--customer-hover)}
-@media(max-width:959px){.customer-vendor-drawer .customer-drawer-action-target,.customer-vendor-drawer .customer-drawer-footer{display:flex;flex-direction:column}.customer-vendor-drawer .customer-drawer-footer>.customer-button,.customer-vendor-drawer .customer-drawer-action-target>.customer-button{width:100%}}
+.customer-vendor-drawer .customer-drawer-footer {
+  flex-direction: column;
+  align-items: stretch;
+}
+.customer-vendor-drawer .customer-drawer-footer > .customer-button,
+.customer-vendor-drawer .customer-drawer-footer > a,
+.customer-vendor-drawer .customer-drawer-action-target > .customer-button {
+  width: 100%;
+  min-height: 44px;
+  flex: none;
+}
 
 /* Exact approved ordinary-service and unit-control recipes, scoped. */
 .customer-mobile-web .booking-ordinary-service[data-slot=card] { padding:12px 16px; border-radius:12px; gap:0; }
@@ -3821,10 +3828,6 @@ html[data-customer-theme="dark"] .customer-empty-light {
 .customer-join-metrics span { color: var(--muted-foreground); font-size: 12px; text-transform: uppercase; }
 .customer-join-drawer-content .customer-page-stack { display: flex; flex-direction: column; gap: 16px; }
 .customer-join-drawer-content .customer-page-stack p { margin: 0; }
-@media (min-width: 960px) {
-  .customer-vendor-drawer:has(.customer-join-drawer-content) .customer-drawer-footer { flex-direction: row; gap: 12px; }
-  .customer-vendor-drawer:has(.customer-join-drawer-content) .customer-drawer-footer > * { width: auto; }
-}
 html[data-customer-theme] [data-slot="dialog-content"].customer-compact-dialog { gap:0; padding:0; }
 html[data-customer-theme] .customer-card { --card-spacing:0px; gap:0; padding-block:0; overflow:visible; box-shadow:none; }
 html[data-customer-theme] .customer-mobile-web .booking-scheduling-panel { margin:16px 0; padding:16px; }
@@ -4012,6 +4015,7 @@ html[data-customer-theme] [data-slot="field-label"].customer-switch-row:hover { 
 }
 
 .customer-mobile-web .customer-detail-refresh { display: flex; justify-content: safe center; inline-size: 100%; }
+.customer-mobile-web .customer-ticket-secondary-actions { align-items: center; flex-wrap: wrap; gap: 12px; }
 
 .customer-mobile-web .customer-ticket-muted-value { color: var(--muted); }
 .customer-mobile-web .customer-ticket-rating-stars { display: flex; justify-content: safe center; inline-size: 100%; }

@@ -582,3 +582,13 @@ test('visible user producer forwards trusted event provenance to inbox persisten
   await service.sendUserNotification({userId:'1',title:'Queue words',body:'Unrelated content',eventType:'customer_booking_confirmed',notificationId:'server-known-event',channels:{webPush:false,fcm:false}});
   assert.equal(captured.length,1);assert.deepEqual(captured[0].options,{eventType:'customer_booking_confirmed'});
 });
+
+test("queue notification links preserve the actual branch when it is known", () => {
+  const service = require("../src/services/pushNotificationService.js");
+  const payload = service.buildCustomerQueueNotificationPayload({
+    tenant: { slug: "salon", name: "Salon" },
+    ticket: { _id: "42", lookupCode: "ABC123", locationSlug: "ayala", ticketNumber: "A1" },
+    action: "called"
+  });
+  assert.equal(payload.url, "/ticket/salon/ayala?ticket=ABC123");
+});

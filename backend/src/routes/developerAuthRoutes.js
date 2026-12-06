@@ -112,7 +112,7 @@ function invalidCredentials() {
 
 function buildDeveloperPasswordResetUrl(token) {
   const baseUrl = String(env.developerPortalUrl || "").replace(/\/$/, "");
-  return `${baseUrl}/reset-password?token=${encodeURIComponent(token)}`;
+  return `${baseUrl}/reset-password#token=${encodeURIComponent(token)}`;
 }
 
 function validateDeveloperEmail(value) {

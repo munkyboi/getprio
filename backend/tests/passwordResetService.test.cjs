@@ -156,7 +156,7 @@ test("password reset service issues tokens, resets passwords, and rejects invali
   try {
     assert.equal(
       passwordResetService.buildPasswordResetUrl("abc/123?x=y"),
-      "https://app.example.com/login?resetToken=abc%2F123%3Fx%3Dy"
+      "https://app.example.com/login#resetToken=abc%2F123%3Fx%3Dy"
     );
 
     assert.equal(await passwordResetService.resolveValidResetToken("used-token"), null);
@@ -177,10 +177,10 @@ test("password reset service issues tokens, resets passwords, and rejects invali
     assert.equal(invalidatedUsers[0], "user-1");
     assert.equal(createdTokens[0].userId, "user-1");
     assert.equal(securityEvents[0].eventType, "password_reset_requested");
-    assert.equal(issued.resetUrl.startsWith("https://app.example.com/login?resetToken="), true);
+    assert.equal(issued.resetUrl.startsWith("https://app.example.com/login#resetToken="), true);
 
     await assert.rejects(
-      () => passwordResetService.resetPassword({ token: "missing", newPassword: "new-password" }),
+      () => passwordResetService.resetPassword({ token: "missing", newPassword: "New-password!12" }),
       (error) => error.statusCode === 400
     );
 
@@ -203,7 +203,7 @@ test("password reset service issues tokens, resets passwords, and rejects invali
 
     const resetResult = await passwordResetService.resetPassword({
       token: "valid-token",
-      newPassword: "new-password",
+      newPassword: "New-password!12",
       req: {
         headers: {
           "cf-connecting-ip": "203.0.113.10",
@@ -215,7 +215,7 @@ test("password reset service issues tokens, resets passwords, and rejects invali
 
     assert.equal(resetResult._id, "user-1");
     assert.equal(lookedUpUsers.includes("user-1"), true);
-    assert.equal(updatedUsers[0].data.passwordHash, "hash:new-password");
+    assert.equal(updatedUsers[0].data.passwordHash, "hash:New-password!12");
     assert.equal(markedUsed[0], "token-row");
     assert.deepEqual(revokedSessions[0], {
       userId: "user-1",
@@ -228,7 +228,7 @@ test("password reset service issues tokens, resets passwords, and rejects invali
         passwordResetService.changePassword({
           user: { _id: "user-2", roles: ["customer"] },
           currentPassword: "current-password",
-          newPassword: "new-password"
+          newPassword: "New-password!12"
         }),
       (error) => error.statusCode === 400
     );
@@ -238,7 +238,7 @@ test("password reset service issues tokens, resets passwords, and rejects invali
         passwordResetService.changePassword({
           user: { _id: "user-3", roles: ["customer"], passwordHash: "hash" },
           currentPassword: "wrong-password",
-          newPassword: "new-password"
+          newPassword: "New-password!12"
         }),
       (error) => error.statusCode === 401
     );
@@ -256,7 +256,7 @@ test("password reset service issues tokens, resets passwords, and rejects invali
     const changed = await passwordResetService.changePassword({
       user: { _id: "user-4", roles: ["customer"], passwordHash: "hash" },
       currentPassword: "current-password",
-      newPassword: "new-password",
+      newPassword: "New-password!12",
       req: {
         headers: { "user-agent": "test-agent" },
         ip: "127.0.0.1"
@@ -264,7 +264,7 @@ test("password reset service issues tokens, resets passwords, and rejects invali
     });
 
     assert.equal(changed._id, "user-4");
-    assert.equal(updatedUsers[1].data.passwordHash, "hash:new-password");
+    assert.equal(updatedUsers[1].data.passwordHash, "hash:New-password!12");
     assert.equal(revokedSessions[1].reason, "password_changed");
     assert.equal(securityEvents[2].eventType, "password_changed");
     if (originalAuthModule) {
@@ -292,7 +292,8 @@ test('reset emails retain safe vendor targets and preserve query values without 
     const link = new URL(service.buildPasswordResetUrl('token&next=//evil.example', next));
     assert.equal(link.origin, 'https://app.example.com');
     assert.equal(link.pathname, '/login');
-    assert.equal(link.searchParams.get('resetToken'), 'token&next=//evil.example');
+    assert.equal(link.searchParams.has('resetToken'), false);
+    assert.equal(new URLSearchParams(link.hash.slice(1)).get('resetToken'), 'token&next=//evil.example');
     assert.equal(link.searchParams.get('next'), next);
   }
 });
@@ -307,7 +308,7 @@ test('unsafe and non-vendor reset targets retain the existing default login link
     '/dashboard/../customer', '/dashboard/%2e%2e/customer', '/dashboard/%2f%2fevil.example',
     '/dashboard/%255cevil', '/dashboard/queue\n', '/dashboard/queue?x=%0d%0a',
     '/dashboard/queue?x=%5c', '/dashboard/%ZZ', '/dashboard/queue?x=%FF', '/dashboard/' + 'a'.repeat(2048)]) {
-    assert.equal(service.buildPasswordResetUrl('token', next), 'https://app.example.com/login?resetToken=token');
+    assert.equal(service.buildPasswordResetUrl('token', next), 'https://app.example.com/login#resetToken=token');
   }
 });
 
@@ -328,14 +329,15 @@ test('token issuance forwards the validated return target only into the email li
   const issued = await service.issuePasswordResetToken({ user: { _id: 'test-user', email: 'test@example.invalid', roles: ['vendor'] }, client, next });
   const url = new URL(issued.resetUrl);
   assert.equal(url.searchParams.get('next'), next);
-  assert.equal(url.searchParams.get('resetToken'), issued.token);
+  assert.equal(url.searchParams.has('resetToken'), false);
+  assert.equal(new URLSearchParams(url.hash.slice(1)).get('resetToken'), issued.token);
   assert.notEqual(calls[0].tokenHash, issued.token);
   assert.equal(Object.hasOwn(calls[0], 'next'), false);
   assert.equal(Object.hasOwn(events[0].metadata, 'next'), false);
 });
 test('dedicated recovery URLs use trusted customer/vendor origins and preserve their own paths',()=>{
  const service=requireWithMocks('../src/services/passwordResetService.js',{'../config/env':{clientUrl:'http://127.0.0.1:5191',appBaseUrl:'http://127.0.0.1:5191',customerAppUrl:'http://127.0.0.1:5191',vendorAppUrl:'http://127.0.0.1:5192'},'../config/db':{},'./sessionService':{},'./securityEventService':{}});
- const customer=new URL(service.buildPasswordResetUrl('unit-token','/account/bookings?tab=active#today','customer'));assert.equal(customer.origin,'http://127.0.0.1:5191');assert.equal(customer.searchParams.get('next'),'/account/bookings?tab=active#today');
- const vendor=new URL(service.buildPasswordResetUrl('unit-token','/dashboard/queue?boardPairing=ABC','vendor'));assert.equal(vendor.origin,'http://127.0.0.1:5192');assert.equal(vendor.searchParams.get('next'),'/dashboard/queue?boardPairing=ABC');
+ const customer=new URL(service.buildPasswordResetUrl('unit-token','/account/bookings?tab=active#today','customer'));assert.equal(customer.origin,'http://127.0.0.1:5191');assert.equal(customer.searchParams.get('next'),'/account/bookings?tab=active#today');assert.equal(customer.searchParams.has('resetToken'),false);assert.equal(customer.hash,'#resetToken=unit-token');
+ const vendor=new URL(service.buildPasswordResetUrl('unit-token','/dashboard/queue?boardPairing=ABC','vendor'));assert.equal(vendor.origin,'http://127.0.0.1:5192');assert.equal(vendor.searchParams.get('next'),'/dashboard/queue?boardPairing=ABC');assert.equal(vendor.searchParams.has('resetToken'),false);assert.equal(vendor.hash,'#resetToken=unit-token');
  assert.equal(new URL(service.buildPasswordResetUrl('unit-token','/dashboard','customer')).searchParams.has('next'),false);
 });

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { Link, useLocation, useSearchParams } from "react-router-dom";
 import type { OAuthProvidersResponse, UserSummary } from "@shared";
 import { API_BASE_URL, publicAuthRequest } from "../api/client";
@@ -22,6 +22,7 @@ import { Alert, AlertDescription } from "@vendor/components/ui/alert";
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectGroup, SelectItem } from "@vendor/components/ui/select";
 import { VendorPortal } from "@vendor/portal";
 import PasswordField from "../marketing/PasswordField";
+import { PasswordGuidance } from "../components/PasswordGuidance";
 import "./universal-auth.css";
 
 type BusinessCategory = { id: string; name: string };
@@ -49,6 +50,8 @@ export default function UniversalAuthPage() {
   const app = initialAuthSurface(location.pathname, params);
   const register = location.pathname.startsWith("/register");
   const [busy, setBusy] = useState(false);
+  const [password, setPassword] = useState("");
+  const passwordHelpId = useId();
   const commandVersion = useRef(0);
   const authSection = useRef<HTMLElement>(null);
   const publicTheme = usePublicTheme();
@@ -78,7 +81,7 @@ export default function UniversalAuthPage() {
     discovery.then(data => { if (!controller.signal.aborted) setProviders(localCustomerOAuth ? ((data as OAuthProvidersResponse & { browserProviders?: OAuthProvidersResponse["providers"] }).browserProviders || data.providers) : data.providers); }).catch(() => {});
     return () => controller.abort();
   }, [localCustomerOAuth, oauthApiBase]);
-  useEffect(() => { restart(); setRecovery(false); }, [app, register]);
+  useEffect(() => { restart(); setRecovery(false); setPassword(""); }, [app, register]);
   useEffect(() => {
     if (!publicUniversalAuthEnabled || !register || app !== "vendor") return;
     const controller = new AbortController();
@@ -146,6 +149,7 @@ export default function UniversalAuthPage() {
       }
       const account = { name: String(values.name || ""), username: String(values.username || ""), email: String(values.email || ""), phone: "", password: String(values.password || "") };
       const data = register ? (app === "customer" ? await auth.registerCustomer(account) : await auth.registerVendor({ ...account, tenantName: String(values.tenantName || ""), tenantSlug: String(values.tenantSlug || ""), categoryId: String(values.categoryId || ""), category: "" })) : await auth.login({ identifier: String(values.identifier || ""), password: String(values.password || "") });
+      setPassword("");
       if ("mfaRequired" in data) { setChallenge(data.challengeToken); setOriginalChallenge(data.challengeToken); setMethods(data.methods); return; }
       finish(data.user);
     } catch (failure) { setError(getErrorMessage(failure)); } finally { setBusy(false); }
@@ -212,7 +216,7 @@ export default function UniversalAuthPage() {
             </>}
           </>}
           {!register && <><Field><FieldLabel htmlFor="auth-identifier">Email or username</FieldLabel><Input id="auth-identifier" name="identifier" autoComplete="username" autoCapitalize="none" spellCheck={false} required /></Field></>}
-          <Field><FieldLabel htmlFor="auth-password">Password</FieldLabel><PasswordField id="auth-password" name="password" autoComplete={register ? "new-password" : "current-password"} minLength={register ? 8 : undefined} required /></Field>
+          <Field><FieldLabel htmlFor="auth-password">Password</FieldLabel>{register && <PasswordGuidance id={passwordHelpId} value={password} minimumEight />}<PasswordField id="auth-password" name="password" autoComplete={register ? "new-password" : "current-password"} aria-describedby={register ? passwordHelpId : undefined} value={password} onChange={(event) => setPassword(event.currentTarget.value)} minLength={register ? 8 : undefined} required /></Field>
         </>}
         <Button className="universal-auth-primary" type="submit" disabled={categoryUnavailable}>{submitLabel}</Button>
       </FieldGroup></fieldset></form>}

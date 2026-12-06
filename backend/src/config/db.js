@@ -1,11 +1,14 @@
 const { Pool } = require("pg");
 const env = require("./env");
 const { createDatabasePoolConfig } = require("./databaseSsl");
+const { isSandboxVerifiedPool } = require("../services/sandboxVerifiedPool");
+const isolatedSandbox = process.env.SANDBOX_ISOLATED_RUNTIME === "true";
 
 let activePool;
 
 function getPool() {
   if (!activePool) {
+    if (isolatedSandbox) throw new Error("Sandbox database is not bound.");
     activePool = new Pool(createDatabasePoolConfig({
       connectionString: env.databaseUrl,
       enabled: env.databaseSsl,
@@ -17,7 +20,12 @@ function getPool() {
   return activePool;
 }
 
-const pool = getPool();
+if (!isolatedSandbox) getPool();
+
+function bindSandboxPool(pool) {
+  if (!isolatedSandbox || activePool || !isSandboxVerifiedPool(pool)) throw new Error("Sandbox database binding refused.");
+  activePool = pool;
+}
 
 async function connectDb() {
   const nextPool = getPool();
@@ -44,10 +52,11 @@ async function withTransaction(callback) {
 module.exports = {
   connectDb,
   withTransaction,
-  pool,
+  bindSandboxPool,
+  get pool() { return getPool(); },
   default: {
     connectDb,
     withTransaction,
-    pool
+    get pool() { return getPool(); }
   }
 };

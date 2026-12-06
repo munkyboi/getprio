@@ -1049,6 +1049,7 @@ test("customer booking detail exposes submitted contacts only to its owner", asy
     "../services/bookingService": {
       expirePendingBookingsForCustomer: async () => []
     },
+    "../services/ratingService": { getBookingRating: async () => ({ eligible: true, rating: null }) },
     "../services/passwordResetService": {
       changePassword: async () => {}
     }
@@ -1062,6 +1063,7 @@ test("customer booking detail exposes submitted contacts only to its owner", asy
     });
     assert.equal(response.status, 200);
     const body = await response.json();
+    assert.deepEqual(body.ratingStatus, { eligible: true, rating: null });
     assert.equal(body.booking.manualPaymentDestination.methodLabel, "GCash InstaPay QR");
     assert.equal(body.booking.manualPaymentDestination.qrImageUrl, "https://cdn.example.test/payment-qr.png");
     assert.equal(body.booking.manualPaymentDestination.amountCents, 100000);
@@ -1150,6 +1152,7 @@ test("customer booking detail hides manual payment destination when service does
     "../services/bookingService": {
       expirePendingBookingsForCustomer: async () => []
     },
+    "../services/ratingService": { getBookingRating: async () => ({ eligible: true, rating: null }) },
     "../services/passwordResetService": {
       changePassword: async () => {}
     }
@@ -1164,6 +1167,7 @@ test("customer booking detail hides manual payment destination when service does
     assert.equal(response.status, 200);
     const body = await response.json();
     assert.equal(body.booking.manualPaymentDestination, null);
+    assert.deepEqual(body.ratingStatus, { eligible: true, rating: null });
   } finally {
     await stopServer(server);
   }
@@ -1218,13 +1222,16 @@ test("V4 resource booking detail uses the persisted fixed service-line amount", 
     "../config/db": { pool: {} },
     "../services/bookingService": { expirePendingBookingsForCustomer: async () => [] },
     "../services/bookingSelectionServiceV4": { publicDetails: async () => booking.resourceSelection },
+    "../services/ratingService": { getBookingRating: async () => ({ eligible: true, rating: null }) },
     "../services/passwordResetService": { changePassword: async () => {} }
   });
   const { server, baseUrl } = await startServer(router, "/api/account");
   try {
     let response = await fetch(`${baseUrl}/bookings/${booking._id}`, { headers: { Authorization: "Bearer token" } });
     assert.equal(response.status, 200);
-    let destination = (await response.json()).booking.manualPaymentDestination;
+    const initialBody = await response.json();
+    assert.deepEqual(initialBody.ratingStatus, { eligible: true, rating: null });
+    let destination = initialBody.booking.manualPaymentDestination;
     assert.equal(destination.amountCents, 45000);
     assert.equal(destination.amountPendingConfirmation, false);
 
@@ -1818,6 +1825,7 @@ test("customer can view and cancel own pending booking before check-in", async (
         sendSms: async () => {}
       }
     }),
+    "../services/ratingService": { getBookingRating: async () => ({ eligible: true, rating: null }) },
     "../services/passwordResetService": {
       changePassword: async () => {}
     }
@@ -1830,7 +1838,9 @@ test("customer can view and cancel own pending booking before check-in", async (
       headers: { Authorization: "Bearer token" }
     });
     assert.equal(detailResponse.status, 200);
-    assert.equal((await detailResponse.json()).booking.reference, "BKG-TEST0003");
+    const detailBody = await detailResponse.json();
+    assert.equal(detailBody.booking.reference, "BKG-TEST0003");
+    assert.deepEqual(detailBody.ratingStatus, { eligible: true, rating: null });
 
     const cancelResponse = await fetch(`${baseUrl}/bookings/booking-1`, {
       method: "DELETE",

@@ -96,13 +96,13 @@ export function PersonalInfoDrawer({
         trigger={trigger}
         footer={
           <>
+            {footer}
             <CustomerDrawerClose
               disabled={blocked}
               render={<Button variant="outline" />}
             >
               Cancel
             </CustomerDrawerClose>
-            {footer}
           </>
         }
         busy={blocked}
@@ -211,10 +211,10 @@ export function PersonalInfoChildDrawer({
             </ChildFooterTarget.Provider>
           </CustomerDrawerBody>
           <footer className="customer-drawer-footer">
+            <div className="customer-drawer-action-target" ref={setFooterTarget} />
             <CustomerDrawerClose disabled={busy} render={<Button type="button" variant="outline" />}>
               Back to Personal info
             </CustomerDrawerClose>
-            <div className="customer-drawer-action-target" ref={setFooterTarget} />
           </footer>
         </CustomerDrawerContent>
       </CustomerDrawer>

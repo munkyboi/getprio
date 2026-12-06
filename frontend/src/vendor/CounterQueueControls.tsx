@@ -34,7 +34,7 @@ export function CounterQueueControls({token,tenant,location,counterSlug,busy,onS
  const resourceAvailabilityWarning=error.includes('The selected resource is unavailable or its occupancy cannot be determined');
  const pending=useRef<QueueWrite|null>(null);const scope=JSON.stringify([token,tenant,location,counterSlug]);
  const streamScope=queueStreamScope(token,tenant,location), streamHealthy=useQueueStreamHealthy(streamScope);
- const query=useQuery({queryKey:['queue-counter-controls',token,tenant,location,counterSlug],enabled:Boolean(token&&tenant&&location&&counterSlug),retry:false,refetchInterval:15000,refetchIntervalInBackground:false,queryFn:async({signal})=>{
+ const query=useQuery({queryKey:['queue-counter-controls',token,tenant,location,counterSlug],enabled:Boolean(token&&tenant&&location&&counterSlug),retry:false,refetchInterval:streamHealthy?60000:15000,refetchIntervalInBackground:false,queryFn:async({signal})=>{
   const requestKey=crypto.randomUUID();const response=await queueReadRequest<QueueCounterControlsV1>(`/vendor/tenant/${encodeURIComponent(tenant)}/queue/counter-controls?location=${encodeURIComponent(location)}&counterSlug=${encodeURIComponent(counterSlug)}&requestKey=${requestKey}`,{token,signal});
   return validateCounterContext(response,requestKey,counterSlug);
  }});

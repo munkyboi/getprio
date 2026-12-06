@@ -35,7 +35,7 @@ export const ConfigurationPassword = forwardRef<
   const busy = useConfigurationBusy();
   const id = useId();
   const helpId = props.description || props.error ? `${id}-help` : undefined;
-  const { label, description, error, ...inputProps } = props;
+  const { label, description, error, "aria-describedby": describedBy, ...inputProps } = props;
   return (
     <Field data-invalid={Boolean(error)}>
       <FieldLabel htmlFor={id}>{label}</FieldLabel>
@@ -47,12 +47,13 @@ export const ConfigurationPassword = forwardRef<
           type={visible ? "text" : "password"}
           disabled={inputProps.disabled || busy}
           aria-invalid={Boolean(error)}
-          aria-describedby={helpId}
+          aria-describedby={[describedBy, helpId].filter(Boolean).join(" ") || undefined}
         />
         <InputGroupAddon align="inline-end">
           <InputGroupButton
             variant="ghost"
-            size="icon-xs"
+            size="icon-sm"
+            style={{ minWidth: 44, minHeight: 44 }}
             disabled={inputProps.disabled || busy}
             aria-pressed={visible}
             aria-label={`${visible ? "Hide" : "Show"} ${String(label).toLowerCase()}`}

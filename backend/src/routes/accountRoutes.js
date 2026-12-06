@@ -48,7 +48,7 @@ router.get("/image-upload-policy", asyncHandler(async (_req, res) => {
 const notificationInbox = require("../services/customerNotificationInbox");
 router.get("/notifications", asyncHandler(async (req, res) => {
   res.set("Cache-Control", "no-store");
-  res.json(await notificationInbox.list(req.user._id, req.query.cursor));
+  res.json(await notificationInbox.list(req.user._id, req.query.cursor, { limit: req.query.limit, unread: req.query.unread }));
 }));
 router.post("/notifications/:id/read", asyncHandler(async (req, res) => {
   res.json(await notificationInbox.markRead(req.user._id, req.params.id));
@@ -740,9 +740,10 @@ router.get(
       throw error;
     }
 
+    const ratingStatus = await ratingService.getBookingRating({ user: req.user, bookingId: booking._id });
     res.json({ booking: { ...formatCustomerBooking(booking),
       customerName: booking.customerName || "", customerEmail: booking.customerEmail || "", customerPhone: booking.customerPhone || "",
-      resourceSelection: await bookingSelectionServiceV4.publicDetails(dbPool, booking), organizerCampaign: null } });
+      resourceSelection: await bookingSelectionServiceV4.publicDetails(dbPool, booking), organizerCampaign: null }, ratingStatus });
   })
 );
 
@@ -820,11 +821,12 @@ router.get(
         ? [!current.checkInWindowNotifiedAt && start - 15 * 60_000,
           !current.checkInClosingNotifiedAt && start + 10 * 60_000].filter(Number.isFinite)
         : [];
+      const ratingStatus = await ratingService.getBookingRating({ user: req.user, bookingId });
       return { nextReminderAt: reminderWakeTimes.filter(time => time > Date.now()).sort((a, b) => a - b)[0] || null,
         booking: { ...formatCustomerBooking(current),
         customerName: current.customerName || "", customerEmail: current.customerEmail || "",
         customerPhone: current.customerPhone || "", resourceSelection: booking.resourceSelection,
-        organizerCampaign: null } };
+        organizerCampaign: null }, ratingStatus };
     };
     const scheduleNextWake = (detail) => {
       clearTimeout(expiryTimer);
@@ -846,7 +848,7 @@ router.get(
       try {
         const detail = await readAuthorizedDetail();
         if (closed) return;
-        const payload = JSON.stringify({ booking: detail.booking });
+        const payload = JSON.stringify({ booking: detail.booking, ratingStatus: detail.ratingStatus });
         scheduleNextWake(detail);
         if (payload !== lastPayload) {
           lastPayload = payload;

@@ -135,6 +135,7 @@ function withLinkedBookingReferenceSelect() {
     ${withCustomerDisplayNameSelect()},
     (
       SELECT json_build_object(
+        'id', bookings.id::text,
         'reference', bookings.reference,
         'scheduledStartAt', bookings.scheduled_start_at,
         'scheduledEndAt', bookings.scheduled_end_at,

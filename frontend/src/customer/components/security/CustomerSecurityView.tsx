@@ -1,6 +1,7 @@
 import { Field, FieldLabel } from "../shadcn/field";
+import { PasswordGuidance } from "../../../components/PasswordGuidance";
 import { CustomerDrawerActions } from "../vendor/ResponsiveDrawer";
-import { createContext, useContext, useState } from "react";
+import { createContext, useContext, useId, useState } from "react";
 import { usePersonalInfoCommand } from "./PersonalInfoDrawer";
 export const CustomerSecurityTask = createContext<
   "all" | "password" | "mfa" | "deletion"
@@ -25,6 +26,7 @@ export function CustomerSecurityView({
   model: CustomerSecurityPresentationModel;
 }) {
   const task = useContext(CustomerSecurityTask);
+  const passwordHelpId = useId();
   const [confirmation, setConfirmation] = useState("");
   const [confirmationError, setConfirmationError] = useState("");
   usePersonalInfoCommand(
@@ -68,7 +70,10 @@ export function CustomerSecurityView({
                 m.setPasswordForm((f) => ({ ...f, currentPassword: v }))
               }
             />
+            <PasswordGuidance id={passwordHelpId} value={m.passwordForm.newPassword} />
             <PasswordField
+              ariaDescribedBy={passwordHelpId}
+              autoComplete="new-password"
               label="New password"
               value={m.passwordForm.newPassword}
               disabled={m.changingPassword}
@@ -77,7 +82,7 @@ export function CustomerSecurityView({
                 m.setPasswordForm((f) => ({ ...f, newPassword: v }))
               }
             />
-            <PasswordField label="Confirm new password" value={confirmation} disabled={m.changingPassword} required onChange={setConfirmation} />
+            <PasswordField autoComplete="new-password" label="Confirm new password" value={confirmation} disabled={m.changingPassword} required onChange={setConfirmation} />
             <p className="customer-muted">Updating your password signs out your active sessions.</p>
             {confirmationError ? <Alert role="alert">{confirmationError}</Alert> : null}
             <CustomerDrawerActions>
@@ -113,12 +118,12 @@ export function CustomerSecurityView({
             ) : null}
             <div className="customer-inline-between"><h3>Authenticator app</h3><Badge data-intent={m.totpMfaEnabled ? "success" : "neutral"}>{m.totpMfaEnabled ? "Enabled" : "Not enabled"}</Badge></div>
             {!m.totpMfaEnabled && !m.mfaSecret ? (
-              <Button
+              <CustomerDrawerActions><Button
                 disabled={m.mfaBusy}
                 onClick={() => void m.startMfaEnrollment()}
               >
                 Set up authenticator
-              </Button>
+              </Button></CustomerDrawerActions>
             ) : null}
             {m.mfaSecret ? (
               <div className="customer-page-stack">
@@ -136,24 +141,24 @@ export function CustomerSecurityView({
                   autoVerifyEnabled={Boolean(m.mfaSecret)}
                   verificationKey={m.mfaSecret}
                 />
-                <Button
+                <CustomerDrawerActions><Button
                   disabled={m.mfaBusy || m.mfaCode.length !== 6}
                   onClick={() => void m.confirmMfaEnrollment()}
                 >
                   Verify and enable
-                </Button>
+                </Button></CustomerDrawerActions>
               </div>
             ) : null}
             {m.totpMfaEnabled && !m.mfaRecoveryCodes.length ? (
               <>
                 <p>Your authenticator is active.</p>
                 {!m.required ? (
-                  <Button
+                  <CustomerDrawerActions><Button
                     variant="outline"
                     onClick={() => m.setMfaRemovalOpened(true)}
                   >
                     Remove authenticator
-                  </Button>
+                  </Button></CustomerDrawerActions>
                 ) : null}
               </>
             ) : null}
@@ -181,18 +186,21 @@ export function CustomerSecurityView({
           if (!v) m.closeMfaRemoval();
         }}
         footer={
-          <Button
-            disabled={
-              m.mfaRemovalBusy ||
-              !m.mfaRemovalPassword ||
-              (!m.mfaRemovalRecoveryCode.trim() &&
-                m.mfaRemovalCode.length !== 6) ||
-              !m.mfaRemovalAcknowledged
-            }
-            onClick={() => void m.removeMfa()}
-          >
-            Remove authenticator
-          </Button>
+          <>
+            <Button
+              disabled={
+                m.mfaRemovalBusy ||
+                !m.mfaRemovalPassword ||
+                (!m.mfaRemovalRecoveryCode.trim() &&
+                  m.mfaRemovalCode.length !== 6) ||
+                !m.mfaRemovalAcknowledged
+              }
+              onClick={() => void m.removeMfa()}
+            >
+              Remove authenticator
+            </Button>
+            <Button variant="outline" disabled={m.mfaRemovalBusy} onClick={m.closeMfaRemoval}>Keep MFA</Button>
+          </>
         }
       >
         <div className="customer-page-stack">
@@ -244,13 +252,6 @@ export function CustomerSecurityView({
              />
             I understand that removing MFA reduces my account security.
           </FieldLabel>
-          <Button
-            variant="outline"
-            disabled={m.mfaRemovalBusy}
-            onClick={m.closeMfaRemoval}
-          >
-            Keep MFA
-          </Button>
         </div>
       </ControlledDrawer>
     </div>

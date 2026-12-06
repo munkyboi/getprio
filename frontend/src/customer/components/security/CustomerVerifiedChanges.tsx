@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import { Alert, Button, Input } from "../ui";
 import { ControlledDrawer } from "../details/ControlledDrawer";
+import { CustomerDrawerActions } from "../vendor/ResponsiveDrawer";
 import { CustomerOtpField } from "./CustomerOtpField";
 export function PasswordField({
   label,
@@ -25,12 +26,16 @@ export function PasswordField({
   onChange,
   disabled = false,
   required = false,
+  autoComplete = "current-password",
+  ariaDescribedBy,
 }: {
   label: string;
   value: string;
   onChange: (v: string) => void;
   disabled?: boolean;
   required?: boolean;
+  autoComplete?: "current-password" | "new-password";
+  ariaDescribedBy?: string;
 }) {
   const id = useId();
   const [show, setShow] = useState(false);
@@ -42,7 +47,8 @@ export function PasswordField({
         <InputGroupInput
           id={id}
           type={show ? "text" : "password"}
-          autoComplete="current-password"
+          autoComplete={autoComplete}
+          aria-describedby={ariaDescribedBy}
           value={value}
           required={required}
           disabled={disabled}
@@ -51,8 +57,10 @@ export function PasswordField({
         <InputGroupAddon align="inline-end"><InputGroupButton
           variant="ghost"
           size="icon-sm"
+          style={{ minWidth: 44, minHeight: 44 }}
           type="button"
-          aria-label={show ? "Hide password" : "Show password"}
+          aria-pressed={show}
+          aria-label={`${show ? "Hide" : "Show"} ${label.toLowerCase()}`}
           onClick={() => setShow(!show)}
         >
           {show ? <IconEyeOff /> : <IconEye />}
@@ -163,19 +171,19 @@ function CustomerEmailVerificationStep({ model: m }: Readonly<{ model: EmailChan
         onVerify={verify}
         verificationKey={`${m.challenge.challengeId}:${isCurrentEmail ? "current" : "new"}`}
       />
-      <div className="customer-action-row">
-        <Button variant="outline" disabled={m.busy} onClick={m.reset}>
-          Cancel
-        </Button>
-        <PersonalInfoChildActions>
+      <PersonalInfoChildActions>
+        <>
           <Button
             disabled={m.busy || m.code.length !== 6}
             onClick={() => void verify()}
           >
             {actionLabel}
           </Button>
-        </PersonalInfoChildActions>
-      </div>
+          <Button variant="outline" disabled={m.busy} onClick={m.reset}>
+            Cancel
+          </Button>
+        </>
+      </PersonalInfoChildActions>
     </>
   );
 }
@@ -308,19 +316,19 @@ export function CustomerPhoneChangeView({
             autoVerifyEnabled={Boolean(m.password)}
             verificationKey={m.challenge.challengeId}
           />
-          <div className="customer-action-row">
-            <Button variant="outline" disabled={m.busy} onClick={m.reset}>
-              Cancel
-            </Button>
-            <PersonalInfoChildActions>
+          <PersonalInfoChildActions>
+            <>
               <Button
                 disabled={m.busy || m.code.length !== 6 || !m.password}
                 onClick={() => void m.verifyEmail()}
               >
                 {m.busy ? "Verifying…" : "Confirm phone number"}
               </Button>
-            </PersonalInfoChildActions>
-          </div>
+              <Button variant="outline" disabled={m.busy} onClick={m.reset}>
+                Cancel
+              </Button>
+            </>
+          </PersonalInfoChildActions>
         </>
       )}
       </section>
@@ -351,7 +359,7 @@ export function CustomerEmailMfaView({
             authenticator before disabling email codes.
           </Alert>
         ) : null}
-        {m.isEnabled ? (
+        <CustomerDrawerActions>{m.isEnabled ? (
           <Button
             variant="outline"
             disabled={m.busy || m.requiredMethodCannotBeRemoved}
@@ -366,7 +374,7 @@ export function CustomerEmailMfaView({
           >
             Enable Email OTP
           </Button>
-        )}
+        )}</CustomerDrawerActions>
         {!m.isVerified ? <p>Verify your email address first.</p> : null}
       </section>
       <ControlledDrawer
@@ -377,12 +385,15 @@ export function CustomerEmailMfaView({
           if (!v) m.closeDisable();
         }}
         footer={
-          <Button
-            disabled={m.busy || (m.hasPassword && !m.password)}
-            onClick={() => void m.updateEmailMfa(false)}
-          >
-            Disable Email OTP
-          </Button>
+          <>
+            <Button
+              disabled={m.busy || (m.hasPassword && !m.password)}
+              onClick={() => void m.updateEmailMfa(false)}
+            >
+              Disable Email OTP
+            </Button>
+            <Button variant="outline" disabled={m.busy} onClick={m.closeDisable}>Keep Email OTP</Button>
+          </>
         }
       >
         <div className="customer-page-stack">
@@ -408,9 +419,6 @@ export function CustomerEmailMfaView({
             </Alert>
           )}
           <Messages error={m.error} />
-          <Button variant="outline" disabled={m.busy} onClick={m.closeDisable}>
-            Keep Email OTP
-          </Button>
         </div>
       </ControlledDrawer>
     </>
@@ -433,13 +441,13 @@ export function CustomerDeletionView({
         <p>{m.accountDescription}</p>
         <p>{m.activityWarning}</p>
         <Messages error={m.error} />
-        <Button
+        <CustomerDrawerActions><Button
           variant="outline"
           disabled={m.preparing || m.submitting}
           onClick={() => void m.prepareRequest()}
         >
           {m.preparing ? "Checking account…" : "Request account deletion"}
-        </Button>
+        </Button></CustomerDrawerActions>
       </section>
       <ControlledDrawer
         title="Request account deletion"
@@ -449,12 +457,15 @@ export function CustomerDeletionView({
         }}
         busy={m.submitting}
         footer={
-          <Button
-            disabled={m.submitting || (m.passwordRequired && !m.password)}
-            onClick={() => void m.submitRequest()}
-          >
-            {m.submitting ? "Submitting…" : "Submit deletion request"}
-          </Button>
+          <>
+            <Button
+              disabled={m.submitting || (m.passwordRequired && !m.password)}
+              onClick={() => void m.submitRequest()}
+            >
+              {m.submitting ? "Submitting…" : "Submit deletion request"}
+            </Button>
+            <Button variant="outline" disabled={m.submitting} onClick={m.closeDeletion}>Keep account</Button>
+          </>
         }
       >
         <div className="customer-page-stack">
@@ -479,13 +490,6 @@ export function CustomerDeletionView({
             </Alert>
           )}
           <Messages error={m.error} />
-          <Button
-            variant="outline"
-            disabled={m.submitting}
-            onClick={m.closeDeletion}
-          >
-            Keep account
-          </Button>
         </div>
       </ControlledDrawer>
     </>

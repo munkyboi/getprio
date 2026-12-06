@@ -97,22 +97,21 @@ export function NamedQueuePanel({token,tenant,location,counterSlug,staffMode=fal
        void client.invalidateQueries({queryKey:[key,token,tenant,location]});
    };
    const onVisible=()=>{if(document.visibilityState==='visible')refreshCatalog();};
-   refreshCatalog();
-   const timer=window.setInterval(onVisible,15000);
+   // Stream hints keep the catalog current; the slower timer reconciles missed
+   // cross-process hints while avoiding duplicate reads on initial mount.
+   const timer=window.setInterval(onVisible,streamHealthy?60000:30000);
    window.addEventListener('focus',onVisible);
    window.addEventListener('online',onVisible);
    window.addEventListener('queue-plans-updated',refreshCatalog);
-   window.addEventListener('vendor-queue-snapshot-updated',refreshCatalog);
    document.addEventListener('visibilitychange',onVisible);
    return()=>{
      window.clearInterval(timer);
      window.removeEventListener('focus',onVisible);
      window.removeEventListener('online',onVisible);
      window.removeEventListener('queue-plans-updated',refreshCatalog);
-     window.removeEventListener('vendor-queue-snapshot-updated',refreshCatalog);
      document.removeEventListener('visibilitychange',onVisible);
    };
- },[client,token,tenant,location,staffMode]);
+ },[client,token,tenant,location,staffMode,streamHealthy]);
  const [busy,setBusy]=useState(false),[uncertain,setUncertain]=useState(false),[error,setError]=useState(''),[actionErrors,setActionErrors]=useState<Record<string,RequestCallRejection>>({});
  const [outcome,setOutcome]=useState<{plan:QueuePublishedSelectionPlanV3;target:NamedChildTarget;action:'interrupt'|'retry';review?:InterruptionReview}|null>(null),[reason,setReason]=useState(''),[confirmed,setConfirmed]=useState(false),[last,setLast]=useState<QueuePublishedSelectionPlanV3|null>(null);
  const [completion,setCompletion]=useState<CompletionReview|null>(null);

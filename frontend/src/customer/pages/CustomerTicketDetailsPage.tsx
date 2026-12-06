@@ -4,7 +4,7 @@ import { CardHeader, CardTitle, CardDescription, Separator, CardContent } from "
 import { Field, FieldLabel } from "../components/shadcn/field";
 import { CustomerDialog } from "../components/details/CustomerDialog";
 import { customerTicketBack } from "../components/account/ticketOrigin";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import {
   Info as IconInfoCircle,
@@ -26,15 +26,162 @@ import {
 import { BusinessMedia } from "../components/details/BusinessMedia";
 import { resolveVendorProfileMedia } from "../../utils/vendorTheme";
 import { ControlledDrawer } from "../components/details/ControlledDrawer";
-function TicketView({ model: m }: { model: JoinedQueuePresentationModel }) {
-  const [params] = useSearchParams();
-  const back = m.customerAuthenticated
-    ? customerTicketBack(params.get("from"))
-    : m.backLink;
-  const [qr, setQr] = useState(false),
-    [contact, setContact] = useState(false),
-    [composingReview, setComposingReview] = useState(false),
-    [hoveredRating, setHoveredRating] = useState<number | null>(null);
+
+type TicketModel = JoinedQueuePresentationModel;
+type TicketSnapshot = NonNullable<TicketModel["snapshot"]>;
+type FocusTicket = TicketSnapshot["focusTicket"] | undefined;
+type TicketStatus = ReturnType<typeof customerTicketStatus>;
+
+function ticketAlertIntent(status: TicketStatus) {
+  if (status.key === "served") return "success";
+  if (status.key === "called") return "warning";
+  return "info";
+}
+
+function TicketNotices({ model: m, ticket, status, statusAnchor }: Readonly<{
+  model: TicketModel;
+  ticket: FocusTicket;
+  status: TicketStatus;
+  statusAnchor: RefObject<HTMLDivElement | null>;
+}>) {
+  return <>
+    {ticket ? <Alert data-intent={ticketAlertIntent(status)} role="status" aria-live="polite"><IconInfoCircle /><div ref={statusAnchor} tabIndex={-1}><strong>{status.label}</strong><p>{status.message}</p></div></Alert> : null}
+    {m.queueState.label !== "Open" ? <Alert data-intent="info"><IconInfoCircle /><div><strong>{m.queueState.label}</strong><p>{m.queueState.message}</p></div></Alert> : null}
+    {m.emailDeliveryFallback ? <Alert data-intent="info"><IconInfoCircle />Follow live updates on this page. Email updates are not confirmed for this ticket.</Alert> : null}
+  </>;
+}
+
+function ticketRows(model: TicketModel, snapshot: TicketSnapshot, ticket: FocusTicket, served: boolean, displayWait: number | null | undefined): [string, string][] {
+  let position = "Not available";
+  if (served) position = "--";
+  else if (ticket?.position != null) position = `#${ticket.position}`;
+  let queueLength = "Not available";
+  if (served) queueLength = "--";
+  else if (snapshot.stats.waitingCount != null) queueLength = `${snapshot.stats.waitingCount} waiting`;
+  return [
+    ["Joined", ticket?.joinedAt ? formatBookingScheduleDateTime(ticket.joinedAt) : "Not available"],
+    ["Position", position],
+    ["Estimated wait", displayWait != null ? `${displayWait} min` : "Not available"],
+    ["Queue length", queueLength],
+    ["Location", model.locationName],
+  ];
+}
+
+function TicketQueueStatus({ snapshot, displayWait }: Readonly<{ snapshot: TicketSnapshot; displayWait: number | null | undefined }>) {
+  return <section className="ticket-native-status" aria-label="Current queue"><div><dl><div><dt>Estimated wait</dt><dd>{displayWait != null ? `${displayWait} min` : "Unavailable"}</dd></div><div><dt>Waiting now</dt><dd>{snapshot.stats.waitingCount ?? "Unavailable"}</dd></div></dl><p>Currently serving <strong>{snapshot.current?.ticketNumber || snapshot.stats.currentTicketNumber || "--"}</strong></p></div></section>;
+}
+
+function TicketPassCard({ model: m, snapshot: s, ticket: t, status, onContact }: Readonly<{
+  model: TicketModel;
+  snapshot: TicketSnapshot;
+  ticket: FocusTicket;
+  status: TicketStatus;
+  onContact: () => void;
+}>) {
+  const skipped = t?.status === "skipped";
+  const served = t?.status === "served" || skipped;
+  const completed = t?.status === "served" || t?.serviceOutcome === "completed";
+  const liveWait = t?.status === "pending_carry_over" || skipped ? null : t?.estimatedWaitMinutes;
+  const displayWait = served ? null : liveWait;
+  const rows = ticketRows(m, s, t, served, displayWait);
+  const theme = resolveVendorProfileMedia(
+    s?.publicBoardTheme?.theme,
+    s?.businessProfileTheme?.theme,
+  );
+  return <Card className="ticket-native-pass">
+    <div className="ticket-native-first">
+      <div className="customer-detail-hero-wrap"><BusinessMedia theme={theme} name={m.businessName} /><div className="customer-detail-hero-actions"><Button variant="ghost" size="icon" aria-label="Contact vendor" onClick={onContact}><IconMail aria-hidden="true" /></Button><Button variant="ghost" render={<Link to={m.vendorDetailsPath} />}>View vendor</Button></div></div>
+      <CardHeader data-slot="card-header"><div className="row-between"><CardTitle data-slot="card-title">{m.businessName}</CardTitle><StatusBadge status={status.label}/></div><CardDescription data-slot="card-description">{m.locationName}</CardDescription></CardHeader>
+      <Separator data-slot="separator" className="ticket-native-heading-divider"/>
+      <CardContent data-slot="card-content"><div className="ticket-native-person"><div><span>Ticket number</span><strong className="ticket-number">{t?.ticketNumber || "Not available"}</strong></div><Separator orientation="vertical" data-slot="separator"/><div><span>Customer</span><strong>{t?.customerDisplayName || t?.customerName || "Not available"}</strong></div></div></CardContent>
+    </div>
+    <div className="booking-detail-seam ticket-native-seam" aria-hidden="true"/>
+    <section className="ticket-native-body"><dl className="ticket-native-fields">{rows.map(([label,value]) => <div key={label}><dt>{label}</dt><dd className={served && (label === "Position" || label === "Queue length") ? "customer-ticket-muted-value" : undefined}>{value}</dd></div>)}
+      {m.linkedBookingReference ? <div><dt>Booking reference</dt><dd>{m.customerAuthenticated && t?.linkedBookingId ? <Link to={`/account/bookings/${encodeURIComponent(t.linkedBookingId)}`}>{m.linkedBookingReference}</Link> : m.linkedBookingReference}</dd></div> : null}</dl>
+      {!completed && !skipped ? <TicketQueueStatus snapshot={s} displayWait={displayWait} /> : null}
+    </section>
+  </Card>;
+}
+
+function ticketRatingAction(model: TicketModel, outlined = false) {
+  const submitted = model.customerAuthenticated && Boolean(model.queueRatingStatus?.rating);
+  return <Button variant={outlined ? "outline" : "default"}
+    disabled={!submitted && (!model.customerAuthenticated || !model.queueRatingStatus?.eligible)}
+    onClick={() => model.setQueueRatingOpen(true)}>
+    <IconStar />{submitted ? "View submitted review" : "Rate vendor"}
+  </Button>;
+}
+
+function TicketActions({ model: m, ticket: t, status, arrivalPassAvailable, refreshButton, openQr }: Readonly<{
+  model: TicketModel;
+  ticket: FocusTicket;
+  status: TicketStatus;
+  arrivalPassAvailable: boolean;
+  refreshButton: RefObject<HTMLButtonElement | null>;
+  openQr: () => void;
+}>) {
+  const skipped = t?.status === "skipped";
+  const served = t?.status === "served" || skipped;
+  const completed = t?.status === "served" || t?.serviceOutcome === "completed";
+  const showJoinAgain = m.canJoinAgain || status.key === "confirmed" || served;
+  const showQrAction = Boolean(t && !served && ["waiting", "called", "pending_carry_over"].includes(t.status));
+  const showStickyActions = (served && !skipped) || m.canCancelTicket || showQrAction;
+  let joinAgain = null;
+  if (showJoinAgain) {
+    joinAgain = m.canJoinAgain
+      ? <Button variant="outline" render={<Link to={m.joinPath} />}>Join again</Button>
+      : <Button variant="outline" disabled>Join again</Button>;
+  }
+  let primaryAction = null;
+  if (served) {
+    primaryAction = ticketRatingAction(m);
+  } else if (m.canCancelTicket) {
+    primaryAction = <Button variant="outline" onClick={() => m.setCancelConfirmOpen(true)}>Cancel ticket</Button>;
+  }
+  return <>
+    <div className="customer-detail-refresh customer-ticket-secondary-actions"><Button ref={refreshButton} variant="outline" disabled={served} onClick={() => window.location.reload()}><IconRefresh />Refresh ticket</Button>{joinAgain}</div>
+    <div className="customer-action-row">
+      {completed && !served && m.customerAuthenticated && (m.queueRatingStatus?.rating || m.queueRatingStatus?.eligible) ? ticketRatingAction(m, true) : null}
+      {!m.customerAuthenticated ? <Button render={<Link to="/register/customer" state={m.registrationState} />}>Create customer account</Button> : null}
+    </div>
+    {showStickyActions ? <div className="customer-action-row customer-detail-sticky-actions customer-detail-primary-actions customer-ticket-primary-actions">{primaryAction}{showQrAction ? <Button disabled={!arrivalPassAvailable} onClick={openQr}><IconQrcode />Show QR pass</Button> : null}</div> : null}
+  </>;
+}
+
+function TicketContactDrawer({ snapshot: s, open, onOpenChange }: Readonly<{
+  snapshot: TicketSnapshot;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}>) {
+  const email = s.location?.contactEmail || s.tenant.contactEmail;
+  const phone = s.location?.contactPhone || s.tenant.contactPhone;
+  return <ControlledDrawer title="Contact vendor" open={open} onOpenChange={onOpenChange}>
+    <div className="customer-page-stack">
+      {email ? <a href={`mailto:${email}`}>Email vendor</a> : null}
+      {phone ? <a href={`tel:${phone}`}>Call vendor</a> : null}
+      {!email && !phone ? <p>Contact details are not available. Please contact the business directly.</p> : null}
+    </div>
+  </ControlledDrawer>;
+}
+
+function TicketCancellationDrawers({ model: m }: Readonly<{ model: TicketModel }>) {
+  return <>
+    <ControlledDrawer title="Cancel this ticket?" open={m.cancelConfirmOpen} busy={m.cancelSubmitting} onOpenChange={m.setCancelConfirmOpen} footer={<><Button disabled={m.cancelSubmitting} onClick={() => void m.handleCancelTicket()}>Confirm cancel</Button><Button variant="outline" disabled={m.cancelSubmitting} onClick={() => m.setCancelConfirmOpen(false)}>Keep ticket</Button></>}>
+      <div className="customer-page-stack">
+        <Alert data-intent="warning"><IconInfoCircle />Cancelling removes your place in today’s queue. Joining again may give you a new position.</Alert>
+        {m.error ? <CustomerError error={m.error} /> : null}
+      </div>
+    </ControlledDrawer>
+    <ControlledDrawer title="Unable to cancel ticket" open={m.cancelErrorModalOpen} onOpenChange={m.setCancelErrorModalOpen}>
+      <CustomerError error="We could not verify that this ticket belongs to you." />
+    </ControlledDrawer>
+  </>;
+}
+
+function TicketRatingDrawer({ model: m }: Readonly<{ model: TicketModel }>) {
+  const submittedReview = m.customerAuthenticated ? m.queueRatingStatus?.rating : null;
+  const [composingReview, setComposingReview] = useState(false);
+  const [hoveredRating, setHoveredRating] = useState<number | null>(null);
   const reviewContainer = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
     if (!m.queueRatingOpen) return;
@@ -43,6 +190,46 @@ function TicketView({ model: m }: { model: JoinedQueuePresentationModel }) {
     textarea.style.height = "auto";
     textarea.style.height = `${Math.min(textarea.scrollHeight, 200)}px`;
   }, [m.queueRatingOpen, m.queueRatingComment]);
+  const reviewLength = Array.from(m.queueRatingComment).length;
+  return <ControlledDrawer
+    title={submittedReview ? "Your submitted review" : `Rate ${m.businessName}`}
+    open={m.customerAuthenticated && m.queueRatingOpen}
+    busy={m.queueRatingSubmitting}
+    onOpenChange={m.setQueueRatingOpen}
+    footer={submittedReview ? undefined : <Button disabled={!m.queueRatingStars || m.queueRatingSubmitting || composingReview || reviewLength > 500} onClick={() => void m.handleSubmitQueueRating()}>Submit rating</Button>}
+  >
+    {submittedReview ? <div className="customer-page-stack">
+      <div className="customer-rating-stars" role="img" aria-label={`${submittedReview.stars} out of 5 stars`}>
+        {[1, 2, 3, 4, 5].map(star => <IconStar key={star} data-filled={star <= submittedReview.stars} aria-hidden="true" />)}
+      </div>
+      {submittedReview.comment ? <p>{submittedReview.comment}</p> : null}
+      {submittedReview.created_at && Number.isFinite(Date.parse(submittedReview.created_at))
+        ? <p>Submitted {new Intl.DateTimeFormat(undefined, { dateStyle: "medium" }).format(new Date(submittedReview.created_at))}</p>
+        : null}
+      {submittedReview.vendor_reply ? <p><strong>Vendor reply:</strong> {submittedReview.vendor_reply}</p> : null}
+    </div> : <div className="customer-page-stack">
+      <p>Share a public rating for your completed visit.</p>
+      <div className="customer-ticket-rating-display" onPointerLeave={() => setHoveredRating(null)}>
+        <ToggleGroup className="customer-ticket-rating-stars" aria-label="Rating" value={m.queueRatingStars ? [String(m.queueRatingStars)] : []} onValueChange={(values) => { setHoveredRating(null); const star = Number(values[0]); if (star >= 1 && star <= 5) m.setQueueRatingStars(star); }}>
+          {[1, 2, 3, 4, 5].map(star => <ToggleGroupItem type="button" size="lg" className="customer-ticket-rating-star" key={star} value={String(star)} aria-label={`${star} ${star === 1 ? "star" : "stars"}`} onFocus={() => setHoveredRating(null)} onPointerEnter={(e) => { if (e.pointerType === "mouse") setHoveredRating(star); }}>
+            <IconStar aria-hidden="true" color={star <= (hoveredRating ?? m.queueRatingStars) ? "var(--customer-primary)" : "var(--muted)"} fill={star <= (hoveredRating ?? m.queueRatingStars) ? "var(--customer-primary)" : "none"} />
+          </ToggleGroupItem>)}
+        </ToggleGroup>
+        <span className="customer-ticket-rating-number" aria-hidden="true">{(hoveredRating ?? m.queueRatingStars).toFixed(1)}</span>
+      </div>
+      <Field className="customer-shadcn-field"><div className="customer-review-header"><FieldLabel htmlFor="queue-review">Your review (optional)</FieldLabel><small id="queue-review-count">{reviewLength} / 500</small></div>
+        <div ref={reviewContainer}><Textarea id="queue-review" className="customer-review-textarea" rows={2} value={m.queueRatingComment} aria-describedby="queue-review-count" onCompositionStart={() => setComposingReview(true)} onCompositionEnd={(e) => { setComposingReview(false); m.setQueueRatingComment(Array.from(e.currentTarget.value).slice(0, 500).join("")); }} onChange={(e) => m.setQueueRatingComment(composingReview || (e.nativeEvent as InputEvent).isComposing ? e.target.value : Array.from(e.target.value).slice(0, 500).join(""))} /></div>
+      </Field>
+    </div>}
+  </ControlledDrawer>;
+}
+export function TicketView({ model: m }: Readonly<{ model: JoinedQueuePresentationModel }>) {
+  const [params] = useSearchParams();
+  const back = m.customerAuthenticated
+    ? customerTicketBack(params.get("from"))
+    : m.backLink;
+  const [qr, setQr] = useState(false);
+  const [contact, setContact] = useState(false);
   const s = m.snapshot,
     t = s?.focusTicket;
   const [qrTicket, setQrTicket] = useState<string | null>(null);
@@ -67,199 +254,25 @@ function TicketView({ model: m }: { model: JoinedQueuePresentationModel }) {
       });
     }
   }, [qr, qrTicket, t]);
-  const theme = resolveVendorProfileMedia(
-    s?.publicBoardTheme?.theme,
-    s?.businessProfileTheme?.theme,
-  );
-  const completed = t?.status === "served" || t?.serviceOutcome === "completed";
   const ticketStatus = customerTicketStatus(t);
-  const confirmed = ticketStatus.key === "confirmed";
-  const skipped = t?.status === "skipped";
-  const served = t?.status === "served" || skipped;
-  const reviewLength = Array.from(m.queueRatingComment).length;
-  const liveWait = t?.status === "pending_carry_over" || t?.status === "skipped" ? null : t?.estimatedWaitMinutes;
-  const displayWait = served ? null : liveWait;
-  const rows = [
-    ["Joined", t?.joinedAt ? formatBookingScheduleDateTime(t.joinedAt) : "Not available"],
-    ["Position", served ? "--" : t?.position != null ? `#${t.position}` : "Not available"],
-    [
-      "Estimated wait",
-      displayWait != null
-        ? `${displayWait} min`
-        : "Not available",
-    ],
-    [
-      "Queue length",
-      served ? "--" : s?.stats.waitingCount != null
-        ? `${s.stats.waitingCount} waiting`
-        : "Not available",
-    ],
-    ["Location", m.locationName],
-  ];
   return (
     <CustomerPage title="Ticket details" back={back}>
-      {m.error ? (
-        <CustomerError error={m.error} retry={() => window.location.reload()} />
-      ) : null}
-      {!s ? (
-        <p role="status">Loading ticket…</p>
-      ) : (
-        <>
-          {t ? (
-            <Alert data-intent={ticketStatus.key === "served" ? "success" : ticketStatus.key === "called" ? "warning" : "info"} role="status" aria-live="polite">
-              <IconInfoCircle />
-              <div ref={statusAnchor} tabIndex={-1}><strong>{ticketStatus.label}</strong><p>{ticketStatus.message}</p></div>
-            </Alert>
-          ) : null}
-          {m.queueState.label !== "Open" ? (
-            <Alert data-intent="info">
-              <IconInfoCircle />
-              <div>
-                <strong>{m.queueState.label}</strong>
-                <p>{m.queueState.message}</p>
-              </div>
-            </Alert>
-          ) : null}
-          {m.emailDeliveryFallback ? (
-            <Alert data-intent="info">
-              <IconInfoCircle />
-              Follow live updates on this page. Email updates are not confirmed
-              for this ticket.
-            </Alert>
-          ) : null}
-          <Card className="ticket-native-pass">
-            <div className="ticket-native-first">
-              <div className="customer-detail-hero-wrap"><BusinessMedia theme={theme} name={m.businessName} /><div className="customer-detail-hero-actions"><Button variant="ghost" size="icon" aria-label="Contact vendor" onClick={() => setContact(true)}><IconMail aria-hidden="true" /></Button><Button variant="ghost" render={<Link to={m.vendorDetailsPath} />}>View vendor</Button></div></div>
-              <CardHeader data-slot="card-header"><div className="row-between"><CardTitle data-slot="card-title">{m.businessName}</CardTitle><StatusBadge status={ticketStatus.label}/></div><CardDescription data-slot="card-description">{m.locationName}</CardDescription></CardHeader>
-              <Separator data-slot="separator" className="ticket-native-heading-divider"/>
-              <CardContent data-slot="card-content"><div className="ticket-native-person"><div><span>Ticket number</span><strong className="ticket-number">{t?.ticketNumber || "Not available"}</strong></div><Separator orientation="vertical" data-slot="separator"/><div><span>Customer</span><strong>{t?.customerDisplayName || t?.customerName || "Not available"}</strong></div></div></CardContent>
-            </div>
-            <div className="booking-detail-seam ticket-native-seam" aria-hidden="true"/>
-            <section className="ticket-native-body"><dl className="ticket-native-fields">{rows.map(([label,value])=><div key={label}><dt>{label}</dt><dd className={served && (label === "Position" || label === "Queue length") ? "customer-ticket-muted-value" : undefined}>{value}</dd></div>)}</dl>
-              {m.linkedBookingReference ? <p className="ticket-native-service"><span>Booking reference</span><strong>{m.linkedBookingReference}</strong></p>:null}
-              {!completed && !skipped ? <section className="ticket-native-status" aria-label="Current queue"><IconInfoCircle aria-hidden="true"/><div><dl><div><dt>Estimated wait</dt><dd>{displayWait != null ? `${displayWait} min`:"Unavailable"}</dd></div><div><dt>Waiting now</dt><dd>{s.stats.waitingCount??"Unavailable"}</dd></div></dl><p>Currently serving <strong>{s.current?.ticketNumber||s.stats.currentTicketNumber||"--"}</strong></p></div></section> : null}
-            </section>
-          </Card>
-          <div className="customer-detail-refresh"><Button ref={refreshButton} variant="outline" disabled={served} onClick={() => window.location.reload()}><IconRefresh />Refresh ticket</Button></div>
-          <div className="customer-action-row">
-            {m.canJoinAgain && !confirmed && !served ? <Button variant="outline" render={<Link to={m.joinPath} />}>Join again</Button> : null}
-            {completed && !served && m.queueRatingStatus?.eligible && !m.queueRatingStatus.rating ? <Button variant="outline" onClick={() => m.setQueueRatingOpen(true)}><IconStar />Rate vendor</Button> : null}
-            {m.queueRatingStatus?.rating ? <p>Rating submitted</p> : null}
-            {!m.customerAuthenticated ? <Button render={<Link to="/register/customer" state={m.registrationState} />}>Create customer account</Button> : null}
-          </div>
-          {(served || m.canCancelTicket || (t && ["waiting", "called", "skipped", "pending_carry_over"].includes(t.status))) ? <div className="customer-action-row customer-detail-sticky-actions customer-detail-primary-actions customer-ticket-primary-actions">
-            {skipped ? (m.canJoinAgain ? <Button variant="outline" render={<Link to={m.joinPath} />}>Join again</Button> : <Button variant="outline" disabled>Join again</Button>) : served ? <>
-              {m.canJoinAgain ? <Button variant="outline" render={<Link to={m.joinPath} />}>Join again</Button> : <Button variant="outline" disabled>Join again</Button>}
-              <Button disabled={!m.customerAuthenticated || !m.queueRatingStatus?.eligible || Boolean(m.queueRatingStatus.rating)} onClick={() => m.setQueueRatingOpen(true)}><IconStar />Rate vendor</Button>
-            </> : m.canCancelTicket ? <Button variant="outline" onClick={() => m.setCancelConfirmOpen(true)}>Cancel ticket</Button> : null}
-            {served ? null : confirmed ? (m.canJoinAgain ? <Button variant="outline" render={<Link to={m.joinPath} />}>Join again</Button> : <Button variant="outline" disabled>Join again</Button>) : t && ["waiting", "called", "pending_carry_over"].includes(t.status) ? <Button disabled={!arrivalPassAvailable} onClick={openQr}><IconQrcode />Show QR pass</Button> : null}
-          </div> : null}
-          <CustomerDialog
-            title="Your arrival pass"
-            open={qr && arrivalPassAvailable && Boolean(t && qrTicket === String(t.id))}
-            onOpenChange={(open) => { setQr(open); if (!open) setQrTicket(null); }}
-          >
-            {m.ticketBarcode}
-          </CustomerDialog>
-          <ControlledDrawer
-            title="Contact vendor"
-            open={contact}
-            onOpenChange={setContact}
-          >
-            <div className="customer-page-stack">
-              {s.location?.contactEmail || s.tenant.contactEmail ? (
-                <a
-                  href={`mailto:${s.location?.contactEmail || s.tenant.contactEmail}`}
-                >
-                  Email vendor
-                </a>
-              ) : null}
-              {s.location?.contactPhone || s.tenant.contactPhone ? (
-                <a
-                  href={`tel:${s.location?.contactPhone || s.tenant.contactPhone}`}
-                >
-                  Call vendor
-                </a>
-              ) : null}
-              {!s.location?.contactEmail &&
-              !s.tenant.contactEmail &&
-              !s.location?.contactPhone &&
-              !s.tenant.contactPhone ? (
-                <p>
-                  Contact details are not available. Please contact the business
-                  directly.
-                </p>
-              ) : null}
-            </div>
-          </ControlledDrawer>
-        </>
-      )}
-      <ControlledDrawer
-        title="Cancel this ticket?"
-        open={m.cancelConfirmOpen}
-        busy={m.cancelSubmitting}
-        onOpenChange={m.setCancelConfirmOpen}
-        footer={
-          <Button
-            disabled={m.cancelSubmitting}
-            onClick={() => void m.handleCancelTicket()}
-          >
-            Confirm cancel
-          </Button>
-        }
-      >
-        <div className="customer-page-stack">
-          <Alert data-intent="warning">
-            <IconInfoCircle />
-            Cancelling removes your place in today’s queue. Joining again may
-            give you a new position.
-          </Alert>
-          {m.error ? <CustomerError error={m.error} /> : null}
-          <Button
-            variant="outline"
-            disabled={m.cancelSubmitting}
-            onClick={() => m.setCancelConfirmOpen(false)}
-          >
-            Keep ticket
-          </Button>
-        </div>
-      </ControlledDrawer>
-      <ControlledDrawer
-        title="Unable to cancel ticket"
-        open={m.cancelErrorModalOpen}
-        onOpenChange={m.setCancelErrorModalOpen}
-      >
-        <CustomerError error="We could not verify that this ticket belongs to you." />
-      </ControlledDrawer>
-      <ControlledDrawer
-        title={`Rate ${m.businessName}`}
-        open={m.queueRatingOpen}
-        busy={m.queueRatingSubmitting}
-        onOpenChange={m.setQueueRatingOpen}
-        footer={
-          <Button
-            disabled={!m.queueRatingStars || m.queueRatingSubmitting || composingReview || reviewLength > 500}
-            onClick={() => void m.handleSubmitQueueRating()}
-          >
-            Submit rating
-          </Button>
-        }
-      >
-        <div className="customer-page-stack">
-          <p>Share a public rating for your completed visit.</p>
-          <div className="customer-ticket-rating-display" onPointerLeave={() => setHoveredRating(null)}>
-            <ToggleGroup className="customer-ticket-rating-stars" aria-label="Rating" value={m.queueRatingStars ? [String(m.queueRatingStars)] : []} onValueChange={(values) => { setHoveredRating(null); const star = Number(values[0]); if (star >= 1 && star <= 5) m.setQueueRatingStars(star); }}>
-              {[1, 2, 3, 4, 5].map(star => <ToggleGroupItem type="button" size="lg" className="customer-ticket-rating-star" key={star} value={String(star)} aria-label={`${star} ${star === 1 ? "star" : "stars"}`} onFocus={() => setHoveredRating(null)} onPointerEnter={(e) => { if (e.pointerType === "mouse") setHoveredRating(star); }}>
-                <IconStar aria-hidden="true" color={star <= (hoveredRating ?? m.queueRatingStars) ? "var(--customer-primary)" : "var(--muted)"} fill={star <= (hoveredRating ?? m.queueRatingStars) ? "var(--customer-primary)" : "none"} />
-              </ToggleGroupItem>)}
-            </ToggleGroup>
-            <span className="customer-ticket-rating-number" aria-hidden="true">{(hoveredRating ?? m.queueRatingStars).toFixed(1)}</span>
-          </div>
-          <Field className="customer-shadcn-field"><div className="customer-review-header"><FieldLabel htmlFor="queue-review">Your review (optional)</FieldLabel><small id="queue-review-count">{reviewLength} / 500</small></div>
-            <div ref={reviewContainer}><Textarea id="queue-review" className="customer-review-textarea" rows={2} value={m.queueRatingComment} aria-describedby="queue-review-count" onCompositionStart={() => setComposingReview(true)} onCompositionEnd={(e) => { setComposingReview(false); m.setQueueRatingComment(Array.from(e.currentTarget.value).slice(0, 500).join("")); }} onChange={(e) => m.setQueueRatingComment(composingReview || (e.nativeEvent as InputEvent).isComposing ? e.target.value : Array.from(e.target.value).slice(0, 500).join(""))} /></div>
-          </Field>
-        </div>
-      </ControlledDrawer>
+      {m.error ? <CustomerError error={m.error} retry={() => window.location.reload()} /> : null}
+      {!s ? <p><output>Loading ticket…</output></p> : <>
+        <TicketNotices model={m} ticket={t} status={ticketStatus} statusAnchor={statusAnchor} />
+        <TicketPassCard model={m} snapshot={s} ticket={t} status={ticketStatus} onContact={() => setContact(true)} />
+        <TicketActions model={m} ticket={t} status={ticketStatus} arrivalPassAvailable={arrivalPassAvailable} refreshButton={refreshButton} openQr={openQr} />
+        <CustomerDialog
+          title="Your arrival pass"
+          open={qr && arrivalPassAvailable && Boolean(t && qrTicket === String(t.id))}
+          onOpenChange={(open) => { setQr(open); if (!open) setQrTicket(null); }}
+        >
+          {m.ticketBarcode}
+        </CustomerDialog>
+        <TicketContactDrawer snapshot={s} open={contact} onOpenChange={setContact} />
+      </>}
+      <TicketCancellationDrawers model={m} />
+      <TicketRatingDrawer model={m} />
     </CustomerPage>
   );
 }

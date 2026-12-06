@@ -33,6 +33,19 @@ test('account-synchronized notification inbox on disposable PostgreSQL', { skip:
     await db.pool.query("UPDATE customer_notification_inbox SET read_at=NOW(),created_at=NOW()-INTERVAL '1 day' WHERE user_id=$1 AND notification_key='queue-event:123:ticket_expired'",[legacyUser]);
     const before=(await db.pool.query("SELECT created_at,read_at FROM customer_notification_inbox WHERE user_id=$1 AND notification_key='queue-event:123:ticket_expired'",[legacyUser])).rows[0];
     await db.pool.query(fs.readFileSync(require('node:path').resolve(__dirname,'../../database/migrations/20261013_03_add_notification_inbox_kind.sql'),'utf8'));
+    await db.pool.query(fs.readFileSync(require('node:path').resolve(__dirname,'../../database/migrations/20261204_customer_notification_destination.sql'),'utf8'));
+    await t.test('only safe item-specific targets survive and clearing removes targets', async () => {
+      const user = await fixture();
+      for (const url of ['/account/bookings/42', '/ticket/salon/ayala?ticket=ABC123', 'https://evil.test/account/bookings/42', '//evil.test', '/ticket/salon?ticket=ABC123', '/account/bookings/42?next=https://evil.test']) {
+        await inbox.record({userId:user,notificationId:crypto.randomUUID(),title:'Update',body:'Hello',url});
+      }
+      const page = await inbox.list(user);
+      assert.deepEqual(page.notifications.map(n => n.targetUrl), [null,null,null,null,'/ticket/salon/ayala?ticket=ABC123','/account/bookings/42']);
+      assert.ok((await inbox.list(legacyUser)).notifications.every(n => n.targetUrl === null));
+      await inbox.clear(user,page.snapshotCutoff);
+      const rows = await db.pool.query('SELECT target_url FROM customer_notification_inbox WHERE user_id=$1',[user]);
+      assert.ok(rows.rows.every(row => row.target_url === null));
+    });
     await t.test('migration types retained known keys without guessing content or exposing provenance',async()=>{
       const rows=(await inbox.list(legacyUser)).notifications;
       assert.deepEqual(rows.map(row=>row.kind),['general','booking','queue']);
@@ -55,7 +68,7 @@ test('account-synchronized notification inbox on disposable PostgreSQL', { skip:
       assert.equal(await inbox.record({userId:user,notificationId:'old-outbox',title:'Old',body:'Old',occurredAt:'2000-01-01T00:00:00Z'}),null);
       const page = await inbox.list(user);
       assert.equal(page.unreadCount,1); assert.equal(page.totalCount,1);
-      assert.deepEqual(Object.keys(page.notifications[0]),['id','title','body','createdAt','readAt','kind']);
+      assert.deepEqual(Object.keys(page.notifications[0]),['id','title','body','createdAt','readAt','kind','targetUrl']);
     });
     await t.test('ownership, signed cutoffs, idempotent reads and new-arrival bulk protection', async () => {
       const user = await fixture(), other = await fixture();
@@ -87,6 +100,48 @@ test('account-synchronized notification inbox on disposable PostgreSQL', { skip:
       assert.equal((await inbox.list(user)).unreadCount,0); assert.equal((await inbox.list(user)).totalCount,0);
       assert.equal(await inbox.pruneExpired(),2);
       assert.equal((await db.pool.query('SELECT id FROM customer_notification_inbox WHERE user_id=$1',[user])).rowCount,0);
+    });
+    await t.test('bounded pages and unread filter bind signed cursors to account and options', async () => {
+      const user = await fixture(), other = await fixture();
+      const ids = [];
+      assert.equal((await inbox.list(user, undefined, {limit:'10'})).notifications.length, 0);
+      ids.push(await send(user));
+      assert.equal((await inbox.list(user, undefined, {limit:'10'})).notifications.length, 1);
+      for (let i = 1; i < 10; i++) ids.push(await send(user));
+      const ten = await inbox.list(user, undefined, {limit:'10'});
+      assert.equal(ten.notifications.length, 10); assert.equal(ten.nextCursor, null);
+      ids.push(await send(user));
+      const eleven = await inbox.list(user, undefined, {limit:'10'});
+      assert.equal(eleven.notifications.length, 10); assert.ok(eleven.nextCursor);
+      await inbox.markRead(user, ids[10]);
+      const first = await inbox.list(user, undefined, { limit: '3', unread: 'true' });
+      assert.equal(first.notifications.length, 3);
+      assert.equal(first.unreadCount, 10);
+      assert.equal(first.totalCount, 11);
+      assert.ok(first.notifications.every(n => n.readAt === null));
+      assert.equal(first.notifications.some(n => n.id === ids[10]), false);
+      const newId = await send(user);
+      const second = await inbox.list(user, first.nextCursor, { limit: '3', unread: 'true' });
+      assert.equal(second.notifications.some(n => n.id === newId), false);
+      assert.equal(new Set([...first.notifications, ...second.notifications].map(n => n.id)).size, 6);
+      await assert.rejects(inbox.list(other, first.nextCursor, {limit:'3', unread:'true'}), {statusCode:400});
+      await assert.rejects(inbox.list(user, first.nextCursor, {limit:'10', unread:'true'}), {statusCode:400});
+      await assert.rejects(inbox.list(user, first.nextCursor, {limit:'3', unread:'false'}), {statusCode:400});
+      for (const limit of ['0', '51', '-1', '1.5', '', '03', ['3']]) await assert.rejects(inbox.list(user, undefined, {limit}), {statusCode:400});
+      for (const unread of ['', '1', 'TRUE', ['true']]) await assert.rejects(inbox.list(user, undefined, {unread}), {statusCode:400});
+      const max = ids[10], last = ids[6];
+      const legacyData = Buffer.from(JSON.stringify({v:1,user,max,last})).toString('base64url');
+      const legacySignature = crypto.createHmac('sha256', require('../src/config/env').jwtSecret).update(`notification-inbox:${legacyData}`).digest('base64url');
+      const legacy = `${legacyData}.${legacySignature}`;
+      assert.equal((await inbox.list(user, legacy)).notifications.length, 6);
+      await assert.rejects(inbox.list(user, legacy, {limit:'10'}), {statusCode:400});
+      const all = await inbox.list(user, undefined, {limit:'10'});
+      assert.equal(all.notifications.length, 10);
+      assert.ok(all.nextCursor);
+      assert.equal((await inbox.list(user, all.nextCursor, {limit:'10'})).notifications.length, 2);
+      assert.equal((await inbox.list(user)).notifications.length, 12);
+      await inbox.markAllRead(user, (await inbox.list(user)).snapshotCutoff);
+      assert.equal((await inbox.list(user, undefined, {limit:'3', unread:'true'})).notifications.length, 0);
     });
     await t.test('pagination freezes the page boundary while counts include later arrivals', async () => {
       const user = await fixture();
@@ -133,6 +188,10 @@ test('account-synchronized notification inbox on disposable PostgreSQL', { skip:
         const id=await send(user), foreign=await send(other);
         const response=await fetch(base,{headers}); assert.equal(response.status,200); assert.equal(response.headers.get('cache-control'),'no-store');
         const page=await response.json(); assert.equal(page.unreadCount,1); assert.equal(page.totalCount,1);
+        assert.equal((await fetch(base+'?limit=0',{headers})).status,400);
+        assert.equal((await fetch(base+'?unread=invalid',{headers})).status,400);
+        const filtered=await fetch(base+'?limit=3&unread=true',{headers}); assert.equal(filtered.status,200);
+        assert.equal((await filtered.json()).notifications.length,1);
         const alias=await fetch(base.replace('/api/account','/api/v1/account'),{headers}); assert.equal(alias.status,200); assert.equal((await alias.json()).totalCount,1);
         const mutation=await fetch(base+'/'+foreign+'/read',{headers,method:'POST'}); assert.equal((await mutation.json()).unreadCount,1);
         await fetch(base+'/'+id+'/read',{headers,method:'POST'});

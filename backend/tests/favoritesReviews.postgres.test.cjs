@@ -5,12 +5,21 @@ const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const { Client } = require('pg');
 const container = process.env.FAVORITES_REVIEW_TEST_CONTAINER;
+const url = process.env.FAVORITES_REVIEW_TEST_DATABASE_URL;
 
-test('favorites ownership, review visibility, stable pagination and masking in PostgreSQL', { skip: !container }, async () => {
-  const entries = JSON.parse(execFileSync('docker', ['inspect', container, '--format', '{{json .Config.Env}}'], { encoding: 'utf8' }));
-  const env = Object.fromEntries(entries.map(value => [value.slice(0, value.indexOf('=')), value.slice(value.indexOf('=') + 1)]));
-  const port = Number(execFileSync('docker', ['port', container, '5432'], { encoding: 'utf8' }).split('\n')[0].split(':').at(-1));
-  const client = new Client({ host: '127.0.0.1', port, user: env.POSTGRES_USER, password: env.POSTGRES_PASSWORD, database: env.POSTGRES_DB });
+test('favorites ownership, review visibility, stable pagination and masking in PostgreSQL', { skip: !container && !url }, async () => {
+  let client;
+  if (url) {
+    const parsed = new URL(url);
+    assert.equal(parsed.pathname, '/getprio_linked_review_test');
+    assert.equal(parsed.hostname, '127.0.0.1');
+    client = new Client(url);
+  } else {
+    const entries = JSON.parse(execFileSync('docker', ['inspect', container, '--format', '{{json .Config.Env}}'], { encoding: 'utf8' }));
+    const env = Object.fromEntries(entries.map(value => [value.slice(0, value.indexOf('=')), value.slice(value.indexOf('=') + 1)]));
+    const port = Number(execFileSync('docker', ['port', container, '5432'], { encoding: 'utf8' }).split('\n')[0].split(':').at(-1));
+    client = new Client({ host: '127.0.0.1', port, user: env.POSTGRES_USER, password: env.POSTGRES_PASSWORD, database: env.POSTGRES_DB });
+  }
   await client.connect();
   const dbPath = require.resolve('../src/config/db');
   const original = require.cache[dbPath];
@@ -23,7 +32,9 @@ test('favorites ownership, review visibility, stable pagination and masking in P
     await client.query(`CREATE TABLE users(id BIGINT PRIMARY KEY, name TEXT, display_name TEXT);
       CREATE TABLE tenants(id BIGINT PRIMARY KEY, slug TEXT, name TEXT, public_profile_display_name TEXT, public_profile_category TEXT, is_active BOOLEAN DEFAULT TRUE, public_profile_enabled BOOLEAN DEFAULT TRUE, vendor_approval_status TEXT DEFAULT 'approved');
       CREATE TABLE public_board_themes(tenant_id BIGINT, location_id BIGINT, theme JSONB);
-      CREATE TABLE vendor_reviews(id BIGSERIAL PRIMARY KEY, tenant_id BIGINT, customer_user_id BIGINT REFERENCES users(id), stars INTEGER, comment TEXT, vendor_reply TEXT, moderation_status TEXT DEFAULT 'active', created_at TIMESTAMPTZ DEFAULT NOW());
+      CREATE TABLE tickets(id BIGINT PRIMARY KEY, tenant_id BIGINT, location_id BIGINT, user_id BIGINT);
+      CREATE TABLE bookings(id BIGINT PRIMARY KEY, tenant_id BIGINT, location_id BIGINT, customer_user_id BIGINT, queue_ticket_id BIGINT);
+      CREATE TABLE vendor_reviews(id BIGSERIAL PRIMARY KEY, booking_id BIGINT, ticket_id BIGINT, tenant_id BIGINT, customer_user_id BIGINT REFERENCES users(id), stars INTEGER, comment TEXT, vendor_reply TEXT, moderation_status TEXT DEFAULT 'active', created_at TIMESTAMPTZ DEFAULT NOW());
       INSERT INTO users VALUES (1, 'Mark Smith', NULL), (2, 'Jane Doe', NULL);
       INSERT INTO tenants(id,slug,name,public_profile_category) VALUES (1,'clinic','Clinic','Wellness'), (2,'shop','Shop','Retail');`);
     const migration = fs.readFileSync(path.resolve(__dirname, '../../database/migrations/20260905_add_favorites_review_visibility.sql'), 'utf8');
@@ -45,6 +56,23 @@ test('favorites ownership, review visibility, stable pagination and masking in P
     await ratings.setReviewVisibility(1, first[0].id, true);
     assert.equal(await ratings.countPublicVendorReviews(1),11);
     assert.equal((await ratings.listVendorReviews(1,20,0)).length,12);
+    await client.query(`INSERT INTO tickets VALUES (100,1,10,1),(101,1,10,2);
+      INSERT INTO bookings VALUES (200,1,10,1,100),(201,1,10,1,101);
+      INSERT INTO vendor_reviews(booking_id,tenant_id,customer_user_id,stars,comment,created_at)
+        VALUES (200,1,1,5,'First linked review',NOW()-INTERVAL '2 hours'),
+               (201,1,1,4,'Mismatched owner booking',NOW()-INTERVAL '2 hours');
+      INSERT INTO vendor_reviews(ticket_id,tenant_id,customer_user_id,stars,comment,created_at)
+        VALUES (100,1,1,1,'Later duplicate',NOW()-INTERVAL '1 hour'),
+               (101,1,2,2,'Different ticket owner',NOW()-INTERVAL '1 hour');`);
+    const publicRows = await ratings.listPublicVendorReviews(1,30);
+    assert.equal(publicRows.some(row => row.comment === 'Later duplicate'), false);
+    assert.equal(publicRows.some(row => row.comment === 'Different ticket owner'), true);
+    assert.equal(await ratings.countPublicVendorReviews(1), 14);
+    assert.equal((await ratings.getVendorAggregate(1)).count, 14);
+    assert.equal((await ratings.listVendorReviews(1,30,0)).length, 16);
+    const firstLinked = publicRows.find(row => row.comment === 'First linked review');
+    await ratings.setReviewVisibility(1, firstLinked.id, false);
+    assert.equal((await ratings.listPublicVendorReviews(1,30)).some(row => row.comment === 'Later duplicate'), false);
   } finally {
     await client.query('ROLLBACK'); await client.end();
     if (original) require.cache[dbPath] = original; else delete require.cache[dbPath];
