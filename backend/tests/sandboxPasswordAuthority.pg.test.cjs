@@ -22,9 +22,10 @@ test('synthetic PostgreSQL authority enforces project, password, lock and commit
     const projectId='aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'; const password='synthetic-credential-123';
     const hash=await bcrypt.hash(password,4);
     await identify();
-    await db.query(`INSERT INTO users VALUES (1,'sb_abcdefgh','sb-abcdefgh@test.getprio.invalid',$1,true,now()+interval '1 hour',NULL);
-      INSERT INTO developer_accounts VALUES(1,'active'); INSERT INTO developer_projects VALUES($2,1,'active');
-      INSERT INTO developer_project_test_accounts VALUES($2,1,'active')`,[hash,projectId]);
+    await db.query(`INSERT INTO users VALUES (1,'sb_abcdefgh','sb-abcdefgh@test.getprio.invalid',$1,true,now()+interval '1 hour',NULL)`,[hash]);
+    await db.query("INSERT INTO developer_accounts VALUES(1,'active')");
+    await db.query("INSERT INTO developer_projects VALUES($1,1,'active')",[projectId]);
+    await db.query("INSERT INTO developer_project_test_accounts VALUES($1,1,'active')",[projectId]);
     const auth=createSandboxPasswordAuthority({query:(sql,params)=>db.query(sql,params)});
     const input={projectId,identifier:'sb_abcdefgh',password};
     assert.deepEqual(await auth(input),{projectId,userId:'1'});
