@@ -8,6 +8,7 @@ const input={projectId,identifier,password};
 test('verifies synthetic password and returns scoped identity only', async()=>{
   let calls=0; const auth=createSandboxPasswordAuthority({query:async(sql,params)=>{calls++; assert.deepEqual(params,[projectId,identifier]); assert.ok(sql.includes('$1::uuid')); return {rows:[row]};}});
   assert.deepEqual(await auth(input),{projectId,userId:'12'}); assert.equal(calls,2);
+  assert.deepEqual(await auth({...input,projectId:projectId.toUpperCase(),identifier:'  SB_ABCDEFGH  '}),{projectId,userId:'12'});
   assert.equal(await auth({...input,password:'wrong'}),null);
 });
 test('refuses wrong tenant, ambiguous, inactive, expired and locked accounts', async()=>{
