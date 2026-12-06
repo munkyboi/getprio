@@ -1,0 +1,254 @@
+#!/usr/bin/env python3
+"""Publish a measured sandbox baseline under the shared runtime lock.
+
+Operator-only. Requires independently frozen writers, provisioned private
+credentials, verified sandbox boundaries and a trusted root-owned source tree.
+This does not start a sandbox or establish operating-system egress isolation.
+"""
+import fcntl
+import hashlib
+import json
+import os
+import pathlib
+import re
+import secrets
+import stat
+import subprocess
+import sys
+import time
+
+ROOT = pathlib.Path('/var/www/getprio-sandbox')
+CONTROL = pathlib.Path('/root/getprio-runtime-lock')
+CREDENTIALS = pathlib.Path('/root/getprio-sandbox-baseline/credentials.json')
+DESTINATION = pathlib.Path('/etc/getprio/sandbox-isolation-baseline.json')
+MACHINE_SHA256 = 'a1644e17f16f3cb9b6ee4de5b90a0132ddb461137949c9493d3168d5ce489e94'
+NODE_SHA256 = '6295488653f0d93b0a157841746fef7e72cc4328cfb60c4bbe0ca2668a836ffd'
+PRODUCTION_DB = 'b82dfb0e984f76a6b62c70fa71854af7fc0750f23738381d5e9b832a8687deee'
+PRODUCTION_ROLE = '3984c33b40e838589e02981dadfa7a6f76c52632642c2909ca38ac306ef21000'
+NODE = '/usr/bin/node'
+JS = """const M=require('node:module'),p=require('node:path');
+const allowed=['backend','scripts','node_modules'].map(x=>p.resolve(process.cwd(),x));
+const original=M._resolveFilename;
+M._resolveFilename=function(...args){const out=original.apply(this,args);
+  if(typeof out!=='string') throw Error();
+  if(out.startsWith('node:')||M.builtinModules.includes(out)) return out;
+  if(!p.isAbsolute(out)||!allowed.some(dir=>out.startsWith(dir+p.sep))) throw Error();
+  return out;
+};
+const m=require('./backend/src/services/sandboxBaselineMeasurement');let s='';
+process.stdin.setEncoding('utf8');process.stdin.on('data',x=>s+=x);
+process.stdin.on('end',async()=>{try{process.stdout.write(await m.measureSandboxBaseline(JSON.parse(s)),()=>process.exit(0))}catch{process.exit(1)}})"""
+
+FIELDS = {'version', 'release', 'issuedAt', 'expiresAt', 'clusterId', 'databaseId', 'roleId', 'productionClusterId', 'productionDatabaseId'}
+
+
+def protected(path, directory, *, private=False):
+    info = os.lstat(path)
+    if (stat.S_ISLNK(info.st_mode) or info.st_uid != 0 or info.st_mode & (0o077 if private else 0o022) or
+            (not stat.S_ISDIR(info.st_mode) if directory else not stat.S_ISREG(info.st_mode)) or
+            (not directory and info.st_nlink != 1)):
+        raise ValueError('unsafe protected path')
+    return info
+
+
+def ancestors(path):
+    for item in reversed((path, *path.parents)):
+        protected(item, True)
+
+
+def read_private(path, limit):
+    before = protected(path, False, private=True)
+    if before.st_size > limit: raise ValueError('protected file too large')
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    try:
+        actual = os.fstat(fd)
+        if (actual.st_dev, actual.st_ino, actual.st_size) != (before.st_dev, before.st_ino, before.st_size): raise ValueError('protected file changed')
+        data = os.read(fd, limit + 1)
+        if len(data) != actual.st_size: raise ValueError('protected file changed')
+        return data
+    finally: os.close(fd)
+
+
+def tree_digest(directory, *, owner=0):
+    """Hash a private regular-file tree; reject symlinks and changing files."""
+    root = pathlib.Path(directory)
+    digest = hashlib.sha256()
+    count = 0
+    def fail_walk(error): raise error
+    for parent, dirs, files in os.walk(root, followlinks=False, onerror=fail_walk):
+        dirs.sort(); files.sort()
+        for name in dirs + files:
+            item = pathlib.Path(parent) / name
+            info = os.lstat(item)
+            if (stat.S_ISLNK(info.st_mode) or info.st_uid != owner or info.st_mode & 0o022 or
+                    (not stat.S_ISDIR(info.st_mode) if name in dirs else not stat.S_ISREG(info.st_mode)) or
+                    (name in files and info.st_nlink != 1)):
+                raise ValueError('unsafe source tree')
+            relative = os.fsencode(str(item.relative_to(root)))
+            digest.update((b'D' if name in dirs else b'F') + len(relative).to_bytes(4, 'big') + relative)
+            if name in files:
+                fd = os.open(item, os.O_RDONLY | os.O_NOFOLLOW)
+                try:
+                    opened = os.fstat(fd)
+                    if (opened.st_dev, opened.st_ino, opened.st_size, opened.st_mtime_ns, opened.st_ctime_ns) != (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns): raise ValueError('source changed')
+                    digest.update(info.st_size.to_bytes(8, 'big'))
+                    while True:
+                        chunk = os.read(fd, 1024 * 1024)
+                        if not chunk: break
+                        digest.update(chunk)
+                    after = os.fstat(fd)
+                    if (after.st_size, after.st_mtime_ns, after.st_ctime_ns) != (info.st_size, info.st_mtime_ns, info.st_ctime_ns): raise ValueError('source changed')
+                finally: os.close(fd)
+            count += 1
+            if count > 200000: raise ValueError('source tree too large')
+    return digest.hexdigest()
+
+
+def pinned_file_digest(item):
+    before = protected(item, False)
+    fd = os.open(item, os.O_RDONLY | os.O_NOFOLLOW)
+    try:
+        opened = os.fstat(fd)
+        identity = lambda st: (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+        if identity(before) != identity(opened): raise ValueError('source changed')
+        digest = hashlib.sha256()
+        while True:
+            chunk = os.read(fd, 1024 * 1024)
+            if not chunk: break
+            digest.update(chunk)
+        if identity(os.fstat(fd)) != identity(opened): raise ValueError('source changed')
+        return digest.hexdigest()
+    finally: os.close(fd)
+
+
+def closure_digest():
+    trees = [ROOT / 'backend', ROOT / 'scripts']
+    if os.path.lexists(ROOT / 'node_modules'): trees.append(ROOT / 'node_modules')
+    for tree in trees: ancestors(tree)
+    parts = [tree_digest(tree) for tree in trees]
+    parts.extend(pinned_file_digest(ROOT / name) for name in ('package.json', 'package-lock.json'))
+    return hashlib.sha256(''.join(parts).encode('ascii')).hexdigest()
+
+
+def validate_result(raw, release, now):
+    if len(raw) > 4096: raise ValueError('invalid baseline')
+    data = json.loads(raw)
+    if not isinstance(data, dict) or set(data) != FIELDS or json.dumps(data, separators=(',', ':')).encode() != raw:
+        raise ValueError('invalid baseline')
+    if type(data['version']) is not int or data['version'] != 1 or data['release'] != release: raise ValueError('invalid baseline')
+    for name in ('clusterId', 'databaseId', 'roleId', 'productionClusterId', 'productionDatabaseId'):
+        if not isinstance(data[name], str) or not re.fullmatch(r'[1-9][0-9]*', data[name]): raise ValueError('invalid baseline')
+    observed = hashlib.sha256((data['productionClusterId'] + ':' + data['productionDatabaseId']).encode('ascii')).hexdigest()
+    if observed != PRODUCTION_DB: raise ValueError('unexpected production database')
+    if data['clusterId'] == data['productionClusterId'] and data['databaseId'] == data['productionDatabaseId']:
+        raise ValueError('invalid baseline')
+    if (type(data['issuedAt']) is not int or type(data['expiresAt']) is not int or data['issuedAt'] > now or
+            data['expiresAt'] <= now or data['expiresAt'] - data['issuedAt'] > 900000): raise ValueError('invalid baseline')
+
+
+def publish(directory, raw, *, owner):
+    """Atomic publication, preserving existing baseline in a durable backup."""
+    fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        info = os.fstat(fd)
+        if info.st_uid != owner or info.st_mode & 0o022: raise ValueError('unsafe baseline directory')
+        name = 'sandbox-isolation-baseline.json'
+        try: existing = os.open(name, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=fd)
+        except FileNotFoundError: existing = None
+        if existing is not None:
+            try:
+                item = os.fstat(existing)
+                if not stat.S_ISREG(item.st_mode) or item.st_uid != owner or item.st_mode & 0o022 or item.st_nlink != 1 or item.st_size > 4096: raise ValueError('unsafe prior baseline')
+                before = os.read(existing, 4097)
+                if len(before) != item.st_size: raise ValueError('prior baseline changed')
+            finally: os.close(existing)
+            write_new(fd, '.baseline-backup-' + secrets.token_hex(16), before)
+            os.fsync(fd)
+        temp = '.baseline-new-' + secrets.token_hex(16)
+        write_new(fd, temp, raw)
+        os.replace(temp, name, src_dir_fd=fd, dst_dir_fd=fd)
+        os.fsync(fd)
+    finally: os.close(fd)
+
+
+def write_new(directory, name, data):
+    fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=directory)
+    try:
+        remaining = memoryview(data)
+        while remaining:
+            written = os.write(fd, remaining)
+            if written <= 0: raise OSError('short write')
+            remaining = remaining[written:]
+        os.fsync(fd)
+        return os.fstat(fd)
+    finally: os.close(fd)
+
+
+def verify_named_inode(path, expected, *, owner):
+    current = os.lstat(path)
+    if (not stat.S_ISREG(current.st_mode) or current.st_uid != owner or current.st_nlink != 1 or
+            stat.S_IMODE(current.st_mode) != 0o600 or (current.st_dev, current.st_ino) != (expected.st_dev, expected.st_ino)):
+        raise ValueError('protected operation identity changed')
+
+
+def main():
+    if os.geteuid() != 0 or sys.argv[1:] != ['--writers-independently-frozen']:
+        raise ValueError('root and independently verified freeze required')
+    for item in (CONTROL, CREDENTIALS.parent, DESTINATION.parent, ROOT, pathlib.Path('/usr/bin')): ancestors(item)
+    protected('/etc/machine-id', False)
+    with open('/etc/machine-id', 'rb') as machine:
+        if hashlib.sha256(machine.read(4097)).hexdigest() != MACHINE_SHA256: raise ValueError('host identity mismatch')
+    protected(CONTROL, True, private=True); protected(CREDENTIALS.parent, True, private=True)
+    lock = os.open(CONTROL / 'writer.lock', os.O_RDWR | os.O_NOFOLLOW)
+    try:
+        opened = os.fstat(lock); named = protected(CONTROL / 'writer.lock', False, private=True)
+        if (opened.st_dev, opened.st_ino) != (named.st_dev, named.st_ino): raise ValueError('lock changed')
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        named = protected(CONTROL / 'writer.lock', False, private=True)
+        if (opened.st_dev, opened.st_ino) != (named.st_dev, named.st_ino): raise ValueError('lock changed')
+        if read_private(CONTROL / 'installation.complete', 128) != b'getprio-runtime-lock-v1\n' or os.path.lexists(CONTROL / 'installation.pending'): raise ValueError('lock unavailable')
+        # All read-only identity and release checks occur before the marker.
+        credentials = json.loads(read_private(CREDENTIALS, 16384))
+        if (not isinstance(credentials, dict) or set(credentials) != {'productionUrl', 'sandboxUrl', 'sourceDigest', 'release'} or
+                not all(isinstance(v, str) and v for v in credentials.values()) or (not re.fullmatch(r'[a-f0-9]{64}', credentials['sourceDigest']) or not re.fullmatch(r'[a-f0-9]{40}', credentials['release']))):
+            raise ValueError('invalid credentials')
+        protected(NODE, False)
+        with open(NODE, 'rb') as handle:
+            if hashlib.sha256(handle.read()).hexdigest() != NODE_SHA256: raise ValueError('unexpected node')
+        if closure_digest() != credentials['sourceDigest']: raise ValueError('unapproved source closure')
+        # Release and source digest are supplied together in the private,
+        # independently verified operator manifest. Never execute repository
+        # Git configuration or hooks in the privileged producer.
+        release = credentials['release']
+        environment = {'PATH': '/usr/bin:/bin', 'HOME': '/nonexistent'}
+        directory = os.open(CONTROL, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try: marker = write_new(directory, 'operation.pending', b'Sandbox baseline operation requires recovery review.\n'); os.fsync(directory)
+        finally: os.close(directory)
+        try:
+            evidence = {'productionUrl': credentials['productionUrl'], 'sandboxUrl': credentials['sandboxUrl'],
+                        'productionDatabaseFingerprint': PRODUCTION_DB, 'productionRoleFingerprint': PRODUCTION_ROLE, 'release': release}
+            result = subprocess.run([NODE, '-e', JS], cwd=ROOT, env=environment, input=json.dumps(evidence).encode(),
+                                    stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=30, check=True)
+            validate_result(result.stdout, release, int(time.time() * 1000))
+            if closure_digest() != credentials['sourceDigest']: raise ValueError('source changed')
+            validate_result(result.stdout, release, int(time.time() * 1000))
+            verify_named_inode(CONTROL / 'writer.lock', opened, owner=0)
+            verify_named_inode(CONTROL / 'operation.pending', marker, owner=0)
+            publish(DESTINATION.parent, result.stdout, owner=0)
+            verify_named_inode(CONTROL / 'writer.lock', opened, owner=0)
+            verify_named_inode(CONTROL / 'operation.pending', marker, owner=0)
+            os.unlink(CONTROL / 'operation.pending')
+            fd = os.open(CONTROL, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            try: os.fsync(fd)
+            finally: os.close(fd)
+        finally:
+            # On any uncertain failure the durable pending marker stays put.
+            pass
+    finally: os.close(lock)
+
+
+if __name__ == '__main__':
+    try: main()
+    except Exception:
+        print('Sandbox baseline operation refused; inspect the pending marker.', file=sys.stderr)
+        sys.exit(1)

@@ -9,6 +9,7 @@ const PRODUCTION_ROOT='/var/www/getprio';
 // Independently observed host identity; revalidate before any future activation.
 const PRODUCTION_MACHINE_SHA='a1644e17f16f3cb9b6ee4de5b90a0132ddb461137949c9493d3168d5ce489e94';
 const PRODUCTION_STATE_PARENT='/root/getprio-runtime-lock';
+const PRODUCTION_AUTH=Symbol('verified production caller');
 function productionPaths(ctx) {
   if (!ctx || ctx.root!==PRODUCTION_ROOT || typeof ctx.stage!=='string' || typeof ctx.state!=='string') throw new Error('Production path identity mismatch');
   const stageName=path.basename(ctx.stage), stateName=path.basename(ctx.state);
@@ -32,6 +33,27 @@ function verifyProductionContext(ctx) {
   }
   const machine=regular('/etc/machine-id');
   if(!machine || (machine.mode & 0o022) || hash(machine.bytes)!==PRODUCTION_MACHINE_SHA) throw new Error('Machine identity mismatch');
+  return selected;
+}
+// Linux fdinfo must show an exclusive flock on the same open descriptor. The
+// caller must still be the trusted runtime-lock child and freeze other writers.
+function verifyProductionBoundary(ctx, fd) {
+  const selected=verifyProductionContext(ctx);
+  if(!Number.isSafeInteger(fd) || fd<3) throw new Error('Inherited lock descriptor required');
+  if(fs.lstatSync(path.join(PRODUCTION_STATE_PARENT,'installation.pending'),{throwIfNoEntry:false})) throw new Error('Lock installation incomplete');
+  const complete=regular(path.join(PRODUCTION_STATE_PARENT,'installation.complete'));
+  if(complete?.mode!==0o600 || !complete.bytes.equals(Buffer.from('getprio-runtime-lock-v1\n'))) throw new Error('Lock installation unverified');
+  const lock=path.join(PRODUCTION_STATE_PARENT,'writer.lock');
+  const opened=fs.fstatSync(fd), named=fs.lstatSync(lock);
+  if(!opened.isFile() || !named.isFile() || named.isSymbolicLink() || opened.uid!==0 || named.uid!==0 ||
+     (opened.mode&0o777)!==0o600 || (named.mode&0o777)!==0o600 || opened.nlink!==1 || named.nlink!==1 ||
+     opened.dev!==named.dev || opened.ino!==named.ino) throw new Error('Inherited lock identity mismatch');
+  if(!Number.isSafeInteger(opened.ino)) throw new Error('Unsafe lock inode');
+  const fdinfo=fs.readFileSync(`/proc/self/fdinfo/${fd}`,'utf8');
+  const locks=[...fdinfo.matchAll(/^lock:\s+\d+:\s+FLOCK\s+ADVISORY\s+WRITE\s+\d+\s+[0-9a-f]+:[0-9a-f]+:(\d+)\s+0\s+EOF\s*$/gm)];
+  if(locks.length!==1 || BigInt(locks[0][1])!==BigInt(opened.ino)) throw new Error('Inherited exclusive flock required');
+  const pending=regular(path.join(PRODUCTION_STATE_PARENT,'operation.pending'));
+  if(pending?.mode!==0o600) throw new Error('Pending marker required');
   return selected;
 }
 const hash = (b) => crypto.createHash('sha256').update(b).digest('hex');
@@ -88,10 +110,13 @@ function writeAtomic(file, bytes, mode) {
   fs.renameSync(tmp,file); syncDir(path.dirname(file));
 }
 function stateOf(file) { const f=regular(file); return f ? {sha:hash(f.bytes),mode:f.mode} : null; }
-function validateContext(ctx) {
+function validateContext(ctx, auth) {
   if(!ctx || !ctx.root || !ctx.stage || !ctx.state) throw new Error('Missing context');
   const root=fs.realpathSync(ctx.root), stage=fs.realpathSync(ctx.stage);
-  if(process.geteuid()===0) throw new Error('Production integration is not yet enabled');
+  if(process.geteuid()===0) {
+    if(auth!==PRODUCTION_AUTH) throw new Error('Production integration is not yet enabled');
+    return productionPaths(ctx);
+  }
   if(!/^\/(?:private\/)?tmp\/getprio-static-transaction-[A-Za-z0-9]+$/.test(root) || stage!==path.join(root,'stage') || ![path.join(ctx.root,'state'),path.join(ctx.root,'state-parent','state')].includes(ctx.state)) throw new Error('Synthetic context required');
   ownedDirectory(root,true); ownedDirectory(stage,true);
   if(ctx.state===path.join(ctx.root,'state-parent','state')) ownedDirectory(path.join(root,'state-parent'),true);
@@ -117,8 +142,8 @@ function target(ctx, entry, missing=false) {
 }
 function expectedState(record) { return record ? {sha:record.sha,mode:record.mode} : null; }
 function same(a,b) { return JSON.stringify(a)===JSON.stringify(b); }
-function prepareUnlocked(ctxInput, inventoryDigest) {
-  const ctx=validateContext(ctxInput), entries=stagedInventory(ctx);
+function prepareUnlocked(ctxInput, inventoryDigest, auth) {
+  const ctx=validateContext(ctxInput,auth), entries=stagedInventory(ctx);
   if(!/^[a-f0-9]{64}$/.test(inventoryDigest) || hash(Buffer.from(JSON.stringify(entries)))!==inventoryDigest || !entries.length) throw new Error('Inventory mismatch');
   if(fs.lstatSync(ctx.state,{throwIfNoEntry:false})) throw new Error('Existing transaction');
   fs.mkdirSync(ctx.state,{mode:0o700}); syncDir(path.dirname(ctx.state));
@@ -131,8 +156,8 @@ function prepareUnlocked(ctxInput, inventoryDigest) {
   const manifest=Buffer.from(JSON.stringify(records)); writeExclusive(path.join(ctx.state,'manifest'),manifest,0o600);
   return hash(manifest);
 }
-function load(ctxInput, anchor) {
-  const ctx=validateContext(ctxInput); ownedDirectory(ctx.state,true);
+function load(ctxInput, anchor, auth) {
+  const ctx=validateContext(ctxInput,auth); ownedDirectory(ctx.state,true);
   const m=regular(path.join(ctx.state,'manifest'));
   if(!m || !/^[a-f0-9]{64}$/.test(anchor) || hash(m.bytes)!==anchor) throw new Error('Manifest mismatch');
   return {ctx,records:JSON.parse(m.bytes.toString('utf8'))};
@@ -145,15 +170,15 @@ function ensureDirs(ctx, entry) {
     try { ownedDirectory(current); } catch(e) { if(e.code!=='ENOENT') throw e; fs.mkdirSync(current,{mode:0o755}); syncDir(path.dirname(current)); }
   }
 }
-function publishUnlocked(ctxInput, anchor) {
-  const {ctx,records}=load(ctxInput,anchor), current=stagedInventory(ctx);
+function publishUnlocked(ctxInput, anchor, auth) {
+  const {ctx,records}=load(ctxInput,anchor,auth), current=stagedInventory(ctx);
   if(!same(current,records.map(({surface,rel,sha,mode})=>({surface,rel,sha,mode})))) throw new Error('Stage drift');
   const captured=records.map((r)=>{const f=regular(path.join(ctx.stage,r.surface,...segments(r.rel))); if(!f || !same({sha:hash(f.bytes),mode:f.mode},expectedState(r))) throw new Error('Stage drift'); return f.bytes;});
   records.forEach(r=>{const p=target(ctx,r,true); if(!same(p ? stateOf(p) : null,r.old)) throw new Error('Target drift');});
   records.forEach((r,i)=>{ensureDirs(ctx,r); const p=target(ctx,r); if(!same(stateOf(p),r.old)) throw new Error('Target drift'); writeAtomic(p,captured[i],r.mode);});
 }
-function recoverUnlocked(ctxInput, anchor) {
-  const {ctx,records}=load(ctxInput,anchor);
+function recoverUnlocked(ctxInput, anchor, auth) {
+  const {ctx,records}=load(ctxInput,anchor,auth);
   const temporaries=[];
   records.forEach((r,i)=>{const p=target(ctx,r,true), state=p ? stateOf(p) : null; if(!same(state,r.old) && !same(state,expectedState(r))) throw new Error('Target drift'); if(r.old){const before=regular(path.join(ctx.state,`${i}.before`)); if(!before || before.mode!==0o600 || hash(before.bytes)!==r.old.sha) throw new Error('Before-image mismatch');} if(p){const tmp=p+'.getprio-static-next', temp=stateOf(tmp); if(temp && !same(temp,r.old) && !same(temp,expectedState(r))) throw new Error('Unknown static temporary'); if(temp) temporaries.push(tmp);}});
   for(const tmp of temporaries){fs.unlinkSync(tmp);syncDir(path.dirname(tmp));}
@@ -182,4 +207,10 @@ function withLock(input, action) {
 const prepare=(ctx,...args)=>withLock(ctx,()=>prepareUnlocked(ctx,...args));
 const publish=(ctx,...args)=>withLock(ctx,()=>publishUnlocked(ctx,...args));
 const recover=(ctx,...args)=>withLock(ctx,()=>recoverUnlocked(ctx,...args));
-module.exports={SURFACES,productionPaths,verifyProductionContext,stagedInventory,prepare,publish,recover};
+// Only a trusted child of the merged runtime-lock supervisor may call these.
+// fdinfo verifies the inherited exclusive flock at entry; operators must also
+// freeze uncooperative writers and independently anchor artifact digests.
+const prepareProduction=(ctx,fd,digest)=>{verifyProductionBoundary(ctx,fd);return prepareUnlocked(ctx,digest,PRODUCTION_AUTH);};
+const publishProduction=(ctx,fd,anchor)=>{verifyProductionBoundary(ctx,fd);return publishUnlocked(ctx,anchor,PRODUCTION_AUTH);};
+const recoverProduction=(ctx,fd,anchor)=>{verifyProductionBoundary(ctx,fd);return recoverUnlocked(ctx,anchor,PRODUCTION_AUTH);};
+module.exports={SURFACES,productionPaths,verifyProductionContext,verifyProductionBoundary,stagedInventory,prepare,publish,recover,prepareProduction,publishProduction,recoverProduction};
