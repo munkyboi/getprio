@@ -28,8 +28,6 @@ test('actual sandbox entrypoint serves its router through an isolated pool', { s
       const baseline={clusterId:${JSON.stringify(ids.cluster)},databaseId:${JSON.stringify(ids.sandbox)},roleId:${JSON.stringify(ids.role)},productionClusterId:${JSON.stringify(ids.cluster)},productionDatabaseId:${JSON.stringify(ids.production)},expiresAt:Date.now()+60000};
       const basePath=backend.resolve('./src/services/sandboxBaseline.js');
       require.cache[basePath]={id:basePath,filename:basePath,loaded:true,exports:{loadSandboxBaseline:()=>baseline}};
-      const envPath=backend.resolve('./src/config/env.js');
-      require.cache[envPath]={id:envPath,filename:envPath,loaded:true,exports:{nodeEnv:'production',developerPortalUrl:'https://developers.getprio.online'}};
       const transport=backend.resolve('./src/services/sandboxKeyTransport.js');
       require.cache[transport]={id:transport,filename:transport,loaded:true,exports:{createSandboxKeyClient:()=>async()=>({id:'dddddddd-dddd-dddd-dddd-dddddddddddd',projectId:'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',createdByUserId:'1',environment:'sandbox',scopes:['profiles:read'],profileAccess:'all',profileSlugs:[]})}};
       class FixturePool extends pg.Pool { constructor(){super({host:${JSON.stringify(socket)},port:${port},database:'fixture_sandbox',user:'fixture_sandbox_runtime',ssl:false})} }
@@ -47,7 +45,8 @@ test('actual sandbox entrypoint serves its router through an isolated pool', { s
     const child = spawnSync(process.execPath, ['-e', childCode], { cwd:path.resolve(__dirname, '../..'), encoding:'utf8', timeout:60000,
       env:{ PATH:process.env.PATH, HOME:process.env.HOME, NODE_PATH:process.env.NODE_PATH || '', NODE_ENV:'production',
         API_ENVIRONMENT:'sandbox', SANDBOX_ISOLATED_RUNTIME:'true', DEVELOPER_WEBHOOK_DISPATCH_ENABLED:'false',
-        DATABASE_URL:'postgres://fixture@127.0.0.1/synthetic', SANDBOX_KEY_SOCKET_PATH:'/synthetic', SANDBOX_CONTROL_TOKEN:'synthetic' } });
+        DATABASE_URL:'postgres://fixture@127.0.0.1/synthetic', JWT_SECRET:'A'.repeat(40), CSRF_SECRET:'B'.repeat(40),
+        MFA_ENCRYPTION_SECRET:'C'.repeat(40), MFA_RECOVERY_PEPPER:'D'.repeat(40), DEVELOPER_API_KEY_PEPPER:'E'.repeat(40), SANDBOX_KEY_SOCKET_PATH:'/synthetic', SANDBOX_CONTROL_TOKEN:'synthetic' } });
     assert.equal(child.status, 0, child.stderr);
   } finally { await admin.end(); }
 });
