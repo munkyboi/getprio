@@ -295,10 +295,14 @@ def _read_request():
     match = re.fullmatch(r'/var/www/getprio/backend/\.release-state\.([a-f0-9]{24})', raw_state) if isinstance(raw_state, str) else None
     if not match or operation not in ('prepare', 'apply', 'verify-recovered'):
         raise ValueError('invalid request')
+    # Canonicalize the validated identifier and reconstruct the fixed path;
+    # never pass the stdin path itself into filesystem operations.
+    ident = bytes.fromhex(match.group(1)).hex()
     anchor = request.get('anchor')
     if not _valid_anchor(operation, anchor):
         raise ValueError('invalid anchor')
-    return operation, pathlib.Path(raw_state), match.group(1), anchor
+    state = pathlib.Path('/var/www/getprio/backend') / ('.release-state.' + ident)
+    return operation, state, ident, anchor
 
 
 def main():

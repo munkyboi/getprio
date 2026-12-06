@@ -107,11 +107,20 @@ class BackendAdapter(unittest.TestCase):
 
     def test_cli_refuses_invalid_paths_and_duplicate_fields_before_guard(self):
         for raw in (b'{"operation":"prepare","state":"/tmp/foreign"}',
-                    b'{"operation":"prepare","operation":"apply","state":"/tmp/foreign"}'):
+                    b'{"operation":"prepare","operation":"apply","state":"/tmp/foreign"}',
+                    b'{"operation":"prepare","state":"/var/www/getprio/backend/.release-state.aaaaaaaaaaaaaaaaaaaaaa../outside"}',
+                    b'{"operation":"prepare","state":"/var/www/getprio/backend/.release-state.AAAAAAAAAAAAAAAAAAAAAAAA"}'):
             with self.subTest(raw=raw), mock.patch.object(adapter.sys, 'stdin', io.TextIOWrapper(io.BytesIO(raw))), \
                  mock.patch.object(adapter, '_production_guard') as guard:
                 with self.assertRaises(ValueError): adapter.main()
                 guard.assert_not_called()
+
+    def test_cli_reconstructs_fixed_state_from_valid_identifier(self):
+        raw = b'{"operation":"prepare","state":"/var/www/getprio/backend/.release-state.0123456789abcdef01234567"}'
+        with mock.patch.object(adapter.sys, 'stdin', io.TextIOWrapper(io.BytesIO(raw))):
+            operation, state, ident, anchor = adapter._read_request()
+        self.assertEqual((operation, ident, anchor), ('prepare', '0123456789abcdef01234567', None))
+        self.assertEqual(state, pathlib.Path('/var/www/getprio/backend/.release-state.' + ident))
 
     def test_cli_dispatches_fixed_prepare_without_secrets_in_response(self):
         raw = b'{"operation":"prepare","state":"/var/www/getprio/backend/.release-state.aaaaaaaaaaaaaaaaaaaaaaaa"}'
