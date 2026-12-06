@@ -17,7 +17,7 @@ import subprocess
 import sys
 import time
 
-ROOT = pathlib.Path('/var/www/getprio')
+ROOT = pathlib.Path('/var/www/getprio-sandbox')
 CONTROL = pathlib.Path('/root/getprio-runtime-lock')
 CREDENTIALS = pathlib.Path('/root/getprio-sandbox-baseline/credentials.json')
 DESTINATION = pathlib.Path('/etc/getprio/sandbox-isolation-baseline.json')
@@ -57,15 +57,46 @@ def read_private(path, limit):
     finally: os.close(fd)
 
 
-def audit_tree(directory):
-    ancestors(directory)
+def tree_digest(directory, *, owner=0):
+    """Hash a private regular-file tree; reject symlinks and changing files."""
+    root = pathlib.Path(directory)
+    digest = hashlib.sha256()
     count = 0
-    for parent, dirs, files in os.walk(directory, followlinks=False):
+    def fail_walk(error): raise error
+    for parent, dirs, files in os.walk(root, followlinks=False, onerror=fail_walk):
+        dirs.sort(); files.sort()
         for name in dirs + files:
             item = pathlib.Path(parent) / name
-            protected(item, name in dirs)
+            info = os.lstat(item)
+            if (stat.S_ISLNK(info.st_mode) or info.st_uid != owner or info.st_mode & 0o022 or
+                    (not stat.S_ISDIR(info.st_mode) if name in dirs else not stat.S_ISREG(info.st_mode)) or
+                    (name in files and info.st_nlink != 1)):
+                raise ValueError('unsafe source tree')
+            relative = os.fsencode(str(item.relative_to(root)))
+            digest.update((b'D' if name in dirs else b'F') + len(relative).to_bytes(4, 'big') + relative)
+            if name in files:
+                fd = os.open(item, os.O_RDONLY | os.O_NOFOLLOW)
+                try:
+                    opened = os.fstat(fd)
+                    if (opened.st_dev, opened.st_ino, opened.st_size, opened.st_mtime_ns, opened.st_ctime_ns) != (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns): raise ValueError('source changed')
+                    digest.update(info.st_size.to_bytes(8, 'big'))
+                    while True:
+                        chunk = os.read(fd, 1024 * 1024)
+                        if not chunk: break
+                        digest.update(chunk)
+                    after = os.fstat(fd)
+                    if (after.st_size, after.st_mtime_ns, after.st_ctime_ns) != (info.st_size, info.st_mtime_ns, info.st_ctime_ns): raise ValueError('source changed')
+                finally: os.close(fd)
             count += 1
             if count > 200000: raise ValueError('source tree too large')
+    return digest.hexdigest()
+
+
+def closure_digest():
+    trees = [ROOT / 'backend', ROOT / 'scripts']
+    if (ROOT / 'node_modules').exists(): trees.append(ROOT / 'node_modules')
+    for tree in trees: ancestors(tree)
+    return hashlib.sha256(''.join(tree_digest(tree) for tree in trees).encode('ascii')).hexdigest()
 
 
 def validate_result(raw, release, now):
@@ -136,31 +167,35 @@ def main():
         named = protected(CONTROL / 'writer.lock', False, private=True)
         if (opened.st_dev, opened.st_ino) != (named.st_dev, named.st_ino): raise ValueError('lock changed')
         if read_private(CONTROL / 'installation.complete', 128) != b'getprio-runtime-lock-v1\n' or os.path.lexists(CONTROL / 'installation.pending'): raise ValueError('lock unavailable')
+        # All read-only identity and release checks occur before the marker.
+        credentials = json.loads(read_private(CREDENTIALS, 16384))
+        if (not isinstance(credentials, dict) or set(credentials) != {'productionUrl', 'sandboxUrl', 'sourceDigest'} or
+                not all(isinstance(v, str) and v for v in credentials.values()) or not re.fullmatch(r'[a-f0-9]{64}', credentials['sourceDigest'])):
+            raise ValueError('invalid credentials')
+        protected(NODE, False)
+        with open(NODE, 'rb') as handle:
+            if hashlib.sha256(handle.read()).hexdigest() != NODE_SHA256: raise ValueError('unexpected node')
+        ancestors(ROOT / '.git')
+        tree_digest(ROOT / '.git')
+        if closure_digest() != credentials['sourceDigest']: raise ValueError('unapproved source closure')
+        environment = {'PATH': '/usr/bin:/bin', 'HOME': '/nonexistent', 'GIT_CONFIG_NOSYSTEM': '1', 'GIT_CONFIG_GLOBAL': '/dev/null', 'GIT_NO_REPLACE_OBJECTS': '1'}
+        git = ['/usr/bin/git', '-c', 'core.fsmonitor=false', '-c', 'diff.external=', '-C', str(ROOT)]
+        release = subprocess.check_output([*git, 'rev-parse', '--verify', 'HEAD'], env=environment, timeout=5).decode().strip()
+        if not re.fullmatch(r'[a-f0-9]{40}', release): raise ValueError('invalid release')
+        flags = subprocess.check_output([*git, 'ls-files', '-v', '-z'], env=environment, timeout=10)
+        if any(entry and entry[:1] != b'H' for entry in flags.split(b'\0')): raise ValueError('unsafe index flags')
+        for args in (['diff', '--quiet', 'HEAD', '--'], ['diff', '--cached', '--quiet', 'HEAD', '--']):
+            subprocess.run([*git, *args], env=environment, timeout=10, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         directory = os.open(CONTROL, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
         try: write_new(directory, 'operation.pending', b'Sandbox baseline operation requires recovery review.\n'); os.fsync(directory)
         finally: os.close(directory)
         try:
-            credentials = json.loads(read_private(CREDENTIALS, 16384))
-            if not isinstance(credentials, dict) or set(credentials) != {'productionUrl', 'sandboxUrl'} or not all(isinstance(v, str) and v for v in credentials.values()): raise ValueError('invalid credentials')
-            protected(NODE, False)
-            with open(NODE, 'rb') as handle:
-                if hashlib.sha256(handle.read()).hexdigest() != NODE_SHA256: raise ValueError('unexpected node')
-            for tree in (ROOT / 'backend', ROOT / 'scripts'):
-                audit_tree(tree)
-            for tree in (ROOT / 'node_modules',):
-                if tree.exists(): audit_tree(tree)
-            environment = {'PATH': '/usr/bin:/bin', 'HOME': '/nonexistent', 'GIT_CONFIG_NOSYSTEM': '1', 'GIT_CONFIG_GLOBAL': '/dev/null', 'GIT_NO_REPLACE_OBJECTS': '1'}
-            release = subprocess.check_output(['/usr/bin/git', '-C', str(ROOT), 'rev-parse', '--verify', 'HEAD'], env=environment, timeout=5).decode().strip()
-            if not re.fullmatch(r'[a-f0-9]{40}', release): raise ValueError('invalid release')
-            flags = subprocess.check_output(['/usr/bin/git', '-C', str(ROOT), 'ls-files', '-v', '-z'], env=environment, timeout=10)
-            if any(entry and entry[:1] != b'H' for entry in flags.split(b'\0')): raise ValueError('unsafe index flags')
-            for args in (['diff', '--quiet', 'HEAD', '--'], ['diff', '--cached', '--quiet', 'HEAD', '--']):
-                subprocess.run(['/usr/bin/git', '-C', str(ROOT), *args], env=environment, timeout=10, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            evidence = dict(credentials, productionDatabaseFingerprint=PRODUCTION_DB, productionRoleFingerprint=PRODUCTION_ROLE, release=release)
+            evidence = {'productionUrl': credentials['productionUrl'], 'sandboxUrl': credentials['sandboxUrl'],
+                        'productionDatabaseFingerprint': PRODUCTION_DB, 'productionRoleFingerprint': PRODUCTION_ROLE, 'release': release}
             result = subprocess.run([NODE, '-e', JS], cwd=ROOT, env=environment, input=json.dumps(evidence).encode(),
                                     stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=30, check=True)
             validate_result(result.stdout, release, int(time.time() * 1000))
-            for tree in (ROOT / 'backend', ROOT / 'scripts'): audit_tree(tree)
+            if closure_digest() != credentials['sourceDigest']: raise ValueError('source changed')
             publish(DESTINATION.parent, result.stdout, owner=0)
             os.unlink(CONTROL / 'operation.pending')
             fd = os.open(CONTROL, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)

@@ -33,6 +33,15 @@ class BaselineOperator(unittest.TestCase):
             backups = list(pathlib.Path(directory).glob('.baseline-backup-*'))
             self.assertEqual(len(backups), 1); self.assertEqual(backups[0].read_bytes(), b'prior')
 
+    def test_source_digest_detects_changes_and_refuses_symlinks(self):
+        with tempfile.TemporaryDirectory(prefix='sandbox-source-') as directory:
+            source = pathlib.Path(directory) / 'module.js'; source.write_text('first')
+            first = operator.tree_digest(directory, owner=os.getuid())
+            source.write_text('other')
+            self.assertNotEqual(first, operator.tree_digest(directory, owner=os.getuid()))
+            (pathlib.Path(directory) / 'link').symlink_to(source)
+            with self.assertRaises(ValueError): operator.tree_digest(directory, owner=os.getuid())
+
     def test_rejects_symlink_destination_without_touching_referent(self):
         with tempfile.TemporaryDirectory(prefix='sandbox-publisher-') as directory:
             target = pathlib.Path(directory) / 'original'; target.write_bytes(b'unchanged')
