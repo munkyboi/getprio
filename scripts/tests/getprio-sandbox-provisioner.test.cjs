@@ -13,8 +13,11 @@ test('new-only sandbox provisioning preserves the production fixture', { skip: !
     await identify();
     const prod = (await production.query(`SELECT current_database() AS name, (pg_control_system()).system_identifier::text AS cluster,
       (SELECT oid::text FROM pg_database WHERE datname=current_database()) AS db,
-      (SELECT oid::text FROM pg_roles WHERE rolname=current_user) AS role`)).rows[0];
-    assert.equal(prod.name, 'fixture_production');
+      (SELECT oid::text FROM pg_roles WHERE rolname=current_user) AS role,
+      current_setting('data_directory') AS directory, inet_server_addr() IS NULL AS unix_socket`)).rows[0];
+    const adminCluster = (await admin.query('SELECT (pg_control_system()).system_identifier::text AS cluster')).rows[0].cluster;
+    assert.equal(prod.name, 'fixture_production'); assert.equal(prod.unix_socket, true);
+    assert.equal(prod.cluster, adminCluster); assert.equal(fs.realpathSync(prod.directory), fs.realpathSync(path.join(fixture,'data')));
     await production.query("CREATE TABLE synthetic_preserved (value text); INSERT INTO synthetic_preserved VALUES ('preserved')");
     let markers = 0;
     const args = { admin, production, productionDatabaseFingerprint:digest(prod.cluster,prod.db), productionRoleFingerprint:digest(prod.cluster,prod.role),
