@@ -352,7 +352,8 @@ test("oauth service verifies Apple identity and exchanges the authorization code
     });
     assert.equal(new URLSearchParams(nativeTokenRequest.body).has("redirect_uri"), false);
     assert.equal(new URLSearchParams(nativeTokenRequest.body).get("client_id"), "com.getprio.getprioMobile");
-    assert.equal(jwt.decode(new URLSearchParams(nativeTokenRequest.body).get("client_secret")).sub, "com.getprio.getprioMobile");
+    const nativeSecret = jwt.verify(new URLSearchParams(nativeTokenRequest.body).get("client_secret"), crypto.createPublicKey(applePrivateKey), { algorithms: ["ES256"], audience: "https://appleid.apple.com", issuer: "apple-team" });
+    assert.equal(nativeSecret.sub, "com.getprio.getprioMobile");
   } finally {
     global.fetch = originalFetch;
   }
@@ -375,7 +376,8 @@ test("Apple web flow binds authorization, exchange and token audience to web ide
     assert.equal(url, "https://appleid.apple.com/auth/token");
     const body = new URLSearchParams(options.body);
     assert.equal(body.get("client_id"), "online.getprio.web");
-    assert.equal(jwt.decode(body.get("client_secret")).sub, "online.getprio.web");
+    const clientSecret = jwt.verify(body.get("client_secret"), ec.publicKey, { algorithms: ["ES256"], audience: "https://appleid.apple.com", issuer: "team" });
+    assert.equal(clientSecret.sub, "online.getprio.web");
     assert.equal(body.get("redirect_uri"), "https://api.example.com/callback");
     return { ok: true, text: async () => JSON.stringify({ id_token: token }) };
   };
