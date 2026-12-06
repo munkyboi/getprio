@@ -157,7 +157,6 @@ def main():
     protected('/etc/machine-id', False)
     with open('/etc/machine-id', 'rb') as machine:
         if hashlib.sha256(machine.read(4097)).hexdigest() != MACHINE_SHA256: raise ValueError('host identity mismatch')
-    protected('/usr/bin/git', False)
     protected(CONTROL, True, private=True); protected(CREDENTIALS.parent, True, private=True)
     lock = os.open(CONTROL / 'writer.lock', os.O_RDWR | os.O_NOFOLLOW)
     try:
@@ -169,23 +168,18 @@ def main():
         if read_private(CONTROL / 'installation.complete', 128) != b'getprio-runtime-lock-v1\n' or os.path.lexists(CONTROL / 'installation.pending'): raise ValueError('lock unavailable')
         # All read-only identity and release checks occur before the marker.
         credentials = json.loads(read_private(CREDENTIALS, 16384))
-        if (not isinstance(credentials, dict) or set(credentials) != {'productionUrl', 'sandboxUrl', 'sourceDigest'} or
-                not all(isinstance(v, str) and v for v in credentials.values()) or not re.fullmatch(r'[a-f0-9]{64}', credentials['sourceDigest'])):
+        if (not isinstance(credentials, dict) or set(credentials) != {'productionUrl', 'sandboxUrl', 'sourceDigest', 'release'} or
+                not all(isinstance(v, str) and v for v in credentials.values()) or (not re.fullmatch(r'[a-f0-9]{64}', credentials['sourceDigest']) or not re.fullmatch(r'[a-f0-9]{40}', credentials['release']))):
             raise ValueError('invalid credentials')
         protected(NODE, False)
         with open(NODE, 'rb') as handle:
             if hashlib.sha256(handle.read()).hexdigest() != NODE_SHA256: raise ValueError('unexpected node')
-        ancestors(ROOT / '.git')
-        tree_digest(ROOT / '.git')
         if closure_digest() != credentials['sourceDigest']: raise ValueError('unapproved source closure')
-        environment = {'PATH': '/usr/bin:/bin', 'HOME': '/nonexistent', 'GIT_CONFIG_NOSYSTEM': '1', 'GIT_CONFIG_GLOBAL': '/dev/null', 'GIT_NO_REPLACE_OBJECTS': '1'}
-        git = ['/usr/bin/git', '-c', 'core.fsmonitor=false', '-c', 'diff.external=', '-C', str(ROOT)]
-        release = subprocess.check_output([*git, 'rev-parse', '--verify', 'HEAD'], env=environment, timeout=5).decode().strip()
-        if not re.fullmatch(r'[a-f0-9]{40}', release): raise ValueError('invalid release')
-        flags = subprocess.check_output([*git, 'ls-files', '-v', '-z'], env=environment, timeout=10)
-        if any(entry and entry[:1] != b'H' for entry in flags.split(b'\0')): raise ValueError('unsafe index flags')
-        for args in (['diff', '--quiet', 'HEAD', '--'], ['diff', '--cached', '--quiet', 'HEAD', '--']):
-            subprocess.run([*git, *args], env=environment, timeout=10, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        # Release and source digest are supplied together in the private,
+        # independently verified operator manifest. Never execute repository
+        # Git configuration or hooks in the privileged producer.
+        release = credentials['release']
+        environment = {'PATH': '/usr/bin:/bin', 'HOME': '/nonexistent'}
         directory = os.open(CONTROL, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
         try: write_new(directory, 'operation.pending', b'Sandbox baseline operation requires recovery review.\n'); os.fsync(directory)
         finally: os.close(directory)
