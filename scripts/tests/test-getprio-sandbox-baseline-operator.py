@@ -2,6 +2,8 @@ import importlib.util
 import json
 import os
 import pathlib
+import shutil
+import subprocess
 import tempfile
 import time
 import unittest
@@ -41,6 +43,21 @@ class BaselineOperator(unittest.TestCase):
             self.assertNotEqual(first, operator.tree_digest(directory, owner=os.getuid()))
             (pathlib.Path(directory) / 'link').symlink_to(source)
             with self.assertRaises(ValueError): operator.tree_digest(directory, owner=os.getuid())
+
+    def test_node_cannot_load_unpinned_ancestor_dependency(self):
+        node = shutil.which('node')
+        if not node: self.skipTest('Node unavailable')
+        with tempfile.TemporaryDirectory(prefix='sandbox-resolver-') as directory:
+            root = pathlib.Path(directory) / 'checkout'
+            service = root / 'backend/src/services'; service.mkdir(parents=True)
+            package = pathlib.Path(directory) / 'node_modules/pg'; package.mkdir(parents=True)
+            marker = pathlib.Path(directory) / 'executed'
+            (package / 'index.js').write_text("require('node:fs').writeFileSync(" + json.dumps(str(marker)) + ", 'unsafe'); module.exports={};")
+            (service / 'sandboxBaselineMeasurement.js').write_text("require('pg'); exports.measureSandboxBaseline=async()=>('{}');")
+            result = subprocess.run([node, '-e', operator.JS], cwd=root, input=b'{}', stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                    env={'PATH':os.environ.get('PATH', '')}, timeout=10)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertFalse(marker.exists())
 
     def test_rejects_symlink_destination_without_touching_referent(self):
         with tempfile.TemporaryDirectory(prefix='sandbox-publisher-') as directory:

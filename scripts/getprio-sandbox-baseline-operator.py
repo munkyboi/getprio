@@ -26,7 +26,19 @@ NODE_SHA256 = '6295488653f0d93b0a157841746fef7e72cc4328cfb60c4bbe0ca2668a836ffd'
 PRODUCTION_DB = 'b82dfb0e984f76a6b62c70fa71854af7fc0750f23738381d5e9b832a8687deee'
 PRODUCTION_ROLE = '3984c33b40e838589e02981dadfa7a6f76c52632642c2909ca38ac306ef21000'
 NODE = '/usr/bin/node'
-JS = "const m=require('./backend/src/services/sandboxBaselineMeasurement');let s='';process.stdin.setEncoding('utf8');process.stdin.on('data',x=>s+=x);process.stdin.on('end',async()=>{try{process.stdout.write(await m.measureSandboxBaseline(JSON.parse(s)),()=>process.exit(0))}catch{process.exit(1)}})"
+JS = """const M=require('node:module'),p=require('node:path');
+const allowed=['backend','scripts','node_modules'].map(x=>p.resolve(process.cwd(),x));
+const original=M._resolveFilename;
+M._resolveFilename=function(...args){const out=original.apply(this,args);
+  if(typeof out!=='string') throw Error();
+  if(out.startsWith('node:')||M.builtinModules.includes(out)) return out;
+  if(!p.isAbsolute(out)||!allowed.some(dir=>out.startsWith(dir+p.sep))) throw Error();
+  return out;
+};
+const m=require('./backend/src/services/sandboxBaselineMeasurement');let s='';
+process.stdin.setEncoding('utf8');process.stdin.on('data',x=>s+=x);
+process.stdin.on('end',async()=>{try{process.stdout.write(await m.measureSandboxBaseline(JSON.parse(s)),()=>process.exit(0))}catch{process.exit(1)}})"""
+
 FIELDS = {'version', 'release', 'issuedAt', 'expiresAt', 'clusterId', 'databaseId', 'roleId', 'productionClusterId', 'productionDatabaseId'}
 
 
