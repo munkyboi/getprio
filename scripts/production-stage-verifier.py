@@ -13,6 +13,7 @@ import subprocess
 
 SHA = re.compile(r'^[0-9a-f]{40}$')
 NULL_DEVICE = '/dev/null'
+SOURCE_MISMATCH = 'staged source does not match commit'
 LOCK_NAMES = frozenset(('package-lock.json', 'npm-shrinkwrap.json', 'yarn.lock',
                         'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'bun.lock', 'bun.lockb', 'bunfig.toml',
                         '.npmrc', '.yarnrc', '.yarnrc.yml', '.pnp.cjs', '.pnp.loader.mjs', '.gitmodules'))
@@ -135,17 +136,25 @@ def _verify_file(file, expected_entry, git, root, env):
             data = stream.read()
         mode, blob = expected_entry
         if stat.S_IMODE(info.st_mode) != mode or not SHA.fullmatch(blob):
-            raise ValueError('staged source does not match commit')
+            raise ValueError(SOURCE_MISMATCH)
         size = subprocess.run([git, '-C', str(root), 'cat-file', '-s', blob], check=True,
                               stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env, timeout=30).stdout.strip()
         if not size.isdigit() or int(size) != len(data):
-            raise ValueError('staged source does not match commit')
+            raise ValueError(SOURCE_MISMATCH)
         content = subprocess.run([git, '-C', str(root), 'cat-file', 'blob', blob], check=True,
                                  stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env, timeout=30).stdout
         if content != data:
-            raise ValueError('staged source does not match commit')
+            raise ValueError(SOURCE_MISMATCH)
     finally:
         os.close(fd)
+
+
+def _verify_directory(child, stage, expected_dirs):
+    info = os.lstat(child)
+    if child.relative_to(stage).as_posix() not in expected_dirs:
+        raise ValueError('unexpected staged directory')
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o022:
+        raise ValueError('unsafe staged directory')
 
 
 def _verify_stage(stage, expected, git, root, env):
@@ -155,12 +164,7 @@ def _verify_stage(stage, expected, git, root, env):
         raise error
     for directory, dirs, files in os.walk(stage, followlinks=False, onerror=fail_walk):
         for name in dirs:
-            child = pathlib.Path(directory, name)
-            info = os.lstat(child)
-            if child.relative_to(stage).as_posix() not in expected_dirs:
-                raise ValueError('unexpected staged directory')
-            if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o022:
-                raise ValueError('unsafe staged directory')
+            _verify_directory(pathlib.Path(directory, name), stage, expected_dirs)
         for name in files:
             file = pathlib.Path(directory, name)
             relative = file.relative_to(stage).as_posix()
