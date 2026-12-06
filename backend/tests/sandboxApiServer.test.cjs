@@ -34,3 +34,27 @@ test('startup failure is sanitized and closes prepared runtime', async () => {
   const f = fixture(); f.args.express = () => { throw new Error('private'); };
   await assert.rejects(startSandboxApi(f.args), { message:'Sandbox API could not start safely.' }); assert.equal(f.closed(), 1);
 });
+
+test('bounded shutdown still closes pool if HTTP shutdown fails', async () => {
+  const f = fixture();
+  const server = { once() {}, close(cb) { cb(new Error('private')); }, closeAllConnections() { f.calls.push('connections-close'); } };
+  f.args.express = () => ({ use() {}, listen(_port, _host, cb) { queueMicrotask(cb); return server; } });
+  f.args.express.json = () => 'json';
+  const running = await startSandboxApi(f.args);
+  await assert.rejects(running.close(), { message:'Sandbox API shutdown failed.' });
+  assert.deepEqual(f.calls.slice(-2), ['connections-close', 'pool-close']);
+});
+test('startup cleanup timeout remains generic', async () => {
+  const f = fixture(); f.args.express = () => { throw new Error('private'); };
+  f.args.prepare = async () => ({ router:'fixture', close:() => new Promise(() => {}) });
+  await assert.rejects(startSandboxApi(f.args), { message:'Sandbox API could not start safely.' });
+});
+
+test('stalled HTTP shutdown times out and still closes pool', async () => {
+  const f = fixture(); const server = { once() {}, close() {}, closeAllConnections() { throw new Error('private'); } };
+  f.args.express = () => ({ use() {}, listen(_port, _host, cb) { queueMicrotask(cb); return server; } });
+  f.args.express.json = () => 'json';
+  const running = await startSandboxApi(f.args);
+  await assert.rejects(running.close(), { message:'Sandbox API shutdown failed.' });
+  assert.equal(f.closed(), 1);
+});

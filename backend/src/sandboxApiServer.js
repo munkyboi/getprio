@@ -10,6 +10,14 @@ const { verifySandboxConnection } = require("./services/sandboxPoolIdentity");
 const { createPrimaryClientFactory } = require("./services/sandboxKeyControlPlane");
 const { prepareSandboxRuntime } = require("./services/sandboxApiRuntime");
 
+async function bounded(operation) {
+  let timer;
+  try {
+    await Promise.race([Promise.resolve().then(operation),
+      new Promise((_, reject) => { timer = setTimeout(() => reject(new Error()), 1000); })]);
+  } finally { clearTimeout(timer); }
+}
+
 async function startSandboxApi({ environment, uid, release, Pool, Client, express, prepare = prepareSandboxRuntime } = {}) {
   let runtime;
   try {
@@ -37,9 +45,15 @@ async function startSandboxApi({ environment, uid, release, Pool, Client, expres
       const listener = app.listen(5051, "127.0.0.1", () => resolve(listener));
       listener.once("error", reject);
     });
-    return { server, close: async () => { await new Promise((resolve, reject) => server.close((err) => err ? reject(err) : resolve())); await runtime.close(); } };
+    return { server, close: async () => {
+      let failed = false;
+      try { await bounded(() => new Promise((resolve, reject) => server.close((err) => err ? reject(err) : resolve()))); }
+      catch { failed = true; try { server.closeAllConnections?.(); } catch { /* still close the pool */ } }
+      try { await bounded(() => runtime.close()); } catch { failed = true; }
+      if (failed) throw new Error("Sandbox API shutdown failed.");
+    } };
   } catch {
-    if (runtime) { try { await runtime.close(); } catch { /* process must exit on failure */ } }
+    if (runtime) { try { await bounded(() => runtime.close()); } catch { /* process must exit on failure */ } }
     throw new Error("Sandbox API could not start safely.");
   }
 }
