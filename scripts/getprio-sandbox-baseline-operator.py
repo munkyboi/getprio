@@ -181,6 +181,13 @@ def write_new(directory, name, data):
     finally: os.close(fd)
 
 
+def verify_named_inode(path, expected, *, owner):
+    current = os.lstat(path)
+    if (not stat.S_ISREG(current.st_mode) or current.st_uid != owner or current.st_nlink != 1 or
+            stat.S_IMODE(current.st_mode) != 0o600 or (current.st_dev, current.st_ino) != (expected.st_dev, expected.st_ino)):
+        raise ValueError('protected operation identity changed')
+
+
 def main():
     if os.geteuid() != 0 or sys.argv[1:] != ['--writers-independently-frozen']:
         raise ValueError('root and independently verified freeze required')
@@ -214,6 +221,7 @@ def main():
         directory = os.open(CONTROL, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
         try: write_new(directory, 'operation.pending', b'Sandbox baseline operation requires recovery review.\n'); os.fsync(directory)
         finally: os.close(directory)
+        marker = os.lstat(CONTROL / 'operation.pending')
         try:
             evidence = {'productionUrl': credentials['productionUrl'], 'sandboxUrl': credentials['sandboxUrl'],
                         'productionDatabaseFingerprint': PRODUCTION_DB, 'productionRoleFingerprint': PRODUCTION_ROLE, 'release': release}
@@ -221,7 +229,11 @@ def main():
                                     stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=30, check=True)
             validate_result(result.stdout, release, int(time.time() * 1000))
             if closure_digest() != credentials['sourceDigest']: raise ValueError('source changed')
+            verify_named_inode(CONTROL / 'writer.lock', opened, owner=0)
+            verify_named_inode(CONTROL / 'operation.pending', marker, owner=0)
             publish(DESTINATION.parent, result.stdout, owner=0)
+            verify_named_inode(CONTROL / 'writer.lock', opened, owner=0)
+            verify_named_inode(CONTROL / 'operation.pending', marker, owner=0)
             os.unlink(CONTROL / 'operation.pending')
             fd = os.open(CONTROL, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
             try: os.fsync(fd)

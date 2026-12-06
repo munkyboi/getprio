@@ -59,6 +59,13 @@ class BaselineOperator(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
             self.assertFalse(marker.exists())
 
+    def test_replaced_operation_marker_is_rejected(self):
+        with tempfile.TemporaryDirectory(prefix='sandbox-marker-') as directory:
+            marker = pathlib.Path(directory) / 'pending'; marker.write_bytes(b'first'); marker.chmod(0o600)
+            original = marker.stat(); renamed = marker.with_name('prior'); marker.rename(renamed)
+            marker.write_bytes(b'second'); marker.chmod(0o600)
+            with self.assertRaises(ValueError): operator.verify_named_inode(marker, original, owner=os.getuid())
+
     def test_rejects_symlink_destination_without_touching_referent(self):
         with tempfile.TemporaryDirectory(prefix='sandbox-publisher-') as directory:
             target = pathlib.Path(directory) / 'original'; target.write_bytes(b'unchanged')
