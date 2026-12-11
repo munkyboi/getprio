@@ -145,13 +145,14 @@ function inspectSourceAndCandidateLocked({ context, lockFd, parse, candidateRoot
 // non-cooperating writers. This function is unmounted and not an authorization.
 function makeTransaction({ preflightCheck, capture, measure, inventory, prepare, backendPrepare, makeBackend, apply }) {
   return (request) => {
-    const { context, lockFd, parse, candidateRoot, candidateInherited } = request;
+    const { context, lockFd, parse, candidateRoot, candidateInherited, expectedStaticDigest } = request;
     const match = /^static-stage\.([a-f0-9]{24})$/.exec(path.basename(context?.stage || ''));
-    if (!match) throw new Error('Invalid transaction request');
+    if (!match || !/^[a-f0-9]{64}$/.test(expectedStaticDigest || '')) throw new Error('Invalid transaction request');
     preflightCheck(request);
     const current = capture('/var/www/getprio', parse);
     const candidate = measure(candidateRoot, candidateInherited, parse);
     const digest = crypto.createHash('sha256').update(JSON.stringify(inventory(context))).digest('hex');
+    if (digest !== expectedStaticDigest) throw new Error('Static artifact digest changed; retain pending state');
     const anchor = prepare({ context, lockFd, inventoryDigest: digest, effectiveBefore: current, effectiveAfter: candidate });
     const backendAnchor = backendPrepare('prepare', { lockFd, id: match[1] });
     return apply({ context, lockFd, anchor, backend: makeBackend({ lockFd, id: match[1], anchor: backendAnchor }) });

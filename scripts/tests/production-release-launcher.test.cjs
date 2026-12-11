@@ -4,23 +4,28 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const crypto = require('node:crypto');
 const { measureEffectiveEnvironment, capturePm2Environment, captureCurrentEnvironment, verifyStagedSource, verifySchemaChild, makeInspector, makeCandidateInspector, makeTransaction, release } = require('../production-release-launcher.cjs');
 const preflight = require('../production-deploy-preflight.cjs');
 const parse = (text) => Object.fromEntries(text.trim().split('\n').filter(Boolean).map((line) => line.split('=')));
 
 test('transaction runs full preflight before staging or applying', () => {
   const events = [], id = 'a'.repeat(24), context = { stage: '/root/getprio-runtime-lock/static-stage.' + id };
+  const expectedStaticDigest = crypto.createHash('sha256').update('[]').digest('hex');
   const run = makeTransaction({ preflightCheck: () => events.push('preflight'), capture: () => (events.push('current'), {}), measure: () => (events.push('candidate'), {}),
     inventory: () => (events.push('inventory'), []), prepare: () => (events.push('static-prepare'), 'static-anchor'),
     backendPrepare: () => (events.push('backend-prepare'), 'backend-anchor'), makeBackend: () => (events.push('backend-adapter'), {}),
     apply: () => (events.push('apply'), 'released') });
-  assert.equal(run({ context, lockFd: 5 }), 'released');
+  assert.equal(run({ context, lockFd: 5, expectedStaticDigest }), 'released');
   assert.deepEqual(events, ['preflight', 'current', 'candidate', 'inventory', 'static-prepare', 'backend-prepare', 'backend-adapter', 'apply']);
   const fail = makeTransaction({ preflightCheck: () => { throw new Error('preflight hold'); } });
-  assert.throws(() => fail({ context, lockFd: 5 }), /preflight hold/);
+  assert.throws(() => fail({ context, lockFd: 5, expectedStaticDigest }), /preflight hold/);
   const backendFail = makeTransaction({ preflightCheck: () => {}, capture: () => ({}), measure: () => ({}), inventory: () => [], prepare: () => 'static-anchor',
     backendPrepare: () => { throw new Error('backend prepare hold'); }, makeBackend: () => assert.fail('no backend adapter'), apply: () => assert.fail('no apply') });
-  assert.throws(() => backendFail({ context, lockFd: 5 }), /backend prepare hold/);
+  assert.throws(() => backendFail({ context, lockFd: 5, expectedStaticDigest }), /backend prepare hold/);
+  events.length = 0;
+  assert.throws(() => run({ context, lockFd: 5, expectedStaticDigest: 'b'.repeat(64) }), /digest changed/);
+  assert.deepEqual(events, ['preflight', 'current', 'candidate', 'inventory']);
 });
 
 test('schema child receives secret only over stdin and drops privileges', () => {
