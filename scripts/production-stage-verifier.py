@@ -10,6 +10,9 @@ import os
 import stat
 import re
 import subprocess
+import importlib.util
+import json
+import sys
 
 SHA = re.compile(r'^[0-9a-f]{40}$')
 NULL_DEVICE = '/dev/null'
@@ -190,9 +193,86 @@ def assert_staged_backend_matches(repo, commit, stage):
     expected = _expected_backend(git, root, env, commit)
     _verify_stage(stage, expected, git, root, env)
 
+
+def assert_staged_schema_matches(repo, commit, stage):
+    """Verify the entire isolated schema-check script and migrations tree."""
+    if not SHA.fullmatch(commit or ''):
+        raise ValueError('full lowercase commit identifier required')
+    root = pathlib.Path(repo).resolve(strict=True)
+    stage = _stage_root(stage)
+    env = {'PATH': '/usr/bin:/bin', 'HOME': NULL_DEVICE, 'GIT_CONFIG_NOSYSTEM': '1',
+           'GIT_CONFIG_GLOBAL': NULL_DEVICE, 'GIT_NO_REPLACE_OBJECTS': '1',
+           'GIT_OPTIONAL_LOCKS': '0', 'GIT_NO_LAZY_FETCH': '1', 'LC_ALL': 'C'}
+    git = trusted_git()
+    assert_full_repository(git, root, env)
+    required = {'scripts/production-schema-check.cjs', 'scripts/production-deploy-preflight.cjs'}
+    output = subprocess.run([git, '-C', str(root), 'ls-tree', '-r', '-z', commit, '--',
+                             *sorted(required), 'database/migrations'], check=True,
+                            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env, timeout=30).stdout
+    expected = {}
+    for entry in output.split(b'\0'):
+        if not entry:
+            continue
+        metadata, raw_name = entry.split(b'\t', 1)
+        mode, kind, blob = metadata.split(b' ')
+        name = raw_name.decode('utf-8', errors='strict')
+        if kind != b'blob' or mode not in (b'100644', b'100755') or not (name in required or name.startswith('database/migrations/')):
+            raise ValueError('unsupported schema stage entry')
+        expected[name] = (int(mode[-3:], 8), blob.decode('ascii'))
+    if not required.issubset(expected) or not any(name.startswith('database/migrations/') for name in expected):
+        raise ValueError('schema stage inventory incomplete')
+    _verify_stage(stage, expected, git, root, env)
+
+def _request(raw):
+    if len(raw) > 1024:
+        raise ValueError('invalid request')
+    def unique(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError('duplicate request key')
+            result[key] = value
+        return result
+    request = json.loads(raw, object_pairs_hook=unique)
+    if (not isinstance(request, dict) or set(request) != {'id', 'old', 'new'} or
+            not isinstance(request['id'], str) or not re.fullmatch(r'[a-f0-9]{24}', request['id']) or
+            not all(isinstance(request[key], str) and SHA.fullmatch(request[key]) for key in ('old', 'new'))):
+        raise ValueError('invalid request')
+    return request
+
+
+def _locked_production():
+    directory = pathlib.Path('/root/getprio-runtime-lock')
+    for ancestor in (pathlib.Path('/'), pathlib.Path('/root'), directory):
+        info = ancestor.lstat()
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
+            raise ValueError('unsafe production ancestor')
+    for filename in ('production-stage-verifier.py', 'production-backend-adapter.py',
+                     'production-release-pm2.py', 'maintenance-622-bounded.py'):
+        info = (directory / filename).lstat()
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_nlink != 1 or info.st_mode & 0o022:
+            raise ValueError('unsafe installed program')
+    if pathlib.Path(__file__) != directory / 'production-stage-verifier.py':
+        raise ValueError('fixed installed program required')
+    spec = importlib.util.spec_from_file_location('production_backend_adapter', directory / 'production-backend-adapter.py')
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    module._production_guard(pathlib.Path('/var/www/getprio'))
+
+
 def main():
-    raise SystemExit('Production release adapter is incomplete; deployment remains held')
+    request = _request(sys.stdin.buffer.read(1025))
+    _locked_production()
+    root = pathlib.Path('/var/www/getprio')
+    assert_dependency_manifests_unchanged(root, request['old'], request['new'])
+    assert_staged_backend_matches(root, request['new'], root / 'backend' / ('.release-stage.' + request['id']))
+    assert_staged_schema_matches(root, request['new'], root / 'backend' / ('.release-schema.' + request['id']))
+    print('verified')
 
 
 if __name__ == '__main__':
-    main()
+    try:
+        main()
+    except Exception:
+        print('Source verification unavailable; retain pending state', file=sys.stderr)
+        sys.exit(1)

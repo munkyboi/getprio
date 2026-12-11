@@ -4,9 +4,48 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { measureEffectiveEnvironment, capturePm2Environment, captureCurrentEnvironment, makeInspector, makeCandidateInspector, release } = require('../production-release-launcher.cjs');
+const { measureEffectiveEnvironment, capturePm2Environment, captureCurrentEnvironment, verifyStagedSource, verifySchemaChild, makeInspector, makeCandidateInspector, makeTransaction, release } = require('../production-release-launcher.cjs');
 const preflight = require('../production-deploy-preflight.cjs');
 const parse = (text) => Object.fromEntries(text.trim().split('\n').filter(Boolean).map((line) => line.split('=')));
+
+test('transaction runs full preflight before staging or applying', () => {
+  const events = [], id = 'a'.repeat(24), context = { stage: '/root/getprio-runtime-lock/static-stage.' + id };
+  const run = makeTransaction(() => events.push('preflight'), () => (events.push('current'), {}), () => (events.push('candidate'), {}),
+    () => (events.push('inventory'), []), () => (events.push('static-prepare'), 'static-anchor'),
+    () => (events.push('backend-prepare'), 'backend-anchor'), () => (events.push('backend-adapter'), {}),
+    () => (events.push('apply'), 'released'));
+  assert.equal(run({ context, lockFd: 5 }), 'released');
+  assert.deepEqual(events, ['preflight', 'current', 'candidate', 'inventory', 'static-prepare', 'backend-prepare', 'backend-adapter', 'apply']);
+  const fail = makeTransaction(() => { throw new Error('preflight hold'); }, ...Array(7).fill(() => assert.fail('must not advance')));
+  assert.throws(() => fail({ context, lockFd: 5 }), /preflight hold/);
+  const backendFail = makeTransaction(() => {}, () => ({}), () => ({}), () => [], () => 'static-anchor',
+    () => { throw new Error('backend prepare hold'); }, () => assert.fail('no backend adapter'), () => assert.fail('no apply'));
+  assert.throws(() => backendFail({ context, lockFd: 5 }), /backend prepare hold/);
+});
+
+test('schema child receives secret only over stdin and drops privileges', () => {
+  const id = 'a'.repeat(24), request = { database: { url: 'synthetic-secret' }, expected: {}, id };
+  let call;
+  const spawn = (program, args, options) => { call = { program, args, options }; return { status: 0, stdout: 'OK\n' }; };
+  assert.equal(verifySchemaChild(id, request, spawn), 'verified');
+  assert.equal(call.program, '/usr/bin/setpriv');
+  assert.deepEqual(call.args.slice(0, 4), ['--reuid=65534', '--regid=65534', '--clear-groups', '/usr/bin/node']);
+  assert.equal(call.args.join(' ').includes('synthetic-secret'), false);
+  assert.equal(JSON.parse(call.options.input).database.url, 'synthetic-secret');
+  assert.throws(() => verifySchemaChild(id, request, () => ({ status: 0, stdout: 'HOLD\n' })), /unavailable/);
+});
+
+test('staged verifier uses fixed executable and inherited lock, refusing uncertain output', () => {
+  let request;
+  const spawn = (program, args, options) => { request = { program, args, options }; return { status: 0, stdout: 'verified\n' }; };
+  assert.equal(verifyStagedSource(5, 'a'.repeat(24), 'b'.repeat(40), 'c'.repeat(40), spawn), 'verified');
+  assert.equal(request.program, '/usr/bin/python3');
+  assert.deepEqual(request.args, ['-I', '/root/getprio-runtime-lock/production-stage-verifier.py']);
+  assert.equal(request.options.stdio[5], 5);
+  assert.deepEqual(JSON.parse(request.options.input), { id: 'a'.repeat(24), old: 'b'.repeat(40), new: 'c'.repeat(40) });
+  assert.throws(() => verifyStagedSource(5, 'a'.repeat(24), 'b'.repeat(40), 'c'.repeat(40), () => ({ status: 0, stdout: 'bad\n' })), /unavailable/);
+  assert.throws(() => verifyStagedSource(5, '../', 'b'.repeat(40), 'c'.repeat(40), spawn), /Invalid/);
+});
 
 test('locked inspection checks boundary before configuration and accepts verified input', () => {
   const events = [];
