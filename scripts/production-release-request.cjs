@@ -15,7 +15,7 @@ function selectDeploymentCommit(environment, event) {
     return environment.GITHUB_SHA;
   }
   const run = event.workflow_run;
-  if (environment.GITHUB_EVENT_NAME !== 'workflow_run' || !run || run.name !== 'CI' ||
+  if (environment.GITHUB_EVENT_NAME !== 'workflow_run' || run?.name !== 'CI' ||
       run.conclusion !== 'success' || run.event !== 'push' || run.head_branch !== 'main' ||
       run.head_repository?.full_name !== REPOSITORY || run.head_repository?.fork !== false ||
       !sha(run.head_sha) || run.head_sha !== environment.GITHUB_SHA) throw new Error('Deployment event rejected');

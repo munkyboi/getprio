@@ -26,9 +26,9 @@ def _parts(name):
         name = name[2:]
     parts = name.rstrip('/').split('/')
     if (len(name.encode('utf-8')) > 1024 or len(parts) > 32 or not parts or
-            parts[0] not in SURFACES or any(not p or p in ('.', '..') for p in parts)):
+            parts[0] not in SURFACES or any(p in ('.', '..') or not re.fullmatch(r'[A-Za-z0-9._@+ -]{1,255}', p) for p in parts)):
         raise ValueError('invalid bundle path')
-    return parts
+    return [bytes.fromhex(part.encode('ascii').hex()).decode('ascii') for part in parts]
 
 
 def _directory(root_fd, parts, budget):
@@ -55,66 +55,75 @@ def _directory(root_fd, parts, budget):
         raise
 
 
+def _extract_file(archive, member, stage_fd, parts, budget):
+    parent = _directory(stage_fd, parts[:-1], budget)
+    try:
+        budget[0] += 1
+        if budget[0] > MAX_FILES:
+            raise ValueError('too many staged entries')
+        mode = member.mode & 0o777
+        fd = os.open(parts[-1], os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, mode, dir_fd=parent)
+        try:
+            source = archive.extractfile(member)
+            if source is None:
+                raise ValueError('bundle file unavailable')
+            remaining = member.size
+            while remaining:
+                chunk = source.read(min(remaining, 1024 * 1024))
+                if not chunk:
+                    raise ValueError('incomplete bundle')
+                view = memoryview(chunk)
+                while view:
+                    written = os.write(fd, view)
+                    if written <= 0:
+                        raise ValueError('bundle write failed')
+                    view = view[written:]
+                remaining -= len(chunk)
+            os.fchmod(fd, mode)
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        os.fsync(parent)
+    finally:
+        os.close(parent)
+
+
+def _extract_archive(archive, stage_fd):
+    seen, total, budget = set(), 0, [0]
+    for member in archive:
+        if member.name in ('.', './') and member.isdir():
+            continue
+        parts = _parts(member.name)
+        name = '/'.join(parts)
+        if name in seen or len(seen) >= MAX_FILES:
+            raise ValueError('duplicate or excessive bundle entries')
+        seen.add(name)
+        if member.isdir():
+            fd = _directory(stage_fd, parts, budget)
+            os.close(fd)
+            continue
+        if not member.isfile() or member.size < 0 or member.size > MAX_FILE_BYTES:
+            raise ValueError('unsupported bundle entry')
+        total += member.size
+        if total > MAX_BYTES:
+            raise ValueError('bundle too large')
+        mode = member.mode & 0o777
+        if mode & 0o022 or not mode & 0o004:
+            raise ValueError('unsafe bundle mode')
+        _extract_file(archive, member, stage_fd, parts, budget)
+    if not SURFACES.issubset({name.split('/')[0] for name in seen}):
+        raise ValueError('missing bundle surface')
+
+
 def extract_bundle(stream, destination):
     """Extract only directories and regular files into an empty private stage."""
     stage_fd = os.open(destination, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-    seen, total, budget = set(), 0, [0]
     try:
         info = os.fstat(stage_fd)
         if info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) != 0o700 or os.listdir(stage_fd):
             raise ValueError('unsafe stage root')
         with tarfile.open(fileobj=stream, mode='r|*') as archive:
-            for member in archive:
-                if member.name in ('.', './') and member.isdir():
-                    continue
-                parts = _parts(member.name)
-                name = '/'.join(parts)
-                if name in seen or len(seen) >= MAX_FILES:
-                    raise ValueError('duplicate or excessive bundle entries')
-                seen.add(name)
-                if member.isdir():
-                    fd = _directory(stage_fd, parts, budget)
-                    os.close(fd)
-                    continue
-                if not member.isfile() or member.size < 0 or member.size > MAX_FILE_BYTES:
-                    raise ValueError('unsupported bundle entry')
-                total += member.size
-                if total > MAX_BYTES:
-                    raise ValueError('bundle too large')
-                mode = member.mode & 0o777
-                if mode & 0o022 or not mode & 0o004:
-                    raise ValueError('unsafe bundle mode')
-                parent = _directory(stage_fd, parts[:-1], budget)
-                try:
-                    budget[0] += 1
-                    if budget[0] > MAX_FILES:
-                        raise ValueError('too many staged entries')
-                    fd = os.open(parts[-1], os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, mode, dir_fd=parent)
-                    try:
-                        source = archive.extractfile(member)
-                        if source is None:
-                            raise ValueError('bundle file unavailable')
-                        remaining = member.size
-                        while remaining:
-                            chunk = source.read(min(remaining, 1024 * 1024))
-                            if not chunk:
-                                raise ValueError('incomplete bundle')
-                            view = memoryview(chunk)
-                            while view:
-                                written = os.write(fd, view)
-                                if written <= 0:
-                                    raise ValueError('bundle write failed')
-                                view = view[written:]
-                            remaining -= len(chunk)
-                        os.fchmod(fd, mode)
-                        os.fsync(fd)
-                    finally:
-                        os.close(fd)
-                    os.fsync(parent)
-                finally:
-                    os.close(parent)
-        if not SURFACES.issubset({name.split('/')[0] for name in seen}):
-            raise ValueError('missing bundle surface')
+            _extract_archive(archive, stage_fd)
         os.fsync(stage_fd)
     finally:
         os.close(stage_fd)

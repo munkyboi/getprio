@@ -47,8 +47,8 @@ jobs:
 
       - name: Install locked build dependencies
         run: |
-          npm ci --include=dev --bin-links=true
-          npm ci --prefix platform-dashboard-shadcn --include=dev --bin-links=true
+          npm ci --include=dev --bin-links=true --ignore-scripts
+          npm ci --prefix platform-dashboard-shadcn --include=dev --bin-links=true --ignore-scripts
 
       - name: Build and fingerprint static bundle
         id: static_bundle
