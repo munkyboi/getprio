@@ -49,6 +49,16 @@ async function verifySameClusterRoles(production, roleId) {
       pg_has_role($3, $2::oid, 'MEMBER') AS owner_production_member`, [RUNTIME, roleId, OWNER]));
   if (['prod_connect', 'production_member', 'owner_prod_connect', 'owner_production_member'].some((key) => roleSafety[key] !== false)) throw new Error('Production role access unsafe');
 }
+async function applySchema(target, files, sql, checkTarget) {
+  await checkTarget(); await target.query(`SET ROLE ${OWNER}`);
+  for (let i = 0; i < sql.length; i++) {
+    await checkTarget();
+    if (i === sql.length - 2) await target.query("SET getprio.sandbox_identity_projection = 'enabled'");
+    await target.query(sql[i]);
+    if (i > 0 && i < sql.length - 2) await target.query('INSERT INTO schema_migrations (filename) VALUES ($1)', [path.basename(files[i])]);
+  }
+  await checkTarget(); await target.query('RESET ROLE');
+}
 async function provisionSandbox({ admin, production, connectTarget, persistMarker, productionDatabaseFingerprint, productionRoleFingerprint, clusterMode = 'same', sandboxClusterFingerprint } = {}) {
   let target; let completed = false; let failed = false;
   try {
@@ -88,14 +98,7 @@ async function provisionSandbox({ admin, production, connectTarget, persistMarke
         pg_is_in_recovery() AS replica FROM pg_database d WHERE d.datname=current_database()`));
       if (now.database_id !== targetIdentity.database_id || now.database_name !== DATABASE || now.replica !== false) throw new Error();
     };
-    await checkTarget(); await target.query(`SET ROLE ${OWNER}`);
-    for (let i = 0; i < sql.length; i++) {
-      await checkTarget();
-      if (i === sql.length - 2) await target.query("SET getprio.sandbox_identity_projection = 'enabled'");
-      await target.query(sql[i]);
-      if (i > 0 && i < sql.length - 2) await target.query('INSERT INTO schema_migrations (filename) VALUES ($1)', [path.basename(files[i])]);
-    }
-    await checkTarget(); await target.query('RESET ROLE');
+    await applySchema(target, files, sql, checkTarget);
     await checkTarget(); await target.query(`REVOKE ALL ON SCHEMA public FROM PUBLIC; GRANT USAGE ON SCHEMA public TO ${RUNTIME};
       GRANT SELECT, INSERT, UPDATE ON developer_api_profiles, developer_api_queues, developer_api_tickets, developer_api_operations,
         developer_sandbox_daily_allowances, security_rate_limit_buckets TO ${RUNTIME};
