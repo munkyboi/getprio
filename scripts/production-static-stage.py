@@ -88,6 +88,18 @@ def _extract_file(archive, member, stage_fd, parts, budget):
         os.close(parent)
 
 
+def _file_total(member, total):
+    if not member.isfile() or member.size < 0 or member.size > MAX_FILE_BYTES:
+        raise ValueError('unsupported bundle entry')
+    total += member.size
+    if total > MAX_BYTES:
+        raise ValueError('bundle too large')
+    mode = member.mode & 0o777
+    if mode & 0o022 or not mode & 0o004:
+        raise ValueError('unsafe bundle mode')
+    return total
+
+
 def _extract_archive(archive, stage_fd):
     seen, total, budget = set(), 0, [0]
     for member in archive:
@@ -102,14 +114,7 @@ def _extract_archive(archive, stage_fd):
             fd = _directory(stage_fd, parts, budget)
             os.close(fd)
             continue
-        if not member.isfile() or member.size < 0 or member.size > MAX_FILE_BYTES:
-            raise ValueError('unsupported bundle entry')
-        total += member.size
-        if total > MAX_BYTES:
-            raise ValueError('bundle too large')
-        mode = member.mode & 0o777
-        if mode & 0o022 or not mode & 0o004:
-            raise ValueError('unsafe bundle mode')
+        total = _file_total(member, total)
         _extract_file(archive, member, stage_fd, parts, budget)
     if not SURFACES.issubset({name.split('/')[0] for name in seen}):
         raise ValueError('missing bundle surface')
