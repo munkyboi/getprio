@@ -41,6 +41,10 @@ jobs:
         with:
           node-version: 22
 
+      - name: Verify deployment event and target
+        id: release_request
+        run: node scripts/production-release-request.cjs
+
       - name: Deploy over SSH
         id: deploy-production
         env:
@@ -49,7 +53,7 @@ jobs:
           DO_SSH_KEY: ${{ secrets.DO_SSH_KEY }}
           DO_PORT: ${{ secrets.DO_PORT || '22' }}
           DO_APP_DIR: ${{ secrets.DO_APP_DIR || '/var/www/getprio' }}
-          DEPLOY_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+          DEPLOY_SHA: ${{ steps.release_request.outputs.target }}
           DEPLOY_BRANCH: ${{ github.event.workflow_run.head_branch || github.ref_name }}
           # These are non-secret production Environment variables. Defaults
           # keep resource activation disabled until explicitly configured.
