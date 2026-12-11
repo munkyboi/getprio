@@ -4,6 +4,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const MAX_STATIC_FILE_BYTES = 128 * 1024 * 1024;
 const SURFACES = Object.freeze({ frontend:'frontend/dist', customer:'frontend/dist-customer', vendor:'frontend/dist-vendor', platform:'platform-dashboard/dist', developer:'developer-portal/dist' });
 const PRODUCTION_ROOT='/var/www/getprio';
 // Independently observed host identity; revalidate before any future activation.
@@ -68,7 +69,7 @@ function regular(file) {
   catch(e) { if(e.code==='ENOENT') return null; throw e; }
   try {
     const st=fs.fstatSync(fd);
-    if (!st.isFile() || st.nlink!==1 || st.uid!==process.geteuid() || st.size>64*1024*1024) throw new Error('Unsafe file');
+    if (!st.isFile() || st.nlink!==1 || st.uid!==process.geteuid() || st.size>MAX_STATIC_FILE_BYTES) throw new Error('Unsafe file');
     return { bytes:fs.readFileSync(fd), mode:st.mode & 0o777 };
   } finally { fs.closeSync(fd); }
 }

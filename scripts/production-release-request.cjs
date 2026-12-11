@@ -36,10 +36,12 @@ function main() {
 }
 function verifyCheckout(target, run = execFileSync) {
   if (!sha(target)) throw new Error('Deployment checkout rejected');
-  const head = run('/usr/bin/git', ['rev-parse', '--verify', 'HEAD'], {
+  const options = {
     encoding: 'utf8', timeout: 5000, env: { PATH: '/usr/bin:/bin', HOME: '/nonexistent', GIT_CONFIG_NOSYSTEM: '1', GIT_NO_REPLACE_OBJECTS: '1' },
-  }).trim();
-  if (head !== target) throw new Error('Deployment checkout rejected');
+  };
+  const head = run('/usr/bin/git', ['rev-parse', '--verify', 'HEAD'], options).trim();
+  const trackedChanges = run('/usr/bin/git', ['status', '--porcelain', '--untracked-files=no'], options);
+  if (head !== target || trackedChanges !== '') throw new Error('Deployment checkout rejected');
 }
 if (require.main === module) {
   try { main(); } catch { console.error('Deployment event validation failed'); process.exitCode = 1; }

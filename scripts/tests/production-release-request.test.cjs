@@ -7,8 +7,10 @@ const environment = { GITHUB_REPOSITORY: 'munkyboi/getprio', GITHUB_SHA: target,
 const event = () => ({ repository: { full_name: 'munkyboi/getprio' }, workflow_run: { name: 'CI', conclusion: 'success', event: 'push', head_branch: 'main', head_sha: target, head_repository: { full_name: 'munkyboi/getprio', fork: false } } });
 
 test('requires the checked out source to match the validated target', () => {
-  verifyCheckout(target, () => target + '\n');
-  assert.throws(() => verifyCheckout(target, () => 'b'.repeat(40) + '\n'), /rejected/);
+  const git = (head, status) => (_program, args) => args[0] === 'rev-parse' ? head + '\n' : status;
+  verifyCheckout(target, git(target, ''));
+  assert.throws(() => verifyCheckout(target, git('b'.repeat(40), '')), /rejected/);
+  assert.throws(() => verifyCheckout(target, git(target, ' M tracked\n')), /rejected/);
 });
 
 test('only accepts successful same-repository main CI commit', () => {
