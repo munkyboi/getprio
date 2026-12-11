@@ -10,16 +10,16 @@ const parse = (text) => Object.fromEntries(text.trim().split('\n').filter(Boolea
 
 test('transaction runs full preflight before staging or applying', () => {
   const events = [], id = 'a'.repeat(24), context = { stage: '/root/getprio-runtime-lock/static-stage.' + id };
-  const run = makeTransaction(() => events.push('preflight'), () => (events.push('current'), {}), () => (events.push('candidate'), {}),
-    () => (events.push('inventory'), []), () => (events.push('static-prepare'), 'static-anchor'),
-    () => (events.push('backend-prepare'), 'backend-anchor'), () => (events.push('backend-adapter'), {}),
-    () => (events.push('apply'), 'released'));
+  const run = makeTransaction({ preflightCheck: () => events.push('preflight'), capture: () => (events.push('current'), {}), measure: () => (events.push('candidate'), {}),
+    inventory: () => (events.push('inventory'), []), prepare: () => (events.push('static-prepare'), 'static-anchor'),
+    backendPrepare: () => (events.push('backend-prepare'), 'backend-anchor'), makeBackend: () => (events.push('backend-adapter'), {}),
+    apply: () => (events.push('apply'), 'released') });
   assert.equal(run({ context, lockFd: 5 }), 'released');
   assert.deepEqual(events, ['preflight', 'current', 'candidate', 'inventory', 'static-prepare', 'backend-prepare', 'backend-adapter', 'apply']);
-  const fail = makeTransaction(() => { throw new Error('preflight hold'); }, ...Array(7).fill(() => assert.fail('must not advance')));
+  const fail = makeTransaction({ preflightCheck: () => { throw new Error('preflight hold'); } });
   assert.throws(() => fail({ context, lockFd: 5 }), /preflight hold/);
-  const backendFail = makeTransaction(() => {}, () => ({}), () => ({}), () => [], () => 'static-anchor',
-    () => { throw new Error('backend prepare hold'); }, () => assert.fail('no backend adapter'), () => assert.fail('no apply'));
+  const backendFail = makeTransaction({ preflightCheck: () => {}, capture: () => ({}), measure: () => ({}), inventory: () => [], prepare: () => 'static-anchor',
+    backendPrepare: () => { throw new Error('backend prepare hold'); }, makeBackend: () => assert.fail('no backend adapter'), apply: () => assert.fail('no apply') });
   assert.throws(() => backendFail({ context, lockFd: 5 }), /backend prepare hold/);
 });
 

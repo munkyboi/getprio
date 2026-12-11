@@ -129,7 +129,7 @@ function inspectCandidateLocked(context, lockFd, parse, candidateRoot, candidate
 
 // The caller must bind both commit IDs and the candidate configuration to the
 // trusted release request and keep writers frozen; this is not authorization.
-function inspectSourceAndCandidateLocked(context, lockFd, parse, candidateRoot, candidateInherited, old, target, schemaRequest) {
+function inspectSourceAndCandidateLocked({ context, lockFd, parse, candidateRoot, candidateInherited, old, target, schemaRequest }) {
   staticTransaction.verifyProductionBoundary(context, lockFd);
   const match = /^static-stage\.([a-f0-9]{24})$/.exec(path.basename(context.stage));
   if (!match) throw new Error('Invalid staged source request');
@@ -143,12 +143,12 @@ function inspectSourceAndCandidateLocked(context, lockFd, parse, candidateRoot, 
 // A verified caller must bind commits, staged configuration, parser/module
 // closure and database baseline to the actual deployment request and freeze
 // non-cooperating writers. This function is unmounted and not an authorization.
-function makeTransaction(preflightCheck, capture, measure, inventory, prepare, backendPrepare, makeBackend, apply) {
+function makeTransaction({ preflightCheck, capture, measure, inventory, prepare, backendPrepare, makeBackend, apply }) {
   return (request) => {
     const { context, lockFd, parse, candidateRoot, candidateInherited, old, target, schemaRequest } = request;
     const match = /^static-stage\.([a-f0-9]{24})$/.exec(path.basename(context?.stage || ''));
     if (!match) throw new Error('Invalid transaction request');
-    preflightCheck(context, lockFd, parse, candidateRoot, candidateInherited, old, target, schemaRequest);
+    preflightCheck(request);
     const current = capture('/var/www/getprio', parse);
     const candidate = measure(candidateRoot, candidateInherited, parse);
     const digest = crypto.createHash('sha256').update(JSON.stringify(inventory(context))).digest('hex');
@@ -157,8 +157,9 @@ function makeTransaction(preflightCheck, capture, measure, inventory, prepare, b
     return apply({ context, lockFd, anchor, backend: makeBackend({ lockFd, id: match[1], anchor: backendAnchor }) });
   };
 }
-const runTransaction = makeTransaction(inspectSourceAndCandidateLocked, captureCurrentEnvironment, measureEffectiveEnvironment,
-  staticTransaction.stagedInventory, coordinator.prepare, backendBridge.invoke, backendBridge.backendAdapter, coordinator.apply);
+const runTransaction = makeTransaction({ preflightCheck: inspectSourceAndCandidateLocked, capture: captureCurrentEnvironment,
+  measure: measureEffectiveEnvironment, inventory: staticTransaction.stagedInventory, prepare: coordinator.prepare,
+  backendPrepare: backendBridge.invoke, makeBackend: backendBridge.backendAdapter, apply: coordinator.apply });
 
 // No release is permitted until artifact provenance, candidate configuration,
 // database identity and runtime-lock integration are connected and verified.

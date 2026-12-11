@@ -16,6 +16,7 @@ import sys
 
 SHA = re.compile(r'^[0-9a-f]{40}$')
 NULL_DEVICE = '/dev/null'
+SYSTEM_PATH = '/usr/bin:/bin'
 SOURCE_MISMATCH = 'staged source does not match commit'
 LOCK_NAMES = frozenset(('package-lock.json', 'npm-shrinkwrap.json', 'yarn.lock',
                         'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'bun.lock', 'bun.lockb', 'bunfig.toml',
@@ -57,7 +58,7 @@ def git_changed_paths(repo, old, new):
     if not SHA.fullmatch(old or '') or not SHA.fullmatch(new or ''):
         raise ValueError('full lowercase commit identifiers required')
     root = pathlib.Path(repo).resolve(strict=True)
-    env = {'PATH': '/usr/bin:/bin', 'HOME': NULL_DEVICE, 'GIT_CONFIG_NOSYSTEM': '1',
+    env = {'PATH': SYSTEM_PATH, 'HOME': NULL_DEVICE, 'GIT_CONFIG_NOSYSTEM': '1',
            'GIT_CONFIG_GLOBAL': NULL_DEVICE, 'GIT_NO_REPLACE_OBJECTS': '1',
            'GIT_OPTIONAL_LOCKS': '0', 'GIT_NO_LAZY_FETCH': '1', 'LC_ALL': 'C'}
     git = trusted_git()
@@ -185,7 +186,7 @@ def assert_staged_backend_matches(repo, commit, stage):
         raise ValueError('full lowercase commit identifier required')
     root = pathlib.Path(repo).resolve(strict=True)
     stage = _stage_root(stage)
-    env = {'PATH': '/usr/bin:/bin', 'HOME': NULL_DEVICE, 'GIT_CONFIG_NOSYSTEM': '1',
+    env = {'PATH': SYSTEM_PATH, 'HOME': NULL_DEVICE, 'GIT_CONFIG_NOSYSTEM': '1',
            'GIT_CONFIG_GLOBAL': NULL_DEVICE, 'GIT_NO_REPLACE_OBJECTS': '1',
            'GIT_OPTIONAL_LOCKS': '0', 'GIT_NO_LAZY_FETCH': '1', 'LC_ALL': 'C'}
     git = trusted_git()
@@ -200,7 +201,7 @@ def assert_staged_schema_matches(repo, commit, stage):
         raise ValueError('full lowercase commit identifier required')
     root = pathlib.Path(repo).resolve(strict=True)
     stage = _stage_root(stage)
-    env = {'PATH': '/usr/bin:/bin', 'HOME': NULL_DEVICE, 'GIT_CONFIG_NOSYSTEM': '1',
+    env = {'PATH': SYSTEM_PATH, 'HOME': NULL_DEVICE, 'GIT_CONFIG_NOSYSTEM': '1',
            'GIT_CONFIG_GLOBAL': NULL_DEVICE, 'GIT_NO_REPLACE_OBJECTS': '1',
            'GIT_OPTIONAL_LOCKS': '0', 'GIT_NO_LAZY_FETCH': '1', 'LC_ALL': 'C'}
     git = trusted_git()
@@ -238,7 +239,7 @@ def _request(raw):
             not isinstance(request['id'], str) or not re.fullmatch(r'[a-f0-9]{24}', request['id']) or
             not all(isinstance(request[key], str) and SHA.fullmatch(request[key]) for key in ('old', 'new'))):
         raise ValueError('invalid request')
-    return request
+    return {key: bytes.fromhex(request[key]).hex() for key in ('id', 'old', 'new')}
 
 
 def _locked_production():
