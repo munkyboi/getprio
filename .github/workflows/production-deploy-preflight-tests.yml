@@ -14,6 +14,15 @@ on:
       - 'scripts/tests/test-production-release-pm2.py'
       - 'scripts/tests/production-backend-bridge.test.cjs'
       - 'scripts/tests/production-release-coordinator.test.cjs'
+      - 'scripts/production-schema-check.cjs'
+      - 'scripts/production-stage-verifier.py'
+      - 'scripts/tests/production-schema-check.test.cjs'
+      - 'scripts/tests/production-schema-check-pg.test.cjs'
+      - 'scripts/tests/production-stage-verifier.test.py'
+      - 'scripts/tests/helpers/sandbox-pg-fixture.cjs'
+      - 'scripts/sandbox-db-provision-fixture.cjs'
+      - 'backend/package.json'
+      - 'backend/package-lock.json'
       - '.github/workflows/production-deploy-preflight-tests.yml'
 permissions:
   contents: read
@@ -35,3 +44,22 @@ jobs:
           node --test scripts/tests/production-backend-bridge.test.cjs scripts/tests/production-release-coordinator.test.cjs
           python3 scripts/tests/test-production-backend-adapter.py
           python3 scripts/tests/test-production-release-pm2.py
+          python3 scripts/tests/production-stage-verifier.test.py
+          node --test scripts/tests/production-schema-check.test.cjs
+  schema-postgres-fixture:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: sudo apt-get update && sudo apt-get install -y postgresql-16
+      - run: npm ci --prefix backend --ignore-scripts
+      - run: node --test scripts/tests/production-schema-check-pg.test.cjs
+        env:
+          NODE_PATH: ${{ github.workspace }}/backend/node_modules
+          GETPRIO_FIXTURE_PG_BIN: /usr/lib/postgresql/16/bin
+          REQUIRE_SANDBOX_FIXTURE_PG: '1'
