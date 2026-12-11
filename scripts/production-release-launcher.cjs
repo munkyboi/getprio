@@ -5,7 +5,8 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
-const { effectiveEnvironment } = require('./production-deploy-preflight.cjs');
+const preflight = require('./production-deploy-preflight.cjs');
+const staticTransaction = require('./production-static-transaction.cjs');
 
 function readProtectedFile(file, rootUid, parse) {
   let fd;
@@ -31,7 +32,7 @@ function measureEffectiveEnvironment(root, inherited, parse, rootUid = 0) {
   }
   const names = ['.env', 'backend/.env', '.env.local', 'backend/.env.local'];
   const values = names.map((name) => readProtectedFile(path.join(root, name), rootUid, parse));
-  return effectiveEnvironment(inherited, values);
+  return preflight.effectiveEnvironment(inherited, values);
 }
 function pm2InheritedEnvironment(rows) {
   if (!Array.isArray(rows) || rows.length !== 1 || rows[0]?.name !== 'getprio-api') throw new Error('PM2 identity mismatch');
@@ -58,7 +59,19 @@ function captureCurrentEnvironment(root, parse, spawn = spawnSync, rootUid = 0) 
   return measureEffectiveEnvironment(root, capturePm2Environment(spawn), parse, rootUid);
 }
 
+// This read-only inspection cannot authorize a release. The trusted caller must
+// authenticate the executable/parser closure and freeze all non-locking writers.
+function makeInspector(verify, capture, check) {
+  return (context, lockFd, parse) => {
+    verify(context, lockFd);
+    const current = capture('/var/www/getprio', parse);
+    check(current);
+    return 'verified-current-configuration';
+  };
+}
+const inspectLocked = makeInspector(staticTransaction.verifyProductionBoundary, captureCurrentEnvironment, preflight.assertLegacyConfig);
+
 // No release is permitted until artifact provenance, candidate configuration,
 // database identity and runtime-lock integration are connected and verified.
 function release() { throw new Error('Release integration incomplete'); }
-module.exports = { measureEffectiveEnvironment, pm2InheritedEnvironment, capturePm2Environment, captureCurrentEnvironment, release };
+module.exports = { measureEffectiveEnvironment, pm2InheritedEnvironment, capturePm2Environment, captureCurrentEnvironment, makeInspector, inspectLocked, release };

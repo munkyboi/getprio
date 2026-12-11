@@ -4,8 +4,21 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { measureEffectiveEnvironment, capturePm2Environment, captureCurrentEnvironment, release } = require('../production-release-launcher.cjs');
+const { measureEffectiveEnvironment, capturePm2Environment, captureCurrentEnvironment, makeInspector, release } = require('../production-release-launcher.cjs');
 const parse = (text) => Object.fromEntries(text.trim().split('\n').filter(Boolean).map((line) => line.split('=')));
+
+test('locked inspection checks boundary before configuration and accepts verified input', () => {
+  const events = [];
+  const verify = (_, fd) => { events.push('lock'); if (fd !== 4) throw new Error('invalid lock'); };
+  const capture = () => { events.push('capture'); return { secret: 'never returned' }; };
+  const check = () => events.push('check');
+  const inspect = makeInspector(verify, capture, check);
+  assert.throws(() => inspect(null, -1, parse), /invalid lock/);
+  assert.deepEqual(events, ['lock']);
+  events.length = 0;
+  assert.equal(inspect(null, 4, parse), 'verified-current-configuration');
+  assert.deepEqual(events, ['lock', 'capture', 'check']);
+});
 
 test('measures inherited and overriding local file precedence', () => {
   const root = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'getprio-env-test-'));
