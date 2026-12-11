@@ -37,7 +37,7 @@ function verifyNamespace(name, run = systemRunner) {
     const rules = parseArray(run(['-j', family, '-n', name, 'rule', 'show']));
     const expected = family === '-4' ? [[0, 'local'], [32766, 'main'], [32767, 'default']] : [[0, 'local'], [32766, 'main']];
     if (rules.length !== expected.length || rules.some((rule, index) =>
-      Object.keys(rule).sort().join(',') !== 'priority,src,table' || rule.src !== 'all' ||
+      Object.keys(rule).length !== 3 || !['priority', 'src', 'table'].every((key) => Object.hasOwn(rule, key)) || rule.src !== 'all' ||
       rule.priority !== expected[index][0] || rule.table !== expected[index][1])) throw new Error('Sandbox network is not isolated');
   }
   return true;
