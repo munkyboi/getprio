@@ -145,7 +145,7 @@ function inspectSourceAndCandidateLocked({ context, lockFd, parse, candidateRoot
 // non-cooperating writers. This function is unmounted and not an authorization.
 function makeTransaction({ preflightCheck, capture, measure, inventory, prepare, backendPrepare, makeBackend, apply }) {
   return (request) => {
-    const { context, lockFd, parse, candidateRoot, candidateInherited, old, target, schemaRequest } = request;
+    const { context, lockFd, parse, candidateRoot, candidateInherited } = request;
     const match = /^static-stage\.([a-f0-9]{24})$/.exec(path.basename(context?.stage || ''));
     if (!match) throw new Error('Invalid transaction request');
     preflightCheck(request);
