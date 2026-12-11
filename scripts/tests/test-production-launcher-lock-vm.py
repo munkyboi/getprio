@@ -54,9 +54,9 @@ if not re.fullmatch(r'/tmp/getprio-release-compose-input-[A-Za-z0-9]+', raw_inpu
     raise SystemExit('private input path required')
 inputs = pathlib.Path(raw_inputs)
 pins = {
-    'production-release-launcher.cjs':'b527976f76a1b42adb63d6fa5afad8d6e833b80a694c4270500b2ec65f3c9530',
+    'production-release-launcher.cjs':'1c3e210d32d252ab3bd2b208332e4f52a2de444506a4f6e76aa948ede9e01a3a',
     'production-static-transaction.cjs':'1d05bd8938c18e2a05fd8eaac9fcfbf07862dac2d76a8bedfe1d17476a729644',
-    'production-backend-adapter.py':'96428291d267c10a5d9951f1121142c3c06b83029ba847136e73300c8b47fcec',
+    'production-backend-adapter.py':'dec6dee2d7f322ef3f42bef5a4e52f68acf7cdfdaee76455c18ba38333a43df5',
     'production-release-pm2.py':'741924147218b138e544143dd6c96c5e6b197efab44cad3c505d5285f6356a1d',
     'production-backend-bridge.cjs':'447c66b0d83936a8ab6d9879c0b367d10f107517b83849050135f976c6b4c481',
     'production-release-coordinator.cjs':'3bd75d1bf23ad3c136fa0fe67d1cb8073cb97afe53ca9f2fb732d64473cc598f',
@@ -228,6 +228,11 @@ const id='a'.repeat(24),fd=Number(process.env.GETPRIO_RUNTIME_LOCK_FD);
 const context={root:'/var/www/getprio',stage:'/root/getprio-runtime-lock/static-stage.'+id,state:'/root/getprio-runtime-lock/static-state.'+id};
 const parse=(text)=>Object.fromEntries(text.trim().split('\n').filter(Boolean).map(line=>{const i=line.indexOf('=');return [line.slice(0,i),line.slice(i+1)]}));
 if(l.inspectLocked(context,fd,parse)!=='verified-current-configuration')throw Error('inspection failed');
+const fs=require('node:fs'),root='/root/candidate-config';fs.mkdirSync(root,{mode:0o700});fs.mkdirSync(root+'/backend',{mode:0o700});fs.copyFileSync('/var/www/getprio/.env',root+'/.env');fs.chmodSync(root+'/.env',0o600);
+const inherited=l.capturePm2Environment();
+if(l.inspectCandidateLocked(context,fd,parse,root,inherited)!=='verified-candidate-configuration')throw Error('candidate inspection failed');
+fs.writeFileSync(root+'/backend/.env.local','GOOGLE_CLIENT_SECRET=synthetic-drift\n',{mode:0o600});
+try { l.inspectCandidateLocked(context,fd,parse,root,inherited); throw Error('drift accepted'); } catch(e) { if(e.message!=='Effective OAuth configuration changed; refusing deployment')throw e; }
 try { l.release(); throw Error('release permitted'); } catch(e) { if(e.message!=='Release integration incomplete')throw e; }
 '''
     result = subprocess.run(['/usr/bin/python3','-I',str(lock / 'getprio-runtime-lock.py'),'--lock-file',str(lock / 'writer.lock'),'--timeout','5','--','/usr/bin/node','-e',script], env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=240)

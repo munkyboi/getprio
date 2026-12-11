@@ -68,6 +68,18 @@ class BackendAdapter(unittest.TestCase):
         self.assertFalse(self.runtime.stopped)
         self.assertEqual((self.source / 'app.js').read_text(), 'old source')
 
+    def test_post_restart_environment_drift_retains_uncertain_state(self):
+        anchor = self.prepare()
+        original_start = self.runtime.start_and_verify
+        def start_with_drift():
+            original_start()
+            self.runtime.snapshot_digest = lambda: 'b' * 64
+        self.runtime.start_and_verify = start_with_drift
+        with self.assertRaisesRegex(RuntimeError, 'post-restart configuration changed'):
+            self.apply(anchor)
+        self.assertTrue((self.state / 'old-src/app.js').exists())
+        self.assertFalse((self.state / 'complete').exists())
+
     def test_symlinked_backend_refused(self):
         self.backend.rename(self.root / 'elsewhere')
         self.backend.symlink_to(self.root / 'elsewhere', target_is_directory=True)
