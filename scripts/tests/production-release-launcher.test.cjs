@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { measureEffectiveEnvironment } = require('../production-release-launcher.cjs');
+const { measureEffectiveEnvironment, capturePm2Environment, captureCurrentEnvironment, release } = require('../production-release-launcher.cjs');
 const parse = (text) => Object.fromEntries(text.trim().split('\n').filter(Boolean).map((line) => line.split('=')));
 
 test('measures inherited and overriding local file precedence', () => {
@@ -16,6 +16,26 @@ test('measures inherited and overriding local file precedence', () => {
     const result = measureEffectiveEnvironment(root, { GOOGLE: 'inherited' }, parse, process.getuid());
     assert.equal(result.GOOGLE, 'local');
     assert.equal(result.FACEBOOK, 'root');
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('captures only nested inherited PM2 strings and refuses unexpected process identity', () => {
+  const row = { name: 'getprio-api', pid: 42, pm2_env: { pm_cwd: '/var/www/getprio', pm_exec_path: '/usr/bin/bash', args: ['-c', 'npm --workspace backend run start'], status: 'online', env: { SECRET: 'value', NONSTRING: 42 } } };
+  const spawn = () => ({ status: 0, stdout: JSON.stringify([row]) });
+  assert.deepEqual(capturePm2Environment(spawn), { SECRET: 'value' });
+  assert.throws(() => capturePm2Environment(() => ({ status: 0, stdout: JSON.stringify([row, row]) })), /identity/);
+  assert.throws(() => release(), /incomplete/);
+});
+
+test('combines PM2 inherited environment with protected local overrides', () => {
+  const root = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'getprio-env-test-'));
+  try {
+    fs.mkdirSync(path.join(root, 'backend'));
+    fs.writeFileSync(path.join(root, 'backend/.env.local'), 'GOOGLE=local\n', { mode: 0o600 });
+    const row = { name: 'getprio-api', pid: 42, pm2_env: { pm_cwd: '/var/www/getprio', pm_exec_path: '/usr/bin/bash', args: ['-c', 'npm --workspace backend run start'], status: 'online', env: { GOOGLE: 'pm2', FACEBOOK: 'pm2' } } };
+    const env = captureCurrentEnvironment(root, parse, () => ({ status: 0, stdout: JSON.stringify([row]) }), process.getuid());
+    assert.equal(env.GOOGLE, 'local');
+    assert.equal(env.FACEBOOK, 'pm2');
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 

@@ -4,6 +4,7 @@
 // inherited environment and keep writers frozen throughout the release.
 const fs = require('node:fs');
 const path = require('node:path');
+const { spawnSync } = require('node:child_process');
 const { effectiveEnvironment } = require('./production-deploy-preflight.cjs');
 
 function readProtectedFile(file, rootUid, parse) {
@@ -32,4 +33,32 @@ function measureEffectiveEnvironment(root, inherited, parse, rootUid = 0) {
   const values = names.map((name) => readProtectedFile(path.join(root, name), rootUid, parse));
   return effectiveEnvironment(inherited, values);
 }
-module.exports = { measureEffectiveEnvironment };
+function pm2InheritedEnvironment(rows) {
+  if (!Array.isArray(rows) || rows.length !== 1 || rows[0]?.name !== 'getprio-api') throw new Error('PM2 identity mismatch');
+  const app = rows[0], meta = app.pm2_env;
+  if (!meta || meta.pm_cwd !== '/var/www/getprio' || meta.pm_exec_path !== '/usr/bin/bash' ||
+      JSON.stringify(meta.args) !== JSON.stringify(['-c', 'npm --workspace backend run start']) ||
+      meta.status !== 'online' || !Number.isSafeInteger(app.pid) || app.pid <= 0 ||
+      !meta.env || typeof meta.env !== 'object' || Array.isArray(meta.env)) throw new Error('PM2 identity mismatch');
+  return Object.fromEntries(Object.entries(meta.env).filter(([, value]) => typeof value === 'string'));
+}
+
+// Read only. Executable/module closure and writer freeze must be authenticated
+// by the caller before this function is connected to an active release.
+function capturePm2Environment(spawn = spawnSync) {
+  const result = spawn('/usr/lib/node_modules/pm2/bin/pm2', ['jlist'], {
+    env: { PATH: '/usr/bin:/bin', HOME: '/root', PM2_HOME: '/root/.pm2' },
+    encoding: 'utf8', timeout: 20000, maxBuffer: 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore'],
+  });
+  if (result.error || result.signal || result.status !== 0 || typeof result.stdout !== 'string') throw new Error('PM2 snapshot unavailable');
+  return pm2InheritedEnvironment(JSON.parse(result.stdout));
+}
+
+function captureCurrentEnvironment(root, parse, spawn = spawnSync, rootUid = 0) {
+  return measureEffectiveEnvironment(root, capturePm2Environment(spawn), parse, rootUid);
+}
+
+// No release is permitted until artifact provenance, candidate configuration,
+// database identity and runtime-lock integration are connected and verified.
+function release() { throw new Error('Release integration incomplete'); }
+module.exports = { measureEffectiveEnvironment, pm2InheritedEnvironment, capturePm2Environment, captureCurrentEnvironment, release };
