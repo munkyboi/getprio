@@ -1,0 +1,45 @@
+'use strict';
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { measureEffectiveEnvironment } = require('../production-release-launcher.cjs');
+const parse = (text) => Object.fromEntries(text.trim().split('\n').filter(Boolean).map((line) => line.split('=')));
+
+test('measures inherited and overriding local file precedence', () => {
+  const root = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'getprio-env-test-'));
+  try {
+    fs.mkdirSync(path.join(root, 'backend'));
+    fs.writeFileSync(path.join(root, '.env'), 'GOOGLE=file\nFACEBOOK=root\n', { mode: 0o600 });
+    fs.writeFileSync(path.join(root, 'backend/.env.local'), 'GOOGLE=local\n', { mode: 0o600 });
+    const result = measureEffectiveEnvironment(root, { GOOGLE: 'inherited' }, parse, process.getuid());
+    assert.equal(result.GOOGLE, 'local');
+    assert.equal(result.FACEBOOK, 'root');
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('rejects symlinks and files readable by other users', () => {
+  const root = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'getprio-env-test-'));
+  try {
+    fs.mkdirSync(path.join(root, 'backend'));
+    fs.writeFileSync(path.join(root, '.env'), 'A=b', { mode: 0o644 });
+    assert.throws(() => measureEffectiveEnvironment(root, {}, parse, process.getuid()), /Unsafe/);
+    fs.unlinkSync(path.join(root, '.env'));
+    fs.symlinkSync('/etc/passwd', path.join(root, '.env'));
+    assert.throws(() => measureEffectiveEnvironment(root, {}, parse, process.getuid()));
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('rejects unsafe or symlinked backend directory', () => {
+  const root = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'getprio-env-test-'));
+  try {
+    const backend = path.join(root, 'backend');
+    fs.mkdirSync(backend, { mode: 0o777 });
+    fs.chmodSync(backend, 0o777);
+    assert.throws(() => measureEffectiveEnvironment(root, {}, parse, process.getuid()), /Unsafe/);
+    fs.rmdirSync(backend);
+    fs.symlinkSync(fs.realpathSync(os.tmpdir()), backend);
+    assert.throws(() => measureEffectiveEnvironment(root, {}, parse, process.getuid()), /Unsafe/);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
