@@ -7,6 +7,7 @@ on:
       - 'scripts/production-backend-adapter.py'
       - 'scripts/production-backend-bridge.cjs'
       - 'scripts/production-release-coordinator.cjs'
+      - 'scripts/production-release-launcher.cjs'
       - 'scripts/production-release-pm2.py'
       - 'scripts/production-static-transaction.cjs'
       - 'scripts/maintenance-622-bounded.py'
@@ -14,6 +15,7 @@ on:
       - 'scripts/tests/test-production-release-pm2.py'
       - 'scripts/tests/production-backend-bridge.test.cjs'
       - 'scripts/tests/production-release-coordinator.test.cjs'
+      - 'scripts/tests/production-release-launcher.test.cjs'
       - 'scripts/production-schema-check.cjs'
       - 'scripts/production-stage-verifier.py'
       - 'scripts/tests/production-schema-check.test.cjs'
@@ -41,7 +43,7 @@ jobs:
         run: node --test scripts/tests/production-deploy-preflight.test.cjs
       - name: Run release transaction fixture tests
         run: |
-          node --test scripts/tests/production-backend-bridge.test.cjs scripts/tests/production-release-coordinator.test.cjs
+          node --test scripts/tests/production-backend-bridge.test.cjs scripts/tests/production-release-coordinator.test.cjs scripts/tests/production-release-launcher.test.cjs
           python3 scripts/tests/test-production-backend-adapter.py
           python3 scripts/tests/test-production-release-pm2.py
           python3 scripts/tests/production-stage-verifier.test.py

@@ -228,6 +228,10 @@ def apply_fixture(root, state, anchor, runtime, *, validate_fixture):
     _move(state, candidate.name, 'src')
     _phase(state, 'start-intent')
     runtime.start_and_verify()
+    # A plain PM2 restart must retain the inherited environment that was
+    # authenticated before the swap; an uncertain result retains pending state.
+    if _dotenv(root) != manifest['dotenv'] or runtime.snapshot_digest() != manifest['runtime']:
+        raise RuntimeError('post-restart configuration changed; retain pending state')
     if runtime.ready('candidate'):
         _phase(state, 'complete')
         return 'released'
