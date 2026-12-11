@@ -1,4 +1,6 @@
 import importlib.util
+import io
+import json
 import pathlib
 import subprocess
 import tempfile
@@ -12,6 +14,47 @@ spec.loader.exec_module(release)
 
 
 class ChangedDependencyIntegration(unittest.TestCase):
+    def test_cli_checks_lock_then_dependency_and_fixed_stage(self):
+        request = {'id': 'a' * 24, 'old': 'b' * 40, 'new': 'c' * 40}
+        events = []
+        with mock.patch.object(release.sys, 'stdin', io.TextIOWrapper(io.BytesIO(json.dumps(request).encode()))), \
+             mock.patch.object(release, '_locked_production', side_effect=lambda: events.append('lock')), \
+             mock.patch.object(release, 'assert_dependency_manifests_unchanged', side_effect=lambda *args: events.append('deps')), \
+             mock.patch.object(release, 'assert_staged_backend_matches', side_effect=lambda *args: events.append(('stage', args[2]))), \
+             mock.patch.object(release, 'assert_staged_schema_matches', side_effect=lambda *args: events.append(('schema', args[2]))), \
+             mock.patch('builtins.print') as output:
+            release.main()
+        self.assertEqual(events, ['lock', 'deps', ('stage', pathlib.Path('/var/www/getprio/backend/.release-stage.' + 'a' * 24)), ('schema', pathlib.Path('/var/www/getprio/backend/.release-schema.' + 'a' * 24))])
+        output.assert_called_once_with('verified')
+
+    def test_schema_stage_refuses_modified_migration_and_missing_script(self):
+        with tempfile.TemporaryDirectory(prefix='getprio-schema-stage-') as directory:
+            root = pathlib.Path(directory).resolve() / 'repo'
+            root.mkdir()
+            def git(*args):
+                return subprocess.check_output(['/usr/bin/git', '-C', str(root), *args], stderr=subprocess.DEVNULL, text=True).strip()
+            git('init', '-q'); git('config', 'user.email', 'fixture@example.invalid'); git('config', 'user.name', 'Fixture')
+            names = ('scripts/production-schema-check.cjs', 'scripts/production-deploy-preflight.cjs', 'database/migrations/001.sql')
+            for name in names:
+                file = root / name; file.parent.mkdir(parents=True, exist_ok=True); file.write_text('fixture\n')
+            git('add', '.'); git('commit', '-qm', 'fixture'); commit = git('rev-parse', 'HEAD')
+            stage = pathlib.Path(directory).resolve() / 'stage'; stage.mkdir()
+            for name in names:
+                file = stage / name; file.parent.mkdir(parents=True, exist_ok=True); file.write_text('fixture\n')
+            release.assert_staged_schema_matches(root, commit, stage)
+            (stage / names[-1]).write_text('tampered\n')
+            with self.assertRaisesRegex(ValueError, 'does not match'): release.assert_staged_schema_matches(root, commit, stage)
+            (stage / names[-1]).write_text('fixture\n'); (stage / names[0]).unlink()
+            with self.assertRaisesRegex(ValueError, 'incomplete'): release.assert_staged_schema_matches(root, commit, stage)
+
+    def test_cli_rejects_invalid_request_before_lock(self):
+        for raw in (b'{"id":"../../outside","old":"b","new":"c"}',
+                    b'{"id":"a","id":"b","old":"c","new":"d"}', b'{' + b'x' * 1025):
+            with self.subTest(raw=raw), mock.patch.object(release.sys, 'stdin', io.TextIOWrapper(io.BytesIO(raw))), \
+                 mock.patch.object(release, '_locked_production') as guard:
+                with self.assertRaises(ValueError): release.main()
+                guard.assert_not_called()
+
     def test_untrusted_git_entry_is_rejected(self):
         with mock.patch.object(release.os, 'lstat', return_value=mock.Mock(st_uid=99, st_mode=0o100755)):
             with self.assertRaisesRegex(ValueError, 'unsafe system Git entry'):

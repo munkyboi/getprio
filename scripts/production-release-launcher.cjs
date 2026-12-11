@@ -5,8 +5,11 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
+const crypto = require('node:crypto');
 const preflight = require('./production-deploy-preflight.cjs');
 const staticTransaction = require('./production-static-transaction.cjs');
+const coordinator = require('./production-release-coordinator.cjs');
+const backendBridge = require('./production-backend-bridge.cjs');
 
 function readProtectedFile(file, rootUid, parse) {
   let fd;
@@ -59,6 +62,35 @@ function captureCurrentEnvironment(root, parse, spawn = spawnSync, rootUid = 0) 
   return measureEffectiveEnvironment(root, capturePm2Environment(spawn), parse, rootUid);
 }
 
+function verifyStagedSource(lockFd, id, old, target, spawn = spawnSync) {
+  if (!Number.isSafeInteger(lockFd) || lockFd < 3 || lockFd > 1024 ||
+      !/^[a-f0-9]{24}$/.test(id || '') || !/^[a-f0-9]{40}$/.test(old || '') || !/^[a-f0-9]{40}$/.test(target || '')) throw new Error('Invalid staged source request');
+  const descriptors = Array.from({ length: lockFd + 1 }, () => 'ignore');
+  descriptors[0] = 'pipe'; descriptors[1] = 'pipe'; descriptors[2] = 'ignore'; descriptors[lockFd] = lockFd;
+  const result = spawn('/usr/bin/python3', ['-I', '/root/getprio-runtime-lock/production-stage-verifier.py'], {
+    input: JSON.stringify({ id, old, new: target }), encoding: 'utf8', timeout: 120000, maxBuffer: 1024,
+    env: { PATH: '/usr/bin:/bin', HOME: '/root', GETPRIO_RUNTIME_LOCK_FD: String(lockFd) }, stdio: descriptors,
+  });
+  if (result.error || result.signal || result.status !== 0 || result.stdout !== 'verified\n') throw new Error('Staged source verification unavailable');
+  return 'verified';
+}
+
+// The caller must first authenticate the staged schema script, dependency
+// closure, database baseline and secret-free runtime boundary. This bridge is
+// deliberately unmounted and is not a release authorization.
+function verifySchemaChild(id, request, spawn = spawnSync) {
+  if (!/^[a-f0-9]{24}$/.test(id || '') || !request || request.id !== id) throw new Error('Invalid schema request');
+  const input = JSON.stringify(request);
+  if (Buffer.byteLength(input) > 65536) throw new Error('Invalid schema request');
+  const program = '/var/www/getprio/backend/.release-schema.' + id + '/scripts/production-schema-check.cjs';
+  const result = spawn('/usr/bin/setpriv', ['--reuid=65534', '--regid=65534', '--clear-groups', '/usr/bin/node', program], {
+    input, encoding: 'utf8', timeout: 20000, maxBuffer: 1024,
+    env: { PATH: '/usr/bin:/bin', HOME: '/nonexistent' }, stdio: ['pipe', 'pipe', 'ignore'],
+  });
+  if (result.error || result.signal || result.status !== 0 || result.stdout !== 'OK\n') throw new Error('Schema verification unavailable');
+  return 'verified';
+}
+
 // This read-only inspection cannot authorize a release. The trusted caller must
 // authenticate the executable/parser closure and freeze all non-locking writers.
 function makeInspector(verify, capture, check) {
@@ -95,7 +127,41 @@ function inspectCandidateLocked(context, lockFd, parse, candidateRoot, candidate
   )(context, lockFd);
 }
 
+// The caller must bind both commit IDs and the candidate configuration to the
+// trusted release request and keep writers frozen; this is not authorization.
+function inspectSourceAndCandidateLocked({ context, lockFd, parse, candidateRoot, candidateInherited, old, target, schemaRequest }) {
+  staticTransaction.verifyProductionBoundary(context, lockFd);
+  const match = /^static-stage\.([a-f0-9]{24})$/.exec(path.basename(context.stage));
+  if (!match) throw new Error('Invalid staged source request');
+  verifyStagedSource(lockFd, match[1], old, target);
+  inspectCandidateLocked(context, lockFd, parse, candidateRoot, candidateInherited);
+  verifySchemaChild(match[1], schemaRequest);
+  staticTransaction.verifyProductionBoundary(context, lockFd);
+  return 'verified-release-preflight';
+}
+
+// A verified caller must bind commits, staged configuration, parser/module
+// closure and database baseline to the actual deployment request and freeze
+// non-cooperating writers. This function is unmounted and not an authorization.
+function makeTransaction({ preflightCheck, capture, measure, inventory, prepare, backendPrepare, makeBackend, apply }) {
+  return (request) => {
+    const { context, lockFd, parse, candidateRoot, candidateInherited } = request;
+    const match = /^static-stage\.([a-f0-9]{24})$/.exec(path.basename(context?.stage || ''));
+    if (!match) throw new Error('Invalid transaction request');
+    preflightCheck(request);
+    const current = capture('/var/www/getprio', parse);
+    const candidate = measure(candidateRoot, candidateInherited, parse);
+    const digest = crypto.createHash('sha256').update(JSON.stringify(inventory(context))).digest('hex');
+    const anchor = prepare({ context, lockFd, inventoryDigest: digest, effectiveBefore: current, effectiveAfter: candidate });
+    const backendAnchor = backendPrepare('prepare', { lockFd, id: match[1] });
+    return apply({ context, lockFd, anchor, backend: makeBackend({ lockFd, id: match[1], anchor: backendAnchor }) });
+  };
+}
+const runTransaction = makeTransaction({ preflightCheck: inspectSourceAndCandidateLocked, capture: captureCurrentEnvironment,
+  measure: measureEffectiveEnvironment, inventory: staticTransaction.stagedInventory, prepare: coordinator.prepare,
+  backendPrepare: backendBridge.invoke, makeBackend: backendBridge.backendAdapter, apply: coordinator.apply });
+
 // No release is permitted until artifact provenance, candidate configuration,
 // database identity and runtime-lock integration are connected and verified.
 function release() { throw new Error('Release integration incomplete'); }
-module.exports = { measureEffectiveEnvironment, pm2InheritedEnvironment, capturePm2Environment, captureCurrentEnvironment, makeInspector, inspectLocked, makeCandidateInspector, inspectCandidateLocked, release };
+module.exports = { measureEffectiveEnvironment, pm2InheritedEnvironment, capturePm2Environment, captureCurrentEnvironment, verifyStagedSource, verifySchemaChild, makeInspector, inspectLocked, makeCandidateInspector, inspectCandidateLocked, inspectSourceAndCandidateLocked, makeTransaction, runTransaction, release };
