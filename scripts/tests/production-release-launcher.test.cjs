@@ -4,7 +4,8 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { measureEffectiveEnvironment, capturePm2Environment, captureCurrentEnvironment, makeInspector, release } = require('../production-release-launcher.cjs');
+const { measureEffectiveEnvironment, capturePm2Environment, captureCurrentEnvironment, makeInspector, makeCandidateInspector, release } = require('../production-release-launcher.cjs');
+const preflight = require('../production-deploy-preflight.cjs');
 const parse = (text) => Object.fromEntries(text.trim().split('\n').filter(Boolean).map((line) => line.split('=')));
 
 test('locked inspection checks boundary before configuration and accepts verified input', () => {
@@ -18,6 +19,16 @@ test('locked inspection checks boundary before configuration and accepts verifie
   events.length = 0;
   assert.equal(inspect(null, 4, parse), 'verified-current-configuration');
   assert.deepEqual(events, ['lock', 'capture', 'check']);
+});
+
+test('candidate inspection detects OAuth drift after lock verification', () => {
+  const events = [];
+  const base = { JWT_SECRET: 'x'.repeat(32), LEGACY_SHARED_SECRET_COMPATIBILITY: 'true', GOOGLE_CLIENT_SECRET: 'original' };
+  const inspect = makeCandidateInspector(() => events.push('lock'), () => base, () => ({ ...base, GOOGLE_CLIENT_SECRET: 'changed' }), preflight.assertLegacyConfig, preflight.assertOAuthConfigPreserved);
+  assert.throws(() => inspect({}, 4), /OAuth configuration changed/);
+  assert.deepEqual(events, ['lock']);
+  const unchanged = makeCandidateInspector(() => {}, () => base, () => ({ ...base }), preflight.assertLegacyConfig, preflight.assertOAuthConfigPreserved);
+  assert.equal(unchanged({}, 4), 'verified-candidate-configuration');
 });
 
 test('measures inherited and overriding local file precedence', () => {

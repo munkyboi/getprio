@@ -71,7 +71,31 @@ function makeInspector(verify, capture, check) {
 }
 const inspectLocked = makeInspector(staticTransaction.verifyProductionBoundary, captureCurrentEnvironment, preflight.assertLegacyConfig);
 
+// The trusted caller must derive both snapshots from authenticated inputs and
+// prove the restart uses the candidate snapshot. This check alone does not
+// authorize a release.
+function makeCandidateInspector(verify, before, after, checkLegacy, checkOAuth) {
+  return (context, lockFd) => {
+    verify(context, lockFd);
+    const current = before();
+    const candidate = after();
+    checkLegacy(candidate);
+    checkOAuth(current, candidate);
+    return 'verified-candidate-configuration';
+  };
+}
+
+function inspectCandidateLocked(context, lockFd, parse, candidateRoot, candidateInherited) {
+  return makeCandidateInspector(
+    staticTransaction.verifyProductionBoundary,
+    () => captureCurrentEnvironment('/var/www/getprio', parse),
+    () => measureEffectiveEnvironment(candidateRoot, candidateInherited, parse),
+    preflight.assertLegacyConfig,
+    preflight.assertOAuthConfigPreserved,
+  )(context, lockFd);
+}
+
 // No release is permitted until artifact provenance, candidate configuration,
 // database identity and runtime-lock integration are connected and verified.
 function release() { throw new Error('Release integration incomplete'); }
-module.exports = { measureEffectiveEnvironment, pm2InheritedEnvironment, capturePm2Environment, captureCurrentEnvironment, makeInspector, inspectLocked, release };
+module.exports = { measureEffectiveEnvironment, pm2InheritedEnvironment, capturePm2Environment, captureCurrentEnvironment, makeInspector, inspectLocked, makeCandidateInspector, inspectCandidateLocked, release };
