@@ -14,6 +14,14 @@ spec.loader.exec_module(release)
 
 
 class ChangedDependencyIntegration(unittest.TestCase):
+    def test_refuses_changed_startup_and_environment_loaders(self):
+        for name in release.LOADER_PATHS:
+            with self.subTest(path=name), mock.patch.object(release, 'git_changed_paths', return_value=[name]):
+                with self.assertRaisesRegex(ValueError, 'startup or environment loader changed'):
+                    release.assert_dependency_manifests_unchanged('/unused', 'a' * 40, 'b' * 40)
+        with mock.patch.object(release, 'git_changed_paths', return_value=['backend/src/routes/example.js']):
+            release.assert_dependency_manifests_unchanged('/unused', 'a' * 40, 'b' * 40)
+
     def test_cli_checks_lock_then_dependency_and_fixed_stage(self):
         request = {'id': 'a' * 24, 'old': 'b' * 40, 'new': 'c' * 40}
         events = []

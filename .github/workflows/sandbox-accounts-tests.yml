@@ -1,0 +1,20 @@
+name: Sandbox accounts tests
+
+on:
+  pull_request:
+    paths:
+      - 'scripts/getprio-sandbox-accounts.py'
+      - 'scripts/tests/test-getprio-sandbox-accounts.py'
+      - '.github/workflows/sandbox-accounts-tests.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 scripts/tests/test-getprio-sandbox-accounts.py

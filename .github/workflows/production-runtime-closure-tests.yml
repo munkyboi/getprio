@@ -1,0 +1,21 @@
+name: Production runtime closure tests
+on:
+  pull_request:
+    paths:
+      - 'scripts/production-runtime-closure.cjs'
+      - 'scripts/tests/production-runtime-closure.test.cjs'
+      - '.github/workflows/production-runtime-closure-tests.yml'
+permissions:
+  contents: read
+jobs:
+  closure-fixtures:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --test scripts/tests/production-runtime-closure.test.cjs

@@ -21,6 +21,8 @@ SOURCE_MISMATCH = 'staged source does not match commit'
 LOCK_NAMES = frozenset(('package-lock.json', 'npm-shrinkwrap.json', 'yarn.lock',
                         'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'bun.lock', 'bun.lockb', 'bunfig.toml',
                         '.npmrc', '.yarnrc', '.yarnrc.yml', '.pnp.cjs', '.pnp.loader.mjs', '.gitmodules'))
+LOADER_PATHS = frozenset(('backend/src/config/env.js', 'backend/src/config/env.ts',
+                          'backend/src/server.ts', 'backend/src/app.ts'))
 
 
 def dependency_control(path):
@@ -89,6 +91,8 @@ def assert_dependency_manifests_unchanged(repo, old, new):
     paths = git_changed_paths(repo, old, new)
     if any(dependency_control(path) for path in paths):
         raise ValueError('dependency manifests changed; constrained release refused')
+    if any(path in LOADER_PATHS for path in paths):
+        raise ValueError('startup or environment loader changed; constrained release refused')
 
 
 def _stage_root(stage):

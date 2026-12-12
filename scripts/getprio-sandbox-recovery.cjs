@@ -21,25 +21,51 @@ const readOnlySchema = () => {
   if (!match) throw new Error('Invalid recovery evidence');
   return match[1];
 };
-async function verifySandboxRecovery({ admin, production, target, receipt }) {
-  try {
-    const expected = ['clusterId','sandboxId','ownerId','runtimeId','productionId','productionRoleId'];
-    if (!receipt || expected.some(k => typeof receipt[k] !== 'string' || !/^[1-9]\d*$/.test(receipt[k])) ||
+function validateReceipt(receipt) {
+    const separate = receipt?.version === 2;
+    const expected = [ ...(separate ? ['sandboxClusterId','productionClusterId'] : ['clusterId']), 'sandboxId','ownerId','runtimeId','productionId','productionRoleId'];
+    if (!receipt || (receipt.version !== undefined && ![1,2].includes(receipt.version)) || expected.some(k => typeof receipt[k] !== 'string' || !/^[1-9]\d*$/.test(receipt[k])) ||
         !/^[a-f0-9]{64}$/.test(receipt.productionDatabaseFingerprint) || !/^[a-f0-9]{64}$/.test(receipt.productionRoleFingerprint)) throw new Error('Invalid recovery evidence');
-    const [a,p,t] = await Promise.all([admin.query(ident), production.query(ident), target.query(ident)]);
-    const ai=one(a), pi=one(p), ti=one(t);
-    if ([ai,pi,ti].some(x => x.cluster !== receipt.clusterId || x.replica !== false) || ai.name !== 'postgres' ||
-        ti.name !== 'getprio_sandbox' || ti.db !== receipt.sandboxId || ti.owner !== receipt.ownerId || pi.db !== receipt.productionId || ai.db === pi.db ||
-        ti.db === pi.db || fp(pi.cluster,pi.db) !== receipt.productionDatabaseFingerprint ||
+    if (separate && (!/^[a-f0-9]{64}$/.test(receipt.sandboxClusterFingerprint) ||
+        createHash('sha256').update(receipt.sandboxClusterId).digest('hex') !== receipt.sandboxClusterFingerprint ||
+        receipt.sandboxClusterId === receipt.productionClusterId)) throw new Error('Invalid recovery evidence');
+    return separate;
+}
+function validateIdentities(ai, pi, ti, receipt, separate) {
+    const sandboxCluster = separate ? receipt.sandboxClusterId : receipt.clusterId;
+    const productionCluster = separate ? receipt.productionClusterId : receipt.clusterId;
+    if ([ai,pi,ti].some(x => x.replica !== false) || ai.cluster !== sandboxCluster || ti.cluster !== sandboxCluster || pi.cluster !== productionCluster || ai.name !== 'postgres' ||
+        ti.name !== 'getprio_sandbox' || ti.db !== receipt.sandboxId || ti.owner !== receipt.ownerId || pi.db !== receipt.productionId ||
+        (!separate && (ai.db === pi.db || ti.db === pi.db)) || fp(pi.cluster,pi.db) !== receipt.productionDatabaseFingerprint ||
         fp(pi.cluster,receipt.productionRoleId) !== receipt.productionRoleFingerprint) throw new Error('Invalid recovery evidence');
-    const roles=one(await admin.query(`SELECT
+}
+async function validateRoles(admin, production, pi, receipt, separate) {
+    const roles=one(await admin.query(separate ? `SELECT
+      (SELECT oid::text FROM pg_catalog.pg_roles WHERE rolname='getprio_sandbox_owner' AND NOT (rolcanlogin OR rolsuper OR rolcreatedb OR rolcreaterole OR rolinherit OR rolreplication OR rolbypassrls)) AS owner,
+      (SELECT oid::text FROM pg_catalog.pg_roles WHERE rolname='getprio_sandbox_runtime' AND NOT (rolcanlogin OR rolsuper OR rolcreatedb OR rolcreaterole OR rolinherit OR rolreplication OR rolbypassrls)) AS runtime` : `SELECT
       (SELECT oid::text FROM pg_catalog.pg_roles WHERE rolname='getprio_sandbox_owner' AND NOT (rolcanlogin OR rolsuper OR rolcreatedb OR rolcreaterole OR rolinherit OR rolreplication OR rolbypassrls)) AS owner,
       (SELECT oid::text FROM pg_catalog.pg_roles WHERE rolname='getprio_sandbox_runtime' AND NOT (rolcanlogin OR rolsuper OR rolcreatedb OR rolcreaterole OR rolinherit OR rolreplication OR rolbypassrls)) AS runtime,
       has_database_privilege('getprio_sandbox_owner', $1, 'CONNECT') AS owner_prod_connect,
       has_database_privilege('getprio_sandbox_runtime', $1, 'CONNECT') AS runtime_prod_connect,
       pg_has_role('getprio_sandbox_owner', $2::oid, 'MEMBER') AS owner_prod_member,
-      pg_has_role('getprio_sandbox_runtime', $2::oid, 'MEMBER') AS runtime_prod_member`,[pi.name,receipt.productionRoleId]));
-    if (roles.owner !== receipt.ownerId || roles.runtime !== receipt.runtimeId || ['owner_prod_connect','runtime_prod_connect','owner_prod_member','runtime_prod_member'].some(k=>roles[k]!==false)) throw new Error('Invalid recovery evidence');
+      pg_has_role('getprio_sandbox_runtime', $2::oid, 'MEMBER') AS runtime_prod_member`, separate ? [] : [pi.name,receipt.productionRoleId]));
+    if (roles.owner !== receipt.ownerId || roles.runtime !== receipt.runtimeId ||
+        (!separate && ['owner_prod_connect','runtime_prod_connect','owner_prod_member','runtime_prod_member'].some(k=>roles[k]!==false))) throw new Error('Invalid recovery evidence');
+    if (separate) {
+      const productionRoles = one(await production.query(`SELECT
+        EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE oid=$1::oid) AS production_role,
+        EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname=ANY($2::text[])) AS sandbox_roles`,
+      [receipt.productionRoleId,['getprio_sandbox_owner','getprio_sandbox_runtime']]));
+      if (productionRoles.production_role !== true || productionRoles.sandbox_roles !== false) throw new Error('Invalid recovery evidence');
+    }
+}
+async function verifySandboxRecovery({ admin, production, target, receipt }) {
+  try {
+    const separate = validateReceipt(receipt);
+    const [a,p,t] = await Promise.all([admin.query(ident), production.query(ident), target.query(ident)]);
+    const ai=one(a), pi=one(p), ti=one(t);
+    validateIdentities(ai, pi, ti, receipt, separate);
+    await validateRoles(admin, production, pi, receipt, separate);
     const memberships=await admin.query(`SELECT member::text FROM pg_catalog.pg_auth_members WHERE member=ANY($1::oid[])`, [[receipt.ownerId,receipt.runtimeId]]);
     if (!memberships || !Array.isArray(memberships.rows) || memberships.rows.length) throw new Error('Invalid recovery evidence');
     const boundary=one(await target.query(`SELECT

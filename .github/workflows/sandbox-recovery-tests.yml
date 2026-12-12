@@ -4,6 +4,7 @@ on:
     paths:
       - 'scripts/getprio-sandbox-recovery.cjs'
       - 'scripts/tests/getprio-sandbox-recovery.test.cjs'
+      - 'scripts/tests/getprio-sandbox-recovery-separate-pg.test.cjs'
       - 'scripts/tests/test-getprio-sandbox-provision-operator-pg.py'
       - 'scripts/getprio-sandbox-provision-operator.py'
       - 'scripts/getprio-sandbox-provisioner.cjs'
@@ -27,6 +28,11 @@ jobs:
       - run: node --test scripts/tests/getprio-sandbox-recovery.test.cjs
       - run: sudo apt-get update && sudo apt-get install -y postgresql-16
       - run: npm ci --prefix backend --ignore-scripts
+      - run: node --test scripts/tests/getprio-sandbox-recovery-separate-pg.test.cjs
+        env:
+          NODE_PATH: ${{ github.workspace }}/backend/node_modules
+          GETPRIO_FIXTURE_PG_BIN: /usr/lib/postgresql/16/bin
+          REQUIRE_SANDBOX_FIXTURE_PG: '1'
       - run: python3 scripts/tests/test-getprio-sandbox-provision-operator-pg.py
         env:
           GETPRIO_RUN_PRIVATE_PG: '1'

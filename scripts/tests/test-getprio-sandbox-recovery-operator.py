@@ -44,6 +44,26 @@ class RecoveryReceipt(unittest.TestCase):
         raw = self.encode(dict(self.receipt,markerIno=True))
         with self.assertRaises(ValueError): operator.parse_receipt(raw,self.manifest,(1,2,3,True),self.helper)
 
+    def test_separate_receipt_binds_both_cluster_ids_and_sandbox_pin(self):
+        pin=hashlib.sha256(b'7').hexdigest()
+        manifest={**self.manifest,'clusterMode':'separate','sandboxClusterFingerprint':pin}
+        receipt={'version':2,'release':'b'*40,'sourceDigest':'a'*64,
+                 'productionDatabaseFingerprint':self.db,'productionRoleFingerprint':self.role,'markerDev':3,'markerIno':4,
+                 'sandboxClusterId':'7','productionClusterId':'1','sandboxId':'2','ownerId':'4','runtimeId':'6',
+                 'productionId':'2','productionRoleId':'4','sandboxClusterFingerprint':pin}
+        calls=[]
+        def evidence(raw, mode, observed_pin): calls.append((json.loads(raw),mode,observed_pin))
+        helper=SimpleNamespace(PROD_DB=self.db,PROD_ROLE=self.role,validate_evidence=evidence)
+        self.assertEqual(operator.parse_receipt(self.encode(receipt),manifest,(1,2,3,4),helper),receipt)
+        self.assertEqual((calls[0][1],calls[0][2]),('separate',pin))
+        for invalid in (dict(receipt, sandboxClusterFingerprint='0'*64),dict(receipt,version=1),dict(receipt,markerIno=8)):
+            encoded = self.encode(invalid)
+            with self.assertRaises(ValueError): operator.parse_receipt(encoded,manifest,(1,2,3,4),helper)
+
+    def test_pinned_helper_matches_merged_provision_operator(self):
+        helper_path=path.parents[0]/'getprio-sandbox-provision-operator.py'
+        self.assertEqual(hashlib.sha256(helper_path.read_bytes()).hexdigest(),operator.HELPER_HASH)
+
     def test_private_lock_receipt_and_child_always_hold(self):
         with tempfile.TemporaryDirectory(prefix='sandbox-recovery-') as directory:
             root=pathlib.Path(directory).resolve(); (root/'scripts').mkdir(); lockdir=root/'lock'; lockdir.mkdir(); control=root/'control'; control.mkdir()

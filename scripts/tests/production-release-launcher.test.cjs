@@ -5,9 +5,26 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const crypto = require('node:crypto');
-const { measureEffectiveEnvironment, capturePm2Environment, captureCurrentEnvironment, verifyStagedSource, verifySchemaChild, makeInspector, makeCandidateInspector, makeTransaction, makeUploadTransaction, release } = require('../production-release-launcher.cjs');
+const { measureEffectiveEnvironment, capturePm2Environment, captureCurrentEnvironment, verifyStagedSource, verifySchemaChild, makeInspector, makeCandidateInspector, makeTransaction, makeUploadTransaction, makeSourceUploadTransaction, release } = require('../production-release-launcher.cjs');
 const preflight = require('../production-deploy-preflight.cjs');
 const parse = (text) => Object.fromEntries(text.trim().split('\n').filter(Boolean).map((line) => line.split('=')));
+
+test('source stage holds the writer lock before uploading and refuses uncertain results', () => {
+  const request = { context: { stage: '/root/getprio-runtime-lock/static-stage.' + 'a'.repeat(24) }, lockFd: 5, target: 'b'.repeat(40), expectedStaticDigest: 'c'.repeat(64) };
+  const events = [];
+  const run = makeSourceUploadTransaction((program, args, options) => {
+    events.push('source'); assert.equal(program, '/usr/bin/python3');
+    assert.deepEqual(args, ['-I', '/root/getprio-runtime-lock/production-source-stage.py', 'a'.repeat(24), request.target]);
+    assert.equal(options.stdio[5], 5); assert.equal(options.env.GETPRIO_RUNTIME_LOCK_FD, '5');
+    return { status: 0, stdout: 'verified\n' };
+  }, (value) => { events.push('upload'); assert.equal(value, request); return 'released'; });
+  assert.equal(run(request), 'released');
+  assert.deepEqual(events, ['source', 'upload']);
+  assert.throws(() => makeSourceUploadTransaction(() => ({ status: 1 }), () => assert.fail('must not upload'))(request), /retain pending/);
+  assert.throws(() => run({ ...request, target: 'bad' }), /Invalid/);
+  assert.throws(() => run({ ...request, expectedStaticDigest: 'bad' }), /Invalid/);
+  assert.throws(() => run({ ...request, context: { stage: '/tmp/static-stage.' + 'a'.repeat(24) } }), /Invalid/);
+});
 
 test('upload passes stdin and lock to receiver before transaction and stops on uncertainty', () => {
   const request = { context: { stage: '/root/getprio-runtime-lock/static-stage.' + 'a'.repeat(24) }, lockFd: 5, target: 'b'.repeat(40), expectedStaticDigest: 'c'.repeat(64) };
