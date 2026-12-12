@@ -39,6 +39,17 @@ function protectedRecords() {
   } finally { fs.closeSync(fd); }
 }
 
+function protectedOldCommit(file = path.join(LOCK, 'production-source-baseline.json'), owner = 0) {
+  const fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+  try {
+    const info = fs.fstatSync(fd);
+    if (!info.isFile() || info.uid !== owner || info.nlink !== 1 || (info.mode & 0o777) !== 0o600 || info.size > 256) throw new Error('Unsafe source baseline');
+    const raw = fs.readFileSync(fd, 'utf8').trim(), value = JSON.parse(raw);
+    if (!value || Object.keys(value).length !== 1 || !/^[a-f0-9]{40}$/.test(value.commit || '') || JSON.stringify(value) !== raw) throw new Error('Invalid source baseline');
+    return value.commit;
+  } finally { fs.closeSync(fd); }
+}
+
 function verifyBoundary(lockFd) {
   if (process.geteuid() !== 0 || !Number.isSafeInteger(lockFd) || lockFd < 3 || lockFd > 1024) throw new Error('Locked root required');
   for (const directory of ['/', '/root', LOCK, '/var', '/var/www', ROOT]) {
@@ -89,6 +100,7 @@ function makeCommand(deps) {
     const parse = deps.loadParser();
     const baseline = deps.baseline();
     const old = deps.old(target);
+    if (old !== deps.expectedOld()) throw new Error('Source baseline mismatch');
     const inherited = deps.inherited();
     const current = deps.current(inherited, parse);
     const request = entry.buildRequest({ id, target, digest, lockFd, old, current, inherited, parse, baseline });
@@ -98,7 +110,7 @@ function makeCommand(deps) {
 
 function command(args) {
   return makeCommand({ boundary: verifyBoundary, verifyClosure: () => closure.assertMatches(fixedRoots(), protectedRecords(), 0, WORKSPACES),
-    baseline: entry.readBaseline, old: oldCommit, inherited: launcher.capturePm2Environment,
+    baseline: entry.readBaseline, old: oldCommit, expectedOld: protectedOldCommit, inherited: launcher.capturePm2Environment,
     current: (inherited, parse) => launcher.measureEffectiveEnvironment(ROOT, inherited, parse),
     loadParser: () => require('/var/www/getprio/node_modules/dotenv').parse,
     release: launcher.sourceUploadTransaction })(args);
@@ -110,4 +122,4 @@ if (require.main === module) {
   console.error('Production release command remains held');
   process.exitCode = 1;
 }
-module.exports = { fixedRoots, protectedRecords, verifyBoundary, oldCommit, makeCommand, command };
+module.exports = { fixedRoots, protectedRecords, protectedOldCommit, verifyBoundary, oldCommit, makeCommand, command };
