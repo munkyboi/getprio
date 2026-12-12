@@ -11,6 +11,7 @@ on:
       - 'scripts/production-release-request.cjs'
       - 'scripts/production-static-artifact.cjs'
       - 'scripts/production-static-stage.py'
+      - 'scripts/production-source-stage.py'
       - 'scripts/production-release-pm2.py'
       - 'scripts/production-static-transaction.cjs'
       - 'scripts/maintenance-622-bounded.py'
@@ -24,6 +25,7 @@ on:
       - 'scripts/tests/production-deploy-workflow.test.cjs'
       - 'scripts/tests/production-static-transaction.test.cjs'
       - 'scripts/tests/test-production-static-stage.py'
+      - 'scripts/tests/test-production-source-stage.py'
       - '.github/workflows/deploy-digitalocean.yml'
       - 'scripts/production-schema-check.cjs'
       - 'scripts/production-stage-verifier.py'
@@ -55,6 +57,7 @@ jobs:
           node --test scripts/tests/production-backend-bridge.test.cjs scripts/tests/production-release-coordinator.test.cjs scripts/tests/production-release-launcher.test.cjs scripts/tests/production-release-request.test.cjs scripts/tests/production-static-artifact.test.cjs scripts/tests/production-static-transaction.test.cjs scripts/tests/production-deploy-workflow.test.cjs
           python3 scripts/tests/test-production-backend-adapter.py
           python3 scripts/tests/test-production-static-stage.py
+          python3 scripts/tests/test-production-source-stage.py
           python3 scripts/tests/test-production-release-pm2.py
           python3 scripts/tests/production-stage-verifier.test.py
           node --test scripts/tests/production-schema-check.test.cjs

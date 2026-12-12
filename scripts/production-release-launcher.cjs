@@ -162,7 +162,28 @@ const runTransaction = makeTransaction({ preflightCheck: inspectSourceAndCandida
   measure: measureEffectiveEnvironment, inventory: staticTransaction.stagedInventory, prepare: coordinator.prepare,
   backendPrepare: backendBridge.invoke, makeBackend: backendBridge.backendAdapter, apply: coordinator.apply });
 
+// The caller authenticates the request and all executable/staging closures.
+// The receiver consumes the archive directly from stdin while the caller keeps
+// the inherited lock, so large artifacts are not buffered in this process.
+function makeUploadTransaction(spawn, transaction) {
+  return (request) => {
+    const { context, lockFd, target, expectedStaticDigest } = request;
+    const match = /^static-stage\.([a-f0-9]{24})$/.exec(path.basename(context?.stage || ''));
+    if (!match || !Number.isSafeInteger(lockFd) || lockFd < 3 || lockFd > 1024 ||
+        !/^[a-f0-9]{40}$/.test(target || '') || !/^[a-f0-9]{64}$/.test(expectedStaticDigest || '')) throw new Error('Invalid upload request');
+    const descriptors = Array.from({ length: lockFd + 1 }, () => 'ignore');
+    descriptors[0] = 0; descriptors[1] = 'pipe'; descriptors[2] = 'ignore'; descriptors[lockFd] = lockFd;
+    const result = spawn('/usr/bin/python3', ['-I', '/root/getprio-runtime-lock/production-static-stage.py', match[1], target, expectedStaticDigest], {
+      env: { PATH: '/usr/bin:/bin', HOME: '/root', GETPRIO_RUNTIME_LOCK_FD: String(lockFd) },
+      encoding: 'utf8', timeout: 190000, maxBuffer: 1024, stdio: descriptors,
+    });
+    if (result.error || result.signal || result.status !== 0 || result.stdout !== 'verified\n') throw new Error('Static upload unavailable; retain pending state');
+    return transaction(request);
+  };
+}
+const uploadTransaction = makeUploadTransaction(spawnSync, runTransaction);
+
 // No release is permitted until artifact provenance, candidate configuration,
 // database identity and runtime-lock integration are connected and verified.
 function release() { throw new Error('Release integration incomplete'); }
-module.exports = { measureEffectiveEnvironment, pm2InheritedEnvironment, capturePm2Environment, captureCurrentEnvironment, verifyStagedSource, verifySchemaChild, makeInspector, inspectLocked, makeCandidateInspector, inspectCandidateLocked, inspectSourceAndCandidateLocked, makeTransaction, runTransaction, release };
+module.exports = { measureEffectiveEnvironment, pm2InheritedEnvironment, capturePm2Environment, captureCurrentEnvironment, verifyStagedSource, verifySchemaChild, makeInspector, inspectLocked, makeCandidateInspector, inspectCandidateLocked, inspectSourceAndCandidateLocked, makeTransaction, runTransaction, makeUploadTransaction, uploadTransaction, release };
