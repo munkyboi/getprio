@@ -40,7 +40,7 @@ function orderMigrationNames(names, dependencies = DEPENDENCIES) {
 
 function orderedMigrationFiles(directory) {
   return orderMigrationNames(fs.readdirSync(directory, {withFileTypes:true})
-    .filter(entry => entry.isFile() && entry.name.endsWith('.sql')).map(entry => entry.name))
+    .filter(entry => entry.isFile() && !entry.name.startsWith('._') && entry.name.endsWith('.sql')).map(entry => entry.name))
     .map(name => path.join(directory, name));
 }
 

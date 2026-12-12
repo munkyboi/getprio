@@ -2,6 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const os = require('node:os');
 const {DEPENDENCIES, orderMigrationNames, orderedMigrationFiles} = require('./helpers/migration-order.cjs');
 
 test('unrelated migrations retain lexical order and names are never rewritten', () => {
@@ -12,11 +13,20 @@ test('unrelated migrations retain lexical order and names are never rewritten', 
 test('real migration inventory orders every explicit prerequisite before its dependent, including final V4 constraint', () => {
   const directory=path.join(__dirname,'../database/migrations');
   const files=orderedMigrationFiles(directory),names=files.map(file=>path.basename(file));
-  assert.equal(names.length,fs.readdirSync(directory).filter(file=>file.endsWith('.sql')).length);
+  assert.equal(names.length,fs.readdirSync(directory).filter(file=>!file.startsWith('._')&&file.endsWith('.sql')).length);
   for(const [name,dependencies] of Object.entries(DEPENDENCIES))for(const dependency of dependencies)assert.ok(names.indexOf(dependency)<names.indexOf(name),`${dependency} precedes ${name}`);
   assert.ok(names.indexOf('20261017_selection_child_execution.sql')<names.indexOf('20261017_queue_service_configuration_v4.sql'));
   const unrelated=names.filter(name=>!Object.hasOwn(DEPENDENCIES,name)&&!Object.values(DEPENDENCIES).flat().includes(name));
   assert.deepEqual(unrelated,[...unrelated].sort());
+});
+test('ignores macOS AppleDouble sidecars while retaining actual SQL filenames', () => {
+  const directory=fs.mkdtempSync(path.join(os.tmpdir(),'getprio-migration-sidecar-'));
+  try {
+    fs.writeFileSync(path.join(directory,'001.sql'),'SELECT 1;');
+    fs.writeFileSync(path.join(directory,'._001.sql'),Buffer.from([0,5,22,7]));
+    fs.writeFileSync(path.join(directory,'.hidden.sql'),'SELECT 2;');
+    assert.deepEqual(orderedMigrationFiles(directory).map(file=>path.basename(file)),['.hidden.sql','001.sql']);
+  } finally { fs.rmSync(directory,{recursive:true,force:true}); }
 });
 test('missing prerequisite, cycle and duplicate names fail before producing an apply order', () => {
   assert.throws(()=>orderMigrationNames(['dependent.sql'],{'dependent.sql':['missing.sql']}),/requires missing file/);
