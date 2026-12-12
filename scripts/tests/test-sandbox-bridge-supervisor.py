@@ -33,8 +33,8 @@ class BridgeSupervisor(unittest.TestCase):
                      patch.object(module.os, 'geteuid', return_value=0), patch.object(module.os, 'lstat', side_effect=root_lstat), \
                      patch.object(module.subprocess, 'Popen', Child), patch.object(module.time, 'monotonic', side_effect=lambda: next(clock)), \
                      patch.object(module.time, 'sleep'):
-                    with self.assertRaises(ValueError):
-                        with module.provision_bridge(helper=helper, fd=7, lock_identity=(1, 2, 3, 4), db_pid=88): self.fail('unexpected yield')
+                    context = module.provision_bridge(helper=helper, fd=7, lock_identity=(1, 2, 3, 4), db_pid=88)
+                    with self.assertRaises(ValueError): context.__enter__()
                     self.assertTrue(children[0].stopped)
                     self.assertFalse(directory.exists())
 
@@ -55,9 +55,10 @@ class BridgeSupervisor(unittest.TestCase):
             with patch.object(module, 'DIRECTORY', directory), patch.object(module, 'SOCKET', endpoint), \
                  patch.object(module.os, 'geteuid', return_value=0), patch.object(module.os, 'lstat', side_effect=root_lstat), \
                  patch.object(module.subprocess, 'Popen', Child):
-                with self.assertRaisesRegex(ValueError, 'socket changed'):
+                def replace_socket_and_fail():
                     with module.provision_bridge(helper=helper, fd=7, lock_identity=(1, 2, 3, 4), db_pid=88):
                         endpoint.unlink(); endpoint.write_text('replacement'); raise RuntimeError('callback failed')
+                with self.assertRaisesRegex(ValueError, 'socket changed'): replace_socket_and_fail()
                 self.assertTrue(children[0].stopped)
                 self.assertEqual(endpoint.read_text(), 'replacement')
 
@@ -77,8 +78,8 @@ class BridgeSupervisor(unittest.TestCase):
             with patch.object(module, 'DIRECTORY', directory), patch.object(module, 'SOCKET', endpoint), \
                  patch.object(module.os, 'geteuid', return_value=0), patch.object(module.os, 'lstat', side_effect=root_lstat), \
                  patch.object(module.subprocess, 'Popen', Child):
-                with self.assertRaisesRegex(ValueError, 'lock changed'):
-                    with module.provision_bridge(helper=helper, fd=7, lock_identity=(1, 2, 3, 4), db_pid=88): self.fail('unexpected yield')
+                context = module.provision_bridge(helper=helper, fd=7, lock_identity=(1, 2, 3, 4), db_pid=88)
+                with self.assertRaisesRegex(ValueError, 'lock changed'): context.__enter__()
                 self.assertTrue(children[0].stopped)
                 self.assertFalse(directory.exists())
 
