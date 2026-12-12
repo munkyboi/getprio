@@ -57,7 +57,8 @@ class RecoveryReceipt(unittest.TestCase):
         self.assertEqual(operator.parse_receipt(self.encode(receipt),manifest,(1,2,3,4),helper),receipt)
         self.assertEqual((calls[0][1],calls[0][2]),('separate',pin))
         for invalid in (dict(receipt, sandboxClusterFingerprint='0'*64),dict(receipt,version=1),dict(receipt,markerIno=8)):
-            with self.assertRaises(ValueError): operator.parse_receipt(self.encode(invalid),manifest,(1,2,3,4),helper)
+            encoded = self.encode(invalid)
+            with self.assertRaises(ValueError): operator.parse_receipt(encoded,manifest,(1,2,3,4),helper)
 
     def test_pinned_helper_matches_merged_provision_operator(self):
         helper_path=path.parents[0]/'getprio-sandbox-provision-operator.py'
