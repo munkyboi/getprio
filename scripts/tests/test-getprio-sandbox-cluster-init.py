@@ -25,7 +25,7 @@ class SandboxClusterInit(unittest.TestCase):
             with self.assertRaises(ValueError): module.parse_manifest(json.dumps(invalid))
         with self.assertRaises(ValueError): module.parse_manifest('{"release":"a","release":"b"}')
         self.assertEqual(module.cluster_id(b'Database system identifier: 123456\n'), '123456')
-        for invalid in (b'Database system identifier: 0\n', b'unrelated', b'x'*65537):
+        for invalid in (b'Database system identifier: 0\n', 'Database system identifier: 1١\n'.encode(), b'unrelated', b'x'*65537):
             with self.assertRaises(ValueError): module.cluster_id(invalid)
 
     def test_mocked_initializer_preserves_marker_and_does_not_expose_password(self):

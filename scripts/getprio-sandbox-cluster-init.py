@@ -27,6 +27,7 @@ SETPRIV = pathlib.Path('/usr/bin/setpriv')
 DASH = pathlib.Path('/usr/bin/dash')
 CAT = pathlib.Path('/usr/bin/cat')
 ACCOUNT = 'getprio-sandbox-db'
+INVALID_MANIFEST = 'invalid manifest'
 
 
 def bootstrap_guard():
@@ -56,17 +57,17 @@ def parse_manifest(raw):
     value = json.loads(raw, object_pairs_hook=unique_pairs)
     keys = {'sourceDigest', 'release', 'initdbSha256', 'controldataSha256', 'setprivSha256', 'dashSha256', 'catSha256', 'adminPassword'}
     if not isinstance(value, dict) or set(value) != keys or not all(isinstance(x, str) for x in value.values()):
-        raise ValueError('invalid manifest')
+        raise ValueError(INVALID_MANIFEST)
     for key in ('sourceDigest', 'initdbSha256', 'controldataSha256', 'setprivSha256', 'dashSha256', 'catSha256'):
-        if not re.fullmatch(r'[a-f0-9]{64}', value[key]): raise ValueError('invalid manifest')
+        if not re.fullmatch(r'[a-f0-9]{64}', value[key]): raise ValueError(INVALID_MANIFEST)
     if not re.fullmatch(r'[a-f0-9]{40}', value['release']) or not re.fullmatch(r'[A-Za-z0-9_-]{32,256}', value['adminPassword']):
-        raise ValueError('invalid manifest')
+        raise ValueError(INVALID_MANIFEST)
     return value
 
 
 def cluster_id(raw):
     if len(raw) > 65536: raise ValueError('invalid cluster evidence')
-    match = re.search(rb'^Database system identifier:\s*([1-9][0-9]{0,19})\s*$', raw, re.MULTILINE)
+    match = re.search(rb'^Database system identifier:\s*([1-9]\d{0,19})\s*$', raw, re.MULTILINE | re.ASCII)
     if not match: raise ValueError('invalid cluster evidence')
     return match.group(1).decode('ascii')
 
@@ -85,7 +86,7 @@ def run_initdb(args, password, env, lock_fd):
     if process.returncode != 0: raise ValueError('cluster initialization failed')
 
 
-def main():
+def validate_context():
     if os.geteuid() != 0 or sys.argv[1:] != ['--writers-independently-frozen']:
         raise ValueError('root and independent writer freeze required')
     if pathlib.Path(os.path.realpath(__file__)) != ROOT / 'scripts/getprio-sandbox-cluster-init.py':
@@ -94,7 +95,7 @@ def main():
     for directory in (BASE, MANIFEST.parent, INITDB.parent, SETPRIV.parent, helper.LOCK.parent): helper.ancestors(directory)
     helper.protected(MANIFEST.parent, True, private=True)
     fd_text = os.environ.get('GETPRIO_RUNTIME_LOCK_FD', '')
-    if not re.fullmatch(r'[1-9][0-9]*', fd_text): raise ValueError('inherited lock required')
+    if not re.fullmatch(r'[1-9]\d*', fd_text, flags=re.ASCII): raise ValueError('inherited lock required')
     fd = int(fd_text); lock_identity = helper.verify_lock(fd)
     if (helper.read_protected(helper.LOCK.parent / 'installation.complete', 128, private=True) != b'getprio-runtime-lock-v1\n' or
             os.path.lexists(helper.LOCK.parent / 'installation.pending')): raise ValueError('lock installation incomplete')
@@ -110,6 +111,11 @@ def main():
         raise ValueError('unsafe service account')
     receipt_path = MANIFEST.parent / 'cluster-init-receipt.json'
     if os.path.lexists(DATA) or os.path.lexists(receipt_path): raise ValueError('cluster already exists')
+    return helper, fd, lock_identity, manifest, account, receipt_path
+
+
+def main():
+    helper, fd, lock_identity, manifest, account, receipt_path = validate_context()
     basefd = os.open(BASE, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
         base = os.fstat(basefd); named = helper.protected(BASE, True)
