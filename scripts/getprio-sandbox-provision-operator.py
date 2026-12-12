@@ -31,14 +31,15 @@ const resolve=M._resolveFilename; M._resolveFilename=function(...a){const out=re
  if(typeof out!=='string')throw Error(); if(out.startsWith('node:')||M.builtinModules.includes(out))return out;
  if(!p.isAbsolute(out)||!allowed.some(d=>out.startsWith(d+p.sep)))throw Error();return out;};
 const {Client}=M.createRequire(p.resolve(process.cwd(),'backend/package.json'))('pg');const {createPrimaryClientFactory}=require('./backend/src/services/sandboxKeyControlPlane');
+const {createSandboxProvisionClient}=require('./scripts/sandbox-provision-client.cjs');
 const {provisionSandbox}=require('./scripts/getprio-sandbox-provisioner.cjs');let input='';
 process.stdin.setEncoding('utf8');process.stdin.on('data',x=>input+=x);process.stdin.on('end',async()=>{
- let admin,production;try{const v=JSON.parse(input);admin=createPrimaryClientFactory({connectionString:v.adminUrl,Client,timeoutMs:30000})();
+ let admin,production;try{const v=JSON.parse(input);const sandboxClient=connectionString=>v.clusterMode==='separate'?createSandboxProvisionClient({connectionString,Client,timeoutMs:30000}):createPrimaryClientFactory({connectionString,Client,timeoutMs:30000})();admin=sandboxClient(v.adminUrl);
  production=createPrimaryClientFactory({connectionString:v.productionUrl,Client,timeoutMs:30000})();
  await admin.connect();await production.connect();const targetUrl=new URL(v.adminUrl);targetUrl.pathname='/getprio_sandbox';
  await provisionSandbox({admin,production,productionDatabaseFingerprint:v.db,productionRoleFingerprint:v.role,
  ...(v.clusterMode==='separate'?{clusterMode:'separate',sandboxClusterFingerprint:v.sandboxClusterFingerprint}:{}),
- persistMarker:async()=>true,connectTarget:async()=>{const c=createPrimaryClientFactory({connectionString:targetUrl.href,Client,timeoutMs:30000})();await c.connect();return c;}});
+ persistMarker:async()=>true,connectTarget:async()=>{const c=sandboxClient(targetUrl.href);await c.connect();return c;}});
  const a=(await admin.query(`SELECT (pg_catalog.pg_control_system()).system_identifier::text AS cluster_id,
  (SELECT oid::text FROM pg_catalog.pg_database WHERE datname='getprio_sandbox') AS sandbox_id,
  (SELECT oid::text FROM pg_catalog.pg_roles WHERE rolname='getprio_sandbox_owner') AS owner_id,
