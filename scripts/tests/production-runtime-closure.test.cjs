@@ -24,8 +24,38 @@ test('detects file content, mode and membership changes', () => {
     fs.unlinkSync(path.join(dir, 'link')); fs.symlinkSync(root, path.join(dir, 'link'));
     assert.throws(() => closure.inventory([dir], process.geteuid()), /Unsafe/);
     fs.unlinkSync(path.join(dir, 'link')); fs.chmodSync(file, 0o620); assert.throws(() => closure.inventory([dir], process.geteuid()), /Unsafe/);
-    fs.chmodSync(file, 0o600); fs.linkSync(file, path.join(dir, 'hardlink')); assert.throws(() => closure.inventory([dir], process.geteuid()), /Unsafe/);
+    fs.chmodSync(file, 0o600); fs.linkSync(file, path.join(dir, 'hardlink'));
+    const originalRead = fs.readFileSync, device = closure.mountDevice(fs.statSync(file, { bigint: true }).dev);
+    const line = `1 0 ${device} / / rw - ext4 /dev/root rw\n`;
+    try {
+      fs.readFileSync = (item, ...rest) => item === '/proc/self/mountinfo' ? line : originalRead(item, ...rest);
+      const linked = closure.inventory([dir], process.geteuid());
+      assert.equal(linked.filter((entry) => entry.type === 'file' && entry.links === 2).length, 2);
+      assert.equal(closure.assertMatches([dir], linked, process.geteuid()), 'verified');
+      fs.readFileSync = (item, ...rest) => item === '/proc/self/mountinfo' ? line + line : originalRead(item, ...rest);
+      assert.throws(() => closure.inventory([dir], process.geteuid()), /hardlink topology/);
+      let calls = 0;
+      fs.readFileSync = (item, ...rest) => item === '/proc/self/mountinfo' ? (++calls === 1 ? line : line + line) : originalRead(item, ...rest);
+      assert.throws(() => closure.inventory([dir], process.geteuid()), /topology changed/);
+    } finally { fs.readFileSync = originalRead; }
     fs.unlinkSync(path.join(dir, 'hardlink')); fs.chmodSync(dir, 0o720); assert.throws(() => closure.inventory([dir], process.geteuid()), /Unsafe/);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('rejects unrepresented hardlink names and malformed mountinfo', () => {
+  const root = fs.mkdtempSync(path.join(fs.realpathSync(os.homedir()), 'closure-hardlink-'));
+  try {
+    const dir = path.join(root, 'modules'); fs.mkdirSync(dir, { mode: 0o700 });
+    const file = path.join(dir, 'binary'); fs.writeFileSync(file, 'fixture', { mode: 0o600 });
+    fs.linkSync(file, path.join(root, 'outside'));
+    const originalRead = fs.readFileSync, device = closure.mountDevice(fs.statSync(file, { bigint: true }).dev);
+    const line = `1 0 ${device} / / rw - ext4 /dev/root rw\n`;
+    try {
+      fs.readFileSync = (item, ...rest) => item === '/proc/self/mountinfo' ? line : originalRead(item, ...rest);
+      assert.throws(() => closure.inventory([dir], process.geteuid()), /hardlink topology/);
+      fs.readFileSync = (item, ...rest) => item === '/proc/self/mountinfo' ? 'invalid\n' : originalRead(item, ...rest);
+      assert.throws(() => closure.inventory([dir], process.geteuid()), /Mount topology unavailable/);
+    } finally { fs.readFileSync = originalRead; }
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
