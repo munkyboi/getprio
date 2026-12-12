@@ -86,6 +86,12 @@ def run_initdb(args, password, env, lock_fd):
     if process.returncode != 0: raise ValueError('cluster initialization failed')
 
 
+def validate_binaries(helper, manifest):
+    for binary, key in ((INITDB, 'initdbSha256'), (CONTROLDATA, 'controldataSha256'), (SETPRIV, 'setprivSha256'),
+                        (DASH, 'dashSha256'), (CAT, 'catSha256')):
+        if helper.file_sha256(binary, 256 * 1024 * 1024) != manifest[key]: raise ValueError('executable identity mismatch')
+
+
 def validate_context():
     if os.geteuid() != 0 or sys.argv[1:] != ['--writers-independently-frozen']:
         raise ValueError('root and independent writer freeze required')
@@ -102,9 +108,7 @@ def validate_context():
     if hashlib.sha256(helper.read_protected(pathlib.Path('/etc/machine-id'), 4096)).hexdigest() != helper.MACHINE_SHA256:
         raise ValueError('host identity mismatch')
     manifest = parse_manifest(helper.read_protected(MANIFEST, 16384, private=True))
-    for binary, key in ((INITDB, 'initdbSha256'), (CONTROLDATA, 'controldataSha256'), (SETPRIV, 'setprivSha256'),
-                        (DASH, 'dashSha256'), (CAT, 'catSha256')):
-        if helper.file_sha256(binary, 256 * 1024 * 1024) != manifest[key]: raise ValueError('executable identity mismatch')
+    validate_binaries(helper, manifest)
     if helper.closure_digest() != manifest['sourceDigest']: raise ValueError('source identity mismatch')
     account = pwd.getpwnam(ACCOUNT)
     if account.pw_uid <= 0 or account.pw_gid <= 0 or pwd.getpwuid(account.pw_uid).pw_name != ACCOUNT:
