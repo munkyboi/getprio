@@ -70,9 +70,13 @@ class ProvisionOperator(unittest.TestCase):
         with patch.object(operator, 'PROD_DB', hashlib.sha256(b'1:2').hexdigest()), patch.object(operator, 'PROD_ROLE', hashlib.sha256(b'1:4').hexdigest()):
             # OIDs may coincide across clusters without describing the same object.
             self.assertEqual(operator.validate_evidence(json.dumps(evidence).encode(), 'separate', sandbox_pin), evidence)
-            with self.assertRaises(ValueError): operator.validate_evidence(json.dumps(evidence).encode(), 'separate', '0'*64)
+            encoded = json.dumps(evidence).encode()
+            with self.assertRaises(ValueError): operator.validate_evidence(encoded, 'separate', '0'*64)
             for key, value in [('sandboxClusterId','1'), ('productionClusterId','8'), ('productionRoleId','9'), ('runtimeId','4')]:
-                with self.assertRaises(ValueError): operator.validate_evidence(json.dumps(dict(evidence, **{key:value})).encode(), 'separate', sandbox_pin)
+                encoded_invalid = json.dumps(dict(evidence, **{key:value})).encode()
+                with self.assertRaises(ValueError): operator.validate_evidence(encoded_invalid, 'separate', sandbox_pin)
+            unicode_id = json.dumps(dict(evidence, sandboxId='1١')).encode()
+            with self.assertRaises(ValueError): operator.validate_evidence(unicode_id, 'separate', sandbox_pin)
 
     def test_separate_cluster_child_queries_production_roles_from_production(self):
         node = shutil.which('node')

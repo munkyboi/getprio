@@ -176,13 +176,14 @@ def publish_receipt(path, receipt):
 
 
 def validate_evidence(raw, cluster_mode='same', sandbox_cluster_fingerprint=None):
-    if len(raw) > 4096: raise ValueError('invalid evidence')
+    invalid_evidence = 'invalid evidence'
+    if len(raw) > 4096: raise ValueError(invalid_evidence)
     result = json.loads(raw)
     if cluster_mode == 'separate':
         keys = ('sandboxClusterId', 'productionClusterId', 'sandboxId', 'ownerId', 'runtimeId', 'productionId', 'productionRoleId')
         if (not isinstance(result, dict) or tuple(result) != keys or
-                any(not isinstance(result[k], str) or not re.fullmatch(r'[1-9][0-9]{0,19}', result[k]) for k in keys)):
-            raise ValueError('invalid evidence')
+                any(not isinstance(result[k], str) or not re.fullmatch(r'[1-9]\d{0,19}', result[k], flags=re.ASCII) for k in keys)):
+            raise ValueError(invalid_evidence)
         sandbox_cluster, production_cluster = result['sandboxClusterId'], result['productionClusterId']
         fingerprint = lambda value: hashlib.sha256((production_cluster + ':' + value).encode('ascii')).hexdigest()
         if (sandbox_cluster == production_cluster or not isinstance(sandbox_cluster_fingerprint, str) or
@@ -193,7 +194,7 @@ def validate_evidence(raw, cluster_mode='same', sandbox_cluster_fingerprint=None
         return result
     if cluster_mode != 'same': raise ValueError('invalid cluster mode')
     keys = ('clusterId', 'sandboxId', 'ownerId', 'runtimeId', 'productionId', 'productionRoleId')
-    if not isinstance(result, dict) or tuple(result) != keys or any(not isinstance(result[k], str) or not re.fullmatch(r'[0-9]{1,20}', result[k]) for k in keys): raise ValueError('invalid evidence')
+    if not isinstance(result, dict) or tuple(result) != keys or any(not isinstance(result[k], str) or not re.fullmatch(r'\d{1,20}', result[k], flags=re.ASCII) for k in keys): raise ValueError(invalid_evidence)
     fingerprint = lambda value: hashlib.sha256((result['clusterId'] + ':' + value).encode('ascii')).hexdigest()
     if (fingerprint(result['productionId']) != PROD_DB or fingerprint(result['productionRoleId']) != PROD_ROLE or
             result['sandboxId'] == result['productionId'] or len({result['ownerId'], result['runtimeId'], result['productionRoleId']}) != 3):
