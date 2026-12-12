@@ -14,6 +14,19 @@ spec.loader.exec_module(release)
 
 
 class ChangedDependencyIntegration(unittest.TestCase):
+    def test_verify_live_checks_target_only_under_lock(self):
+        request = {'id': 'a' * 24, 'old': 'b' * 40, 'new': 'c' * 40}
+        with mock.patch.object(release.sys, 'argv', ['verifier', '--verify-live']), \
+             mock.patch.object(release.sys, 'stdin', io.TextIOWrapper(io.BytesIO(json.dumps(request).encode()))), \
+             mock.patch.object(release, '_locked_production') as lock, \
+             mock.patch.object(release, 'assert_staged_backend_matches') as backend, \
+             mock.patch.object(release, 'assert_staged_schema_matches') as schema, \
+             mock.patch('builtins.print'):
+            release.main()
+        lock.assert_called_once()
+        backend.assert_called_once_with(pathlib.Path('/var/www/getprio'), request['new'], pathlib.Path('/var/www/getprio/backend/src'))
+        schema.assert_not_called()
+
     def test_live_source_mismatch_stops_candidate_and_schema(self):
         request = {'id': 'a' * 24, 'old': 'b' * 40, 'new': 'c' * 40}
         with mock.patch.object(release.sys, 'stdin', io.TextIOWrapper(io.BytesIO(json.dumps(request).encode()))), \

@@ -270,6 +270,12 @@ def main():
     request = _request(sys.stdin.buffer.read(1025))
     _locked_production()
     root = pathlib.Path('/var/www/getprio')
+    if sys.argv[1:] == ['--verify-live']:
+        assert_staged_backend_matches(root, request['new'], root / 'backend/src')
+        print('verified')
+        return
+    if sys.argv[1:]:
+        raise ValueError('invalid mode')
     assert_dependency_manifests_unchanged(root, request['old'], request['new'])
     assert_staged_backend_matches(root, request['old'], root / 'backend/src')
     assert_staged_backend_matches(root, request['new'], root / 'backend' / ('.release-stage.' + request['id']))

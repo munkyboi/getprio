@@ -22,6 +22,7 @@ const PROGRAMS = ['production-release-command.cjs', 'production-release-entrypoi
 function fixedRoots() {
   return [path.join(ROOT, 'node_modules'), '/usr/lib/node_modules/npm', '/usr/lib/node_modules/pm2',
     path.join(ROOT, 'package.json'), path.join(ROOT, 'package-lock.json'), path.join(ROOT, 'backend/package.json'),
+    ...['developer-portal', 'frontend', 'platform-dashboard'].map((name) => path.join(ROOT, name, 'package.json')),
     path.join(ROOT, 'tsconfig.base.json'), path.join(ROOT, 'backend/tsconfig.json'),
     ...PROGRAMS.map((file) => path.join(LOCK, file)),
     ...['/usr/bin/node', '/usr/bin/python3', '/usr/bin/git', '/usr/bin/setpriv', '/usr/bin/bash'].map((file) => fs.realpathSync(file))];
@@ -78,7 +79,7 @@ function verifyBoundary(lockFd) {
   if (fs.existsSync(path.join(LOCK, 'installation.pending'))) throw new Error('Installation incomplete');
 }
 
-function oldCommit(target, spawn = spawnSync) {
+function verifyTarget(target, spawn = spawnSync) {
   const env = { PATH: '/usr/bin:/bin', HOME: '/nonexistent', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null',
     GIT_NO_REPLACE_OBJECTS: '1', GIT_NO_LAZY_FETCH: '1', GIT_OPTIONAL_LOCKS: '0', LC_ALL: 'C' };
   const git = (args) => {
@@ -86,10 +87,36 @@ function oldCommit(target, spawn = spawnSync) {
     if (result.error || result.signal || result.status !== 0 || typeof result.stdout !== 'string') throw new Error('Git state unavailable');
     return result.stdout.trim();
   };
-  const old = git(['rev-parse', '--verify', 'HEAD^{commit}']);
-  if (!/^[a-f0-9]{40}$/.test(old) || git(['rev-parse', '--verify', 'refs/remotes/origin/main^{commit}']) !== target ||
-      git(['status', '--porcelain', '--untracked-files=no'])) throw new Error('Checkout state unavailable');
-  return old;
+  if (git(['rev-parse', '--verify', 'refs/remotes/origin/main^{commit}']) !== target) throw new Error('Target ref unavailable');
+}
+
+function verifyLiveSource(lockFd, id, old, target, spawn = spawnSync) {
+  if (!Number.isSafeInteger(lockFd) || lockFd < 3 || lockFd > 1024 || !/^[a-f0-9]{24}$/.test(id || '') ||
+      !/^[a-f0-9]{40}$/.test(old || '') || !/^[a-f0-9]{40}$/.test(target || '')) throw new Error('Invalid live source request');
+  const descriptors = Array.from({ length: lockFd + 1 }, () => 'ignore');
+  descriptors[0] = 'pipe'; descriptors[1] = 'pipe'; descriptors[lockFd] = lockFd;
+  const result = spawn('/usr/bin/python3', ['-I', path.join(LOCK, 'production-stage-verifier.py'), '--verify-live'], {
+    input: JSON.stringify({ id, old, new: target }), env: { PATH: '/usr/bin:/bin', HOME: '/root', GETPRIO_RUNTIME_LOCK_FD: String(lockFd) },
+    encoding: 'utf8', timeout: 120000, maxBuffer: 1024, stdio: descriptors,
+  });
+  if (result.error || result.signal || result.status !== 0 || result.stdout !== 'verified\n') throw new Error('Live source verification unavailable; retain pending state');
+}
+
+function advanceSourceBaseline(id, old, target, directory = LOCK, owner = 0) {
+  if (!/^[a-f0-9]{24}$/.test(id || '') || !/^[a-f0-9]{40}$/.test(old || '') || !/^[a-f0-9]{40}$/.test(target || '')) throw new Error('Invalid source baseline request');
+  const dir = fs.openSync(directory, fs.constants.O_RDONLY | fs.constants.O_DIRECTORY | fs.constants.O_NOFOLLOW);
+  try {
+    const info = fs.fstatSync(dir);
+    if (!info.isDirectory() || info.uid !== owner || (info.mode & 0o777) !== 0o700) throw new Error('Unsafe source baseline directory');
+    const base = `/proc/self/fd/${dir}`, current = `${base}/production-source-baseline.json`, temporary = `${base}/.production-source-baseline.${id}.tmp`;
+    if (protectedOldCommit(current, owner) !== old) throw new Error('Source baseline changed');
+    const file = fs.openSync(temporary, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_NOFOLLOW, 0o600);
+    try { fs.fchmodSync(file, 0o600); fs.writeFileSync(file, JSON.stringify({ commit: target })); fs.fsyncSync(file); }
+    finally { fs.closeSync(file); }
+    if (protectedOldCommit(current, owner) !== old) throw new Error('Source baseline changed');
+    fs.renameSync(temporary, current);
+    fs.fsyncSync(dir);
+  } finally { fs.closeSync(dir); }
 }
 
 function makeCommand(deps) {
@@ -99,21 +126,26 @@ function makeCommand(deps) {
     deps.verifyClosure();
     const parse = deps.loadParser();
     const baseline = deps.baseline();
-    const old = deps.old(target);
-    if (old !== deps.expectedOld()) throw new Error('Source baseline mismatch');
+    deps.verifyTarget(target);
+    const old = deps.expectedOld();
     const inherited = deps.inherited();
     const current = deps.current(inherited, parse);
     const request = entry.buildRequest({ id, target, digest, lockFd, old, current, inherited, parse, baseline });
-    return deps.release(request);
+    const result = deps.release(request);
+    if (result !== 'released') throw new Error('Release outcome unavailable; retain pending state');
+    deps.boundary(lockFd);
+    deps.verifyLive(lockFd, id, old, target);
+    deps.advance(id, old, target);
+    return result;
   };
 }
 
 function command(args) {
   return makeCommand({ boundary: verifyBoundary, verifyClosure: () => closure.assertMatches(fixedRoots(), protectedRecords(), 0, WORKSPACES),
-    baseline: entry.readBaseline, old: oldCommit, expectedOld: protectedOldCommit, inherited: launcher.capturePm2Environment,
+    baseline: entry.readBaseline, verifyTarget, expectedOld: protectedOldCommit, inherited: launcher.capturePm2Environment,
     current: (inherited, parse) => launcher.measureEffectiveEnvironment(ROOT, inherited, parse),
     loadParser: () => require('/var/www/getprio/node_modules/dotenv').parse,
-    release: launcher.sourceUploadTransaction })(args);
+    release: launcher.sourceUploadTransaction, verifyLive: verifyLiveSource, advance: advanceSourceBaseline })(args);
 }
 
 // Activation is deliberately held while trusted baseline installation and the
@@ -122,4 +154,4 @@ if (require.main === module) {
   console.error('Production release command remains held');
   process.exitCode = 1;
 }
-module.exports = { fixedRoots, protectedRecords, protectedOldCommit, verifyBoundary, oldCommit, makeCommand, command };
+module.exports = { fixedRoots, protectedRecords, protectedOldCommit, verifyBoundary, verifyTarget, verifyLiveSource, advanceSourceBaseline, makeCommand, command };
