@@ -8,7 +8,7 @@ const { assertExplicitDatabaseTarget } = require('./production-deploy-preflight.
 
 const LOCK_ROOT = '/root/getprio-runtime-lock';
 const BASELINE = path.join(LOCK_ROOT, 'production-database-baseline.json');
-const decimal = (value) => typeof value === 'string' && /^[1-9][0-9]*$/.test(value);
+const decimal = (value) => typeof value === 'string' && /^[1-9]\d*$/.test(value);
 const exactKeys = (value, keys) => value && typeof value === 'object' && !Array.isArray(value) &&
   Object.keys(value).length === keys.length && keys.every((key) => Object.hasOwn(value, key));
 
