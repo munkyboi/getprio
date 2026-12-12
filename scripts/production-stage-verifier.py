@@ -22,7 +22,8 @@ LOCK_NAMES = frozenset(('package-lock.json', 'npm-shrinkwrap.json', 'yarn.lock',
                         'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'bun.lock', 'bun.lockb', 'bunfig.toml',
                         '.npmrc', '.yarnrc', '.yarnrc.yml', '.pnp.cjs', '.pnp.loader.mjs', '.gitmodules'))
 LOADER_PATHS = frozenset(('backend/src/config/env.js', 'backend/src/config/env.ts',
-                          'backend/src/server.ts', 'backend/src/app.ts'))
+                          'backend/src/server.ts', 'backend/src/app.ts',
+                          'backend/tsconfig.json', 'tsconfig.base.json'))
 
 
 def dependency_control(path):
@@ -270,6 +271,7 @@ def main():
     _locked_production()
     root = pathlib.Path('/var/www/getprio')
     assert_dependency_manifests_unchanged(root, request['old'], request['new'])
+    assert_staged_backend_matches(root, request['old'], root / 'backend/src')
     assert_staged_backend_matches(root, request['new'], root / 'backend' / ('.release-stage.' + request['id']))
     assert_staged_schema_matches(root, request['new'], root / 'backend' / ('.release-schema.' + request['id']))
     print('verified')
