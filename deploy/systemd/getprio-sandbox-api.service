@@ -1,0 +1,28 @@
+[Unit]
+Description=GetPrio sandbox API
+Requires=getprio-sandbox-db.service getprio-sandbox-control.service
+After=getprio-sandbox-db.service getprio-sandbox-control.service
+BindsTo=getprio-sandbox-db.service getprio-sandbox-control.service
+JoinsNamespaceOf=getprio-sandbox-db.service
+PartOf=getprio-sandbox.target
+
+[Service]
+Type=simple
+User=getprio-sandbox
+Group=getprio-sandbox-control
+WorkingDirectory=/var/www/getprio-sandbox
+EnvironmentFile=/etc/getprio/sandbox-api.env
+PrivateNetwork=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectProc=invisible
+ProcSubset=pid
+TemporaryFileSystem=/run:ro
+BindReadOnlyPaths=/run/getprio-sandbox-control
+InaccessiblePaths=-/var/www/getprio -/etc/getprio/sandbox-control.env
+TimeoutStartSec=60
+ExecStartPre=/bin/sh -c 'i=0; until /usr/lib/postgresql/16/bin/pg_isready -h 127.0.0.1 -p 55432 -t 1 >/dev/null 2>&1 && test -S /run/getprio-sandbox-control/sandbox-key.sock; do i=$((i+1)); [ "$i" -lt 30 ] || exit 1; sleep 1; done'
+ExecStart=/usr/bin/node /var/www/getprio-sandbox/backend/src/sandboxApiServer.js
+Restart=on-failure

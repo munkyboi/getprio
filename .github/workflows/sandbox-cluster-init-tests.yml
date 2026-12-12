@@ -1,0 +1,20 @@
+name: Sandbox cluster initializer tests
+
+on:
+  pull_request:
+    paths:
+      - 'scripts/getprio-sandbox-cluster-init.py'
+      - 'scripts/tests/test-getprio-sandbox-cluster-init.py'
+      - '.github/workflows/sandbox-cluster-init-tests.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  initializer-fixtures:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 scripts/tests/test-getprio-sandbox-cluster-init.py

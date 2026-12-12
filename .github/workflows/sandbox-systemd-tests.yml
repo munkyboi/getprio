@@ -1,0 +1,23 @@
+name: Sandbox systemd unit tests
+
+on:
+  pull_request:
+    paths:
+      - 'deploy/systemd/getprio-sandbox*'
+      - 'scripts/tests/sandbox-systemd-units.test.cjs'
+      - '.github/workflows/sandbox-systemd-tests.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  unit-contracts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node --test scripts/tests/sandbox-systemd-units.test.cjs

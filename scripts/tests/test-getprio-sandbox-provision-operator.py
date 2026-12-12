@@ -64,6 +64,38 @@ class ProvisionOperator(unittest.TestCase):
                 invalid = dict(evidence, **{key:value})
                 with self.assertRaises(ValueError): operator.validate_evidence(json.dumps(invalid).encode())
 
+    def test_separate_cluster_evidence_uses_both_cluster_ids_and_pinned_sandbox(self):
+        evidence = {'sandboxClusterId':'7','productionClusterId':'1','sandboxId':'2','ownerId':'4','runtimeId':'6','productionId':'2','productionRoleId':'4'}
+        sandbox_pin = hashlib.sha256(b'7').hexdigest()
+        with patch.object(operator, 'PROD_DB', hashlib.sha256(b'1:2').hexdigest()), patch.object(operator, 'PROD_ROLE', hashlib.sha256(b'1:4').hexdigest()):
+            # OIDs may coincide across clusters without describing the same object.
+            self.assertEqual(operator.validate_evidence(json.dumps(evidence).encode(), 'separate', sandbox_pin), evidence)
+            encoded = json.dumps(evidence).encode()
+            with self.assertRaises(ValueError): operator.validate_evidence(encoded, 'separate', '0'*64)
+            for key, value in [('sandboxClusterId','1'), ('productionClusterId','8'), ('productionRoleId','9'), ('runtimeId','4')]:
+                encoded_invalid = json.dumps(dict(evidence, **{key:value})).encode()
+                with self.assertRaises(ValueError): operator.validate_evidence(encoded_invalid, 'separate', sandbox_pin)
+            unicode_id = json.dumps(dict(evidence, sandboxId='1١')).encode()
+            with self.assertRaises(ValueError): operator.validate_evidence(unicode_id, 'separate', sandbox_pin)
+
+    def test_separate_cluster_child_queries_production_roles_from_production(self):
+        node = shutil.which('node')
+        if not node: self.skipTest('Node unavailable')
+        with tempfile.TemporaryDirectory(prefix='sandbox-child-separate-') as directory:
+            root = pathlib.Path(directory); backend = root / 'backend'; backend.mkdir()
+            (backend / 'package.json').write_text('{}')
+            pg = backend / 'node_modules/pg'; pg.mkdir(parents=True)
+            (pg / 'index.js').write_text('exports.Client=class Client {};')
+            service = backend / 'src/services'; service.mkdir(parents=True)
+            (service / 'sandboxKeyControlPlane.js').write_text("exports.createPrimaryClientFactory=({connectionString})=>()=>({async connect(){},async end(){},async query(q){const p=connectionString.includes('/production');if(q.startsWith('SELECT oid::text AS id FROM pg_catalog.pg_roles'))return {rows:p?[{id:'4'}]:[{id:'99'}]};if(q.includes('production_id'))return {rows:[{cluster_id:'1',production_id:'2'}]};return {rows:[{cluster_id:'7',sandbox_id:'3',owner_id:'5',runtime_id:'6'}]}},url:connectionString});")
+            scripts = root / 'scripts'; scripts.mkdir()
+            (scripts / 'getprio-sandbox-provisioner.cjs').write_text("exports.provisionSandbox=async o=>{if(o.clusterMode!=='separate'||o.sandboxClusterFingerprint!=='b'.repeat(64)||!await o.persistMarker())throw Error();const c=await o.connectTarget('getprio_sandbox');if(new URL(c.url).pathname!=='/getprio_sandbox')throw Error()};")
+            data = json.dumps({'adminUrl':'postgres://fixture@127.0.0.1:55432/postgres','productionUrl':'postgres://fixture@127.0.0.1:55433/production','db':'a'*64,'role':hashlib.sha256(b'1:4').hexdigest(),'clusterMode':'separate','sandboxClusterFingerprint':'b'*64}).encode()
+            result = subprocess.run([node, '-e', operator.JS], cwd=root, input=data, stdout=subprocess.PIPE,
+                                    stderr=subprocess.DEVNULL, env={'PATH':os.environ.get('PATH','')}, timeout=10)
+            self.assertEqual(result.returncode, 0)
+            self.assertEqual(json.loads(result.stdout), {'sandboxClusterId':'7','productionClusterId':'1','sandboxId':'3','ownerId':'5','runtimeId':'6','productionId':'2','productionRoleId':'4'})
+
     def test_simulated_private_operation_keeps_pending_and_hides_credentials(self):
         # No host/root access: all fixed paths are redirected into our temp dir,
         # identity and Node child are synthetic, and no database is contacted.
@@ -117,6 +149,18 @@ class ProvisionOperator(unittest.TestCase):
                 self.assertEqual(json.loads(receipt.read_text())['sandboxId'], '3')
                 self.assertEqual(receipt.stat().st_mode & 0o777, 0o600)
                 self.assertNotIn('secret', receipt.read_text())
+                receipt.unlink()
+                config['clusterMode']='separate'; config['sandboxClusterFingerprint']=hashlib.sha256(b'7').hexdigest()
+                manifest.write_text(json.dumps(config)); manifest.chmod(0o600)
+                separate = {'sandboxClusterId':'7','productionClusterId':'1','sandboxId':'3','ownerId':'5','runtimeId':'6','productionId':'2','productionRoleId':'4'}
+                with patch.object(operator.subprocess, 'run', return_value=SimpleNamespace(stdout=json.dumps(separate).encode())) as separate_child:
+                    self.assertEqual(operator.main(),75)
+                receipt_data = json.loads(receipt.read_text())
+                self.assertEqual(receipt_data['version'],2)
+                self.assertEqual(receipt_data['sandboxClusterFingerprint'],config['sandboxClusterFingerprint'])
+                self.assertEqual(receipt_data['productionClusterId'],'1')
+                self.assertEqual(json.loads(separate_child.call_args.kwargs['input'])['clusterMode'],'separate')
+                self.assertTrue(marker.exists()); self.assertNotIn('secret', receipt.read_text())
                 with patch.object(operator.subprocess, 'run') as duplicate:
                     with self.assertRaises(ValueError): operator.main()
                     duplicate.assert_not_called()

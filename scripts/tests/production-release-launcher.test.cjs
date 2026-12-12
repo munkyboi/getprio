@@ -5,9 +5,24 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const crypto = require('node:crypto');
-const { measureEffectiveEnvironment, capturePm2Environment, captureCurrentEnvironment, verifyStagedSource, verifySchemaChild, makeInspector, makeCandidateInspector, makeTransaction, release } = require('../production-release-launcher.cjs');
+const { measureEffectiveEnvironment, capturePm2Environment, captureCurrentEnvironment, verifyStagedSource, verifySchemaChild, makeInspector, makeCandidateInspector, makeTransaction, makeUploadTransaction, release } = require('../production-release-launcher.cjs');
 const preflight = require('../production-deploy-preflight.cjs');
 const parse = (text) => Object.fromEntries(text.trim().split('\n').filter(Boolean).map((line) => line.split('=')));
+
+test('upload passes stdin and lock to receiver before transaction and stops on uncertainty', () => {
+  const request = { context: { stage: '/root/getprio-runtime-lock/static-stage.' + 'a'.repeat(24) }, lockFd: 5, target: 'b'.repeat(40), expectedStaticDigest: 'c'.repeat(64) };
+  const events = [];
+  const run = makeUploadTransaction((program, args, options) => {
+    events.push('receiver'); assert.equal(program, '/usr/bin/python3'); assert.equal(options.stdio[0], 0); assert.equal(options.stdio[5], 5);
+    assert.equal(args[1], '/root/getprio-runtime-lock/production-static-stage.py');
+    return { status: 0, stdout: 'verified\n' };
+  }, (value) => { events.push('transaction'); assert.equal(value, request); return 'released'; });
+  assert.equal(run(request), 'released');
+  assert.deepEqual(events, ['receiver', 'transaction']);
+  const fail = makeUploadTransaction(() => ({ status: 1 }), () => assert.fail('must not transact'));
+  assert.throws(() => fail(request), /retain pending/);
+  assert.throws(() => run({ ...request, expectedStaticDigest: 'bad' }), /Invalid/);
+});
 
 test('transaction runs full preflight before staging or applying', () => {
   const events = [], id = 'a'.repeat(24), context = { stage: '/root/getprio-runtime-lock/static-stage.' + id };

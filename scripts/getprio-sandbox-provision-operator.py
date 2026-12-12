@@ -37,6 +37,7 @@ process.stdin.setEncoding('utf8');process.stdin.on('data',x=>input+=x);process.s
  production=createPrimaryClientFactory({connectionString:v.productionUrl,Client,timeoutMs:30000})();
  await admin.connect();await production.connect();const targetUrl=new URL(v.adminUrl);targetUrl.pathname='/getprio_sandbox';
  await provisionSandbox({admin,production,productionDatabaseFingerprint:v.db,productionRoleFingerprint:v.role,
+ ...(v.clusterMode==='separate'?{clusterMode:'separate',sandboxClusterFingerprint:v.sandboxClusterFingerprint}:{}),
  persistMarker:async()=>true,connectTarget:async()=>{const c=createPrimaryClientFactory({connectionString:targetUrl.href,Client,timeoutMs:30000})();await c.connect();return c;}});
  const a=(await admin.query(`SELECT (pg_catalog.pg_control_system()).system_identifier::text AS cluster_id,
  (SELECT oid::text FROM pg_catalog.pg_database WHERE datname='getprio_sandbox') AS sandbox_id,
@@ -44,10 +45,12 @@ process.stdin.setEncoding('utf8');process.stdin.on('data',x=>input+=x);process.s
  (SELECT oid::text FROM pg_catalog.pg_roles WHERE rolname='getprio_sandbox_runtime') AS runtime_id`)).rows[0];
  const b=(await production.query(`SELECT (pg_catalog.pg_control_system()).system_identifier::text AS cluster_id,
  oid::text AS production_id FROM pg_catalog.pg_database WHERE datname=current_database()`)).rows[0];
- const roles=(await admin.query('SELECT oid::text AS id FROM pg_catalog.pg_roles')).rows;
- const hash=require('node:crypto').createHash;const matches=roles.filter(r=>hash('sha256').update(a.cluster_id+':'+r.id).digest('hex')===v.role);
- if(!a||!b||a.cluster_id!==b.cluster_id||matches.length!==1)throw Error();
- const evidence={clusterId:a.cluster_id,sandboxId:a.sandbox_id,ownerId:a.owner_id,runtimeId:a.runtime_id,productionId:b.production_id,productionRoleId:matches[0].id};
+ const roles=(await (v.clusterMode==='separate'?production:admin).query('SELECT oid::text AS id FROM pg_catalog.pg_roles')).rows;
+ const hash=require('node:crypto').createHash;const matches=roles.filter(r=>hash('sha256').update(b.cluster_id+':'+r.id).digest('hex')===v.role);
+ if(!a||!b||matches.length!==1||(v.clusterMode==='separate'?a.cluster_id===b.cluster_id:a.cluster_id!==b.cluster_id))throw Error();
+ const evidence=v.clusterMode==='separate'
+   ?{sandboxClusterId:a.cluster_id,productionClusterId:b.cluster_id,sandboxId:a.sandbox_id,ownerId:a.owner_id,runtimeId:a.runtime_id,productionId:b.production_id,productionRoleId:matches[0].id}
+   :{clusterId:a.cluster_id,sandboxId:a.sandbox_id,ownerId:a.owner_id,runtimeId:a.runtime_id,productionId:b.production_id,productionRoleId:matches[0].id};
  await admin.end();admin=null;await production.end();production=null;process.stdout.write(JSON.stringify(evidence),()=>process.exit(0));
  }catch{try{if(admin)await admin.end();if(production)await production.end()}catch{}process.exit(1)}});"""
 
@@ -172,11 +175,26 @@ def publish_receipt(path, receipt):
     finally: os.close(dirfd)
 
 
-def validate_evidence(raw):
-    if len(raw) > 4096: raise ValueError('invalid evidence')
+def validate_evidence(raw, cluster_mode='same', sandbox_cluster_fingerprint=None):
+    invalid_evidence = 'invalid evidence'
+    if len(raw) > 4096: raise ValueError(invalid_evidence)
     result = json.loads(raw)
+    if cluster_mode == 'separate':
+        keys = ('sandboxClusterId', 'productionClusterId', 'sandboxId', 'ownerId', 'runtimeId', 'productionId', 'productionRoleId')
+        if (not isinstance(result, dict) or tuple(result) != keys or
+                any(not isinstance(result[k], str) or not re.fullmatch(r'[1-9]\d{0,19}', result[k], flags=re.ASCII) for k in keys)):
+            raise ValueError(invalid_evidence)
+        sandbox_cluster, production_cluster = result['sandboxClusterId'], result['productionClusterId']
+        fingerprint = lambda value: hashlib.sha256((production_cluster + ':' + value).encode('ascii')).hexdigest()
+        if (sandbox_cluster == production_cluster or not isinstance(sandbox_cluster_fingerprint, str) or
+                hashlib.sha256(sandbox_cluster.encode('ascii')).hexdigest() != sandbox_cluster_fingerprint or
+                fingerprint(result['productionId']) != PROD_DB or fingerprint(result['productionRoleId']) != PROD_ROLE or
+                result['ownerId'] == result['runtimeId']):
+            raise ValueError('evidence mismatch')
+        return result
+    if cluster_mode != 'same': raise ValueError('invalid cluster mode')
     keys = ('clusterId', 'sandboxId', 'ownerId', 'runtimeId', 'productionId', 'productionRoleId')
-    if not isinstance(result, dict) or tuple(result) != keys or any(not isinstance(result[k], str) or not re.fullmatch(r'[0-9]{1,20}', result[k]) for k in keys): raise ValueError('invalid evidence')
+    if not isinstance(result, dict) or tuple(result) != keys or any(not isinstance(result[k], str) or not re.fullmatch(r'\d{1,20}', result[k], flags=re.ASCII) for k in keys): raise ValueError(invalid_evidence)
     fingerprint = lambda value: hashlib.sha256((result['clusterId'] + ':' + value).encode('ascii')).hexdigest()
     if (fingerprint(result['productionId']) != PROD_DB or fingerprint(result['productionRoleId']) != PROD_ROLE or
             result['sandboxId'] == result['productionId'] or len({result['ownerId'], result['runtimeId'], result['productionRoleId']}) != 3):
@@ -198,8 +216,12 @@ def main():
     if hashlib.sha256(read_protected(pathlib.Path('/etc/machine-id'), 4096)).hexdigest() != MACHINE_SHA256: raise ValueError('host identity mismatch')
     if file_sha256(NODE, 256 * 1024 * 1024) != NODE_SHA256: raise ValueError('node identity mismatch')
     manifest = json.loads(read_protected(MANIFEST, 16384, private=True))
-    if (not isinstance(manifest, dict) or set(manifest) != {'adminUrl','productionUrl','sourceDigest','release'} or
+    if (not isinstance(manifest, dict) or set(manifest) not in ({'adminUrl','productionUrl','sourceDigest','release'},
+            {'adminUrl','productionUrl','sourceDigest','release','clusterMode','sandboxClusterFingerprint'}) or
             not all(isinstance(x, str) and x for x in manifest.values()) or (not re.fullmatch(r'[a-f0-9]{64}', manifest['sourceDigest']) or not re.fullmatch(r'[a-f0-9]{40}', manifest['release']))): raise ValueError('invalid manifest')
+    cluster_mode = manifest.get('clusterMode', 'same')
+    if cluster_mode not in ('same', 'separate') or (cluster_mode == 'same' and 'clusterMode' in manifest) or (cluster_mode == 'separate' and not re.fullmatch(r'[a-f0-9]{64}', manifest.get('sandboxClusterFingerprint', ''))):
+        raise ValueError('invalid cluster mode')
     for key in ('adminUrl', 'productionUrl'):
         parsed = urlsplit(manifest[key])
         if (parsed.scheme not in ('postgres', 'postgresql') or parsed.hostname not in ('127.0.0.1', '::1') or
@@ -208,14 +230,17 @@ def main():
     if closure_digest() != manifest['sourceDigest'] or verify_lock(fd) != lock_identity: raise ValueError('preflight changed')
     receipt_path = MANIFEST.parent / 'provision-receipt.json'
     if os.path.lexists(receipt_path): raise ValueError('receipt already exists')
-    input_data = json.dumps({'adminUrl':manifest['adminUrl'], 'productionUrl':manifest['productionUrl'], 'db':PROD_DB, 'role':PROD_ROLE}).encode()
+    child_input = {'adminUrl':manifest['adminUrl'], 'productionUrl':manifest['productionUrl'], 'db':PROD_DB, 'role':PROD_ROLE}
+    if cluster_mode == 'separate': child_input.update({'clusterMode':cluster_mode, 'sandboxClusterFingerprint':manifest['sandboxClusterFingerprint']})
+    input_data = json.dumps(child_input).encode()
     result = subprocess.run([str(NODE), '-e', JS], cwd=ROOT, env={'PATH':'/usr/bin:/bin','HOME':'/nonexistent'}, input=input_data,
                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=240, check=True, pass_fds=(fd,))
-    evidence = validate_evidence(result.stdout)
+    evidence = validate_evidence(result.stdout, cluster_mode, manifest.get('sandboxClusterFingerprint'))
     if closure_digest() != manifest['sourceDigest'] or verify_lock(fd) != lock_identity: raise ValueError('outcome requires review')
-    receipt = {'version':1, 'release':manifest['release'], 'sourceDigest':manifest['sourceDigest'],
+    receipt = {'version':2 if cluster_mode == 'separate' else 1, 'release':manifest['release'], 'sourceDigest':manifest['sourceDigest'],
                'productionDatabaseFingerprint':PROD_DB, 'productionRoleFingerprint':PROD_ROLE,
                'markerDev':lock_identity[2], 'markerIno':lock_identity[3], **evidence}
+    if cluster_mode == 'separate': receipt['sandboxClusterFingerprint'] = manifest['sandboxClusterFingerprint']
     publish_receipt(receipt_path, receipt)
     if verify_lock(fd) != lock_identity: raise ValueError('outcome requires review')
     print('Sandbox database provisioned; operation remains pending independent review.')
