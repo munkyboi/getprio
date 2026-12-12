@@ -80,7 +80,8 @@ async function provisionRuntimeLogin({ admin, production, password, sandboxClust
         await admin.query(`DO $bootstrap$ BEGIN EXECUTE format('CREATE ROLE ${LOGIN} LOGIN INHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD %L', current_setting('getprio.sandbox_verifier')); END $bootstrap$`);
       } finally { await admin.query('RESET getprio.sandbox_verifier'); }
     } finally {
-      for (const name of names) await admin.query('SELECT set_config($1,$2,false)', [name,before[name]]);
+      await admin.query('SELECT set_config(name,value,false) FROM unnest($1::text[],$2::text[]) AS settings(name,value)',
+        [names,names.map(name => before[name])]);
     }
     await check();
     await admin.query(`GRANT ${RUNTIME} TO ${LOGIN}`);
