@@ -21,6 +21,8 @@ MANIFEST = pathlib.Path('/root/getprio-sandbox-provision/accounts.json')
 GROUPADD = pathlib.Path('/usr/sbin/groupadd')
 USERADD = pathlib.Path('/usr/sbin/useradd')
 NOLOGIN = pathlib.Path('/usr/sbin/nologin')
+INVALID_MANIFEST = 'invalid manifest'
+NO_HOME = '/nonexistent'
 GROUPS = ('getprio-sandbox-db', 'getprio-sandbox-control', 'getprio-sandbox-web')
 USERS = (('getprio-sandbox-db','getprio-sandbox-db'), ('getprio-sandbox-control','getprio-sandbox-control'),
          ('getprio-sandbox','getprio-sandbox-control'), ('getprio-sandbox-ingress','getprio-sandbox-web'))
@@ -47,10 +49,10 @@ def parse_manifest(raw):
         return value
     value=json.loads(raw,object_pairs_hook=unique)
     if (not isinstance(value,dict) or set(value) != {'sourceDigest','release','groupaddSha256','useraddSha256','nologinSha256'} or
-            not all(isinstance(item,str) for item in value.values())): raise ValueError('invalid manifest')
+            not all(isinstance(item,str) for item in value.values())): raise ValueError(INVALID_MANIFEST)
     for key in ('sourceDigest','groupaddSha256','useraddSha256','nologinSha256'):
-        if not re.fullmatch(r'[a-f0-9]{64}',value[key]): raise ValueError('invalid manifest')
-    if not re.fullmatch(r'[a-f0-9]{40}',value['release']): raise ValueError('invalid manifest')
+        if not re.fullmatch(r'[a-f0-9]{64}',value[key]): raise ValueError(INVALID_MANIFEST)
+    if not re.fullmatch(r'[a-f0-9]{40}',value['release']): raise ValueError(INVALID_MANIFEST)
     return value
 
 
@@ -65,7 +67,7 @@ def require_absent():
         raise ValueError('sandbox user already exists')
 
 
-def main():
+def validate_context():
     if os.geteuid()!=0 or sys.argv[1:]!=['--writers-independently-frozen']: raise ValueError('root and independent writer freeze required')
     if pathlib.Path(os.path.realpath(__file__)) != ROOT/'scripts/getprio-sandbox-accounts.py': raise ValueError('operator path mismatch')
     helper=bootstrap_guard()
@@ -81,28 +83,43 @@ def main():
     for binary,key in ((GROUPADD,'groupaddSha256'),(USERADD,'useraddSha256'),(NOLOGIN,'nologinSha256')):
         if helper.file_sha256(binary,64*1024*1024)!=manifest[key]: raise ValueError('executable identity mismatch')
     if helper.closure_digest()!=manifest['sourceDigest']: raise ValueError('source identity mismatch')
-    receipt=MANIFEST.parent/'accounts-receipt.json'
-    if os.path.lexists(receipt): raise ValueError('account receipt already exists')
-    require_absent()
-    env={'PATH':'/usr/sbin:/usr/bin:/bin','HOME':'/nonexistent','LC_ALL':'C'}
+    return helper, fd, identity, manifest
+
+
+def create_groups(helper, fd, identity, env):
     for name in GROUPS:
         if helper.verify_lock(fd)!=identity: raise ValueError('lock changed')
         subprocess.run([str(GROUPADD),'--system',name],env=env,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=30,check=True,pass_fds=(fd,))
     groups={name:grp.getgrnam(name).gr_gid for name in GROUPS}
     if (any(gid<=0 or grp.getgrgid(gid).gr_name!=name for name,gid in groups.items()) or
             len(set(groups.values()))!=len(groups)): raise ValueError('group identity invalid')
+    return groups
+
+
+def create_users(helper, fd, identity, env, groups):
     for name,group in USERS:
         if helper.verify_lock(fd)!=identity: raise ValueError('lock changed')
-        subprocess.run([str(USERADD),'--system','--no-create-home','--home-dir','/nonexistent','--shell',str(NOLOGIN),'--gid',group,name],env=env,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=30,check=True,pass_fds=(fd,))
+        subprocess.run([str(USERADD),'--system','--no-create-home','--home-dir',NO_HOME,'--shell',str(NOLOGIN),'--gid',group,name],env=env,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=30,check=True,pass_fds=(fd,))
     users={}
     shadow=helper.read_protected(pathlib.Path('/etc/shadow'),8*1024*1024).decode('utf8').splitlines()
     for name,group in USERS:
         account=pwd.getpwnam(name)
         entries=[line.split(':') for line in shadow if line.startswith(name+':')]
-        if (account.pw_uid<=0 or account.pw_gid!=groups[group] or account.pw_dir!='/nonexistent' or account.pw_shell!=str(NOLOGIN) or
+        if (account.pw_uid<=0 or account.pw_gid!=groups[group] or account.pw_dir!=NO_HOME or account.pw_shell!=str(NOLOGIN) or
                 pwd.getpwuid(account.pw_uid).pw_name!=name or set(os.getgrouplist(name,account.pw_gid))!={account.pw_gid} or
                 len(entries)!=1 or len(entries[0])<2 or not entries[0][1].startswith(('!','*'))): raise ValueError('user identity invalid')
         users[name]=account.pw_uid
+    return users
+
+
+def main():
+    helper, fd, identity, manifest = validate_context()
+    receipt=MANIFEST.parent/'accounts-receipt.json'
+    if os.path.lexists(receipt): raise ValueError('account receipt already exists')
+    require_absent()
+    env={'PATH':'/usr/sbin:/usr/bin:/bin','HOME':NO_HOME,'LC_ALL':'C'}
+    groups = create_groups(helper, fd, identity, env)
+    users = create_users(helper, fd, identity, env, groups)
     if len(set(users.values()))!=len(users) or helper.verify_lock(fd)!=identity or helper.closure_digest()!=manifest['sourceDigest']:
         raise ValueError('account outcome requires review')
     helper.publish_receipt(receipt,{'version':1,'release':manifest['release'],'sourceDigest':manifest['sourceDigest'],
