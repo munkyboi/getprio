@@ -42,3 +42,24 @@ test('database creation privileges fail closed',async()=>{
  const x=fixture();const orig=x.target.query;x.target.query=async q=>q.includes('AS schema_usage')?{rows:[{connect:true,db_create:true,db_temp:false,schema_usage:true,schema_create:false,other_schema:false}]}:orig(q);
  await assert.rejects(verifySandboxRecovery(x),/preserve pending state/);
 });
+
+function separateFixture() {
+ const x=fixture(); const originalTarget=x.target.query;
+ x.receipt={version:2,sandboxClusterId:'7',productionClusterId:'1',sandboxId:'2',ownerId:'5',runtimeId:'6',productionId:'2',productionRoleId:'4',
+   sandboxClusterFingerprint:createHash('sha256').update('7').digest('hex'),productionDatabaseFingerprint:hash(2),productionRoleFingerprint:hash(4)};
+ x.admin.query=async q=>q.includes('pg_auth_members')?{rows:[]}:q.includes('FROM pg_catalog.pg_roles WHERE rolname=')?{rows:[{owner:'5',runtime:'6'}]}:{rows:[{cluster:'7',db:'7',name:'postgres',replica:false}]};
+ x.production.query=async q=>q.includes('production_role')?{rows:[{production_role:true,sandbox_roles:false}]}:{rows:[{cluster:'1',db:'2',name:'prod',replica:false}]};
+ x.target.query=async q=>q.includes('system_identifier')?{rows:[{cluster:'7',db:'2',owner:'5',name:'getprio_sandbox',replica:false}]}:originalTarget(q);
+ return x;
+}
+test('separate cluster verification allows database OID overlap and retains marker hold',async()=>{
+ assert.deepEqual(await verifySandboxRecovery(separateFixture()),{identityAndSchemaInvariantsVerified:true,tableAclVerified:true,safeToClear:false});
+});
+test('separate cluster verification rejects cluster drift, role collision and missing production role',async()=>{
+ for (const bad of ['cluster','collision','role']) {
+  const x=separateFixture();
+  if (bad==='cluster') x.receipt.sandboxClusterFingerprint='0'.repeat(64);
+  else x.production.query=async q=>q.includes('production_role')?{rows:[{production_role:bad!=='role',sandbox_roles:bad==='collision'}]}:{rows:[{cluster:'1',db:'2',name:'prod',replica:false}]};
+  await assert.rejects(verifySandboxRecovery(x),/preserve pending state/);
+ }
+});

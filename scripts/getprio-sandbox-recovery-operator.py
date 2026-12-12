@@ -18,7 +18,7 @@ from urllib.parse import urlsplit
 
 ROOT = pathlib.Path('/var/www/getprio-sandbox')
 HELPER = ROOT / 'scripts/getprio-sandbox-provision-operator.py'
-HELPER_HASH = '22de13ce478dbaa75b8c87383e4948e1e2df9876783b59218e8f166128bc74f3'
+HELPER_HASH = '6f735de634be532d8d0ebce039131655010e118aec80560828fdbf52f6090252'
 CHILD = ROOT / 'scripts/getprio-sandbox-recovery-child.cjs'
 UNSAFE_HELPER = 'Unsafe helper'
 INVALID_RECEIPT = 'Invalid receipt'
@@ -45,26 +45,38 @@ def load_helper():
 def parse_receipt(raw, manifest, lock_identity, helper):
     if len(raw) > 4096: raise ValueError(INVALID_RECEIPT)
     receipt = json.loads(raw)
-    keys = ('version','release','sourceDigest','productionDatabaseFingerprint','productionRoleFingerprint',
-            'markerDev','markerIno','clusterId','sandboxId','ownerId','runtimeId','productionId','productionRoleId')
+    common = ('version','release','sourceDigest','productionDatabaseFingerprint','productionRoleFingerprint',
+              'markerDev','markerIno')
+    same = ('clusterId','sandboxId','ownerId','runtimeId','productionId','productionRoleId')
+    separate = ('sandboxClusterId','productionClusterId','sandboxId','ownerId','runtimeId','productionId','productionRoleId')
+    mode = manifest.get('clusterMode', 'same')
+    keys = common + (separate + ('sandboxClusterFingerprint',) if mode == 'separate' else same)
     if not isinstance(receipt,dict) or tuple(receipt) != keys or json.dumps(receipt,separators=(',',':')).encode('ascii') != raw:
         raise ValueError(INVALID_RECEIPT)
-    if (type(receipt['version']) is not int or receipt['version'] != 1 or
+    if (type(receipt['version']) is not int or receipt['version'] != (2 if mode == 'separate' else 1) or
             type(receipt['markerDev']) is not int or type(receipt['markerIno']) is not int or
             (receipt['markerDev'],receipt['markerIno']) != lock_identity[2:] or
             receipt['release'] != manifest['release'] or receipt['sourceDigest'] != manifest['sourceDigest'] or
             receipt['productionDatabaseFingerprint'] != helper.PROD_DB or receipt['productionRoleFingerprint'] != helper.PROD_ROLE):
         raise ValueError(INVALID_RECEIPT)
-    evidence = {key:receipt[key] for key in keys[7:]}
-    helper.validate_evidence(json.dumps(evidence,separators=(',',':')).encode('ascii'))
+    if mode == 'separate':
+        if receipt['sandboxClusterFingerprint'] != manifest['sandboxClusterFingerprint']: raise ValueError(INVALID_RECEIPT)
+        evidence = {key:receipt[key] for key in separate}
+        helper.validate_evidence(json.dumps(evidence,separators=(',',':')).encode('ascii'), 'separate', manifest['sandboxClusterFingerprint'])
+    else:
+        evidence = {key:receipt[key] for key in same}
+        helper.validate_evidence(json.dumps(evidence,separators=(',',':')).encode('ascii'))
     return receipt
 
 
 def load_manifest(helper):
     manifest = json.loads(helper.read_protected(helper.MANIFEST,16384,private=True))
-    if (not isinstance(manifest,dict) or set(manifest) != {'adminUrl','productionUrl','sourceDigest','release'} or
+    if (not isinstance(manifest,dict) or set(manifest) not in ({'adminUrl','productionUrl','sourceDigest','release'},
+            {'adminUrl','productionUrl','sourceDigest','release','clusterMode','sandboxClusterFingerprint'}) or
             not all(isinstance(x,str) and x for x in manifest.values()) or
             not re.fullmatch(r'[a-f0-9]{64}',manifest['sourceDigest']) or not re.fullmatch(r'[a-f0-9]{40}',manifest['release'])):
+        raise ValueError('Invalid manifest')
+    if 'clusterMode' in manifest and (manifest['clusterMode'] != 'separate' or not re.fullmatch(r'[a-f0-9]{64}',manifest['sandboxClusterFingerprint'])):
         raise ValueError('Invalid manifest')
     for key in ('adminUrl','productionUrl'):
         parsed = urlsplit(manifest[key])
