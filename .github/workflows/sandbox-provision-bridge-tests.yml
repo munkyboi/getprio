@@ -1,0 +1,21 @@
+name: Sandbox provision bridge tests
+on:
+  pull_request:
+    paths:
+      - 'scripts/sandbox-db-provision-bridge.cjs'
+      - 'scripts/sandbox-unix-ingress.cjs'
+      - 'scripts/tests/sandbox-db-provision-bridge.test.cjs'
+      - '.github/workflows/sandbox-provision-bridge-tests.yml'
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node --test scripts/tests/sandbox-db-provision-bridge.test.cjs scripts/tests/sandbox-unix-ingress.test.cjs
