@@ -64,6 +64,14 @@ class InstallTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'lock lost'): self.install()
         self.assertEqual(self.events, ['import'])
 
+    def test_unreadable_git_tree_refuses(self):
+        def broken_walk(_directory, **kwargs):
+            kwargs['onerror'](OSError('unreadable'))
+            return iter(())
+        with mock.patch.object(module.os, 'walk', side_effect=broken_walk):
+            with self.assertRaisesRegex(ValueError, 'unreadable'): self.install()
+        self.assertNotIn('import', self.events)
+
     def test_cli_held(self):
         result = subprocess.run([sys.executable, str(path)], capture_output=True, check=False)
         self.assertNotEqual(result.returncode, 0)

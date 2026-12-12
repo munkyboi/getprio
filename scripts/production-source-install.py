@@ -22,7 +22,9 @@ def verify_repository(root, git, owner=0):
     if not stat.S_ISDIR(info.st_mode) or info.st_uid != owner or info.st_mode & 0o022:
         raise ValueError('unsafe Git directory')
     count = 0
-    for base, dirs, files in os.walk(directory, followlinks=False):
+    def fail_walk(_error):
+        raise ValueError('Git directory unreadable')
+    for base, dirs, files in os.walk(directory, followlinks=False, onerror=fail_walk):
         for name in dirs + files:
             count += 1
             if count > 100000: raise ValueError('Git directory too large')
