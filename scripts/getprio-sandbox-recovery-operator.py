@@ -5,6 +5,7 @@ Invoke only via a separately authenticated, isolated Python launcher, after an
 independent writer freeze. This does not establish host or egress readiness.
 """
 import fcntl
+import contextlib
 import hashlib
 import importlib.util
 import json
@@ -18,7 +19,7 @@ from urllib.parse import urlsplit
 
 ROOT = pathlib.Path('/var/www/getprio-sandbox')
 HELPER = ROOT / 'scripts/getprio-sandbox-provision-operator.py'
-HELPER_HASH = '09f2a61ef563f63e653e624a66ad2b1aa5582920bbb4ddd8ce8fc7579b99dc12'
+HELPER_HASH = 'c28320da4259733d03dc69765ee0e727eaa53937663446a0db6221ff2d7ad869'
 CHILD = ROOT / 'scripts/getprio-sandbox-recovery-child.cjs'
 UNSAFE_HELPER = 'Unsafe helper'
 INVALID_RECEIPT = 'Invalid receipt'
@@ -107,8 +108,10 @@ def main():
         receipt = parse_receipt(before,manifest,identity,helper)
         if helper.closure_digest() != manifest['sourceDigest'] or helper.verify_lock(fd) != identity: raise ValueError('Preflight changed')
         data = json.dumps({'adminUrl':manifest['adminUrl'],'productionUrl':manifest['productionUrl'],'receipt':receipt}).encode()
-        result = subprocess.run([str(helper.NODE),str(CHILD)],cwd=ROOT,env={'PATH':'/usr/bin:/bin','HOME':'/nonexistent'},
-                                input=data,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=100,check=True,pass_fds=(fd,))
+        bridge = helper.bridge_context(fd, identity) if manifest.get('clusterMode') == 'separate' else contextlib.nullcontext()
+        with bridge:
+            result = subprocess.run([str(helper.NODE),str(CHILD)],cwd=ROOT,env={'PATH':'/usr/bin:/bin','HOME':'/nonexistent'},
+                                    input=data,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=100,check=True,pass_fds=(fd,))
         if (result.stdout != b'verified-hold' or helper.closure_digest() != manifest['sourceDigest'] or
                 helper.verify_lock(fd) != identity or helper.read_protected(receipt_path,4096,private=True) != before):
             raise ValueError('Recovery evidence changed')

@@ -7,7 +7,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 from types import SimpleNamespace
 from unittest.mock import patch
 import hashlib
@@ -18,6 +18,18 @@ operator = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(operator)
 
 class ProvisionOperator(unittest.TestCase):
+    def test_bridge_context_binds_service_pid_and_lock(self):
+        source = b'def provision_bridge(**kw): return kw\n'
+        identity = (1,2,3,4)
+        with patch.object(operator,'ancestors'), patch.object(operator,'protected'), \
+             patch.object(operator,'read_protected',return_value=source), patch.object(operator,'verify_lock',return_value=identity), \
+             patch.object(operator.subprocess,'run',return_value=SimpleNamespace(stdout=b'123\n')) as systemctl:
+            result = operator.bridge_context(7, identity)
+            self.assertEqual((result['fd'],result['lock_identity'],result['db_pid']),(7,identity,123))
+            self.assertEqual(systemctl.call_args.args[0][0],'/usr/bin/systemctl')
+        with patch.object(operator,'ancestors'), patch.object(operator,'protected'), \
+             patch.object(operator.subprocess,'run',return_value=SimpleNamespace(stdout=b'0\n')):
+            with self.assertRaises(ValueError): operator.bridge_context(7, identity)
     def test_hash_detects_changes_and_symlinks(self):
         with tempfile.TemporaryDirectory(prefix='sandbox-source-') as directory:
             item = pathlib.Path(directory) / 'module.js'; item.write_text('first')
@@ -155,8 +167,15 @@ class ProvisionOperator(unittest.TestCase):
                 config['clusterMode']='separate'; config['sandboxClusterFingerprint']=hashlib.sha256(b'7').hexdigest()
                 manifest.write_text(json.dumps(config)); manifest.chmod(0o600)
                 separate = {'sandboxClusterId':'7','productionClusterId':'1','sandboxId':'3','ownerId':'5','runtimeId':'6','productionId':'2','productionRoleId':'4'}
-                with patch.object(operator.subprocess, 'run', return_value=SimpleNamespace(stdout=json.dumps(separate).encode())) as separate_child:
+                bridge_events = []
+                @contextmanager
+                def bridge(fd, identity):
+                    bridge_events.append(('start',fd,identity))
+                    try: yield
+                    finally: bridge_events.append(('stop',fd,identity))
+                with patch.object(operator,'bridge_context',side_effect=bridge), patch.object(operator.subprocess, 'run', return_value=SimpleNamespace(stdout=json.dumps(separate).encode())) as separate_child:
                     self.assertEqual(operator.main(),75)
+                self.assertEqual([event[0] for event in bridge_events], ['start','stop'])
                 receipt_data = json.loads(receipt.read_text())
                 self.assertEqual(receipt_data['version'],2)
                 self.assertEqual(receipt_data['sandboxClusterFingerprint'],config['sandboxClusterFingerprint'])

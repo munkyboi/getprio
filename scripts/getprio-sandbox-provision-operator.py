@@ -7,6 +7,8 @@ source manifest provenance, writer freeze, egress and recovery require
 independent verification before this operator can be used.
 """
 import hashlib
+import contextlib
+import importlib.util
 import json
 import os
 import pathlib
@@ -14,6 +16,7 @@ import re
 import stat
 import subprocess
 import sys
+from types import SimpleNamespace
 from urllib.parse import urlsplit
 
 ROOT = pathlib.Path('/var/www/getprio-sandbox')
@@ -156,6 +159,24 @@ def verify_lock(fd):
     return (opened.st_dev, opened.st_ino, marker.st_dev, marker.st_ino)
 
 
+def bridge_context(fd, lock_identity):
+    """Caller has already authenticated host, closure and the held lock."""
+    for binary in (pathlib.Path('/usr/bin/systemctl'), pathlib.Path('/usr/bin/nsenter')):
+        ancestors(binary.parent)
+        protected(binary, False)
+    output = subprocess.run(['/usr/bin/systemctl', 'show', 'getprio-sandbox-db.service', '--property=MainPID', '--value'],
+        env={'PATH':'/usr/bin:/bin', 'HOME':'/nonexistent', 'LC_ALL':'C'}, stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=5, check=True).stdout.decode('ascii').strip()
+    if not re.fullmatch(r'[1-9]\d*', output, flags=re.ASCII) or verify_lock(fd) != lock_identity:
+        raise ValueError('Sandbox database service unavailable')
+    source = ROOT / 'scripts/sandbox-bridge-supervisor.py'
+    data = read_protected(source, 1024 * 1024)
+    spec = importlib.util.spec_from_loader('sandbox_bridge_supervisor', loader=None)
+    module = importlib.util.module_from_spec(spec)
+    exec(compile(data, str(source), 'exec'), module.__dict__)
+    return module.provision_bridge(helper=SimpleNamespace(verify_lock=verify_lock), fd=fd, lock_identity=lock_identity, db_pid=int(output))
+
+
 def publish_receipt(path, receipt):
     directory = protected(path.parent, True, private=True)
     dirfd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
@@ -234,8 +255,10 @@ def main():
     child_input = {'adminUrl':manifest['adminUrl'], 'productionUrl':manifest['productionUrl'], 'db':PROD_DB, 'role':PROD_ROLE}
     if cluster_mode == 'separate': child_input.update({'clusterMode':cluster_mode, 'sandboxClusterFingerprint':manifest['sandboxClusterFingerprint']})
     input_data = json.dumps(child_input).encode()
-    result = subprocess.run([str(NODE), '-e', JS], cwd=ROOT, env={'PATH':'/usr/bin:/bin','HOME':'/nonexistent'}, input=input_data,
-                            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=240, check=True, pass_fds=(fd,))
+    bridge = bridge_context(fd, lock_identity) if cluster_mode == 'separate' else contextlib.nullcontext()
+    with bridge:
+        result = subprocess.run([str(NODE), '-e', JS], cwd=ROOT, env={'PATH':'/usr/bin:/bin','HOME':'/nonexistent'}, input=input_data,
+                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=240, check=True, pass_fds=(fd,))
     evidence = validate_evidence(result.stdout, cluster_mode, manifest.get('sandboxClusterFingerprint'))
     if closure_digest() != manifest['sourceDigest'] or verify_lock(fd) != lock_identity: raise ValueError('outcome requires review')
     receipt = {'version':2 if cluster_mode == 'separate' else 1, 'release':manifest['release'], 'sourceDigest':manifest['sourceDigest'],

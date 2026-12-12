@@ -7,6 +7,7 @@ import tempfile
 import subprocess
 from unittest.mock import patch
 import unittest
+from contextlib import contextmanager
 from types import SimpleNamespace
 
 path = pathlib.Path(__file__).resolve().parents[1] / 'getprio-sandbox-recovery-operator.py'
@@ -83,6 +84,24 @@ class RecoveryReceipt(unittest.TestCase):
                 self.assertTrue(marker.exists()); self.assertTrue(receipt_file.exists())
                 self.assertNotIn('fixture:secret',' '.join(child.call_args.args[0]))
                 self.assertIn(b'fixture:secret',child.call_args.kwargs['input'])
+                events=[]
+                @contextmanager
+                def bridge(fd, identity):
+                    events.append(('start',fd,identity))
+                    try: yield
+                    finally: events.append(('stop',fd,identity))
+                helper.bridge_context = bridge
+                separate_config = {**config, 'clusterMode':'separate', 'sandboxClusterFingerprint':'c'*64}
+                manifest.write_bytes(json.dumps(separate_config).encode('ascii'))
+                with patch.object(operator,'parse_receipt',return_value={'version':2}):
+                    self.assertEqual(operator.main(),75)
+                self.assertEqual([event[0] for event in events], ['start','stop'])
+                events.clear()
+                with patch.object(operator,'parse_receipt',return_value={'version':2}), \
+                     patch.object(operator.subprocess,'run',side_effect=subprocess.TimeoutExpired('fixture',100)):
+                    with self.assertRaises(subprocess.TimeoutExpired): operator.main()
+                self.assertEqual([event[0] for event in events], ['start','stop'])
+                manifest.write_bytes(json.dumps(config).encode('ascii'))
                 with patch.object(operator.subprocess,'run',side_effect=subprocess.TimeoutExpired('fixture',100)):
                     with self.assertRaises(subprocess.TimeoutExpired): operator.main()
                 self.assertTrue(marker.exists()); self.assertTrue(receipt_file.exists())
