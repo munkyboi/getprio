@@ -14,6 +14,18 @@ spec.loader.exec_module(release)
 
 
 class ChangedDependencyIntegration(unittest.TestCase):
+    def test_live_source_mismatch_stops_candidate_and_schema(self):
+        request = {'id': 'a' * 24, 'old': 'b' * 40, 'new': 'c' * 40}
+        with mock.patch.object(release.sys, 'stdin', io.TextIOWrapper(io.BytesIO(json.dumps(request).encode()))), \
+             mock.patch.object(release, '_locked_production'), \
+             mock.patch.object(release, 'assert_dependency_manifests_unchanged'), \
+             mock.patch.object(release, 'assert_staged_backend_matches', side_effect=ValueError('live mismatch')) as backend, \
+             mock.patch.object(release, 'assert_staged_schema_matches') as schema:
+            with self.assertRaisesRegex(ValueError, 'live mismatch'):
+                release.main()
+        backend.assert_called_once_with(pathlib.Path('/var/www/getprio'), request['old'], pathlib.Path('/var/www/getprio/backend/src'))
+        schema.assert_not_called()
+
     def test_refuses_changed_startup_and_environment_loaders(self):
         for name in release.LOADER_PATHS:
             with self.subTest(path=name), mock.patch.object(release, 'git_changed_paths', return_value=[name]):
@@ -32,7 +44,7 @@ class ChangedDependencyIntegration(unittest.TestCase):
              mock.patch.object(release, 'assert_staged_schema_matches', side_effect=lambda *args: events.append(('schema', args[2]))), \
              mock.patch('builtins.print') as output:
             release.main()
-        self.assertEqual(events, ['lock', 'deps', ('stage', pathlib.Path('/var/www/getprio/backend/.release-stage.' + 'a' * 24)), ('schema', pathlib.Path('/var/www/getprio/backend/.release-schema.' + 'a' * 24))])
+        self.assertEqual(events, ['lock', 'deps', ('stage', pathlib.Path('/var/www/getprio/backend/src')), ('stage', pathlib.Path('/var/www/getprio/backend/.release-stage.' + 'a' * 24)), ('schema', pathlib.Path('/var/www/getprio/backend/.release-schema.' + 'a' * 24))])
         output.assert_called_once_with('verified')
 
     def test_schema_stage_refuses_modified_migration_and_missing_script(self):

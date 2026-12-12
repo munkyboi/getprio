@@ -270,6 +270,7 @@ def main():
     _locked_production()
     root = pathlib.Path('/var/www/getprio')
     assert_dependency_manifests_unchanged(root, request['old'], request['new'])
+    assert_staged_backend_matches(root, request['old'], root / 'backend/src')
     assert_staged_backend_matches(root, request['new'], root / 'backend' / ('.release-stage.' + request['id']))
     assert_staged_schema_matches(root, request['new'], root / 'backend' / ('.release-schema.' + request['id']))
     print('verified')
