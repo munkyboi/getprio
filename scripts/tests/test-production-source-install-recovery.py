@@ -85,24 +85,34 @@ class RealRecoveryTests(unittest.TestCase):
         importer = load('bundle_import', 'production-source-bundle-import.py')
         initializer = load('baseline_init', 'production-source-baseline-init.py')
         with tempfile.TemporaryDirectory() as temp:
-            parent = pathlib.Path(temp); source = parent / 'source'; root = parent / 'live'; lock = parent / 'lock'
-            source.mkdir(); lock.mkdir(mode=0o700)
+            parent = pathlib.Path(temp)
+            root, source, lock = (parent / name for name in ('live', 'source', 'lock'))
+            root.mkdir(); lock.mkdir(mode=0o700)
             def git(where, *args):
-                return subprocess.check_output(['/usr/bin/git', '-C', str(where), *args], stderr=subprocess.DEVNULL).decode().strip()
-            git(source, 'init', '-q'); git(source, 'config', 'user.name', 'Fixture'); git(source, 'config', 'user.email', 'fixture@example.invalid')
-            (source / 'backend/src').mkdir(parents=True); (source / 'backend/src/file').write_text('old')
-            git(source, 'add', '.'); git(source, 'commit', '-qm', 'old'); old = git(source, 'rev-parse', 'HEAD')
-            subprocess.run(['/usr/bin/git', 'clone', '--no-hardlinks', '-q', str(source), str(root)], check=True, stderr=subprocess.DEVNULL)
-            (source / 'backend/src/file').write_text('new'); git(source, 'commit', '-qam', 'new'); new = git(source, 'rev-parse', 'HEAD')
-            ref = 'refs/heads/fixture'; git(source, 'update-ref', ref, new)
-            bundle = lock / 'observed-source.bundle'; git(source, 'bundle', 'create', str(bundle), ref, '^' + old); bundle.chmod(0o600)
-            (root / 'backend/src/file').write_text('new')
-            (root / '.git/config').write_text('[core]\n repositoryformatversion = 0\n filemode = true\n bare = false\n logallrefupdates = true\n')
+                command = ['/usr/bin/git', '-C', str(where), *args]
+                return subprocess.check_output(command, stderr=subprocess.DEVNULL).decode().strip()
+            git(root, 'init', '-q')
+            for name, value in (('user.name', 'Fixture'), ('user.email', 'fixture@example.invalid')):
+                git(root, 'config', name, value)
+            live_file = root / 'backend/src/file'
+            live_file.parent.mkdir(parents=True); live_file.write_text('old')
+            git(root, 'add', '.'); git(root, 'commit', '-qm', 'old')
+            old = git(root, 'rev-parse', 'HEAD')
+            subprocess.run(['/usr/bin/git', 'clone', '--no-hardlinks', '-q', str(root), str(source)], check=True, stderr=subprocess.DEVNULL)
+            git(source, 'config', 'user.name', 'Fixture'); git(source, 'config', 'user.email', 'fixture@example.invalid')
+            (source / 'backend/src/file').write_text('new'); git(source, 'commit', '-qam', 'new')
+            new = git(source, 'rev-parse', 'HEAD'); ref = 'refs/heads/fixture'
+            git(source, 'update-ref', ref, new)
+            bundle = lock / 'observed-source.bundle'
+            git(source, 'bundle', 'create', str(bundle), ref, '^' + old); bundle.chmod(0o600)
+            live_file.write_text('new')
+            git(root, 'config', '--remove-section', 'user')
             pending = lock / 'operation.pending'; pending.write_text('fixture'); pending.chmod(0o600)
             fd = os.open(lock / 'writer.lock', os.O_CREAT | os.O_RDWR, 0o600); self.addCleanup(os.close, fd)
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
             def guard():
-                self.assertTrue(pending.exists()); self.assertIn('FLOCK', pathlib.Path('/proc/self/fdinfo/' + str(fd)).read_text())
+                self.assertTrue(pending.exists())
+                self.assertIn('FLOCK', pathlib.Path('/proc/self/fdinfo/' + str(fd)).read_text())
             def verify(live, commit, tree):
                 expected = subprocess.check_output(['/usr/bin/git', '-C', str(live), 'show', commit + ':backend/src/file'])
                 if (tree / 'file').read_bytes() != expected: raise ValueError('live mismatch')
