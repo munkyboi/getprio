@@ -1,0 +1,30 @@
+name: Sandbox provision client tests
+on:
+  pull_request:
+    paths:
+      - 'scripts/sandbox-provision-client.cjs'
+      - 'scripts/getprio-sandbox-provision-operator.py'
+      - 'scripts/getprio-sandbox-recovery-child.cjs'
+      - 'scripts/getprio-sandbox-recovery-operator.py'
+      - 'scripts/getprio-sandbox-bootstrap.py'
+      - 'scripts/tests/sandbox-provision-client.test.cjs'
+      - 'scripts/tests/test-getprio-sandbox-provision-operator.py'
+      - 'scripts/tests/test-getprio-sandbox-recovery-operator.py'
+      - 'scripts/tests/test-getprio-sandbox-bootstrap.py'
+      - '.github/workflows/sandbox-provision-client-tests.yml'
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node --test scripts/tests/sandbox-provision-client.test.cjs
+      - run: python3 scripts/tests/test-getprio-sandbox-provision-operator.py
+      - run: python3 scripts/tests/test-getprio-sandbox-recovery-operator.py
+      - run: python3 scripts/tests/test-getprio-sandbox-bootstrap.py

@@ -15,7 +15,7 @@ import sys
 
 ROOT = pathlib.Path('/var/www/getprio-sandbox')
 CONTROL = pathlib.Path('/root/getprio-sandbox-provision')
-HELPER_HASH = '6f735de634be532d8d0ebce039131655010e118aec80560828fdbf52f6090252'
+HELPER_HASH = '09f2a61ef563f63e653e624a66ad2b1aa5582920bbb4ddd8ce8fc7579b99dc12'
 
 
 def load_operator(name, expected_hash=None):

@@ -10,6 +10,9 @@ on:
       - 'scripts/production-release-launcher.cjs'
       - 'scripts/production-release-entrypoint.cjs'
       - 'scripts/production-release-command.cjs'
+      - 'scripts/production-release-bootstrap.py'
+      - 'scripts/production-source-baseline-init.py'
+      - 'scripts/production-source-bundle-import.py'
       - 'scripts/production-release-request.cjs'
       - 'scripts/production-static-artifact.cjs'
       - 'scripts/production-static-stage.py'
@@ -24,6 +27,9 @@ on:
       - 'scripts/tests/production-release-launcher.test.cjs'
       - 'scripts/tests/production-release-entrypoint.test.cjs'
       - 'scripts/tests/production-release-command.test.cjs'
+      - 'scripts/tests/test-production-release-bootstrap.py'
+      - 'scripts/tests/test-production-source-baseline-init.py'
+      - 'scripts/tests/test-production-source-bundle-import.py'
       - 'scripts/tests/production-release-request.test.cjs'
       - 'scripts/tests/production-static-artifact.test.cjs'
       - 'scripts/tests/production-deploy-workflow.test.cjs'
@@ -61,6 +67,9 @@ jobs:
           node --test scripts/tests/production-backend-bridge.test.cjs scripts/tests/production-release-coordinator.test.cjs scripts/tests/production-release-launcher.test.cjs scripts/tests/production-release-request.test.cjs scripts/tests/production-static-artifact.test.cjs scripts/tests/production-static-transaction.test.cjs scripts/tests/production-deploy-workflow.test.cjs
           node --test scripts/tests/production-release-entrypoint.test.cjs
           node --test scripts/tests/production-release-command.test.cjs
+          python3 scripts/tests/test-production-release-bootstrap.py
+          python3 scripts/tests/test-production-source-baseline-init.py
+          python3 scripts/tests/test-production-source-bundle-import.py
           python3 scripts/tests/test-production-backend-adapter.py
           python3 scripts/tests/test-production-static-stage.py
           python3 scripts/tests/test-production-source-stage.py

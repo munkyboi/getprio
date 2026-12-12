@@ -18,7 +18,7 @@ from urllib.parse import urlsplit
 
 ROOT = pathlib.Path('/var/www/getprio-sandbox')
 HELPER = ROOT / 'scripts/getprio-sandbox-provision-operator.py'
-HELPER_HASH = '6f735de634be532d8d0ebce039131655010e118aec80560828fdbf52f6090252'
+HELPER_HASH = '09f2a61ef563f63e653e624a66ad2b1aa5582920bbb4ddd8ce8fc7579b99dc12'
 CHILD = ROOT / 'scripts/getprio-sandbox-recovery-child.cjs'
 UNSAFE_HELPER = 'Unsafe helper'
 INVALID_RECEIPT = 'Invalid receipt'

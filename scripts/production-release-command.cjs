@@ -6,18 +6,38 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { spawnSync } = require('node:child_process');
-const entry = require('./production-release-entrypoint.cjs');
-const launcher = require('./production-release-launcher.cjs');
-const closure = require('./production-runtime-closure.cjs');
 const LOCK = '/root/getprio-runtime-lock';
 const ROOT = '/var/www/getprio';
 const MACHINE = 'a1644e17f16f3cb9b6ee4de5b90a0132ddb461137949c9493d3168d5ce489e94';
 const WORKSPACES = ['backend', 'developer-portal', 'frontend', 'platform-dashboard'].map((name) => path.join(ROOT, name));
-const PROGRAMS = ['production-release-command.cjs', 'production-release-entrypoint.cjs', 'production-release-launcher.cjs',
+const PROGRAMS = ['production-release-bootstrap.py', 'production-release-command.cjs', 'production-release-entrypoint.cjs', 'production-release-launcher.cjs',
   'production-runtime-closure.cjs', 'production-deploy-preflight.cjs', 'production-static-transaction.cjs',
   'production-release-coordinator.cjs', 'production-backend-bridge.cjs', 'production-backend-adapter.py',
   'production-release-pm2.py', 'production-source-stage.py', 'production-static-stage.py',
   'production-stage-verifier.py', 'maintenance-622-bounded.py', 'getprio-runtime-lock.py'];
+const BOOTSTRAP_MODULES = PROGRAMS.slice(0, 9);
+
+function verifyBootstrapChain(fd) {
+  const opened = fs.fstatSync(fd), named = fs.lstatSync(path.join(LOCK, 'production-runtime-baseline.json'));
+  if (!opened.isFile() || !named.isFile() || named.isSymbolicLink() || opened.uid !== 0 || named.uid !== 0 ||
+      opened.nlink !== 1 || named.nlink !== 1 || (opened.mode & 0o777) !== 0o600 || (named.mode & 0o777) !== 0o600 ||
+      opened.dev !== named.dev || opened.ino !== named.ino || opened.size > 64 * 1024 * 1024) throw new Error('Bootstrap required');
+  const buffer = Buffer.alloc(opened.size);
+  if (fs.readSync(fd, buffer, 0, buffer.length, 0) !== buffer.length) throw new Error('Bootstrap baseline changed');
+  const records = JSON.parse(buffer.toString('utf8'));
+  if (!Array.isArray(records)) throw new Error('Invalid bootstrap baseline');
+  for (const name of BOOTSTRAP_MODULES) {
+    const file = path.join(LOCK, name), matches = records.filter((record) => record && record.path === file);
+    if (matches.length !== 1) throw new Error('Bootstrap module unavailable');
+    const fileFd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+    try {
+      const info = fs.fstatSync(fileFd), record = matches[0];
+      if (!info.isFile() || info.uid !== 0 || info.nlink !== 1 || (info.mode & 0o022) || info.size > 4 * 1024 * 1024 ||
+          record.type !== 'file' || record.links !== 1 || record.size !== info.size || record.mode !== (info.mode & 0o777) ||
+          record.sha256 !== crypto.createHash('sha256').update(fs.readFileSync(fileFd)).digest('hex')) throw new Error('Bootstrap module changed');
+    } finally { fs.closeSync(fileFd); }
+  }
+}
 
 function fixedRoots() {
   return [path.join(ROOT, 'node_modules'), '/usr/lib/node_modules/npm', '/usr/lib/node_modules/pm2',
@@ -130,7 +150,7 @@ function makeCommand(deps) {
     const old = deps.expectedOld();
     const inherited = deps.inherited();
     const current = deps.current(inherited, parse);
-    const request = entry.buildRequest({ id, target, digest, lockFd, old, current, inherited, parse, baseline });
+    const request = require('./production-release-entrypoint.cjs').buildRequest({ id, target, digest, lockFd, old, current, inherited, parse, baseline });
     const result = deps.release(request);
     if (result !== 'released') throw new Error('Release outcome unavailable; retain pending state');
     deps.boundary(lockFd);
@@ -140,7 +160,11 @@ function makeCommand(deps) {
   };
 }
 
-function command(args) {
+function command(args, bootstrapFd) {
+  verifyBootstrapChain(bootstrapFd);
+  const entry = require('./production-release-entrypoint.cjs');
+  const launcher = require('./production-release-launcher.cjs');
+  const closure = require('./production-runtime-closure.cjs');
   return makeCommand({ boundary: verifyBoundary, verifyClosure: () => closure.assertMatches(fixedRoots(), protectedRecords(), 0, WORKSPACES),
     baseline: entry.readBaseline, verifyTarget, expectedOld: protectedOldCommit, inherited: launcher.capturePm2Environment,
     current: (inherited, parse) => launcher.measureEffectiveEnvironment(ROOT, inherited, parse),
@@ -148,10 +172,17 @@ function command(args) {
     release: launcher.sourceUploadTransaction, verifyLive: verifyLiveSource, advance: advanceSourceBaseline })(args);
 }
 
-// Activation is deliberately held while trusted baseline installation and the
-// complete interpreter/system dependency boundary are independently verified.
 if (require.main === module) {
-  console.error('Production release command remains held');
-  process.exitCode = 1;
+  try {
+    if (process.argv.length !== 5 || !/^\d+$/.test(process.env.GETPRIO_BOOTSTRAP_FD || '')) throw new Error('Bootstrap required');
+    const bootstrapFd = Number(process.env.GETPRIO_BOOTSTRAP_FD);
+    if (!Number.isSafeInteger(bootstrapFd) || bootstrapFd < 3 || bootstrapFd > 1024) throw new Error('Bootstrap required');
+    const result = command({ id: process.argv[2], target: process.argv[3], digest: process.argv[4], lockFd: Number(process.env.GETPRIO_RUNTIME_LOCK_FD) }, bootstrapFd);
+    if (result !== 'released') throw new Error('Release unavailable');
+    process.stdout.write('released\n');
+  } catch {
+    console.error('Protected release unavailable; retain pending state');
+    process.exitCode = 1;
+  }
 }
-module.exports = { fixedRoots, protectedRecords, protectedOldCommit, verifyBoundary, verifyTarget, verifyLiveSource, advanceSourceBaseline, makeCommand, command };
+module.exports = { fixedRoots, protectedRecords, protectedOldCommit, verifyBoundary, verifyTarget, verifyLiveSource, advanceSourceBaseline, makeCommand, verifyBootstrapChain, command };
