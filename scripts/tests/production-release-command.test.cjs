@@ -4,8 +4,15 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { spawnSync } = require('node:child_process');
 const { makeCommand, verifyTarget, verifyLiveSource, protectedOldCommit, advanceSourceBaseline } = require('../production-release-command.cjs');
 const args = { id: 'a'.repeat(24), target: 'b'.repeat(40), digest: 'c'.repeat(64), lockFd: 5 };
+
+test('direct executable invocation without bootstrap refuses', () => {
+  const result = spawnSync(process.execPath, [require.resolve('../production-release-command.cjs'), args.id, args.target, args.digest], { env: { PATH: process.env.PATH }, encoding: 'utf8' });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /Protected release unavailable/);
+});
 
 test('locked command checks host and closure before reading runtime and releasing', () => {
   const events = [], parse = () => ({}), baseline = { clusterId: '1', databaseId: '2', roleId: '3' };
