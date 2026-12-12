@@ -1,0 +1,23 @@
+[Unit]
+Description=GetPrio sandbox key control
+PartOf=getprio-sandbox.target
+
+[Service]
+Type=simple
+User=getprio-sandbox-control
+Group=getprio-sandbox-control
+WorkingDirectory=/var/www/getprio-sandbox
+EnvironmentFile=/etc/getprio/sandbox-control.env
+RuntimeDirectory=getprio-sandbox-control
+RuntimeDirectoryMode=0710
+PrivateTmp=yes
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectProc=invisible
+ProcSubset=pid
+TemporaryFileSystem=/run:ro
+BindPaths=/run/getprio-sandbox-control
+InaccessiblePaths=-/var/www/getprio -/etc/getprio/sandbox-api.env
+ExecStart=/usr/bin/node /var/www/getprio-sandbox/backend/src/sandboxControlServer.js
+Restart=on-failure

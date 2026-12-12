@@ -1,0 +1,23 @@
+[Unit]
+Description=GetPrio sandbox PostgreSQL
+PartOf=getprio-sandbox.target
+
+[Service]
+Type=simple
+User=getprio-sandbox-db
+Group=getprio-sandbox-db
+PrivateNetwork=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectProc=invisible
+ProcSubset=pid
+RuntimeDirectory=getprio-sandbox-db
+RuntimeDirectoryMode=0700
+TemporaryFileSystem=/run:ro
+BindPaths=/run/getprio-sandbox-db
+ReadWritePaths=/var/lib/getprio-sandbox/postgres
+InaccessiblePaths=-/var/www/getprio -/etc/getprio/sandbox-api.env -/etc/getprio/sandbox-control.env
+ExecStart=/usr/lib/postgresql/16/bin/postgres -D /var/lib/getprio-sandbox/postgres -h 127.0.0.1 -p 55432 -k /run/getprio-sandbox-db -c unix_socket_permissions=0700
+Restart=on-failure

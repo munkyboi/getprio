@@ -1,0 +1,29 @@
+[Unit]
+Description=GetPrio sandbox Unix ingress
+Requires=getprio-sandbox-api.service getprio-sandbox-db.service
+After=getprio-sandbox-api.service getprio-sandbox-db.service
+BindsTo=getprio-sandbox-api.service getprio-sandbox-db.service
+JoinsNamespaceOf=getprio-sandbox-db.service
+PartOf=getprio-sandbox.target
+
+[Service]
+Type=simple
+User=getprio-sandbox-ingress
+Group=getprio-sandbox-web
+WorkingDirectory=/var/www/getprio-sandbox
+RuntimeDirectory=getprio-sandbox
+RuntimeDirectoryMode=0750
+PrivateNetwork=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectProc=invisible
+ProcSubset=pid
+TemporaryFileSystem=/run:ro
+BindPaths=/run/getprio-sandbox
+InaccessiblePaths=-/var/www/getprio -/etc/getprio/sandbox-api.env -/etc/getprio/sandbox-control.env
+TimeoutStartSec=45
+ExecStartPre=/bin/bash -c 'for i in {1..30}; do (echo > /dev/tcp/127.0.0.1/5051) >/dev/null 2>&1 && exit 0; sleep 1; done; exit 1'
+ExecStart=/usr/bin/node /var/www/getprio-sandbox/scripts/sandbox-unix-ingress.cjs
+Restart=on-failure

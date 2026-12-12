@@ -1,0 +1,4 @@
+[Unit]
+Description=GetPrio isolated sandbox
+Requires=getprio-sandbox-db.service getprio-sandbox-control.service getprio-sandbox-api.service getprio-sandbox-ingress.service
+After=getprio-sandbox-db.service getprio-sandbox-control.service getprio-sandbox-api.service getprio-sandbox-ingress.service
