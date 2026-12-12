@@ -29,6 +29,43 @@ test('detects file content, mode and membership changes', () => {
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
+test('records an approved workspace link without reading its configuration', () => {
+  const root = fs.mkdtempSync(path.join(fs.realpathSync(os.homedir()), 'closure-workspace-'));
+  try {
+    const modules = path.join(root, 'node_modules'), workspace = path.join(root, 'backend');
+    fs.mkdirSync(modules, { mode: 0o700 }); fs.mkdirSync(workspace, { mode: 0o700 });
+    const config = path.join(workspace, '.env'); fs.writeFileSync(config, 'private-fixture', { mode: 0o600 });
+    const code = path.join(workspace, 'index.js'); fs.writeFileSync(code, 'old-code', { mode: 0o600 });
+    fs.symlinkSync('../backend', path.join(modules, 'backend'));
+    assert.throws(() => closure.inventory([modules], process.geteuid()), /Unsafe/);
+    const result = closure.inventory([modules], process.geteuid(), [workspace]);
+    assert(result.some((entry) => entry.type === 'workspace' && entry.path === workspace));
+    assert(result.some((entry) => entry.type === 'link' && entry.target === '../backend'));
+    assert(!JSON.stringify(result).includes('private-fixture'));
+    assert(!result.some((entry) => entry.path === config));
+    fs.writeFileSync(config, 'changed');
+    assert.equal(closure.assertMatches([modules], result, process.geteuid(), [workspace]), 'verified');
+    fs.writeFileSync(code, 'changed-code');
+    assert.equal(closure.assertMatches([modules], result, process.geteuid(), [workspace]), 'verified');
+    const withCode = closure.inventory([modules, code], process.geteuid(), [workspace]);
+    fs.writeFileSync(code, 'new-code');
+    assert.throws(() => closure.assertMatches([modules, code], withCode, process.geteuid(), [workspace]), /differs/);
+    fs.symlinkSync('../backend/.env', path.join(modules, 'bad'));
+    assert.throws(() => closure.inventory([modules], process.geteuid(), [workspace]), /Unsafe/);
+    fs.unlinkSync(path.join(modules, 'bad'));
+    const outside = path.join(root, 'outside'); fs.mkdirSync(outside, { mode: 0o700 });
+    fs.mkdirSync(path.join(outside, 'sub'), { mode: 0o700 });
+    fs.symlinkSync(workspace, path.join(outside, 'backend'));
+    fs.symlinkSync(path.join(outside, 'sub'), path.join(root, 'external'));
+    fs.symlinkSync(root + '/external/../backend', path.join(modules, 'bad'));
+    assert.throws(() => closure.inventory([modules], process.geteuid(), [workspace]), /Unsafe/);
+    fs.unlinkSync(path.join(modules, 'bad'));
+    fs.mkdirSync(path.join(workspace, 'sub'), { mode: 0o700 }); fs.chmodSync(path.join(workspace, 'sub'), 0o777);
+    fs.symlinkSync('../backend/sub/..', path.join(modules, 'bad'));
+    assert.throws(() => closure.inventory([modules], process.geteuid(), [workspace]), /Unsafe/);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
 test('inventories an npm-style executable link and target together', () => {
   const root = fs.mkdtempSync(path.join(fs.realpathSync(os.homedir()), 'closure-npm-'));
   try {
