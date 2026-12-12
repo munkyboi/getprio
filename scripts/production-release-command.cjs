@@ -174,7 +174,7 @@ function command(args, bootstrapFd) {
 
 if (require.main === module) {
   try {
-    if (process.argv.length !== 5 || !/^[0-9]+$/.test(process.env.GETPRIO_BOOTSTRAP_FD || '')) throw new Error('Bootstrap required');
+    if (process.argv.length !== 5 || !/^\d+$/.test(process.env.GETPRIO_BOOTSTRAP_FD || '')) throw new Error('Bootstrap required');
     const bootstrapFd = Number(process.env.GETPRIO_BOOTSTRAP_FD);
     if (!Number.isSafeInteger(bootstrapFd) || bootstrapFd < 3 || bootstrapFd > 1024) throw new Error('Bootstrap required');
     const result = command({ id: process.argv[2], target: process.argv[3], digest: process.argv[4], lockFd: Number(process.env.GETPRIO_RUNTIME_LOCK_FD) }, bootstrapFd);

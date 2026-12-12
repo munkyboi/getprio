@@ -48,8 +48,11 @@ def verify_programs(directory, records, owner=0):
                 record.get('mode') != stat.S_IMODE(metadata.st_mode) or record.get('sha256') != hashlib.sha256(data).hexdigest()): raise ValueError('bootstrap changed')
 
 
+NODE = '/usr/bin/node'
+
+
 def verify_node(records):
-    node = pathlib.Path('/usr/bin/node').resolve(strict=True)
+    node = pathlib.Path(NODE).resolve(strict=True)
     matches = [record for record in records if isinstance(record, dict) and record.get('path') == str(node)]
     if len(matches) != 1: raise ValueError('Node not attested')
     fd = os.open(node, os.O_RDONLY | os.O_NOFOLLOW)
@@ -71,7 +74,7 @@ def verify_node(records):
         os.close(fd)
 
 
-def validate(id_value, target, digest, fd):
+def validate_request(id_value, target, digest, fd):
     if not re.fullmatch(r'[a-f0-9]{24}', id_value) or not re.fullmatch(r'[a-f0-9]{40}', target) or not re.fullmatch(r'[a-f0-9]{64}', digest) or not 3 <= fd <= 1024 or os.geteuid() != 0:
         raise ValueError('invalid request')
     if pathlib.Path(__file__) != LOCK / 'production-release-bootstrap.py': raise ValueError('fixed entrypoint required')
@@ -80,6 +83,9 @@ def validate(id_value, target, digest, fd):
         if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or info.st_mode & (0o077 if directory == LOCK else 0o022): raise ValueError('unsafe ancestor')
     machine, _ = protected_file('/etc/machine-id', 128)
     if hashlib.sha256(machine).hexdigest() != MACHINE: raise ValueError('host mismatch')
+
+
+def validate_lock(fd):
     opened = os.fstat(fd); named = (LOCK / 'writer.lock').lstat()
     if (not stat.S_ISREG(opened.st_mode) or not stat.S_ISREG(named.st_mode) or opened.st_uid != 0 or named.st_uid != 0 or
             opened.st_nlink != 1 or named.st_nlink != 1 or stat.S_IMODE(opened.st_mode) != 0o600 or stat.S_IMODE(named.st_mode) != 0o600 or
@@ -91,6 +97,11 @@ def validate(id_value, target, digest, fd):
     pending, pi = protected_file(LOCK / 'operation.pending', 1024)
     if stat.S_IMODE(ci.st_mode) != 0o600 or stat.S_IMODE(pi.st_mode) != 0o600 or complete != b'getprio-runtime-lock-v1\n' or not pending or os.path.lexists(LOCK / 'installation.pending'):
         raise ValueError('lock marker mismatch')
+
+
+def validate(id_value, target, digest, fd):
+    validate_request(id_value, target, digest, fd)
+    validate_lock(fd)
     baseline_fd = os.open(LOCK / 'production-runtime-baseline.json', os.O_RDONLY | os.O_NOFOLLOW)
     try:
         info = os.fstat(baseline_fd)
@@ -112,7 +123,8 @@ def main():
     os.set_inheritable(lock_fd, True)
     env = {'PATH': '/usr/bin:/bin', 'HOME': '/root', 'PM2_HOME': '/root/.pm2',
            'GETPRIO_RUNTIME_LOCK_FD': str(lock_fd), 'GETPRIO_BOOTSTRAP_FD': str(baseline_fd)}
-    os.execve('/usr/bin/node', ['/usr/bin/node', str(LOCK / 'production-release-command.cjs'), *sys.argv[1:]], env)
+    args = [bytes.fromhex(value).hex() for value in sys.argv[1:]]
+    os.execve(NODE, [NODE, str(LOCK / 'production-release-command.cjs'), *args], env)
 
 
 if __name__ == '__main__':
