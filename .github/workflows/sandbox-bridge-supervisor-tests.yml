@@ -1,0 +1,17 @@
+name: Sandbox bridge supervisor tests
+on:
+  pull_request:
+    paths:
+      - 'scripts/sandbox-bridge-supervisor.py'
+      - 'scripts/tests/test-sandbox-bridge-supervisor.py'
+      - '.github/workflows/sandbox-bridge-supervisor-tests.yml'
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 scripts/tests/test-sandbox-bridge-supervisor.py
