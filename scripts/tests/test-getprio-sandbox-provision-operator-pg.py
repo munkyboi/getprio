@@ -78,6 +78,7 @@ class ProvisionRealPG(unittest.TestCase):
             (backend/'package.json').write_text('{}'); (backend/'src').symlink_to(REPO/'backend/src',target_is_directory=True)
             (backend/'node_modules').symlink_to(DEPENDENCIES,target_is_directory=True)
             (scripts/'getprio-sandbox-provisioner.cjs').symlink_to(REPO/'scripts/getprio-sandbox-provisioner.cjs')
+            (scripts/'sandbox-provision-client.cjs').symlink_to(REPO/'scripts/sandbox-provision-client.cjs')
             (scripts/'helpers').symlink_to(REPO/'scripts/helpers',target_is_directory=True)
             (checkout/'database').symlink_to(REPO/'database',target_is_directory=True)
             own_script=scripts/'getprio-sandbox-provision-operator.py'; shutil.copyfile(REPO/'scripts/getprio-sandbox-provision-operator.py',own_script)
