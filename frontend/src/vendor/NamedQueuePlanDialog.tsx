@@ -1,6 +1,7 @@
 import { DurationHoursRefresh, RequestHoursNotice, requestHoursNoticeKey } from "./RequestDurationPresentation";
 import { queueResourceCatalog } from "./queueResourceCatalog";
 import { serviceRequestGroups } from "./serviceRequestGroups";
+import { hasParallelNamedConflict, isParallelNamedUnavailable } from "./requestNamedConflict";
 import { ResourceSetupPanel } from "./ResourceSetupPanel";
 import type { ReactNode } from "react";
 import {
@@ -337,6 +338,7 @@ export function NamedQueuePlanDialog({
     const selected = selectedResourceCard(item);
     if (selected) removeResourceCard(selected.row.serviceSelectionId, selected.resource.courtSelectionId);
     else if (!item.active) return;
+    else if (v4Options?.workflow.mode === "linear" && item.assignmentMode !== "automatic" && isParallelNamedUnavailable(draft.selections, draft.executionMode, item.id, false)) return;
     else if (item.extraServiceId) addDirectResourceCard(item);
     else addResourceCard(item.serviceId, item.assignmentMode === "automatic" ? null : item.id);
   };
@@ -384,6 +386,10 @@ export function NamedQueuePlanDialog({
   const advanceStep = () => {
     if (busy || uncertain || step === "review") return;
     if (step === "services") {
+      if (v4Options?.workflow.mode === "linear" && hasParallelNamedConflict(draft.selections, draft.executionMode)) {
+        fail("A resource is selected for more than one simultaneous service. Remove a duplicate before continuing.", "services");
+        return;
+      }
       const issues = v4Options
         ? selectionIssuesV4(draft.selections, v4Options)
         : namedSelectionScheduleIssues(draft.selections);
@@ -589,6 +595,10 @@ export function NamedQueuePlanDialog({
           onChange={() => {
             setValidation("");
             setInvalidStep(null);
+            if (v4Options?.workflow.mode === "linear" && hasParallelNamedConflict(draft.selections, draft.executionMode)) {
+              fail("A resource is selected for more than one simultaneous service. Remove a duplicate before continuing.", "services");
+              return;
+            }
           }}
           onSubmit={async (event) => {
             event.preventDefault();
@@ -807,6 +817,7 @@ export function NamedQueuePlanDialog({
                           const interval = availabilityFor(item, selectedResource?.resource.courtSelectionId);
                           const availabilityState = interval?.state || pooledExtraAvailabilityState(item);
                           const chosen = Boolean(selectedResource);
+                          const duplicate = v4Options.workflow.mode === "linear" && item.assignmentMode !== "automatic" && isParallelNamedUnavailable(draft.selections, draft.executionMode, item.id, chosen);
                           const available = item.active && (mode === "draft" || availabilityState === "available");
                           const selectedUnavailable = chosen && (!item.active || (mode === "amend" && availabilityState === "unavailable"));
                           const availableUnits = pooledAvailabilityUnits(item);
@@ -816,6 +827,8 @@ export function NamedQueuePlanDialog({
                             ? "Selected · Unavailable"
                             : chosen
                             ? "Selected"
+                            : duplicate
+                            ? "Already selected for a simultaneous service"
                             : !item.active
                             ? "Unavailable"
                             : mode === "draft"
@@ -828,11 +841,11 @@ export function NamedQueuePlanDialog({
                               : "Available"
                             : "Checking availability";
                           const availabilityDetail = mode === "draft"
-                            ? item.active ? "Availability checked when called" : "Disabled in resource settings"
+                            ? duplicate ? "Choose a different resource." : item.active ? "Availability checked when called" : "Disabled in resource settings"
                             : availabilityReason(interval?.reasonCode);
                           const availabilityTone = availabilityIntent(interval?.reasonCode);
                           // Drafts describe demand; Call rechecks capacity and protects resources.
-                          const selectable = chosen || (item.active && Boolean(service) && (mode === "draft" || available));
+                          const selectable = chosen || (!duplicate && item.active && Boolean(service) && (mode === "draft" || available));
                           const unavailable = !chosen && !selectable;
                           const selectedPolicy = selectedResource && selectionDurationPolicy(selectedResource.row, v4Options);
                           return <div style={{cursor:"default"}} className={`service-resource-card${chosen ? " is-selected" : ""}${selectedUnavailable ? ` is-selected-unavailable is-${availabilityTone}` : ""}${unavailable ? " is-unavailable" : ""}`} key={`${item.serviceId}-${item.extraServiceId || "resource"}-${item.id}`}><button type="button" className="service-resource-card__select v:grid v:w-full v:min-w-0 v:gap-2 v:border-0 v:bg-transparent v:p-0 v:text-left v:text-inherit v:focus-visible:outline-2 v:focus-visible:outline-offset-4" aria-pressed={chosen} disabled={busy || uncertain || !selectable} onClick={() => toggleResourceCard(item)}>
@@ -863,6 +876,7 @@ export function NamedQueuePlanDialog({
                       <ToggleGroupItem value="parallel" disabled={busy || uncertain || mode === "amend"}>In parallel</ToggleGroupItem>
                       <ToggleGroupItem value="sequential" disabled={busy || uncertain || mode === "amend"}>Back-to-back</ToggleGroupItem>
                     </ToggleGroup>
+                    {hasParallelNamedConflict(draft.selections, draft.executionMode) ? <p role="alert">A resource is selected for more than one simultaneous service. Remove a duplicate before continuing.</p> : null}
                     <span className="ops-muted">{draft.executionMode === "sequential" ? "Selected resources run one after another in the order below. Move them before saving if needed." : "Selected resources start together. The longest selection sets the request duration."}{mode === "amend" ? " Scheduling is locked after publication." : ""}</span>
                   </div> : null}
                   <div className="service-current-request-heading"><div><strong>Order</strong><span className="ops-muted">Selected resources</span></div><span className="service-request-count">{draft.selections.reduce((count, service) => count + service.courts.length, 0)} item{draft.selections.reduce((count, service) => count + service.courts.length, 0) === 1 ? "" : "s"}</span></div>
