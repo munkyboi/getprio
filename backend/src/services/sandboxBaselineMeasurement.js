@@ -2,10 +2,12 @@
 const { Client } = require("pg");
 const { createPrimaryClientFactory } = require("./sandboxKeyControlPlane");
 const { buildSandboxBaseline } = require("./sandboxBaselineBuilder");
+const { createHash } = require("node:crypto");
 
 // Unmounted operator helper. Fingerprint provenance and publication authority
 // must be established externally; these URLs must never come from API input.
-async function measureSandboxBaseline({ productionUrl, sandboxUrl, productionDatabaseFingerprint, productionRoleFingerprint, release, timeoutMs = 3000 } = {}) {
+async function measureSandboxBaseline({ productionUrl, sandboxUrl, productionDatabaseFingerprint, productionRoleFingerprint, release,
+  sandboxBridge = false, sandboxClientFactory, sandboxClusterFingerprint, sandboxDatabaseId, sandboxRoleId, timeoutMs = 3000 } = {}) {
   const clients = []; let output; let failed = false;
   const bounded = async (operation) => {
     let timer;
@@ -13,8 +15,11 @@ async function measureSandboxBaseline({ productionUrl, sandboxUrl, productionDat
     finally { clearTimeout(timer); }
   };
   try {
+    if (typeof sandboxBridge !== "boolean" || (sandboxBridge && typeof sandboxClientFactory !== "function")) throw new Error();
     const createProduction = createPrimaryClientFactory({ connectionString: productionUrl, Client, timeoutMs });
-    const createSandbox = createPrimaryClientFactory({ connectionString: sandboxUrl, Client, timeoutMs });
+    const createSandbox = sandboxBridge
+      ? () => sandboxClientFactory({ connectionString: sandboxUrl, Client, timeoutMs })
+      : createPrimaryClientFactory({ connectionString: sandboxUrl, Client, timeoutMs });
     for (const create of [createProduction, createSandbox]) {
       const client = create(); clients.push(client);
       await bounded(() => client.connect());
@@ -25,6 +30,13 @@ async function measureSandboxBaseline({ productionUrl, sandboxUrl, productionDat
             row.name === name && /^\d+$/.test(String(row.setting)) && Number(row.setting) > 0 && Number(row.setting) <= timeoutMs))) throw new Error();
     }
     output = await bounded(() => buildSandboxBaseline({ production: clients[0], sandbox: clients[1], productionDatabaseFingerprint, productionRoleFingerprint, release }));
+    if (sandboxBridge) {
+      if (typeof sandboxClusterFingerprint !== 'string' || !/^[a-f0-9]{64}$/.test(sandboxClusterFingerprint) ||
+          ![sandboxDatabaseId,sandboxRoleId].every(value => typeof value === 'string' && /^[1-9]\d*$/.test(value))) throw new Error();
+      const baseline = JSON.parse(output);
+      if (typeof baseline.clusterId !== 'string' || createHash('sha256').update(baseline.clusterId).digest('hex') !== sandboxClusterFingerprint ||
+          baseline.databaseId !== sandboxDatabaseId || baseline.roleId !== sandboxRoleId) throw new Error();
+    }
   } catch { failed = true; }
   for (const client of clients.reverse()) {
     try { await bounded(() => client.query("ROLLBACK")); } catch { failed = true; }

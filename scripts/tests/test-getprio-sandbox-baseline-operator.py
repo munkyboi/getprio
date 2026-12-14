@@ -3,7 +3,7 @@ import json
 import io
 import hashlib
 from unittest.mock import patch
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 from types import SimpleNamespace
 import os
 import pathlib
@@ -66,6 +66,18 @@ class BaselineOperator(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
             self.assertFalse(marker.exists())
 
+    def test_node_injects_only_the_fixed_sandbox_bridge_factory(self):
+        node = shutil.which('node')
+        if not node: self.skipTest('Node unavailable')
+        with tempfile.TemporaryDirectory(prefix='sandbox-baseline-child-') as directory:
+            root=pathlib.Path(directory); service=root/'backend/src/services'; service.mkdir(parents=True)
+            scripts=root/'scripts'; scripts.mkdir()
+            (scripts/'sandbox-provision-client.cjs').write_text("exports.createSandboxProvisionClient=()=>({marker:'trusted'})")
+            (service/'sandboxBaselineMeasurement.js').write_text("exports.measureSandboxBaseline=async v=>{if(!v.sandboxBridge||v.sandboxClientFactory().marker!=='trusted')throw Error();return '{}'}")
+            result=subprocess.run([node,'-e',operator.JS],cwd=root,input=b'{"sandboxBridge":true}',stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,
+                                  env={'PATH':os.environ.get('PATH','')},timeout=10)
+            self.assertEqual((result.returncode,result.stdout),(0,b'{}'))
+
     def test_replaced_operation_marker_is_rejected(self):
         with tempfile.TemporaryDirectory(prefix='sandbox-marker-') as directory:
             marker = pathlib.Path(directory) / 'pending'; marker.write_bytes(b'first'); marker.chmod(0o600)
@@ -120,10 +132,34 @@ class BaselineOperator(unittest.TestCase):
                     self.assertNotIn(b'postgres://fixture', ' '.join(child.call_args.args[0]).encode())
                 self.assertEqual((destination / 'sandbox-isolation-baseline.json').read_bytes(), result)
                 self.assertFalse((control / 'operation.pending').exists())
+                events=[]
+                @contextmanager
+                def bridge(fd, identity):
+                    events.append(('start',fd,identity))
+                    try: yield
+                    finally: events.append(('stop',fd,identity))
+                helper=SimpleNamespace(verify_lock=lambda fd:(1,2,3,4),bridge_context=bridge)
+                credentials.write_text(json.dumps({**config,'clusterMode':'separate',
+                    'sandboxClusterFingerprint':hashlib.sha256(b'7').hexdigest(),'sandboxDatabaseId':'2','sandboxRoleId':'3'})); credentials.chmod(0o600)
+                separate_result=self.raw(dict(self.baseline(),clusterId='7'))
+                with patch.object(operator,'load_bridge_helper',return_value=helper), \
+                     patch.object(operator.subprocess,'run',return_value=SimpleNamespace(stdout=separate_result)) as separate_child:
+                    operator.main()
+                self.assertEqual([event[0] for event in events],['start','stop'])
+                self.assertTrue(json.loads(separate_child.call_args.kwargs['input'])['sandboxBridge'])
+                self.assertFalse((control / 'operation.pending').exists())
+                wrong_result=self.raw(dict(self.baseline(),clusterId='7',roleId='99'))
+                with patch.object(operator,'load_bridge_helper',return_value=helper), \
+                     patch.object(operator.subprocess,'run',return_value=SimpleNamespace(stdout=wrong_result)):
+                    with self.assertRaises(ValueError): operator.main()
+                self.assertEqual((destination / 'sandbox-isolation-baseline.json').read_bytes(),separate_result)
+                self.assertTrue((control / 'operation.pending').exists())
+                (control / 'operation.pending').unlink()
+                credentials.write_text(json.dumps(config)); credentials.chmod(0o600)
                 with patch.object(operator.subprocess, 'run', side_effect=RuntimeError('private')):
                     with self.assertRaises(RuntimeError): operator.main()
                 self.assertTrue((control / 'operation.pending').exists())
-                self.assertEqual((destination / 'sandbox-isolation-baseline.json').read_bytes(), result)
+                self.assertEqual((destination / 'sandbox-isolation-baseline.json').read_bytes(), separate_result)
 
     def test_rejects_symlink_destination_without_touching_referent(self):
         with tempfile.TemporaryDirectory(prefix='sandbox-publisher-') as directory:
