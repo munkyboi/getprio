@@ -3,7 +3,7 @@ import json
 import io
 import hashlib
 from unittest.mock import patch
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 from types import SimpleNamespace
 import os
 import pathlib
@@ -120,10 +120,34 @@ class BaselineOperator(unittest.TestCase):
                     self.assertNotIn(b'postgres://fixture', ' '.join(child.call_args.args[0]).encode())
                 self.assertEqual((destination / 'sandbox-isolation-baseline.json').read_bytes(), result)
                 self.assertFalse((control / 'operation.pending').exists())
+                events=[]
+                @contextmanager
+                def bridge(fd, identity):
+                    events.append(('start',fd,identity))
+                    try: yield
+                    finally: events.append(('stop',fd,identity))
+                helper=SimpleNamespace(verify_lock=lambda fd:(1,2,3,4),bridge_context=bridge)
+                credentials.write_text(json.dumps({**config,'clusterMode':'separate',
+                    'sandboxClusterFingerprint':hashlib.sha256(b'7').hexdigest(),'sandboxDatabaseId':'2','sandboxRoleId':'3'})); credentials.chmod(0o600)
+                separate_result=self.raw(dict(self.baseline(),clusterId='7'))
+                with patch.object(operator,'load_bridge_helper',return_value=helper), \
+                     patch.object(operator.subprocess,'run',return_value=SimpleNamespace(stdout=separate_result)) as separate_child:
+                    operator.main()
+                self.assertEqual([event[0] for event in events],['start','stop'])
+                self.assertTrue(json.loads(separate_child.call_args.kwargs['input'])['sandboxBridge'])
+                self.assertFalse((control / 'operation.pending').exists())
+                wrong_result=self.raw(dict(self.baseline(),clusterId='7',roleId='99'))
+                with patch.object(operator,'load_bridge_helper',return_value=helper), \
+                     patch.object(operator.subprocess,'run',return_value=SimpleNamespace(stdout=wrong_result)):
+                    with self.assertRaises(ValueError): operator.main()
+                self.assertEqual((destination / 'sandbox-isolation-baseline.json').read_bytes(),separate_result)
+                self.assertTrue((control / 'operation.pending').exists())
+                (control / 'operation.pending').unlink()
+                credentials.write_text(json.dumps(config)); credentials.chmod(0o600)
                 with patch.object(operator.subprocess, 'run', side_effect=RuntimeError('private')):
                     with self.assertRaises(RuntimeError): operator.main()
                 self.assertTrue((control / 'operation.pending').exists())
-                self.assertEqual((destination / 'sandbox-isolation-baseline.json').read_bytes(), result)
+                self.assertEqual((destination / 'sandbox-isolation-baseline.json').read_bytes(), separate_result)
 
     def test_rejects_symlink_destination_without_touching_referent(self):
         with tempfile.TemporaryDirectory(prefix='sandbox-publisher-') as directory:

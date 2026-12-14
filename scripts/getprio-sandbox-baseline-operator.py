@@ -6,7 +6,9 @@ credentials, verified sandbox boundaries and a trusted root-owned source tree.
 This does not start a sandbox or establish operating-system egress isolation.
 """
 import fcntl
+import contextlib
 import hashlib
+import importlib.util
 import json
 import os
 import pathlib
@@ -26,6 +28,8 @@ NODE_SHA256 = '6295488653f0d93b0a157841746fef7e72cc4328cfb60c4bbe0ca2668a836ffd'
 PRODUCTION_DB = 'b82dfb0e984f76a6b62c70fa71854af7fc0750f23738381d5e9b832a8687deee'
 PRODUCTION_ROLE = '3984c33b40e838589e02981dadfa7a6f76c52632642c2909ca38ac306ef21000'
 NODE = '/usr/bin/node'
+BRIDGE_HELPER = ROOT / 'scripts/getprio-sandbox-provision-operator.py'
+BRIDGE_HELPER_SHA256 = 'c28320da4259733d03dc69765ee0e727eaa53937663446a0db6221ff2d7ad869'
 JS = """const M=require('node:module'),p=require('node:path');
 const allowed=['backend','scripts','node_modules'].map(x=>p.resolve(process.cwd(),x));
 const original=M._resolveFilename;
@@ -40,6 +44,22 @@ process.stdin.setEncoding('utf8');process.stdin.on('data',x=>s+=x);
 process.stdin.on('end',async()=>{try{process.stdout.write(await m.measureSandboxBaseline(JSON.parse(s)),()=>process.exit(0))}catch{process.exit(1)}})"""
 
 FIELDS = {'version', 'release', 'issuedAt', 'expiresAt', 'clusterId', 'databaseId', 'roleId', 'productionClusterId', 'productionDatabaseId'}
+
+
+def load_bridge_helper():
+    before = protected(BRIDGE_HELPER, False)
+    fd = os.open(BRIDGE_HELPER, os.O_RDONLY | os.O_NOFOLLOW)
+    try:
+        opened = os.fstat(fd)
+        if (opened.st_dev,opened.st_ino,opened.st_size) != (before.st_dev,before.st_ino,before.st_size) or opened.st_size > 1024*1024:
+            raise ValueError('bridge helper changed')
+        data = os.read(fd,opened.st_size+1)
+        if len(data) != opened.st_size or hashlib.sha256(data).hexdigest() != BRIDGE_HELPER_SHA256: raise ValueError('bridge helper mismatch')
+    finally: os.close(fd)
+    spec = importlib.util.spec_from_loader('baseline_bridge_helper',loader=None)
+    module = importlib.util.module_from_spec(spec)
+    exec(compile(data,str(BRIDGE_HELPER),'exec'),module.__dict__)
+    return module
 
 
 def protected(path, directory, *, private=False):
@@ -130,7 +150,7 @@ def closure_digest():
     return hashlib.sha256(''.join(parts).encode('ascii')).hexdigest()
 
 
-def validate_result(raw, release, now):
+def validate_result(raw, release, now, separate=None):
     if len(raw) > 4096: raise ValueError('invalid baseline')
     data = json.loads(raw)
     if not isinstance(data, dict) or set(data) != FIELDS or json.dumps(data, separators=(',', ':')).encode() != raw:
@@ -142,6 +162,10 @@ def validate_result(raw, release, now):
     if observed != PRODUCTION_DB: raise ValueError('unexpected production database')
     if data['clusterId'] == data['productionClusterId'] and data['databaseId'] == data['productionDatabaseId']:
         raise ValueError('invalid baseline')
+    if separate is not None and (data['clusterId'] == data['productionClusterId'] or
+            hashlib.sha256(data['clusterId'].encode('ascii')).hexdigest() != separate['sandboxClusterFingerprint'] or
+            data['databaseId'] != separate['sandboxDatabaseId'] or data['roleId'] != separate['sandboxRoleId']):
+        raise ValueError('unexpected sandbox identity')
     if (type(data['issuedAt']) is not int or type(data['expiresAt']) is not int or data['issuedAt'] > now or
             data['expiresAt'] <= now or data['expiresAt'] - data['issuedAt'] > 900000): raise ValueError('invalid baseline')
 
@@ -209,9 +233,15 @@ def main():
         if read_private(CONTROL / 'installation.complete', 128) != b'getprio-runtime-lock-v1\n' or os.path.lexists(CONTROL / 'installation.pending'): raise ValueError('lock unavailable')
         # All read-only identity and release checks occur before the marker.
         credentials = json.loads(read_private(CREDENTIALS, 16384))
-        if (not isinstance(credentials, dict) or set(credentials) != {'productionUrl', 'sandboxUrl', 'sourceDigest', 'release'} or
+        if (not isinstance(credentials, dict) or set(credentials) not in ({'productionUrl', 'sandboxUrl', 'sourceDigest', 'release'},
+                {'productionUrl', 'sandboxUrl', 'sourceDigest', 'release', 'clusterMode',
+                 'sandboxClusterFingerprint', 'sandboxDatabaseId', 'sandboxRoleId'}) or
                 not all(isinstance(v, str) and v for v in credentials.values()) or (not re.fullmatch(r'[a-f0-9]{64}', credentials['sourceDigest']) or not re.fullmatch(r'[a-f0-9]{40}', credentials['release']))):
             raise ValueError('invalid credentials')
+        if 'clusterMode' in credentials and (credentials['clusterMode'] != 'separate' or
+                not re.fullmatch(r'[a-f0-9]{64}',credentials['sandboxClusterFingerprint']) or
+                not all(re.fullmatch(r'[1-9]\d*',credentials[key],flags=re.ASCII) for key in ('sandboxDatabaseId','sandboxRoleId'))):
+            raise ValueError('invalid cluster mode')
         protected(NODE, False)
         with open(NODE, 'rb') as handle:
             if hashlib.sha256(handle.read()).hexdigest() != NODE_SHA256: raise ValueError('unexpected node')
@@ -227,11 +257,20 @@ def main():
         try:
             evidence = {'productionUrl': credentials['productionUrl'], 'sandboxUrl': credentials['sandboxUrl'],
                         'productionDatabaseFingerprint': PRODUCTION_DB, 'productionRoleFingerprint': PRODUCTION_ROLE, 'release': release}
-            result = subprocess.run([NODE, '-e', JS], cwd=ROOT, env=environment, input=json.dumps(evidence).encode(),
-                                    stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=30, check=True)
-            validate_result(result.stdout, release, int(time.time() * 1000))
+            if credentials.get('clusterMode') == 'separate':
+                evidence.update({'sandboxBridge':True,'sandboxClusterFingerprint':credentials['sandboxClusterFingerprint'],
+                                 'sandboxDatabaseId':credentials['sandboxDatabaseId'],'sandboxRoleId':credentials['sandboxRoleId']})
+                helper = load_bridge_helper()
+                identity = helper.verify_lock(lock)
+                bridge = helper.bridge_context(lock, identity)
+            else: bridge = contextlib.nullcontext()
+            with bridge:
+                result = subprocess.run([NODE, '-e', JS], cwd=ROOT, env=environment, input=json.dumps(evidence).encode(),
+                                        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=30, check=True, pass_fds=(lock,))
+            separate = credentials if credentials.get('clusterMode') == 'separate' else None
+            validate_result(result.stdout, release, int(time.time() * 1000), separate)
             if closure_digest() != credentials['sourceDigest']: raise ValueError('source changed')
-            validate_result(result.stdout, release, int(time.time() * 1000))
+            validate_result(result.stdout, release, int(time.time() * 1000), separate)
             verify_named_inode(CONTROL / 'writer.lock', opened, owner=0)
             verify_named_inode(CONTROL / 'operation.pending', marker, owner=0)
             publish(DESTINATION.parent, result.stdout, owner=0)
