@@ -1,0 +1,27 @@
+name: Sandbox runtime login tests
+on:
+  pull_request:
+    paths:
+      - 'scripts/getprio-sandbox-runtime-login.cjs'
+      - 'scripts/tests/getprio-sandbox-runtime-login.test.cjs'
+      - 'scripts/tests/helpers/sandbox-pg-fixture.cjs'
+      - '.github/workflows/sandbox-runtime-login-tests.yml'
+permissions:
+  contents: read
+jobs:
+  synthetic-postgres:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: sudo apt-get update && sudo apt-get install -y postgresql-16
+      - run: npm ci --prefix backend --ignore-scripts
+      - run: node --test scripts/tests/getprio-sandbox-runtime-login.test.cjs
+        env:
+          NODE_PATH: ${{ github.workspace }}/backend/node_modules
+          GETPRIO_FIXTURE_PG_BIN: /usr/lib/postgresql/16/bin
+          REQUIRE_SANDBOX_FIXTURE_PG: '1'
