@@ -14,6 +14,7 @@ on:
       - 'scripts/production-source-baseline-init.py'
       - 'scripts/production-source-bundle-import.py'
       - 'scripts/production-source-install.py'
+      - 'scripts/production-host-install.py'
       - 'scripts/production-source-install-recovery.py'
       - 'scripts/production-release-request.cjs'
       - 'scripts/production-static-artifact.cjs'
@@ -33,6 +34,7 @@ on:
       - 'scripts/tests/test-production-source-baseline-init.py'
       - 'scripts/tests/test-production-source-bundle-import.py'
       - 'scripts/tests/test-production-source-install.py'
+      - 'scripts/tests/test-production-host-install.py'
       - 'scripts/tests/test-production-source-install-recovery.py'
       - 'scripts/tests/production-release-request.test.cjs'
       - 'scripts/tests/production-static-artifact.test.cjs'
@@ -75,6 +77,7 @@ jobs:
           python3 scripts/tests/test-production-source-baseline-init.py
           python3 scripts/tests/test-production-source-bundle-import.py
           python3 scripts/tests/test-production-source-install.py
+          python3 scripts/tests/test-production-host-install.py
           python3 scripts/tests/test-production-source-install-recovery.py
           python3 scripts/tests/test-production-backend-adapter.py
           python3 scripts/tests/test-production-static-stage.py
