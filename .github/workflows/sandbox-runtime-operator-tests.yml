@@ -1,0 +1,23 @@
+name: Sandbox runtime operator tests
+on:
+  pull_request:
+    paths:
+      - 'scripts/getprio-sandbox-runtime-operator.py'
+      - 'scripts/getprio-sandbox-runtime-child.cjs'
+      - 'scripts/tests/test-getprio-sandbox-runtime-operator.py'
+      - 'scripts/tests/getprio-sandbox-runtime-child.test.cjs'
+      - '.github/workflows/sandbox-runtime-operator-tests.yml'
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: python3 scripts/tests/test-getprio-sandbox-runtime-operator.py
+      - run: node --test scripts/tests/getprio-sandbox-runtime-child.test.cjs
