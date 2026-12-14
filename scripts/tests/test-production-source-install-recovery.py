@@ -67,6 +67,33 @@ class RecoveryTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'live mismatch'): self.recover()
         self.assertFalse(baseline.exists())
 
+    def test_installed_program_integrity_and_links(self):
+        program = self.lock / 'program.py'; program.write_bytes(b'value = 1\n'); program.chmod(0o600)
+        expected = {'program.py': hashlib.sha256(program.read_bytes()).hexdigest()}
+        self.assertEqual(module.verified_programs(self.lock, expected, os.getuid())['program.py'], b'value = 1\n')
+        program.write_bytes(b'value = 2\n')
+        with self.assertRaisesRegex(ValueError, 'mismatch'): module.verified_programs(self.lock, expected, os.getuid())
+        program.unlink(); program.symlink_to(self.lock / 'missing')
+        with self.assertRaises(OSError): module.verified_programs(self.lock, expected, os.getuid())
+
+    def test_pending_lock_acquisition_and_contention(self):
+        import fcntl
+        for name, data in (('installation.complete', b'getprio-runtime-lock-v1\n'), ('operation.pending', b'pending'), ('writer.lock', b'')):
+            item = self.lock / name; item.write_bytes(data); item.chmod(0o600)
+        def action(fd):
+            self.assertTrue((self.lock / 'operation.pending').exists())
+            return os.fstat(fd).st_ino
+        inode = module.with_pending_lock(self.lock, action, os.getuid())
+        self.assertEqual(inode, (self.lock / 'writer.lock').stat().st_ino)
+        self.assertTrue((self.lock / 'operation.pending').exists())
+        fd = os.open(self.lock / 'writer.lock', os.O_RDWR)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            with self.assertRaises(BlockingIOError): module.with_pending_lock(self.lock, action, os.getuid())
+        finally: os.close(fd)
+        (self.lock / 'operation.pending').unlink()
+        with self.assertRaises(FileNotFoundError): module.with_pending_lock(self.lock, action, os.getuid())
+
     def test_cli_held(self):
         result = subprocess.run([sys.executable, str(path)], capture_output=True, check=False)
         self.assertNotEqual(result.returncode, 0); self.assertIn(b'remain', result.stderr)
