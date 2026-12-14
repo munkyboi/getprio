@@ -94,9 +94,9 @@ class RecoveryTests(unittest.TestCase):
         (self.lock / 'operation.pending').unlink()
         with self.assertRaises(FileNotFoundError): module.with_pending_lock(self.lock, action, os.getuid())
 
-    def test_cli_held(self):
+    def test_uninstalled_cli_refuses(self):
         result = subprocess.run([sys.executable, str(path)], capture_output=True, check=False)
-        self.assertNotEqual(result.returncode, 0); self.assertIn(b'remain', result.stderr)
+        self.assertNotEqual(result.returncode, 0); self.assertIn(b'retain pending state', result.stderr)
 
 
 @unittest.skipUnless(sys.platform.startswith('linux'), 'requires Linux procfs and flock')

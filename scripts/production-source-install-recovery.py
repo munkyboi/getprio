@@ -3,7 +3,7 @@
 
 Caller must authenticate the installed program and Git closure, freeze writers,
 and retain the pending marker. This never removes a ref or clears that marker.
-The fixed production CLI remains held until those prerequisites are proven.
+The fixed production CLI requires a trusted installation and frozen writers.
 """
 import fcntl
 import hashlib
@@ -158,5 +158,11 @@ def run_installed_locked():
 
 
 if __name__ == '__main__':
-    print('Source recovery remains held; retain pending state', file=sys.stderr)
-    sys.exit(1)
+    try:
+        if len(sys.argv) != 1: raise ValueError('arguments not accepted')
+        result = run_installed_locked()
+        if result != 'verified': raise ValueError('recovery unavailable')
+        print('Source baseline verified; pending retained')
+    except Exception:
+        print('Source recovery unavailable; retain pending state', file=sys.stderr)
+        sys.exit(1)
