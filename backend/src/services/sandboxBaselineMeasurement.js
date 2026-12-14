@@ -2,13 +2,12 @@
 const { Client } = require("pg");
 const { createPrimaryClientFactory } = require("./sandboxKeyControlPlane");
 const { buildSandboxBaseline } = require("./sandboxBaselineBuilder");
-const { createSandboxProvisionClient } = require("../../../scripts/sandbox-provision-client.cjs");
 const { createHash } = require("node:crypto");
 
 // Unmounted operator helper. Fingerprint provenance and publication authority
 // must be established externally; these URLs must never come from API input.
 async function measureSandboxBaseline({ productionUrl, sandboxUrl, productionDatabaseFingerprint, productionRoleFingerprint, release,
-  sandboxBridge = false, sandboxClusterFingerprint, sandboxDatabaseId, sandboxRoleId, timeoutMs = 3000 } = {}) {
+  sandboxBridge = false, sandboxClientFactory, sandboxClusterFingerprint, sandboxDatabaseId, sandboxRoleId, timeoutMs = 3000 } = {}) {
   const clients = []; let output; let failed = false;
   const bounded = async (operation) => {
     let timer;
@@ -16,10 +15,10 @@ async function measureSandboxBaseline({ productionUrl, sandboxUrl, productionDat
     finally { clearTimeout(timer); }
   };
   try {
-    if (typeof sandboxBridge !== "boolean") throw new Error();
+    if (typeof sandboxBridge !== "boolean" || (sandboxBridge && typeof sandboxClientFactory !== "function")) throw new Error();
     const createProduction = createPrimaryClientFactory({ connectionString: productionUrl, Client, timeoutMs });
     const createSandbox = sandboxBridge
-      ? () => createSandboxProvisionClient({ connectionString: sandboxUrl, Client, timeoutMs })
+      ? () => sandboxClientFactory({ connectionString: sandboxUrl, Client, timeoutMs })
       : createPrimaryClientFactory({ connectionString: sandboxUrl, Client, timeoutMs });
     for (const create of [createProduction, createSandbox]) {
       const client = create(); clients.push(client);

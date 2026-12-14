@@ -66,6 +66,18 @@ class BaselineOperator(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
             self.assertFalse(marker.exists())
 
+    def test_node_injects_only_the_fixed_sandbox_bridge_factory(self):
+        node = shutil.which('node')
+        if not node: self.skipTest('Node unavailable')
+        with tempfile.TemporaryDirectory(prefix='sandbox-baseline-child-') as directory:
+            root=pathlib.Path(directory); service=root/'backend/src/services'; service.mkdir(parents=True)
+            scripts=root/'scripts'; scripts.mkdir()
+            (scripts/'sandbox-provision-client.cjs').write_text("exports.createSandboxProvisionClient=()=>({marker:'trusted'})")
+            (service/'sandboxBaselineMeasurement.js').write_text("exports.measureSandboxBaseline=async v=>{if(!v.sandboxBridge||v.sandboxClientFactory().marker!=='trusted')throw Error();return '{}'}")
+            result=subprocess.run([node,'-e',operator.JS],cwd=root,input=b'{"sandboxBridge":true}',stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,
+                                  env={'PATH':os.environ.get('PATH','')},timeout=10)
+            self.assertEqual((result.returncode,result.stdout),(0,b'{}'))
+
     def test_replaced_operation_marker_is_rejected(self):
         with tempfile.TemporaryDirectory(prefix='sandbox-marker-') as directory:
             marker = pathlib.Path(directory) / 'pending'; marker.write_bytes(b'first'); marker.chmod(0o600)

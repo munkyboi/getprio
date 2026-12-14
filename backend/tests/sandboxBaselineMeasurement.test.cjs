@@ -7,7 +7,7 @@ class Client {
   async query(sql) { calls.push(sql); if (sql.includes("pg_settings")) return { rows: [{ name: "statement_timeout", setting: failSettings ? "0" : "1000" }, { name: "idle_in_transaction_session_timeout", setting: "1000" }] }; return { rows: [] }; }
   async end() { calls.push("end"); if (failClose) throw Error("private"); }
 }
-Module._load = function(name, parent) { if (parent.filename.endsWith("/sandboxBaselineMeasurement.js") && name === "pg") return { Client }; if (parent.filename.endsWith("/sandboxBaselineMeasurement.js") && name === "./sandboxBaselineBuilder") return { buildSandboxBaseline: async () => { calls.push("build"); return baseline; } }; if (parent.filename.endsWith("/sandboxBaselineMeasurement.js") && name === "../../../scripts/sandbox-provision-client.cjs") return { createSandboxProvisionClient: ({connectionString,timeoutMs}) => { calls.push(['bridge',connectionString]); return new Client({statement_timeout:timeoutMs,connectionTimeoutMillis:timeoutMs}); } }; return original.apply(this, arguments); };
+Module._load = function(name, parent) { if (parent.filename.endsWith("/sandboxBaselineMeasurement.js") && name === "pg") return { Client }; if (parent.filename.endsWith("/sandboxBaselineMeasurement.js") && name === "./sandboxBaselineBuilder") return { buildSandboxBaseline: async () => { calls.push("build"); return baseline; } }; return original.apply(this, arguments); };
 const { measureSandboxBaseline } = require("../src/services/sandboxBaselineMeasurement"); Module._load = original;
 const options = { productionUrl: "postgres://user@127.0.0.1/prod", sandboxUrl: "postgres://user@127.0.0.1/sandbox", timeoutMs: 1000 };
 test.beforeEach(() => { calls = []; failSettings = false; failClose = false; baseline = '{"version":1}'; });
@@ -22,13 +22,16 @@ test("rejects weak effective timeouts before measurement and closes client", asy
 });
 test("routes only the sandbox measurement through the explicit bridge", async () => {
   baseline=JSON.stringify({clusterId:'7',databaseId:'8',roleId:'9'});
-  const pinned={sandboxClusterFingerprint:require('node:crypto').createHash('sha256').update('7').digest('hex'),sandboxDatabaseId:'8',sandboxRoleId:'9'};
+  const sandboxClientFactory=({connectionString,timeoutMs}) => { calls.push(['bridge',connectionString]); return new Client({statement_timeout:timeoutMs,connectionTimeoutMillis:timeoutMs}); };
+  const pinned={sandboxClientFactory,sandboxClusterFingerprint:require('node:crypto').createHash('sha256').update('7').digest('hex'),sandboxDatabaseId:'8',sandboxRoleId:'9'};
   assert.equal(await measureSandboxBaseline({ ...options, ...pinned, sandboxBridge:true }), baseline);
   assert.deepEqual(calls.filter(x => Array.isArray(x) && x[0] === 'bridge'), [['bridge',options.sandboxUrl]]);
   assert.equal(calls.filter(x => x === 'connect').length, 2);
   await assert.rejects(measureSandboxBaseline({ ...options, ...pinned, sandboxBridge:true, sandboxRoleId:'10' }), /measurement failed/);
   await assert.rejects(measureSandboxBaseline({ ...options, ...pinned, sandboxBridge:true, sandboxClusterFingerprint:'0'.repeat(64) }), /measurement failed/);
   calls=[]; await assert.rejects(measureSandboxBaseline({ ...options, sandboxBridge:'true' }), /measurement failed/);
+  assert.equal(calls.length,0);
+  await assert.rejects(measureSandboxBaseline({ ...options, sandboxBridge:true }), /measurement failed/);
   assert.equal(calls.length,0);
 });
 test("rejects URI overrides and cleanup failure without leaking details", async () => {

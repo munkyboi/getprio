@@ -41,7 +41,8 @@ M._resolveFilename=function(...args){const out=original.apply(this,args);
 };
 const m=require('./backend/src/services/sandboxBaselineMeasurement');let s='';
 process.stdin.setEncoding('utf8');process.stdin.on('data',x=>s+=x);
-process.stdin.on('end',async()=>{try{process.stdout.write(await m.measureSandboxBaseline(JSON.parse(s)),()=>process.exit(0))}catch{process.exit(1)}})"""
+process.stdin.on('end',async()=>{try{const v=JSON.parse(s);if(v.sandboxBridge===true)v.sandboxClientFactory=require('./scripts/sandbox-provision-client.cjs').createSandboxProvisionClient;
+process.stdout.write(await m.measureSandboxBaseline(v),()=>process.exit(0))}catch{process.exit(1)}})"""
 
 FIELDS = {'version', 'release', 'issuedAt', 'expiresAt', 'clusterId', 'databaseId', 'roleId', 'productionClusterId', 'productionDatabaseId'}
 

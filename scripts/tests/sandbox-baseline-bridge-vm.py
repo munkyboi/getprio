@@ -6,10 +6,11 @@ base=runpy.run_path(str(pathlib.Path(__file__).with_name('sandbox-runtime-login-
 for name in ('os','fcntl','json','subprocess','patch','operator','lock','verify','fixture_run','checkout','config',
              'pending','query','prod_port','socket_dir','receipt','login_input'):
     globals()[name]=base[name]
-script=r'''const {measureSandboxBaseline}=require('./backend/src/services/sandboxBaselineMeasurement');let s='';
+script=r'''const {measureSandboxBaseline}=require('./backend/src/services/sandboxBaselineMeasurement');
+const {createSandboxProvisionClient}=require('./scripts/sandbox-provision-client.cjs');let s='';
 process.stdin.on('data',x=>s+=x);process.stdin.on('end',async()=>{try{const v=JSON.parse(s),u=new URL(v.adminUrl);
 u.pathname='/getprio_sandbox';u.username='getprio_sandbox_login';u.password=v.loginPassword;
-const result=await measureSandboxBaseline({productionUrl:v.productionUrl,sandboxUrl:u.href,sandboxBridge:true,
+const result=await measureSandboxBaseline({productionUrl:v.productionUrl,sandboxUrl:u.href,sandboxBridge:true,sandboxClientFactory:createSandboxProvisionClient,
  productionDatabaseFingerprint:v.productionDatabaseFingerprint,productionRoleFingerprint:v.productionRoleFingerprint,release:v.release,
  sandboxClusterFingerprint:v.sandboxClusterFingerprint,sandboxDatabaseId:v.sandboxDatabaseId,sandboxRoleId:v.sandboxRoleId});
 process.stdout.write(result)}catch{process.exit(1)}});'''
