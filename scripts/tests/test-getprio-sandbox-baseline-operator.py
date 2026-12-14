@@ -42,6 +42,34 @@ class BaselineOperator(unittest.TestCase):
             backups = list(pathlib.Path(directory).glob('.baseline-backup-*'))
             self.assertEqual(len(backups), 1); self.assertEqual(backups[0].read_bytes(), b'prior')
 
+    def test_group_publication_is_readable_without_write_access(self):
+        with tempfile.TemporaryDirectory(prefix='sandbox-publisher-group-') as directory:
+            operator.publish(directory,b'new',owner=os.getuid(),group=os.getgid())
+            info=(pathlib.Path(directory)/'sandbox-isolation-baseline.json').stat()
+            self.assertEqual(info.st_gid,os.getgid()); self.assertEqual(info.st_mode & 0o777,0o640)
+
+    def test_linked_receipts_bind_marker_and_runtime_identity(self):
+        with tempfile.TemporaryDirectory(prefix='sandbox-linked-') as directory:
+            root=pathlib.Path(directory); manifest=root/'credentials.json'; manifest.touch()
+            identity=(1,2,3,4); provision={'clusterMode':'separate','release':'a'*40,'sourceDigest':'b'*64}
+            provision_receipt={'version':2,'runtimeId':'8','sandboxId':'7','sandboxClusterFingerprint':'c'*64}
+            common={'version':1,'release':'a'*40,'sourceDigest':'b'*64,'markerDev':3,'markerIno':4}
+            accounts={**common,'groups':{'getprio-sandbox-control':20},'users':{'getprio-sandbox':10}}
+            runtime={**common,'sandboxClusterFingerprint':'c'*64,'runtimeId':'8','loginRoleId':'9'}
+            def encoded(value): return json.dumps(value,separators=(',',':')).encode()
+            (root/'provision-receipt.json').write_bytes(b'fixture')
+            (root/'accounts-receipt.json').write_bytes(encoded(accounts)); (root/'runtime-login-receipt.json').write_bytes(encoded(runtime))
+            helper=SimpleNamespace(MANIFEST=manifest,closure_digest=lambda:'b'*64,read_protected=lambda p,*a,**k:p.read_bytes())
+            recovery=SimpleNamespace(load_manifest=lambda _:provision,parse_receipt=lambda *a:provision_receipt)
+            credentials={'release':'a'*40,'sandboxClusterFingerprint':'c'*64,'sandboxDatabaseId':'7','sandboxRoleId':'9'}
+            with patch.object(operator.grp,'getgrgid',return_value=SimpleNamespace(gr_name='getprio-sandbox-control')), \
+                 patch.object(operator.pwd,'getpwnam',return_value=SimpleNamespace(pw_uid=10,pw_gid=20)):
+                linked=operator.linked_receipts(helper,recovery,credentials,identity)
+                self.assertEqual(linked[4],20)
+                with self.assertRaises(ValueError): operator.linked_receipts(helper,recovery,{**credentials,'sandboxRoleId':'99'},identity)
+                (root/'runtime-login-receipt.json').write_bytes(encoded({**runtime,'markerIno':99}))
+                with self.assertRaises(ValueError): operator.linked_receipts(helper,recovery,credentials,identity)
+
     def test_source_digest_detects_changes_and_refuses_symlinks(self):
         with tempfile.TemporaryDirectory(prefix='sandbox-source-') as directory:
             source = pathlib.Path(directory) / 'module.js'; source.write_text('first')
@@ -120,7 +148,7 @@ class BaselineOperator(unittest.TestCase):
                 stack.enter_context(patch.object(operator, 'protected', side_effect=private_path))
                 stack.enter_context(patch.object(operator, 'ancestors', return_value=None))
                 stack.enter_context(patch.object(operator, 'tree_digest', side_effect=lambda p: original_digest(p, owner=os.getuid())))
-                stack.enter_context(patch.object(operator, 'publish', side_effect=lambda d, r, owner: original_publish(d, r, owner=os.getuid())))
+                stack.enter_context(patch.object(operator, 'publish', side_effect=lambda d, r, owner, group=None: original_publish(d, r, owner=os.getuid(),group=group)))
                 stack.enter_context(patch.object(operator, 'verify_named_inode', side_effect=lambda p, e, owner: original_verify(p, e, owner=os.getuid())))
                 stack.enter_context(patch('builtins.open', side_effect=fixture_open))
                 config = {'productionUrl':'postgres://fixture/a', 'sandboxUrl':'postgres://fixture/b',
@@ -154,6 +182,22 @@ class BaselineOperator(unittest.TestCase):
                     with self.assertRaises(ValueError): operator.main()
                 self.assertEqual((destination / 'sandbox-isolation-baseline.json').read_bytes(),separate_result)
                 self.assertTrue((control / 'operation.pending').exists())
+                (control / 'operation.pending').unlink()
+                (control / 'operation.pending').write_bytes(b'existing'); (control / 'operation.pending').chmod(0o600)
+                provision={'adminUrl':'postgres://fixture/admin','productionUrl':'postgres://fixture/prod'}
+                linked=(provision,b'provision',b'accounts',b'runtime',os.getgid())
+                recovery=SimpleNamespace(CHILD=root/'recovery.cjs',parse_receipt=lambda *a:{'version':2})
+                events.clear()
+                def handoff_child(args,**kwargs):
+                    if args[1]==str(recovery.CHILD): events.append(('recovery',)); return SimpleNamespace(stdout=b'verified-hold')
+                    events.append(('measurement',)); return SimpleNamespace(stdout=separate_result)
+                with patch.object(operator.sys,'argv',['fixture','--writers-independently-frozen','--existing-pending']), \
+                     patch.object(operator,'load_bridge_helper',return_value=helper), patch.object(operator,'load_pinned_helper',return_value=recovery), \
+                     patch.object(operator,'linked_receipts',return_value=linked), patch.object(operator.subprocess,'run',side_effect=handoff_child):
+                    operator.main()
+                self.assertEqual([event[0] for event in events],['start','recovery','measurement','stop'])
+                self.assertTrue((control / 'operation.pending').exists())
+                self.assertEqual((destination / 'sandbox-isolation-baseline.json').stat().st_mode & 0o777,0o640)
                 (control / 'operation.pending').unlink()
                 credentials.write_text(json.dumps(config)); credentials.chmod(0o600)
                 with patch.object(operator.subprocess, 'run', side_effect=RuntimeError('private')):

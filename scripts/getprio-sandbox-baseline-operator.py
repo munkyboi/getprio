@@ -7,11 +7,13 @@ This does not start a sandbox or establish operating-system egress isolation.
 """
 import fcntl
 import contextlib
+import grp
 import hashlib
 import importlib.util
 import json
 import os
 import pathlib
+import pwd
 import re
 import secrets
 import stat
@@ -30,6 +32,8 @@ PRODUCTION_ROLE = '3984c33b40e838589e02981dadfa7a6f76c52632642c2909ca38ac306ef21
 NODE = '/usr/bin/node'
 BRIDGE_HELPER = ROOT / 'scripts/getprio-sandbox-provision-operator.py'
 BRIDGE_HELPER_SHA256 = 'c28320da4259733d03dc69765ee0e727eaa53937663446a0db6221ff2d7ad869'
+RECOVERY_HELPER = ROOT / 'scripts/getprio-sandbox-recovery-operator.py'
+RECOVERY_HELPER_SHA256 = '9098386e33a6e0ce6c77aa55eab9286e0723f54db9e990d69bb35df4066fd002'
 JS = """const M=require('node:module'),p=require('node:path');
 const allowed=['backend','scripts','node_modules'].map(x=>p.resolve(process.cwd(),x));
 const original=M._resolveFilename;
@@ -47,20 +51,57 @@ process.stdout.write(await m.measureSandboxBaseline(v),()=>process.exit(0))}catc
 FIELDS = {'version', 'release', 'issuedAt', 'expiresAt', 'clusterId', 'databaseId', 'roleId', 'productionClusterId', 'productionDatabaseId'}
 
 
-def load_bridge_helper():
-    before = protected(BRIDGE_HELPER, False)
-    fd = os.open(BRIDGE_HELPER, os.O_RDONLY | os.O_NOFOLLOW)
+def load_pinned_helper(path, expected):
+    before = protected(path, False)
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
     try:
         opened = os.fstat(fd)
         if (opened.st_dev,opened.st_ino,opened.st_size) != (before.st_dev,before.st_ino,before.st_size) or opened.st_size > 1024*1024:
             raise ValueError('bridge helper changed')
         data = os.read(fd,opened.st_size+1)
-        if len(data) != opened.st_size or hashlib.sha256(data).hexdigest() != BRIDGE_HELPER_SHA256: raise ValueError('bridge helper mismatch')
+        if len(data) != opened.st_size or hashlib.sha256(data).hexdigest() != expected: raise ValueError('bridge helper mismatch')
     finally: os.close(fd)
     spec = importlib.util.spec_from_loader('baseline_bridge_helper',loader=None)
     module = importlib.util.module_from_spec(spec)
-    exec(compile(data,str(BRIDGE_HELPER),'exec'),module.__dict__)
+    exec(compile(data,str(path),'exec'),module.__dict__)
     return module
+
+
+def load_bridge_helper():
+    return load_pinned_helper(BRIDGE_HELPER, BRIDGE_HELPER_SHA256)
+
+
+def linked_receipts(helper, recovery, credentials, identity):
+    provision = recovery.load_manifest(helper)
+    if provision.get('clusterMode') != 'separate' or provision['release'] != credentials['release'] or helper.closure_digest() != provision['sourceDigest']:
+        raise ValueError('sandbox provision source mismatch')
+    provision_path = helper.MANIFEST.parent / 'provision-receipt.json'
+    provision_raw = helper.read_protected(provision_path,4096,private=True)
+    provision_receipt = recovery.parse_receipt(provision_raw,provision,identity,helper)
+    def read_receipt(name, keys):
+        raw = helper.read_protected(helper.MANIFEST.parent/name,16384,private=True)
+        value = json.loads(raw)
+        if (not isinstance(value,dict) or set(value) != keys or json.dumps(value,separators=(',',':')).encode() != raw or
+                type(value['version']) is not int or value['version'] != 1 or
+                type(value['markerDev']) is not int or type(value['markerIno']) is not int or
+                (value['markerDev'],value['markerIno']) != identity[2:] or
+                value['release'] != provision['release'] or value['sourceDigest'] != provision['sourceDigest']):
+            raise ValueError('invalid linked receipt')
+        return raw,value
+    accounts_raw,accounts = read_receipt('accounts-receipt.json',{'version','release','sourceDigest','groups','users','markerDev','markerIno'})
+    runtime_raw,runtime = read_receipt('runtime-login-receipt.json',{'version','release','sourceDigest','sandboxClusterFingerprint',
+        'runtimeId','loginRoleId','markerDev','markerIno'})
+    groups=accounts['groups']; users=accounts['users']
+    if (not isinstance(groups,dict) or not isinstance(users,dict) or type(groups.get('getprio-sandbox-control')) is not int or
+            groups['getprio-sandbox-control'] <= 0 or type(users.get('getprio-sandbox')) is not int or users['getprio-sandbox'] <= 0 or
+            grp.getgrgid(groups['getprio-sandbox-control']).gr_name != 'getprio-sandbox-control'):
+        raise ValueError('sandbox account mismatch')
+    account = pwd.getpwnam('getprio-sandbox')
+    if (account.pw_uid != users['getprio-sandbox'] or account.pw_gid != groups['getprio-sandbox-control'] or
+            runtime['runtimeId'] != provision_receipt['runtimeId'] or runtime['sandboxClusterFingerprint'] != provision_receipt['sandboxClusterFingerprint'] or
+            runtime['loginRoleId'] != credentials['sandboxRoleId'] or provision_receipt['sandboxId'] != credentials['sandboxDatabaseId'] or
+            runtime['sandboxClusterFingerprint'] != credentials['sandboxClusterFingerprint']): raise ValueError('sandbox receipt mismatch')
+    return provision,provision_raw,accounts_raw,runtime_raw,groups['getprio-sandbox-control']
 
 
 def protected(path, directory, *, private=False):
@@ -171,7 +212,7 @@ def validate_result(raw, release, now, separate=None):
             data['expiresAt'] <= now or data['expiresAt'] - data['issuedAt'] > 900000): raise ValueError('invalid baseline')
 
 
-def publish(directory, raw, *, owner):
+def publish(directory, raw, *, owner, group=None):
     """Atomic publication, preserving existing baseline in a durable backup."""
     fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
@@ -190,13 +231,13 @@ def publish(directory, raw, *, owner):
             write_new(fd, '.baseline-backup-' + secrets.token_hex(16), before)
             os.fsync(fd)
         temp = '.baseline-new-' + secrets.token_hex(16)
-        write_new(fd, temp, raw)
+        write_new(fd, temp, raw, group=group)
         os.replace(temp, name, src_dir_fd=fd, dst_dir_fd=fd)
         os.fsync(fd)
     finally: os.close(fd)
 
 
-def write_new(directory, name, data):
+def write_new(directory, name, data, *, group=None):
     fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=directory)
     try:
         remaining = memoryview(data)
@@ -204,6 +245,11 @@ def write_new(directory, name, data):
             written = os.write(fd, remaining)
             if written <= 0: raise OSError('short write')
             remaining = remaining[written:]
+        if group is not None:
+            if type(group) is not int or group <= 0: raise ValueError('invalid baseline group')
+            os.fchown(fd,-1,group); os.fchmod(fd,0o640)
+            current=os.fstat(fd)
+            if current.st_gid != group or stat.S_IMODE(current.st_mode) != 0o640: raise ValueError('invalid baseline access')
         os.fsync(fd)
         return os.fstat(fd)
     finally: os.close(fd)
@@ -217,7 +263,9 @@ def verify_named_inode(path, expected, *, owner):
 
 
 def main():
-    if os.geteuid() != 0 or sys.argv[1:] != ['--writers-independently-frozen']:
+    args=sys.argv[1:]
+    handoff=args == ['--writers-independently-frozen','--existing-pending']
+    if os.geteuid() != 0 or (not handoff and args != ['--writers-independently-frozen']):
         raise ValueError('root and independently verified freeze required')
     for item in (CONTROL, CREDENTIALS.parent, DESTINATION.parent, ROOT, pathlib.Path('/usr/bin')): ancestors(item)
     protected('/etc/machine-id', False)
@@ -233,7 +281,8 @@ def main():
         if (opened.st_dev, opened.st_ino) != (named.st_dev, named.st_ino): raise ValueError('lock changed')
         if read_private(CONTROL / 'installation.complete', 128) != b'getprio-runtime-lock-v1\n' or os.path.lexists(CONTROL / 'installation.pending'): raise ValueError('lock unavailable')
         # All read-only identity and release checks occur before the marker.
-        credentials = json.loads(read_private(CREDENTIALS, 16384))
+        credentials_raw = read_private(CREDENTIALS, 16384)
+        credentials = json.loads(credentials_raw)
         if (not isinstance(credentials, dict) or set(credentials) not in ({'productionUrl', 'sandboxUrl', 'sourceDigest', 'release'},
                 {'productionUrl', 'sandboxUrl', 'sourceDigest', 'release', 'clusterMode',
                  'sandboxClusterFingerprint', 'sandboxDatabaseId', 'sandboxRoleId'}) or
@@ -243,6 +292,7 @@ def main():
                 not re.fullmatch(r'[a-f0-9]{64}',credentials['sandboxClusterFingerprint']) or
                 not all(re.fullmatch(r'[1-9]\d*',credentials[key],flags=re.ASCII) for key in ('sandboxDatabaseId','sandboxRoleId'))):
             raise ValueError('invalid cluster mode')
+        if handoff and credentials.get('clusterMode') != 'separate': raise ValueError('separate cluster required')
         protected(NODE, False)
         with open(NODE, 'rb') as handle:
             if hashlib.sha256(handle.read()).hexdigest() != NODE_SHA256: raise ValueError('unexpected node')
@@ -252,20 +302,35 @@ def main():
         # Git configuration or hooks in the privileged producer.
         release = credentials['release']
         environment = {'PATH': '/usr/bin:/bin', 'HOME': '/nonexistent'}
-        directory = os.open(CONTROL, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-        try: marker = write_new(directory, 'operation.pending', b'Sandbox baseline operation requires recovery review.\n'); os.fsync(directory)
-        finally: os.close(directory)
+        helper = load_bridge_helper() if credentials.get('clusterMode') == 'separate' else None
+        if handoff:
+            marker = protected(CONTROL/'operation.pending',False,private=True)
+            if stat.S_IMODE(marker.st_mode) != 0o600: raise ValueError('unsafe pending marker')
+            identity = helper.verify_lock(lock)
+            recovery = load_pinned_helper(RECOVERY_HELPER,RECOVERY_HELPER_SHA256)
+            linked = linked_receipts(helper,recovery,credentials,identity)
+        else:
+            directory = os.open(CONTROL, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            try: marker = write_new(directory, 'operation.pending', b'Sandbox baseline operation requires recovery review.\n'); os.fsync(directory)
+            finally: os.close(directory)
         try:
             evidence = {'productionUrl': credentials['productionUrl'], 'sandboxUrl': credentials['sandboxUrl'],
                         'productionDatabaseFingerprint': PRODUCTION_DB, 'productionRoleFingerprint': PRODUCTION_ROLE, 'release': release}
             if credentials.get('clusterMode') == 'separate':
                 evidence.update({'sandboxBridge':True,'sandboxClusterFingerprint':credentials['sandboxClusterFingerprint'],
                                  'sandboxDatabaseId':credentials['sandboxDatabaseId'],'sandboxRoleId':credentials['sandboxRoleId']})
-                helper = load_bridge_helper()
                 identity = helper.verify_lock(lock)
                 bridge = helper.bridge_context(lock, identity)
             else: bridge = contextlib.nullcontext()
             with bridge:
+                if handoff:
+                    provision,provision_raw,_,_,_ = linked
+                    receipt = recovery.parse_receipt(provision_raw,provision,identity,helper)
+                    recovery_input={'adminUrl':provision['adminUrl'],'productionUrl':provision['productionUrl'],'receipt':receipt}
+                    verified=subprocess.run([NODE,str(recovery.CHILD)],cwd=ROOT,env=environment,input=json.dumps(recovery_input).encode(),
+                        stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=100,check=True,pass_fds=(lock,))
+                    if verified.stdout != b'verified-hold' or linked_receipts(helper,recovery,credentials,identity) != linked:
+                        raise ValueError('sandbox recovery changed')
                 result = subprocess.run([NODE, '-e', JS], cwd=ROOT, env=environment, input=json.dumps(evidence).encode(),
                                         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=30, check=True, pass_fds=(lock,))
             separate = credentials if credentials.get('clusterMode') == 'separate' else None
@@ -274,13 +339,19 @@ def main():
             validate_result(result.stdout, release, int(time.time() * 1000), separate)
             verify_named_inode(CONTROL / 'writer.lock', opened, owner=0)
             verify_named_inode(CONTROL / 'operation.pending', marker, owner=0)
-            publish(DESTINATION.parent, result.stdout, owner=0)
+            if (read_private(CREDENTIALS,16384) != credentials_raw or
+                    (handoff and (helper.verify_lock(lock)!=identity or linked_receipts(helper,recovery,credentials,identity) != linked))):
+                raise ValueError('sandbox receipts changed')
+            if handoff: publish(DESTINATION.parent, result.stdout, owner=0, group=linked[4])
+            else: publish(DESTINATION.parent, result.stdout, owner=0)
             verify_named_inode(CONTROL / 'writer.lock', opened, owner=0)
             verify_named_inode(CONTROL / 'operation.pending', marker, owner=0)
-            os.unlink(CONTROL / 'operation.pending')
-            fd = os.open(CONTROL, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-            try: os.fsync(fd)
-            finally: os.close(fd)
+            if handoff and helper.verify_lock(lock)!=identity: raise ValueError('sandbox lock changed')
+            if not handoff:
+                os.unlink(CONTROL / 'operation.pending')
+                fd = os.open(CONTROL, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+                try: os.fsync(fd)
+                finally: os.close(fd)
         finally:
             # On any uncertain failure the durable pending marker stays put.
             pass
