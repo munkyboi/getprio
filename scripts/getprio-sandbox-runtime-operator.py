@@ -55,6 +55,13 @@ def runtime_manifest(raw, provision):
     return value
 
 
+def verify_unchanged(helper, fd, identity, recovery, provision, receipt_path, receipt_raw, runtime_raw):
+    if (helper.verify_lock(fd)!=identity or helper.closure_digest()!=provision['sourceDigest'] or
+            helper.read_protected(receipt_path,4096,private=True)!=receipt_raw or
+            helper.read_protected(RUNTIME_MANIFEST,8192,private=True)!=runtime_raw or recovery.load_manifest(helper)!=provision):
+        raise ValueError('Runtime preflight changed')
+
+
 def main():
     if os.geteuid() != 0 or not sys.flags.isolated or sys.argv[1:] != ['--writers-independently-frozen']:
         raise ValueError('Isolated root and independent writer freeze required')
@@ -85,17 +92,14 @@ def main():
                  'stderr':subprocess.DEVNULL,'timeout':100,'check':True,'pass_fds':(fd,)}
         with helper.bridge_context(fd,identity):
             verified=subprocess.run([str(helper.NODE),str(recovery.CHILD)],input=json.dumps(common).encode(),**options)
-            if (verified.stdout!=b'verified-hold' or helper.verify_lock(fd)!=identity or helper.closure_digest()!=provision['sourceDigest'] or
-                    helper.read_protected(receipt_path,4096,private=True)!=before or
-                    helper.read_protected(RUNTIME_MANIFEST,8192,private=True)!=runtime_raw or recovery.load_manifest(helper)!=provision):
-                raise ValueError('Sandbox recovery verification failed')
+            if verified.stdout!=b'verified-hold': raise ValueError('Sandbox recovery verification failed')
+            verify_unchanged(helper,fd,identity,recovery,provision,receipt_path,before,runtime_raw)
             result=subprocess.run([str(helper.NODE),str(CHILD)],input=json.dumps({**common,'loginPassword':runtime['loginPassword']}).encode(),**options)
         evidence=json.loads(result.stdout)
         if (not isinstance(evidence,dict) or set(evidence)!={'loginRoleId'} or not isinstance(evidence['loginRoleId'],str) or
-                not re.fullmatch(r'[1-9]\d*',evidence['loginRoleId'],flags=re.ASCII) or helper.verify_lock(fd)!=identity or
-                helper.closure_digest()!=provision['sourceDigest'] or helper.read_protected(receipt_path,4096,private=True)!=before or
-                helper.read_protected(RUNTIME_MANIFEST,8192,private=True)!=runtime_raw or recovery.load_manifest(helper)!=provision):
+                not re.fullmatch(r'[1-9]\d*',evidence['loginRoleId'],flags=re.ASCII)):
             raise ValueError('Runtime outcome requires review')
+        verify_unchanged(helper,fd,identity,recovery,provision,receipt_path,before,runtime_raw)
         helper.publish_receipt(output_path,{'version':1,'release':provision['release'],'sourceDigest':provision['sourceDigest'],
             'sandboxClusterFingerprint':receipt['sandboxClusterFingerprint'],'runtimeId':receipt['runtimeId'],'loginRoleId':evidence['loginRoleId'],
             'markerDev':identity[2],'markerIno':identity[3]})

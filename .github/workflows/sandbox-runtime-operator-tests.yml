@@ -4,6 +4,7 @@ on:
     paths:
       - 'scripts/getprio-sandbox-runtime-operator.py'
       - 'scripts/getprio-sandbox-runtime-child.cjs'
+      - 'scripts/sandbox-operator-module-guard.cjs'
       - 'scripts/tests/test-getprio-sandbox-runtime-operator.py'
       - 'scripts/tests/getprio-sandbox-runtime-child.test.cjs'
       - '.github/workflows/sandbox-runtime-operator-tests.yml'
