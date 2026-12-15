@@ -19,7 +19,7 @@ BASELINE = pathlib.Path('/etc/getprio/sandbox-isolation-baseline.json')
 DESTINATION = pathlib.Path('/etc/getprio/sandbox-account-authority-role.json')
 CONFIG = pathlib.Path('/root/getprio-sandbox-baseline/account-credentials.json')
 HELPER = ROOT/'scripts/getprio-sandbox-baseline-operator.py'
-HELPER_SHA256 = '3b521fb4decb1a470302b202fe1be46ae1d074ffe64905c199e6588f9247acae'
+HELPER_SHA256 = '62c2ef83dfccabde58a1d9c78c60fb6845b1699aa91eaa01147e063151048606'
 JS = r'''const M=require('node:module'),p=require('node:path');
 const allowed=['backend','scripts','node_modules'].map(x=>p.resolve(process.cwd(),x)),resolve=M._resolveFilename;
 M._resolveFilename=function(...a){const x=resolve.apply(this,a);if(typeof x!=='string')throw Error();
@@ -107,15 +107,16 @@ def publish(directory, raw, group):
     finally: os.close(fd)
 
 
-def main():
+def main(inherited_lock=None):
     if os.geteuid()!=0 or sys.argv[1:]!=['--writers-independently-frozen','--existing-pending']:
         raise ValueError('freeze and pending required')
+    if inherited_lock is not None and (type(inherited_lock) is not int or inherited_lock < 0): raise ValueError('invalid inherited lock')
     helper=load_helper()
     for path in (ROOT,CONTROL,CONFIG.parent,BASELINE.parent,pathlib.Path('/usr/bin')): helper.ancestors(path)
     helper.protected('/etc/machine-id',False)
     if hashlib.sha256(pathlib.Path('/etc/machine-id').read_bytes()).hexdigest()!=helper.MACHINE_SHA256: raise ValueError('host mismatch')
     helper.protected(CONTROL,True,private=True); helper.protected(CONFIG.parent,True,private=True)
-    fd=os.open(CONTROL/'writer.lock',os.O_RDWR|os.O_NOFOLLOW)
+    fd=os.open(CONTROL/'writer.lock',os.O_RDWR|os.O_NOFOLLOW) if inherited_lock is None else os.dup(inherited_lock)
     try:
         fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
         if helper.read_private(CONTROL/'installation.complete',128)!=b'getprio-runtime-lock-v1\n' or os.path.lexists(CONTROL/'installation.pending'):

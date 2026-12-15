@@ -262,17 +262,19 @@ def verify_named_inode(path, expected, *, owner):
         raise ValueError('protected operation identity changed')
 
 
-def main():
+def main(inherited_lock=None):
     args=sys.argv[1:]
     handoff=args == ['--writers-independently-frozen','--existing-pending']
     if os.geteuid() != 0 or (not handoff and args != ['--writers-independently-frozen']):
         raise ValueError('root and independently verified freeze required')
+    if inherited_lock is not None and (not handoff or type(inherited_lock) is not int or inherited_lock < 0):
+        raise ValueError('invalid inherited lock')
     for item in (CONTROL, CREDENTIALS.parent, DESTINATION.parent, ROOT, pathlib.Path('/usr/bin')): ancestors(item)
     protected('/etc/machine-id', False)
     with open('/etc/machine-id', 'rb') as machine:
         if hashlib.sha256(machine.read(4097)).hexdigest() != MACHINE_SHA256: raise ValueError('host identity mismatch')
     protected(CONTROL, True, private=True); protected(CREDENTIALS.parent, True, private=True)
-    lock = os.open(CONTROL / 'writer.lock', os.O_RDWR | os.O_NOFOLLOW)
+    lock = os.open(CONTROL / 'writer.lock', os.O_RDWR | os.O_NOFOLLOW) if inherited_lock is None else os.dup(inherited_lock)
     try:
         opened = os.fstat(lock); named = protected(CONTROL / 'writer.lock', False, private=True)
         if (opened.st_dev, opened.st_ino) != (named.st_dev, named.st_ino): raise ValueError('lock changed')
