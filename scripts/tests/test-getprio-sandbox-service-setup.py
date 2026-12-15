@@ -51,6 +51,18 @@ class ServiceSetupTest(unittest.TestCase):
             with patch.object(setup.os,'fstat',side_effect=current):
                 with self.assertRaises(FileExistsError): setup.write_new(directory,'sandbox-api.env',b'new',0o600)
             self.assertEqual(path.read_bytes(),b'prior')
+    def test_key_directory_is_private_and_new_only(self):
+        with tempfile.TemporaryDirectory() as directory:
+            real=setup.os.fstat
+            def current(fd):
+                item=real(fd)
+                return SimpleNamespace(st_uid=0,st_gid=123,st_mode=item.st_mode)
+            with patch.object(setup,'ENVIRONMENT',pathlib.Path(directory)), patch.object(setup.os,'fstat',side_effect=current), \
+                 patch.object(setup.os,'fchown'):
+                setup.create_key_directory(123)
+                path=pathlib.Path(directory)/'sandbox-key-authority'
+                self.assertEqual(path.stat().st_mode&0o777,0o750)
+                with self.assertRaises(FileExistsError): setup.create_key_directory(123)
     def test_partial_write_stops_and_never_clears_pending(self):
         with tempfile.TemporaryDirectory() as directory:
             root=pathlib.Path(directory); unit=root/'deploy/systemd'; unit.mkdir(parents=True)

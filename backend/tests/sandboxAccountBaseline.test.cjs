@@ -20,7 +20,7 @@ test("key authority uses a distinct role file and cannot accept an account basel
     fs.lstatSync = (value) => { path = value; return original(value); };
     const account = loadSandboxAccountBaseline(release);
     const key = loadSandboxKeyBaseline(release);
-    assert.equal(path, "/etc/getprio/sandbox-key-authority-role.json");
+    assert.equal(path, "/etc/getprio/sandbox-key-authority/role.json");
     const client = { query: async () => ({ rows: [{ cluster_id: "11", database_id: "22", role_id: "33", replica: false, same_login: true }] }) };
     assert.equal(await verifySandboxKeyConnection(client, key), true);
     await assert.rejects(verifySandboxKeyConnection(client, account));

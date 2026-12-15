@@ -16,6 +16,7 @@ CONTROL=pathlib.Path('/root/getprio-runtime-lock')
 MODULES={
     'baseline':('getprio-sandbox-baseline-operator.py','8594bc314dc817693caacd6c71101a489b6a10a428f60ee8323163565d6b41a4'),
     'account':('getprio-sandbox-account-baseline-operator.py','719cb7552283c81c7b971cc37420b71ef346bcfb7a53678baa08147fe1bad8a3'),
+    'key':('getprio-sandbox-key-baseline-operator.py','63d42c77aefe77daf550d0ee7fff7c0dec136e2ef71237f834d32e32665451b2'),
     'pair':('sandbox-baseline-pair.py','bac537d5cfec54f273d7eeb9929a32c9881d3e50a44b186cb289ad8b236a27ff'),
     'checkpoint':('sandbox-completion-checkpoint.py','d9e70acc60b45768f16b9571f4dee9ae1ce461adbccbc6b13c6a5779d68a77e0'),
     'guard':('sandbox-rebind-guard.py','fd911138f28e4e0a730efd430324abc01b78426715ff8071999d361405e11840')}
@@ -91,25 +92,33 @@ def prepare(fd,modules,helper,bridge,recovery,credentials,accept_old):
 
 
 def run(fd,modules,authorize_completion=None):
-    helper=modules['baseline']; account=modules['account']; checkpoint=modules['checkpoint']
+    helper=modules['baseline']; account=modules['account']; key=modules['key']; checkpoint=modules['checkpoint']
     bridge=helper.load_bridge_helper(); recovery=helper.load_pinned_helper(helper.RECOVERY_HELPER,helper.RECOVERY_HELPER_SHA256)
     credentials_raw=helper.read_private(helper.CREDENTIALS,16384); credentials=json.loads(credentials_raw)
     config_raw=helper.read_private(account.CONFIG,16384); config=json.loads(config_raw)
+    key_config_raw=helper.read_private(key.CONFIG,16384); key_config=json.loads(key_config_raw)
     if (not isinstance(config,dict) or set(config)!={'accountUrl','roleFingerprint','release','sourceDigest'} or
             config['release']!=credentials.get('release') or config['sourceDigest']!=credentials.get('sourceDigest') or
+            not isinstance(key_config,dict) or set(key_config)!={'accountUrl','roleFingerprint','release','sourceDigest'} or
+            key_config['release']!=config['release'] or key_config['sourceDigest']!=config['sourceDigest'] or
+            key_config['roleFingerprint']==config['roleFingerprint'] or
             helper.closure_digest()!=config['sourceDigest']): raise ValueError('configuration mismatch')
     def stable():
         return (helper.read_private(helper.CREDENTIALS,16384)==credentials_raw and
-                helper.read_private(account.CONFIG,16384)==config_raw and helper.closure_digest()==config['sourceDigest'])
+                helper.read_private(account.CONFIG,16384)==config_raw and helper.read_private(key.CONFIG,16384)==key_config_raw and
+                helper.closure_digest()==config['sourceDigest'])
     def accept_old(value):
         current=lock_only(fd,helper); old=(*current,value['markerDev'],value['markerIno'])
         return stable() and evidence_for(helper,bridge,recovery,credentials,old)==value
     evidence, renewal, operation_id, verify = prepare(fd,modules,helper,bridge,recovery,credentials,accept_old)
     modules['pair'].publish_pair(fd,helper,account,verify,renewal)
+    key_renewal=renewal if renewal is not None else (bridge.verify_lock(fd),lambda:bridge.verify_lock(fd))
+    key.main(fd,key_renewal)
     def accept_complete(value):
         if not accept_old(value): return False
         raw=account.read_baseline(helper); helper.validate_result(raw,config['release'],int(time.time()*1000),credentials)
         account.validate_account(read_role(helper,account.DESTINATION),json.loads(raw),config['roleFingerprint'],int(time.time()*1000))
+        account.validate_account(read_role(helper,key.DESTINATION),json.loads(raw),key_config['roleFingerprint'],int(time.time()*1000))
         return renewal is None or bool(renewal[1]())
     # The existing recovery child explicitly reports safeToClear=false. A
     # separately authenticated audit must authorize clearing this marker.
@@ -123,7 +132,7 @@ def main():
         raise ValueError('isolated root and independent writer freeze required')
     if pathlib.Path(os.path.realpath(__file__))!=ROOT/'scripts/getprio-sandbox-renewal-caller.py': raise ValueError('invalid entrypoint')
     modules={name:load(name) for name in MODULES}; helper=modules['baseline']
-    for directory in (ROOT,CONTROL,helper.CREDENTIALS.parent,modules['account'].CONFIG.parent,helper.DESTINATION.parent): helper.ancestors(directory)
+    for directory in (ROOT,CONTROL,helper.CREDENTIALS.parent,modules['account'].CONFIG.parent,modules['key'].CONFIG.parent,helper.DESTINATION.parent): helper.ancestors(directory)
     helper.protected(CONTROL,True,private=True)
     helper.protected('/etc/machine-id',False)
     if hashlib.sha256(pathlib.Path('/etc/machine-id').read_bytes()).hexdigest()!=helper.MACHINE_SHA256: raise ValueError('host mismatch')

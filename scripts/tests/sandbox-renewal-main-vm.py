@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 from types import SimpleNamespace
 
-fixture=runpy.run_path(str(pathlib.Path(__file__).with_name('sandbox-renewal-caller-vm.py')))
+fixture=runpy.run_path(str(pathlib.Path(__file__).with_name('sandbox-key-renewal-vm.py')))
 base=fixture['base']; caller=fixture['caller']; helper=fixture['helper']; modules=fixture['modules']
 root=pathlib.Path(tempfile.mkdtemp(prefix='getprio-renewal-main-',dir='/root'))
 (root/'scripts').mkdir()
