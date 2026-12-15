@@ -17,6 +17,10 @@ OLD = {
 }
 
 
+PENDING = 'operation.pending'
+MANIFEST = 'manifest.json'
+BOUNDARY_ERROR = 'exclusive boundary required'
+
 def private_file(parent, name, owner, limit):
     fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=parent)
     try:
@@ -30,10 +34,29 @@ def private_file(parent, name, owner, limit):
         os.close(fd)
 
 
+def verify_evidence(parent, journal, owner, expected_old):
+    anchor, _ = private_file(journal, 'caller-anchor', owner, 128)
+    manifest_data, _ = private_file(journal, MANIFEST, owner, 65536)
+    recovered, _ = private_file(journal, 'recovered', owner, 128)
+    baseline, _ = private_file(parent, 'production-runtime-baseline.json', owner, 64 * 1024 * 1024)
+    backup, _ = private_file(journal, 'old-baseline', owner, 64 * 1024 * 1024)
+    if recovered != b'verified\n' or anchor != hashlib.sha256(manifest_data).hexdigest().encode() + b'\n' or baseline != backup:
+        raise ValueError('recovery evidence mismatch')
+    manifest = json.loads(manifest_data)
+    if set(manifest.get('names', [])) != set(expected_old) or manifest.get('old') != expected_old or hashlib.sha256(baseline).hexdigest() != manifest.get('oldBaseline'):
+        raise ValueError('original baseline mismatch')
+    expected_entries = {'caller-anchor', MANIFEST, 'recovered', 'old-baseline'} | {'old.' + item for item in expected_old}
+    if set(os.listdir(journal)) != expected_entries: raise ValueError('unexpected journal state')
+    for item, digest in expected_old.items():
+        current, _ = private_file(parent, item, owner, 4 * 1024 * 1024)
+        saved, _ = private_file(journal, 'old.' + item, owner, 4 * 1024 * 1024)
+        if hashlib.sha256(current).hexdigest() != digest or current != saved: raise ValueError('original program mismatch')
+
+
 def reconcile(directory, identifier, boundary, verify, *, expected_pending, owner=0, expected_old=OLD):
     if not isinstance(identifier, str) or not re.fullmatch(r'[a-f0-9]{24}', identifier) or not callable(boundary) or not callable(verify) or not isinstance(expected_pending, tuple) or len(expected_pending)!=3 or any(not isinstance(x,int) or x<0 for x in expected_pending):
         raise ValueError('invalid reconciliation request')
-    if boundary() is not True: raise ValueError('exclusive boundary required')
+    if boundary() is not True: raise ValueError(BOUNDARY_ERROR)
     directory = pathlib.Path(directory)
     info = directory.lstat()
     if not stat.S_ISDIR(info.st_mode) or info.st_uid != owner or stat.S_IMODE(info.st_mode) != 0o700 or directory.resolve(strict=True) != directory:
@@ -43,45 +66,30 @@ def reconcile(directory, identifier, boundary, verify, *, expected_pending, owne
     try:
         opened = os.fstat(parent)
         if (opened.st_dev, opened.st_ino) != (info.st_dev, info.st_ino): raise ValueError('operation directory changed')
-        pending, identity = private_file(parent, 'operation.pending', owner, 1024)
+        pending, identity = private_file(parent, PENDING, owner, 1024)
         if identity != expected_pending or pending != b'Runtime operation requires quiescence verification after interruption.\n': raise ValueError('pending marker mismatch')
         name = 'upgrade.' + identifier
         journal = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
         jinfo = os.fstat(journal)
         if not stat.S_ISDIR(jinfo.st_mode) or jinfo.st_uid != owner or stat.S_IMODE(jinfo.st_mode) != 0o700 or jinfo.st_dev != opened.st_dev:
             raise ValueError('unsafe operation journal')
-        anchor, _ = private_file(journal, 'caller-anchor', owner, 128)
-        manifest_data, _ = private_file(journal, 'manifest.json', owner, 65536)
-        recovered, _ = private_file(journal, 'recovered', owner, 128)
-        baseline, _ = private_file(parent, 'production-runtime-baseline.json', owner, 64 * 1024 * 1024)
-        backup, _ = private_file(journal, 'old-baseline', owner, 64 * 1024 * 1024)
-        if recovered != b'verified\n' or anchor != hashlib.sha256(manifest_data).hexdigest().encode() + b'\n' or baseline != backup:
-            raise ValueError('recovery evidence mismatch')
-        manifest = json.loads(manifest_data)
-        if set(manifest.get('names', [])) != set(expected_old) or manifest.get('old') != expected_old or hashlib.sha256(baseline).hexdigest() != manifest.get('oldBaseline'):
-            raise ValueError('original baseline mismatch')
-        expected_entries = {'caller-anchor', 'manifest.json', 'recovered', 'old-baseline'} | {'old.' + item for item in expected_old}
-        if set(os.listdir(journal)) != expected_entries: raise ValueError('unexpected journal state')
-        for item, digest in expected_old.items():
-            current, _ = private_file(parent, item, owner, 4 * 1024 * 1024)
-            saved, _ = private_file(journal, 'old.' + item, owner, 4 * 1024 * 1024)
-            if hashlib.sha256(current).hexdigest() != digest or current != saved: raise ValueError('original program mismatch')
+        verify_evidence(parent, journal, owner, expected_old)
         if verify() is not True: raise ValueError('recovery verification required')
-        if boundary() is not True: raise ValueError('exclusive boundary required')
-        again, named = private_file(parent, 'operation.pending', owner, 1024)
+        if boundary() is not True: raise ValueError(BOUNDARY_ERROR)
+        again, named = private_file(parent, PENDING, owner, 1024)
         current_journal = os.stat(name, dir_fd=parent, follow_symlinks=False)
         if again != pending or named != identity or (current_journal.st_dev, current_journal.st_ino) != (jinfo.st_dev, jinfo.st_ino):
             raise ValueError('operation changed')
         # Synchronize evidence before removing the single matched marker.
-        for item in ('caller-anchor', 'manifest.json', 'recovered', 'old-baseline'):
+        for item in ('caller-anchor', MANIFEST, 'recovered', 'old-baseline'):
             evidence = os.open(item, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=journal)
             try: os.fsync(evidence)
             finally: os.close(evidence)
         os.fsync(journal); os.fsync(parent)
-        if boundary() is not True: raise ValueError('exclusive boundary required')
-        final = os.stat('operation.pending', dir_fd=parent, follow_symlinks=False)
+        if boundary() is not True: raise ValueError(BOUNDARY_ERROR)
+        final = os.stat(PENDING, dir_fd=parent, follow_symlinks=False)
         if (final.st_dev, final.st_ino, final.st_ctime_ns) != identity: raise ValueError('pending marker changed')
-        os.unlink('operation.pending', dir_fd=parent)
+        os.unlink(PENDING, dir_fd=parent)
         os.fsync(parent)
         return 'cleared'
     finally:
