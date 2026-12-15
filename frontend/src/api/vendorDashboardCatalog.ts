@@ -11,6 +11,8 @@ import type {
 } from "@shared";
 import { apiRequest } from "./client";
 
+export type ServiceAvailabilitySnapshot = { isActive: boolean; locations: Array<{ locationSlug: string; isActive: boolean | null }> };
+
 export interface ResourceBookingPricePreview {
   locationServiceId: string;
   serviceId: string;
@@ -78,19 +80,24 @@ export function getCounters(token: string, tenantSlug: string, locationSlug: str
   );
 }
 
-export function saveService(token: string, tenantSlug: string, slug: string | null, body: SaveVendorServiceRequest, queueOnly = false) {
+export function saveService(token: string, tenantSlug: string, slug: string | null, body: SaveVendorServiceRequest, queueOnly = false, expected?: ServiceAvailabilitySnapshot) {
   const basePath = queueOnly ? `/vendor/tenant/${tenantSlug}/queue/services` : `/vendor/tenant/${tenantSlug}/services`;
   const path = slug ? `${basePath}/${slug}` : basePath;
   const method = slug ? "PATCH" : "POST";
   const requestBody = queueOnly
-    ? { name: body.name, slug: body.slug, description: body.description, durationMinutes: body.durationMinutes, isActive: body.isActive, sortOrder: body.sortOrder, locationServices: body.locationServices }
+    ? { name: body.name, slug: body.slug, description: body.description, durationMinutes: body.durationMinutes, isActive: body.isActive, sortOrder: body.sortOrder, locationServices: body.locationServices?.map(({ locationSlug, isActive, sortOrder }) => ({ locationSlug, isActive, sortOrder })) }
     : body;
+  if (slug && expected) return apiRequest<VendorServiceResponse>(`/vendor/tenant/${encodeURIComponent(tenantSlug)}/services/${encodeURIComponent(slug)}/location-managed`, { method: "PATCH", token, body: { service: requestBody, expected, catalogMode: queueOnly ? "queue" : "booking" } });
   return apiRequest<VendorServiceResponse, typeof requestBody>(path, { method, token, body: requestBody });
+}
+
+export function setLocationServiceStatus(token: string, tenantSlug: string, slug: string, locationSlug: string, active: boolean, expected: ServiceAvailabilitySnapshot, queueOnly = false) {
+  return apiRequest<VendorServiceResponse>(`/vendor/tenant/${encodeURIComponent(tenantSlug)}/services/${encodeURIComponent(slug)}/location-status`, { method: "PATCH", token, body: { changes: [{ locationSlug, isActive: active }], expected, catalogMode: queueOnly ? "queue" : "booking" } });
 }
 
 export function deactivateService(token: string, tenantSlug: string, slug: string, queueOnly = false) {
   if (queueOnly) {
-    return apiRequest<VendorServiceResponse, { isActive: boolean }>(`/vendor/tenant/${tenantSlug}/queue/services/${slug}`, { method: "PATCH", token, body: { isActive: false } });
+    return apiRequest<VendorServiceResponse>(`/vendor/tenant/${tenantSlug}/queue/services/${slug}`, { method: "DELETE", token });
   }
   return apiRequest<VendorServiceResponse>(`/vendor/tenant/${tenantSlug}/services/${slug}`, {
     method: "DELETE",

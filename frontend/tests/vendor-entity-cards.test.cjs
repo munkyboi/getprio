@@ -16,12 +16,12 @@ test('pending counter save retains enabled state and locks management actions',(
 
 const {ServicesGrid}=require('../src/vendor/ServicesGrid.tsx');
 const service={id:'service',slug:'court',name:'Court session',isActive:true,description:'Play time',durationMinutes:30,allowBookingQuantity:true,bookingQuantityLabel:'hours',bookingQuantityMin:2,bookingQuantityMax:6,priceAmountCents:120000,priceDisplay:'PHP 1,200',manualPaymentRequired:true,bookingCapacityScope:'location',sortOrder:3};
-const renderServices=props=>renderToStaticMarkup(React.createElement(ServicesGrid,{items:[service],assignments:[{serviceId:'service',locationId:'missing',isActive:true}],locations:[],canManage:true,busyAction:'',assignmentsReady:true,onToggle(){},onEdit(){},onRemove(){},...props}));
+const renderServices=props=>renderToStaticMarkup(React.createElement(ServicesGrid,{items:[service],assignments:[{serviceId:'service',locationId:'missing',isActive:true}],locations:[],selectedLocationId:'missing',canManage:true,busyAction:'',assignmentsReady:true,onToggle(){},onEdit(){},onRemove(){},...props}));
 test('service cards retain quantity bounds, payment/capacity meaning and unavailable branch assignments',()=>{
  const html=renderServices();
  for(const text of ['2–6 hours','PHP 1,200','Proof required','All services at the branch','Unavailable branch'])assert.ok(html.includes(text),text);
  assert.match(html,/aria-label="Edit Court session service"/);assert.match(html,/aria-label="Remove Court session service from all locations"/);
- assert.match(html,/aria-label="Enable Court session for the entire business"/);assert.match(html,/Business active/);
+ assert.match(html,/aria-label="Enable Court session at the selected location"/);assert.match(html,/Location active/);
 });
 test('service management stays disabled while branch assignments are unavailable or actor lacks permission',()=>{
  for(const props of [{assignmentsReady:false},{canManage:false}]){

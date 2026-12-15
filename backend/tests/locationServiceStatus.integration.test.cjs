@@ -6,6 +6,7 @@ const { loadModuleWithMocks } = require("./helpers/loadModuleWithMocks.cjs");
 const ledger = require("../src/repositories/resourceLedger");
 const mappingRepo = require("../src/repositories/locationServices");
 const locationRepo = require("../src/repositories/storeLocations");
+const cutover = require("../src/services/serviceLocationCutover");
 
 const databaseUrl = process.env.RESOURCE_LEDGER_TEST_DATABASE_URL;
 test("status command is atomic, tenant-scoped and preserves mapping configuration", { skip: !databaseUrl }, async () => {
@@ -94,6 +95,56 @@ test("status command is atomic, tenant-scoped and preserves mapping configuratio
     ]);
     rows = (await pool.query("SELECT location_id::text,is_active FROM location_services WHERE service_id=2 ORDER BY location_id")).rows;
     assert.deepEqual(rows, [{ location_id: "10", is_active: true }, { location_id: "11", is_active: true }, { location_id: "12", is_active: false }], "concurrent explicit enables must not re-expose a third location");
+    const expected = { isActive: true, locations: [{ locationSlug: "main", isActive: true }] };
+    await run([{ locationSlug: "main", isActive: false }], { expected });
+    await assert.rejects(run([{ locationSlug: "main", isActive: true }], { expected }), { code: "SERVICE_AVAILABILITY_CONFLICT" });
+    assert.equal((await pool.query("SELECT is_active FROM location_services WHERE location_id=10 AND service_id=2")).rows[0].is_active, false, "stale status writes cannot overwrite the committed change");
+    const client = await pool.connect();
+    try {
+      const tenant = { _id: "1" }, service = { _id: "2", isActive: true };
+      const snapshot = { isActive: true, locations: [{ locationSlug: "main", isActive: false }, { locationSlug: "other", isActive: true }] };
+      const body = { locationServices: [{ locationSlug: "main", isActive: true }, { locationSlug: "other", isActive: true }] };
+      assert.equal(await cutover.checkManagedStatus(client, tenant, service, snapshot, body), false);
+      await assert.rejects(cutover.checkLegacyStatus(client, tenant, service, { isActive: true, locationServices: body.locationServices }), { code: "SERVICE_AVAILABILITY_CONFLICT" });
+      await cutover.checkLegacyStatus(client, tenant, service, { isActive: true, locationServices: snapshot.locations });
+      await pool.query("UPDATE location_services SET is_active=false WHERE location_id=11 AND service_id=2");
+      await assert.rejects(cutover.checkManagedStatus(client, tenant, service, snapshot, body), { code: "SERVICE_AVAILABILITY_CONFLICT" });
+    } finally { client.release(); }
+    await pool.query("ALTER TABLE vendor_services ADD COLUMN name text DEFAULT 'before'");
+    const editor = loadModuleWithMocks(require.resolve("../src/services/serviceDeactivationService"), {
+      "../config/db": { pool },
+      "./entitlementAdmissionService": { admit: async () => ({ allowed: true }) },
+      "./vendorQueueTransactionService": { readAuthorizedVendorQueueActor: async () => ({}) },
+      "../repositories/vendorServices": {
+        findServiceByTenantAndSlug: async (tenant, slug, { client }) => {
+          const row = (await client.query("SELECT id::text,is_active FROM vendor_services WHERE tenant_id=$1 AND slug=$2 FOR UPDATE", [tenant, slug])).rows[0];
+          return row && { _id: row.id, isActive: row.is_active };
+        },
+        updateService: async (id, data, { client }) => {
+          await client.query("UPDATE vendor_services SET is_active=$2,name=$3 WHERE id=$1", [id, data.isActive, data.name]);
+          return { _id: id, isActive: data.isActive };
+        }
+      },
+      "../repositories/locationServices": { ...mappingRepo, upsertLocationService: async (mapping, { client }) => {
+        await client.query("UPDATE location_services SET is_active=$1 WHERE location_id=$2 AND service_id=$3", [mapping.isActive, mapping.locationId, mapping.serviceId]);
+      } },
+      "../routes/vendorRouteHelpers": {
+        normalizeServicePayload: body => ({ name: body.name, isActive: body.isActive }),
+        normalizeLocationServicesPayload: async (body, service, tenant, { client }) => Promise.all(body.locationServices.map(async item => ({
+          locationId: (await locationRepo.findLocationByTenantAndSlug(tenant._id, item.locationSlug, { client }))._id, isActive: item.isActive
+        })))
+      }
+    });
+    const editExpected = { isActive: true, locations: [{ locationSlug: "main", isActive: false }, { locationSlug: "other", isActive: false }] };
+    const editBody = { name: "after", locationServices: [{ locationSlug: "main", isActive: true }, { locationSlug: "other", isActive: true }] };
+    await pool.query(`CREATE FUNCTION reject_editor() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.location_id=11 AND NEW.is_active THEN RAISE EXCEPTION 'editor failure'; END IF; RETURN NEW; END $$;
+      CREATE TRIGGER reject_editor BEFORE UPDATE ON location_services FOR EACH ROW EXECUTE FUNCTION reject_editor();`);
+    await assert.rejects(editor.updateLocationManagedVendorService({ _id: "1" }, "cut", editBody, editExpected, { actorUserId: "5" }), /editor failure/);
+    assert.equal((await pool.query("SELECT name FROM vendor_services WHERE id=2")).rows[0].name, "before");
+    assert.equal((await pool.query("SELECT bool_or(is_active) AS active FROM location_services WHERE location_id IN (10,11) AND service_id=2")).rows[0].active, false, "failed editor save rolls back all fields and locations");
+    await pool.query("DROP TRIGGER reject_editor ON location_services");
+    await editor.updateLocationManagedVendorService({ _id: "1" }, "cut", editBody, editExpected, { actorUserId: "5" });
+    await assert.rejects(editor.updateLocationManagedVendorService({ _id: "1" }, "cut", editBody, editExpected, { actorUserId: "5" }), { code: "SERVICE_AVAILABILITY_CONFLICT" });
   } finally {
     await pool.end();
     await admin.query(`DROP SCHEMA ${schema} CASCADE`);
