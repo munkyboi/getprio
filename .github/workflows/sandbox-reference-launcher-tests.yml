@@ -3,8 +3,10 @@ on:
   pull_request:
     paths:
       - 'scripts/sandbox-reference-*.py'
+      - 'scripts/sandbox-reference-pg-attestation.cjs'
       - 'scripts/tests/test-sandbox-reference-*.py'
       - 'scripts/tests/sandbox-reference-*-vm.py'
+      - 'scripts/tests/sandbox-reference-pg-*-vm.*'
       - '.github/workflows/sandbox-reference-launcher-tests.yml'
 permissions:
   contents: read
@@ -24,3 +26,4 @@ jobs:
           python3 scripts/tests/test-sandbox-reference-cgroup.py
           python3 scripts/tests/test-sandbox-reference-supervisor.py
           python3 scripts/tests/test-sandbox-reference-isolate.py
+          python3 scripts/tests/test-sandbox-reference-pg-attestation.py
