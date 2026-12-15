@@ -45,19 +45,25 @@ def receive(fd, parent, name, size, digest):
     os.fsync(parent)
 
 
+def read_bounded(process, deadline):
+    output = bytearray()
+    with selectors.DefaultSelector() as selector:
+        selector.register(process.stdout, selectors.EVENT_READ)
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0 or not selector.select(remaining): raise TimeoutError('Git timed out; inspect descendants')
+            part = os.read(process.stdout.fileno(), min(65536, 65537 - len(output)))
+            if not part: break
+            output.extend(part)
+            if len(output) > 65536: raise ValueError('Git response too large')
+    return output
+
+
 def invoke_git(root, git, args):
     process = subprocess.Popen([git, '-C', str(root), '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null', '-c', 'maintenance.auto=false', '-c', 'gc.auto=0', *args], env=ENV, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True)
-    output = bytearray(); deadline = time.monotonic() + 120
+    deadline = time.monotonic() + 120
     try:
-        with selectors.DefaultSelector() as selector:
-            selector.register(process.stdout, selectors.EVENT_READ)
-            while True:
-                remaining = deadline - time.monotonic()
-                if remaining <= 0 or not selector.select(remaining): raise TimeoutError('Git timed out; inspect descendants')
-                part = os.read(process.stdout.fileno(), min(65536, 65537 - len(output)))
-                if not part: break
-                output.extend(part)
-                if len(output) > 65536: raise ValueError('Git response too large')
+        output = read_bounded(process, deadline)
         remaining = deadline - time.monotonic()
         if remaining <= 0 or process.wait(timeout=remaining) != 0: raise ValueError('Git operation unavailable')
     except BaseException:
