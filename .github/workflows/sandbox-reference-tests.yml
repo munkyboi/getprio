@@ -4,6 +4,9 @@ on:
     paths:
       - 'scripts/getprio-sandbox-reference.cjs'
       - 'scripts/sandbox-reference-child.cjs'
+      - 'scripts/sandbox-reference-socket.cjs'
+      - 'scripts/tests/test-sandbox-reference-socket.cjs'
+      - 'scripts/tests/sandbox-reference-socket-vm.*'
       - 'scripts/tests/test-sandbox-reference-child.cjs'
       - 'scripts/tests/sandbox-reference-child-vm.*'
       - 'scripts/getprio-sandbox-schema-evidence.cjs'
@@ -28,4 +31,4 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: node --test scripts/tests/test-getprio-sandbox-reference.cjs scripts/tests/test-getprio-sandbox-schema-evidence.cjs scripts/tests/test-getprio-sandbox-clearance.cjs scripts/tests/test-sandbox-reference-child.cjs
+      - run: node --test scripts/tests/test-getprio-sandbox-reference.cjs scripts/tests/test-getprio-sandbox-schema-evidence.cjs scripts/tests/test-getprio-sandbox-clearance.cjs scripts/tests/test-sandbox-reference-child.cjs scripts/tests/test-sandbox-reference-socket.cjs

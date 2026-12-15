@@ -66,7 +66,7 @@ try:
     script += f'eval "exec 3<&$1"\n/bin/busybox dd bs=1 count={len(request)+4} of=/dev/null <&3 2>/dev/null\n'
     script += f"/bin/busybox printf '%b' '{escaped}' >&3\n"
     (root / 'probe').write_text(script); os.chmod(root / 'probe', 0o555)
-    (root / 'bin/reference').write_text('#!/bin/busybox sh\nexec /bin/busybox sh /probe "$2"\n')
+    (root / 'bin/reference').write_text('#!/bin/busybox sh\nexec /bin/busybox sh /probe "$3"\n')
     os.chmod(root / 'bin/reference', 0o555)
     isolate_source = (source / 'scripts/sandbox-reference-isolate.py').read_text()
     child_source = (source / 'scripts/sandbox-reference-cgroup-child.py').read_text()

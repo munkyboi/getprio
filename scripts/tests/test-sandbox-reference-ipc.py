@@ -1,6 +1,8 @@
 import importlib.util
 import pathlib
 import os
+import json
+import shutil
 import sys
 import unittest
 from unittest import mock
@@ -85,6 +87,29 @@ class Tests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 ipc.exchange(argv=(sys.executable, '-c', program), operation_id='a'*64,
                              request={}, verify_boundary=lambda: True, verify_child=lambda pid, fd: True, attach_fd=self.attach_fd)
+
+    def test_parent_half_closes_after_complete_request(self):
+        waits_for_eof = CHILD.replace("r=json.loads(p)", "assert s.recv(1) == b''\nr=json.loads(p)")
+        result = ipc.exchange(argv=(sys.executable, '-c', waits_for_eof), operation_id='a'*64,
+                              request={}, verify_boundary=lambda: True, verify_child=lambda pid, fd: True,
+                              attach_fd=self.attach_fd)
+        self.assertEqual(result, {'ok': True})
+
+    def test_parent_interoperates_with_node_socket_transport(self):
+        node = shutil.which('node')
+        self.assertIsNotNone(node)
+        module = pathlib.Path(__file__).resolve().parents[1] / 'sandbox-reference-socket.cjs'
+        program = """const fs=require('node:fs'),net=require('node:net');
+const fd=Number(process.argv.at(-1));fs.writeSync(fd,Buffer.from('A'));
+const ack=Buffer.alloc(1);if(fs.readSync(fd,ack,0,1,null)!==1||ack.toString()!=='G')process.exit(1);
+const socket=new net.Socket({fd,readable:true,writable:true,allowHalfOpen:true});
+const {serveSocket}=require(MODULE);
+serveSocket(socket,{operationId:'a'.repeat(64),dependencies:{verifyBoundary:async()=>true},
+handle:async(bytes,{operationId})=>Buffer.from(JSON.stringify({operationId,result:{ok:true}}))}).catch(()=>{process.exitCode=1});""".replace('MODULE', json.dumps(str(module)))
+        result = ipc.exchange(argv=(node, '-e', program), operation_id='a'*64, request={},
+                              verify_boundary=lambda: True, verify_child=lambda pid, fd: True,
+                              attach_fd=self.attach_fd)
+        self.assertEqual(result, {'ok': True})
 
     def test_fragmented_frame_is_accepted(self):
         fragmented = CHILD.replace("s.sendall(len(out).to_bytes(4,'big')+out)",

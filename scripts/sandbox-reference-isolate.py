@@ -216,7 +216,7 @@ def main():
     if target:
         os.close(socket_fd)
         os._exit(max(0, min(255, wait_for(target))))
-    os.execve(NODE, [NODE, REFERENCE_CHILD, str(socket_fd)],
+    os.execve(NODE, [NODE, REFERENCE_CHILD, root_name, str(socket_fd)],
               {'PATH': '/usr/bin:/bin', 'HOME': '/nonexistent', 'LC_ALL': 'C'})
 
 
