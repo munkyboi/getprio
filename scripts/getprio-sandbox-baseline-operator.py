@@ -262,13 +262,15 @@ def verify_named_inode(path, expected, *, owner):
         raise ValueError('protected operation identity changed')
 
 
-def main(inherited_lock=None):
+def main(inherited_lock=None, renewal=None):
     args=sys.argv[1:]
     handoff=args == ['--writers-independently-frozen','--existing-pending']
     if os.geteuid() != 0 or (not handoff and args != ['--writers-independently-frozen']):
         raise ValueError('root and independently verified freeze required')
     if inherited_lock is not None and (not handoff or type(inherited_lock) is not int or inherited_lock < 0):
         raise ValueError('invalid inherited lock')
+    if renewal is not None and (inherited_lock is None or not isinstance(renewal,tuple) or len(renewal)!=2 or not callable(renewal[1])):
+        raise ValueError('invalid renewal context')
     for item in (CONTROL, CREDENTIALS.parent, DESTINATION.parent, ROOT, pathlib.Path('/usr/bin')): ancestors(item)
     protected('/etc/machine-id', False)
     with open('/etc/machine-id', 'rb') as machine:
@@ -309,8 +311,10 @@ def main(inherited_lock=None):
             marker = protected(CONTROL/'operation.pending',False,private=True)
             if stat.S_IMODE(marker.st_mode) != 0o600: raise ValueError('unsafe pending marker')
             identity = helper.verify_lock(lock)
+            receipt_identity=renewal[0] if renewal is not None else identity
+            if renewal is not None and renewal[1]()!=identity: raise ValueError('renewal changed')
             recovery = load_pinned_helper(RECOVERY_HELPER,RECOVERY_HELPER_SHA256)
-            linked = linked_receipts(helper,recovery,credentials,identity)
+            linked = linked_receipts(helper,recovery,credentials,receipt_identity)
         else:
             directory = os.open(CONTROL, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
             try: marker = write_new(directory, 'operation.pending', b'Sandbox baseline operation requires recovery review.\n'); os.fsync(directory)
@@ -327,11 +331,12 @@ def main(inherited_lock=None):
             with bridge:
                 if handoff:
                     provision,provision_raw,_,_,_ = linked
-                    receipt = recovery.parse_receipt(provision_raw,provision,identity,helper)
+                    receipt = recovery.parse_receipt(provision_raw,provision,receipt_identity,helper)
                     recovery_input={'adminUrl':provision['adminUrl'],'productionUrl':provision['productionUrl'],'receipt':receipt}
                     verified=subprocess.run([NODE,str(recovery.CHILD)],cwd=ROOT,env=environment,input=json.dumps(recovery_input).encode(),
                         stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=100,check=True,pass_fds=(lock,))
-                    if verified.stdout != b'verified-hold' or linked_receipts(helper,recovery,credentials,identity) != linked:
+                    if (verified.stdout != b'verified-hold' or linked_receipts(helper,recovery,credentials,receipt_identity) != linked or
+                            (renewal is not None and renewal[1]()!=identity)):
                         raise ValueError('sandbox recovery changed')
                 result = subprocess.run([NODE, '-e', JS], cwd=ROOT, env=environment, input=json.dumps(evidence).encode(),
                                         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=30, check=True, pass_fds=(lock,))
@@ -342,13 +347,14 @@ def main(inherited_lock=None):
             verify_named_inode(CONTROL / 'writer.lock', opened, owner=0)
             verify_named_inode(CONTROL / 'operation.pending', marker, owner=0)
             if (read_private(CREDENTIALS,16384) != credentials_raw or
-                    (handoff and (helper.verify_lock(lock)!=identity or linked_receipts(helper,recovery,credentials,identity) != linked))):
+                    (handoff and (helper.verify_lock(lock)!=identity or linked_receipts(helper,recovery,credentials,receipt_identity) != linked or
+                                  (renewal is not None and renewal[1]()!=identity)))):
                 raise ValueError('sandbox receipts changed')
             if handoff: publish(DESTINATION.parent, result.stdout, owner=0, group=linked[4])
             else: publish(DESTINATION.parent, result.stdout, owner=0)
             verify_named_inode(CONTROL / 'writer.lock', opened, owner=0)
             verify_named_inode(CONTROL / 'operation.pending', marker, owner=0)
-            if handoff and helper.verify_lock(lock)!=identity: raise ValueError('sandbox lock changed')
+            if handoff and (helper.verify_lock(lock)!=identity or (renewal is not None and renewal[1]()!=identity)): raise ValueError('sandbox lock changed')
             if not handoff:
                 os.unlink(CONTROL / 'operation.pending')
                 fd = os.open(CONTROL, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
