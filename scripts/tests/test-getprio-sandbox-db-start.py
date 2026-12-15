@@ -73,6 +73,7 @@ class UnitPreflightTest(unittest.TestCase):
 
     def test_network_rejects_extra_interface(self):
         def run(arguments):
+            self.assertEqual(arguments[4],'/usr/bin/ip')
             if 'link' in arguments: return json.dumps([{'ifname':'lo','flags':['UP']},{'ifname':'eth0','flags':['UP']}])
             raise AssertionError('unexpected network query')
         with self.assertRaises(ValueError): start.verify_network(123,run)

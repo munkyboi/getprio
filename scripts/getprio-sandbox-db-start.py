@@ -25,7 +25,12 @@ ROOT = pathlib.Path('/var/www/getprio-sandbox')
 CONTROL = pathlib.Path('/root/getprio-runtime-lock')
 SETUP = ROOT/'scripts/getprio-sandbox-db-setup.py'
 SETUP_SHA = '852dcc89e70e5d1bea55d57e4f6d574d10314c05d628eb42b055ce7c01bbb904'
-BINARIES = ('/usr/bin/systemctl','/usr/bin/nsenter','/usr/sbin/ip','/usr/lib/postgresql/16/bin/pg_isready')
+SYSTEMCTL='/usr/bin/systemctl'
+NSENTER='/usr/bin/nsenter'
+NETWORK_MISMATCH='sandbox network mismatch'
+PROCESS_MISMATCH='sandbox process mismatch'
+DATABASE_MISMATCH='sandbox database mismatch'
+BINARIES = (SYSTEMCTL,NSENTER,'/usr/bin/ip','/usr/lib/postgresql/16/bin/pg_isready')
 
 
 def parse_properties(text, requested):
@@ -108,7 +113,7 @@ def command(arguments, timeout=15):
 
 
 def show(name, fields, run=command):
-    output=run(['/usr/bin/systemctl','show','--all',*['--property='+field for field in fields],'--',name])
+    output=run([SYSTEMCTL,'show','--all',*['--property='+field for field in fields],'--',name])
     return parse_properties(output,set(fields))
 
 
@@ -131,29 +136,32 @@ def load_setup():
 
 
 def verify_network(pid, run=command):
-    prefix=['/usr/bin/nsenter','-t',str(pid),'-n','/usr/sbin/ip','-j']
+    prefix=[NSENTER,'-t',str(pid),'-n','/usr/bin/ip','-j']
     links=json.loads(run([*prefix,'link','show']))
     if not isinstance(links,list) or len(links)!=1 or links[0].get('ifname')!='lo' or 'UP' not in links[0].get('flags',[]):
-        raise ValueError('sandbox network mismatch')
-    for family,allowed,expected in [('-4',{'127.0.0.0/8','127.0.0.1','127.255.255.255'},[(0,'local'),(32766,'main'),(32767,'default')]),
-                                    ('-6',{'::1'},[(0,'local'),(32766,'main')])]:
-        routes=json.loads(run([*prefix,family,'route','show','table','all']))
-        if not isinstance(routes,list) or any(route.get('dev')!='lo' or route.get('table')!='local' or
-                route.get('protocol')!='kernel' or route.get('type') not in ('local','broadcast') or
-                route.get('dst') not in allowed for route in routes): raise ValueError('sandbox network mismatch')
-        rules=json.loads(run([*prefix,family,'rule','show']))
-        if not isinstance(rules,list) or len(rules)!=len(expected): raise ValueError('sandbox network mismatch')
-        for rule,(priority,table) in zip(rules,expected):
-            if set(rule)!={'priority','src','table'} or (rule['priority'],rule['src'],rule['table'])!=(priority,'all',table):
-                raise ValueError('sandbox network mismatch')
+        raise ValueError(NETWORK_MISMATCH)
+    verify_network_family(prefix,'-4',{'127.0.0.0/8','127.0.0.1','127.255.255.255'},[(0,'local'),(32766,'main'),(32767,'default')],run)
+    verify_network_family(prefix,'-6',{'::1'},[(0,'local'),(32766,'main')],run)
+
+
+def verify_network_family(prefix,family,allowed,expected,run):
+    routes=json.loads(run([*prefix,family,'route','show','table','all']))
+    if not isinstance(routes,list) or any(route.get('dev')!='lo' or route.get('table')!='local' or
+            route.get('protocol')!='kernel' or route.get('type') not in ('local','broadcast') or
+            route.get('dst') not in allowed for route in routes): raise ValueError(NETWORK_MISMATCH)
+    rules=json.loads(run([*prefix,family,'rule','show']))
+    if not isinstance(rules,list) or len(rules)!=len(expected): raise ValueError(NETWORK_MISMATCH)
+    for rule,(priority,table) in zip(rules,expected):
+        if set(rule)!={'priority','src','table'} or (rule['priority'],rule['src'],rule['table'])!=(priority,'all',table):
+            raise ValueError(NETWORK_MISMATCH)
 
 
 def process_start(pid):
     raw=(pathlib.Path('/proc')/str(pid)/'stat').read_text(encoding='ascii')
     end=raw.rfind(')')
-    if end<0: raise ValueError('sandbox process mismatch')
+    if end<0: raise ValueError(PROCESS_MISMATCH)
     fields=raw[end+2:].split()
-    if len(fields)<20 or not re.fullmatch(r'[1-9]\d*',fields[19],re.ASCII): raise ValueError('sandbox process mismatch')
+    if len(fields)<20 or not re.fullmatch(r'[1-9]\d*',fields[19],re.ASCII): raise ValueError(PROCESS_MISMATCH)
     return fields[19]
 
 
@@ -162,41 +170,54 @@ def verify_pid(pid,pidfd,started):
     if poller.poll(0) or process_start(pid)!=started: raise ValueError('sandbox process changed')
 
 
-def verify_process(pid,account,cluster,setup,run=command):
+def verify_process_identity(pid,account):
     proc=pathlib.Path('/proc')/str(pid)
-    if os.readlink(proc/'ns/net')==os.readlink('/proc/1/ns/net'): raise ValueError('sandbox network mismatch')
+    if os.readlink(proc/'ns/net')==os.readlink('/proc/1/ns/net'): raise ValueError(NETWORK_MISMATCH)
     if os.readlink(proc/'ns/mnt')==os.readlink('/proc/1/ns/mnt'): raise ValueError('sandbox mount namespace mismatch')
     if (proc/'cgroup').read_text(encoding='ascii').strip()!='0::/system.slice/'+UNIT:
         raise ValueError('sandbox service cgroup mismatch')
     for hidden in ('run/postgresql/.s.PGSQL.5432','root/.pm2/rpc.sock','root/.pm2/pub.sock'):
         if os.path.lexists(proc/'root'/hidden): raise ValueError('production socket visible')
-    if os.path.realpath(proc/'exe')!='/usr/lib/postgresql/16/bin/postgres': raise ValueError('sandbox process mismatch')
-    status=(proc/'status').read_text(encoding='ascii')
+    if os.path.realpath(proc/'exe')!='/usr/lib/postgresql/16/bin/postgres': raise ValueError(PROCESS_MISMATCH)
+    status={}
+    for line in (proc/'status').read_text(encoding='ascii').splitlines():
+        key,separator,value=line.partition(':')
+        if separator and key in ('Uid','Gid','Groups'):
+            if key in status: raise ValueError(PROCESS_MISMATCH)
+            status[key]=value.split()
     for label,expected in [('Uid',account['users']['getprio-sandbox-db']),('Gid',account['groups']['getprio-sandbox-db'])]:
-        match=re.search(r'^'+label+r':\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s*$',status,re.MULTILINE|re.ASCII)
-        if not match or any(int(value)!=expected for value in match.groups()): raise ValueError('sandbox process mismatch')
-    groups=re.search(r'^Groups:\s*([0-9 ]*)$',status,re.MULTILINE|re.ASCII)
-    if not groups or any(int(value)!=account['groups']['getprio-sandbox-db'] for value in groups.group(1).split()):
+        values=status.get(label,[])
+        if len(values)!=4 or any(not value.isascii() or not value.isdigit() or int(value)!=expected for value in values):
+            raise ValueError(PROCESS_MISMATCH)
+    groups=status.get('Groups')
+    if groups is None or any(not value.isascii() or not value.isdigit() or int(value)!=account['groups']['getprio-sandbox-db'] for value in groups):
         raise ValueError('sandbox process groups mismatch')
+
+
+def verify_database(pid,account,cluster,setup,run):
     data=os.lstat(setup.DATA)
     if (data.st_dev,data.st_ino)!=(cluster['dataDev'],cluster['dataIno']): raise ValueError('sandbox data mismatch')
     marker=setup.DATA/'postmaster.pid'; before=os.lstat(marker)
     if (not stat.S_ISREG(before.st_mode) or before.st_uid!=account['users']['getprio-sandbox-db'] or
-            before.st_nlink!=1 or before.st_size>4096): raise ValueError('sandbox database mismatch')
+            before.st_nlink!=1 or before.st_size>4096): raise ValueError(DATABASE_MISMATCH)
     handle=os.open(marker,os.O_RDONLY|os.O_NOFOLLOW)
     try:
         opened=os.fstat(handle);raw=os.read(handle,4097);after=os.fstat(handle)
         marker_identity=lambda item:(item.st_dev,item.st_ino,item.st_size,item.st_mtime_ns,item.st_ctime_ns)
         if marker_identity(before)!=marker_identity(opened) or marker_identity(opened)!=marker_identity(after) or len(raw)!=opened.st_size:
-            raise ValueError('sandbox database mismatch')
+            raise ValueError(DATABASE_MISMATCH)
     finally: os.close(handle)
     postmaster=raw.decode('ascii').splitlines()
     if len(postmaster)<4 or postmaster[0]!=str(pid) or postmaster[1]!=str(setup.DATA) or postmaster[3]!='55432':
-        raise ValueError('sandbox database mismatch')
+        raise ValueError(DATABASE_MISMATCH)
     output=run([str(setup.CONTROLDATA),str(setup.DATA)])
     match=re.search(r'^Database system identifier:\s*([1-9]\d*)\s*$',output,re.MULTILINE|re.ASCII)
     if not match or hashlib.sha256(match.group(1).encode('ascii')).hexdigest()!=cluster['clusterFingerprint']:
         raise ValueError('sandbox cluster mismatch')
+
+
+def verify_listeners(pid):
+    proc=pathlib.Path('/proc')/str(pid)
     sockets=set()
     for entry in (proc/'fd').iterdir():
         try: target=os.readlink(entry)
@@ -214,6 +235,12 @@ def verify_process(pid,account,cluster,setup,run=command):
         fields=line.split()
         if len(fields)>9 and fields[3]=='0A':
             raise ValueError('unexpected IPv6 listener')
+
+
+def verify_process(pid,account,cluster,setup,run=command):
+    verify_process_identity(pid,account)
+    verify_database(pid,account,cluster,setup,run)
+    verify_listeners(pid)
     verify_network(pid,run)
 
 
@@ -233,7 +260,11 @@ def run_locked(fd,setup,bootstrap,helper,run=command):
     if helper.file_sha256(pathlib.Path(FRAGMENT),65536)!=setup.UNIT_SHA: raise ValueError('unit changed')
     verify_loaded_unit(show(UNIT,fields,run))
     verify_dependencies({name:show(name,{'Id','LoadState','ActiveState','Job'},run) for name in DEPENDENCIES})
-    run(['/usr/bin/systemctl','start','--job-mode=fail',UNIT],timeout=30)
+    run([SYSTEMCTL,'start','--job-mode=fail',UNIT],timeout=30)
+    verify_started(fd,identity,account,cluster,setup,helper,run)
+
+
+def verify_started(fd,identity,account,cluster,setup,helper,run):
     status_fields={'Id','LoadState','ActiveState','SubState','MainPID','InvocationID','Job'}
     for _ in range(50):
         state=show(UNIT,status_fields,run)
@@ -248,7 +279,7 @@ def run_locked(fd,setup,bootstrap,helper,run=command):
         for _ in range(50):
             verify_pid(pid,pidfd,started)
             try:
-                run(['/usr/bin/nsenter','-t',str(pid),'-n','/usr/lib/postgresql/16/bin/pg_isready','-h','127.0.0.1','-p','55432','-t','1'])
+                run([NSENTER,'-t',str(pid),'-n','/usr/lib/postgresql/16/bin/pg_isready','-h','127.0.0.1','-p','55432','-t','1'])
                 break
             except subprocess.CalledProcessError: time.sleep(0.1)
         else: raise ValueError('sandbox database not ready')
@@ -264,7 +295,8 @@ def main():
     if pathlib.Path(os.path.realpath(__file__))!=ROOT/'scripts/getprio-sandbox-db-start.py': raise ValueError('invalid entrypoint')
     setup=load_setup();bootstrap=setup.load_bootstrap();helper=bootstrap.load_operator('getprio-sandbox-provision-operator.py',bootstrap.HELPER_HASH)
     for path in (ROOT,CONTROL,setup.PRIVATE,setup.DATA.parent): helper.ancestors(path)
-    for binary in BINARIES: helper.protected(pathlib.Path(binary),False)
+    for binary in BINARIES:
+        path=pathlib.Path(binary);helper.ancestors(path.parent);helper.protected(path,False)
     helper.protected(CONTROL,True,private=True);helper.protected(setup.PRIVATE,True,private=True)
     if hashlib.sha256(helper.read_protected(pathlib.Path('/etc/machine-id'),4096)).hexdigest()!=helper.MACHINE_SHA256: raise ValueError('host mismatch')
     fd=os.open(CONTROL/'writer.lock',os.O_RDWR|os.O_NOFOLLOW)
