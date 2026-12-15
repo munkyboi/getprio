@@ -25,7 +25,7 @@ ROOT = pathlib.Path('/var/www/getprio-sandbox')
 CONTROL = pathlib.Path('/root/getprio-runtime-lock')
 SETUP = ROOT/'scripts/getprio-sandbox-db-setup.py'
 SETUP_SHA = '852dcc89e70e5d1bea55d57e4f6d574d10314c05d628eb42b055ce7c01bbb904'
-BINARIES = ('/usr/bin/systemctl','/usr/bin/nsenter','/usr/sbin/ip','/usr/lib/postgresql/16/bin/pg_isready')
+BINARIES = ('/usr/bin/systemctl','/usr/bin/nsenter','/usr/bin/ip','/usr/lib/postgresql/16/bin/pg_isready')
 
 
 def parse_properties(text, requested):
@@ -131,7 +131,7 @@ def load_setup():
 
 
 def verify_network(pid, run=command):
-    prefix=['/usr/bin/nsenter','-t',str(pid),'-n','/usr/sbin/ip','-j']
+    prefix=['/usr/bin/nsenter','-t',str(pid),'-n','/usr/bin/ip','-j']
     links=json.loads(run([*prefix,'link','show']))
     if not isinstance(links,list) or len(links)!=1 or links[0].get('ifname')!='lo' or 'UP' not in links[0].get('flags',[]):
         raise ValueError('sandbox network mismatch')
@@ -264,7 +264,8 @@ def main():
     if pathlib.Path(os.path.realpath(__file__))!=ROOT/'scripts/getprio-sandbox-db-start.py': raise ValueError('invalid entrypoint')
     setup=load_setup();bootstrap=setup.load_bootstrap();helper=bootstrap.load_operator('getprio-sandbox-provision-operator.py',bootstrap.HELPER_HASH)
     for path in (ROOT,CONTROL,setup.PRIVATE,setup.DATA.parent): helper.ancestors(path)
-    for binary in BINARIES: helper.protected(pathlib.Path(binary),False)
+    for binary in BINARIES:
+        path=pathlib.Path(binary);helper.ancestors(path.parent);helper.protected(path,False)
     helper.protected(CONTROL,True,private=True);helper.protected(setup.PRIVATE,True,private=True)
     if hashlib.sha256(helper.read_protected(pathlib.Path('/etc/machine-id'),4096)).hexdigest()!=helper.MACHINE_SHA256: raise ValueError('host mismatch')
     fd=os.open(CONTROL/'writer.lock',os.O_RDWR|os.O_NOFOLLOW)
