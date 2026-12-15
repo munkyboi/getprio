@@ -22,6 +22,8 @@ import tempfile
 HOST = '167.71.210.149'
 FINGERPRINT = 'SHA256:+KJhms/JRby5FCWLE6E51OR03rSaHA9NcOB4lIydQPE'
 RECEIVER_SHA256 = '7d78751ee282f2f8d052b3654e557349a5faf6454f3c7a77633ba4b66ed4d818'
+SOURCE_BOOTSTRAP_SHA256 = '702c4e88a9526186c79f36043063b9fea2324e7b6029e19d50e5c7a3e55db9ca'
+SOURCE_BUNDLE_SHA256 = '3a9385e3bcb30ae3f86c6f55ed6ab8eb2ce54c56b1e354a0cbbbcf9cc40239bb'
 KEY = pathlib.Path.home() / '.ssh/getprio_do_deploy'
 MAX_FILE = 4 * 1024 * 1024
 CLEAN_ENV = {'PATH': '/usr/bin:/bin', 'HOME': str(pathlib.Path.home()), 'LANG': 'C'}
@@ -119,6 +121,19 @@ def install(key, runner=subprocess.run):
               b'Protected programs installed; pending retained by wrapper on uncertainty\n', runner)
 
 
+def initialize_source(directory, data, key, runner=subprocess.run):
+    bootstrap = read_file(directory / 'production-source-bootstrap.py', os.getuid())
+    if hashlib.sha256(bootstrap).hexdigest() != SOURCE_BOOTSTRAP_SHA256: raise ValueError('source bootstrap mismatch')
+    if len(data) > MAX_FILE or hashlib.sha256(data).hexdigest() != SOURCE_BUNDLE_SHA256: raise ValueError('source bundle mismatch')
+    encoded = base64.b64encode(bootstrap).decode('ascii')
+    expression = "import base64;exec(compile(base64.b64decode('" + encoded + "'),'<source-bootstrap>','exec'))"
+    old = "os.execv('/usr/bin/python3',['/usr/bin/python3','-I',str(lock/'getprio-runtime-lock.py'),'--lock-file',str(lock/'writer.lock'),'--timeout','5','--','/usr/bin/python3','-I',str(stage/'production-host-install.py')])"
+    new = "os.execv('/usr/bin/python3',['/usr/bin/python3','-I',str(lock/'getprio-runtime-lock.py'),'--lock-file',str(lock/'writer.lock'),'--timeout','5','--','/usr/bin/python3','-I','-c'," + repr(expression) + "])"
+    if INSTALL_BOOTSTRAP.count(old) != 1: raise ValueError('bootstrap template mismatch')
+    program = INSTALL_BOOTSTRAP.replace(old, new).encode('ascii')
+    transport(remote_python(program), data, key, b'Observed source baseline verified\n', runner)
+
+
 def main():
     if sys.argv[1:] == ['--stage']:
         receiver, payload = prepare(pathlib.Path(__file__).resolve().parent, os.getuid())
@@ -127,6 +142,9 @@ def main():
     elif sys.argv[1:] == ['--install']:
         install(KEY)
         print('Protected programs installed')
+    elif sys.argv[1:] == ['--source']:
+        initialize_source(pathlib.Path(__file__).resolve().parent, sys.stdin.buffer.read(MAX_FILE + 1), KEY)
+        print('Observed source baseline verified')
     else:
         raise ValueError('explicit action required')
 
