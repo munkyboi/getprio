@@ -66,20 +66,8 @@ def evidence_for(helper,bridge,recovery,credentials,old_identity):
                         'runtime':hashlib.sha256(runtime).hexdigest()}}
 
 
-def run(fd,modules):
-    helper=modules['baseline']; account=modules['account']; checkpoint=modules['checkpoint']
-    bridge=helper.load_bridge_helper(); recovery=helper.load_pinned_helper(helper.RECOVERY_HELPER,helper.RECOVERY_HELPER_SHA256)
-    credentials_raw=helper.read_private(helper.CREDENTIALS,16384); credentials=json.loads(credentials_raw)
-    config_raw=helper.read_private(account.CONFIG,16384); config=json.loads(config_raw)
-    if (not isinstance(config,dict) or set(config)!={'accountUrl','roleFingerprint','release','sourceDigest'} or
-            config['release']!=credentials.get('release') or config['sourceDigest']!=credentials.get('sourceDigest') or
-            helper.closure_digest()!=config['sourceDigest']): raise ValueError('configuration mismatch')
-    def stable():
-        return (helper.read_private(helper.CREDENTIALS,16384)==credentials_raw and
-                helper.read_private(account.CONFIG,16384)==config_raw and helper.closure_digest()==config['sourceDigest'])
-    def accept_old(value):
-        current=lock_only(fd,helper); old=(*current,value['markerDev'],value['markerIno'])
-        return stable() and evidence_for(helper,bridge,recovery,credentials,old)==value
+def prepare(fd,modules,helper,bridge,recovery,credentials,accept_old):
+    checkpoint=modules['checkpoint']
     if os.path.lexists(CONTROL/'operation.pending'):
         current=bridge.verify_lock(fd)
         marker_raw=helper.read_private(CONTROL/'operation.pending',4096)
@@ -99,6 +87,24 @@ def run(fd,modules):
         operation_id=marker[2]
         renewal=modules['guard'].bind(helper,bridge,recovery,checkpoint,fd,evidence,credentials,operation_id)
         verify=lambda _handle:renewal[1]()
+    return evidence, renewal, operation_id, verify
+
+
+def run(fd,modules):
+    helper=modules['baseline']; account=modules['account']; checkpoint=modules['checkpoint']
+    bridge=helper.load_bridge_helper(); recovery=helper.load_pinned_helper(helper.RECOVERY_HELPER,helper.RECOVERY_HELPER_SHA256)
+    credentials_raw=helper.read_private(helper.CREDENTIALS,16384); credentials=json.loads(credentials_raw)
+    config_raw=helper.read_private(account.CONFIG,16384); config=json.loads(config_raw)
+    if (not isinstance(config,dict) or set(config)!={'accountUrl','roleFingerprint','release','sourceDigest'} or
+            config['release']!=credentials.get('release') or config['sourceDigest']!=credentials.get('sourceDigest') or
+            helper.closure_digest()!=config['sourceDigest']): raise ValueError('configuration mismatch')
+    def stable():
+        return (helper.read_private(helper.CREDENTIALS,16384)==credentials_raw and
+                helper.read_private(account.CONFIG,16384)==config_raw and helper.closure_digest()==config['sourceDigest'])
+    def accept_old(value):
+        current=lock_only(fd,helper); old=(*current,value['markerDev'],value['markerIno'])
+        return stable() and evidence_for(helper,bridge,recovery,credentials,old)==value
+    evidence, renewal, operation_id, verify = prepare(fd,modules,helper,bridge,recovery,credentials,accept_old)
     modules['pair'].publish_pair(fd,helper,account,verify,renewal)
     def accept_complete(value):
         if not accept_old(value): return False
