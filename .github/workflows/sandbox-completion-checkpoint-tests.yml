@@ -1,0 +1,17 @@
+name: Sandbox completion checkpoint fixture
+on:
+  pull_request:
+    paths:
+      - 'scripts/sandbox-completion-checkpoint.py'
+      - 'scripts/tests/test-sandbox-completion-checkpoint.py'
+      - '.github/workflows/sandbox-completion-checkpoint-tests.yml'
+permissions:
+  contents: read
+jobs:
+  checkpoint:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 scripts/tests/test-sandbox-completion-checkpoint.py
