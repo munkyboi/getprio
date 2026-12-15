@@ -13,7 +13,7 @@ function fixture(t) {
   function content(path) {
     if(path==='/proc/123/stat')return stat();
     if(path==='/proc/123/status')return status();
-    if(path==='/proc/net/tcp'){ if(state.malformed)return 'bad\n'; return header+(state.listener?row('0100007F'):''); }
+    if(path==='/proc/net/tcp'){ if(state.malformed){return 'bad\n';} return header+(state.listener?row('0100007F'):''); }
     if(path==='/proc/net/tcp6')return header+(state.ipv6?row('00000000000000000000000000000001'):'');
     throw new Error('unexpected fixture path');
   }
