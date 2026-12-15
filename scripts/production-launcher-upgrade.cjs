@@ -12,7 +12,11 @@ const ALLOWED = new Set(['production-release-launcher.cjs', 'production-backend-
   'production-backend-adapter.py', 'production-release-pm2.py', 'maintenance-622-bounded.py',
   'production-source-install-recovery.py']);
 const UNMEASURED = new Set(['production-source-install-recovery.py']);
-const compare = (a, b) => a < b ? -1 : a > b ? 1 : 0;
+const compare = (a, b) => {
+  if (a < b) return -1;
+  if (a > b) return 1;
+  return 0;
+};
 const digest = (data) => crypto.createHash('sha256').update(data).digest('hex');
 
 function privateDirectory(directory, owner) {
