@@ -121,11 +121,10 @@ def install(key, runner=subprocess.run):
               b'Protected programs installed; pending retained by wrapper on uncertainty\n', runner)
 
 
-def initialize_source(directory, bundle, key, runner=subprocess.run):
+def initialize_source(directory, data, key, runner=subprocess.run):
     bootstrap = read_file(directory / 'production-source-bootstrap.py', os.getuid())
     if hashlib.sha256(bootstrap).hexdigest() != SOURCE_BOOTSTRAP_SHA256: raise ValueError('source bootstrap mismatch')
-    data = read_file(bundle, os.getuid(), private=True)
-    if hashlib.sha256(data).hexdigest() != SOURCE_BUNDLE_SHA256: raise ValueError('source bundle mismatch')
+    if len(data) > MAX_FILE or hashlib.sha256(data).hexdigest() != SOURCE_BUNDLE_SHA256: raise ValueError('source bundle mismatch')
     encoded = base64.b64encode(bootstrap).decode('ascii')
     expression = "import base64;exec(compile(base64.b64decode('" + encoded + "'),'<source-bootstrap>','exec'))"
     old = "os.execv('/usr/bin/python3',['/usr/bin/python3','-I',str(lock/'getprio-runtime-lock.py'),'--lock-file',str(lock/'writer.lock'),'--timeout','5','--','/usr/bin/python3','-I',str(stage/'production-host-install.py')])"
@@ -143,8 +142,8 @@ def main():
     elif sys.argv[1:] == ['--install']:
         install(KEY)
         print('Protected programs installed')
-    elif len(sys.argv) == 3 and sys.argv[1] == '--source':
-        initialize_source(pathlib.Path(__file__).resolve().parent, pathlib.Path(sys.argv[2]), KEY)
+    elif sys.argv[1:] == ['--source']:
+        initialize_source(pathlib.Path(__file__).resolve().parent, sys.stdin.buffer.read(MAX_FILE + 1), KEY)
         print('Observed source baseline verified')
     else:
         raise ValueError('explicit action required')

@@ -9,6 +9,7 @@ import tarfile
 import tempfile
 import unittest
 from unittest import mock
+from types import SimpleNamespace
 
 path = pathlib.Path(__file__).resolve().parents[1] / 'production-host-delivery.py'
 spec = importlib.util.spec_from_file_location('host_delivery', path)
@@ -74,11 +75,21 @@ class DeliveryTests(unittest.TestCase):
             return subprocess.CompletedProcess(args, 0, b'Observed source baseline verified\n')
         with mock.patch.object(module, 'SOURCE_BOOTSTRAP_SHA256', hashlib.sha256(bootstrap.read_bytes()).hexdigest()), \
              mock.patch.object(module, 'SOURCE_BUNDLE_SHA256', hashlib.sha256(bundle.read_bytes()).hexdigest()):
-            module.initialize_source(root, bundle, self.key, runner)
+            module.initialize_source(root, bundle.read_bytes(), self.key, runner)
             self.assertEqual(calls[-1][1]['input'], b'synthetic bundle')
             bundle.write_bytes(b'tampered')
-            with self.assertRaisesRegex(ValueError, 'bundle mismatch'): module.initialize_source(root, bundle, self.key, runner)
+            with self.assertRaisesRegex(ValueError, 'bundle mismatch'): module.initialize_source(root, bundle.read_bytes(), self.key, runner)
             self.assertEqual(len(calls), 3)
+
+    def test_source_cli_reads_bounded_stdin(self):
+        payload = b'x' * (module.MAX_FILE + 2)
+        stdin = SimpleNamespace(buffer=io.BytesIO(payload))
+        with mock.patch.object(module.sys, 'argv', ['delivery', '--source']), \
+             mock.patch.object(module.sys, 'stdin', stdin), \
+             mock.patch.object(module, 'initialize_source') as initialize, \
+             mock.patch('builtins.print'):
+            module.main()
+        self.assertEqual(initialize.call_args.args[1], payload[:module.MAX_FILE + 1])
 
     def test_bad_host_key_stops_before_ssh(self):
         calls = []
