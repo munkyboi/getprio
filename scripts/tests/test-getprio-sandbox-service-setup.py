@@ -30,6 +30,7 @@ class ServiceSetupTest(unittest.TestCase):
         value,api,control=setup.parse_environment(json.dumps(self.manifest()).encode(),123)
         self.assertIn(b'SANDBOX_ISOLATED_RUNTIME="true"',api)
         self.assertIn(b'SANDBOX_CONTROL_GROUP_ID="123"',control)
+        self.assertIn(b'SANDBOX_CONTROL_RELEASE="' + b'a'*40 + b'"',control)
         self.assertNotIn(value['control']['SANDBOX_CONTROL_DATABASE_URL'].encode(),api)
         self.assertNotIn(value['control']['DEVELOPER_API_KEY_PEPPER'].encode(),api)
     def test_rejects_wrong_target_shared_secret_and_injection(self):

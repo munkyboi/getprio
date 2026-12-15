@@ -77,7 +77,8 @@ def parse_environment(raw,group):
             not re.fullmatch(r'[A-Za-z0-9_-]{43,256}',api['SANDBOX_CONTROL_TOKEN']) or type(group) is not int or group<=0): raise ValueError('invalid control identity')
     api={**api,'SANDBOX_ISOLATED_RUNTIME':'true','NODE_ENV':'production','API_ENVIRONMENT':'sandbox',
          'DEVELOPER_WEBHOOK_DISPATCH_ENABLED':'false','SANDBOX_KEY_SOCKET_PATH':'/run/getprio-sandbox-control/sandbox-key.sock'}
-    control={**control,'SANDBOX_CONTROL_SOCKET_DIR':'/run/getprio-sandbox-control','SANDBOX_CONTROL_GROUP_ID':str(group)}
+    control={**control,'SANDBOX_CONTROL_SOCKET_DIR':'/run/getprio-sandbox-control','SANDBOX_CONTROL_GROUP_ID':str(group),
+             'SANDBOX_CONTROL_RELEASE':value['release']}
     def encode(values):
         return ''.join(f'{key}="{values[key].replace(chr(92),chr(92)*2).replace(chr(34),chr(92)+chr(34))}"\n' for key in sorted(values)).encode()
     return value,encode(api),encode(control)
