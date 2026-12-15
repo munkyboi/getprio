@@ -11,6 +11,23 @@ import sys
 HERE = pathlib.Path(__file__).resolve().parent
 FETCH_SHA = '7dbf24403c08d130453555203b6fd457abf1cedc42bec9805b64db471c1e0e4d'
 SOURCE_SHA = '10e9a1015be0afdfe3debd07bd017da09c35f3a0b89c061e1e0dc7afb038792d'
+STAGED_INSTALLER_CURRENT = 'd1f9bddb91f39be829e7b3de279d4b9153f61ecefff06d1e47165b5bab1851ae'
+STAGED_INSTALLER_PREVIOUS = 'dee5724142ba8d1b7ebfadd7ab7a6a648c5fd8031b8ae229c1ee468d7ba87543'
+
+
+def release_bootstrap(template):
+    # The installer is verified but not executed on the release path. Support
+    # the existing protected stage as well as new installations during upgrade.
+    current = "verified(stage/'production-host-install.py','" + STAGED_INSTALLER_CURRENT + "',4194304)"
+    if template.count(current) != 1: raise ValueError('bootstrap installer pin mismatch')
+    check = """installer_fd=os.open(stage/'production-host-install.py',os.O_RDONLY|os.O_NOFOLLOW)
+try:
+    installer_info=os.fstat(installer_fd)
+    if not stat.S_ISREG(installer_info.st_mode) or installer_info.st_uid != 0 or installer_info.st_nlink != 1 or installer_info.st_mode & 0o022 or installer_info.st_size > 4194304: raise ValueError('unsafe installer')
+    with os.fdopen(os.dup(installer_fd),'rb') as stream: installer_data=stream.read(4194305)
+    if len(installer_data)!=installer_info.st_size or hashlib.sha256(installer_data).hexdigest() not in (%r,%r): raise ValueError('installer mismatch')
+finally: os.close(installer_fd)""" % (STAGED_INSTALLER_CURRENT, STAGED_INSTALLER_PREVIOUS)
+    return template.replace(current, check)
 
 
 def generate(args, directory=HERE):
@@ -34,7 +51,7 @@ fetch.run(%r,verifier,installer)
 ''' % (source64, fetch64, args)
     replacement = "os.execv('/usr/bin/python3',['/usr/bin/python3','-I',str(lock/'getprio-runtime-lock.py'),'--lock-file',str(lock/'writer.lock'),'--timeout','30','--','/usr/bin/python3','-I','-c'," + repr(expression) + "])"
     if delivery.INSTALL_BOOTSTRAP.count(delivery.LOCKED_INSTALL_EXEC) != 1: raise ValueError('bootstrap template mismatch')
-    outer = delivery.INSTALL_BOOTSTRAP.replace(delivery.LOCKED_INSTALL_EXEC, replacement).encode('ascii')
+    outer = release_bootstrap(delivery.INSTALL_BOOTSTRAP).replace(delivery.LOCKED_INSTALL_EXEC, replacement).encode('ascii')
     return delivery.remote_python(outer)
 
 

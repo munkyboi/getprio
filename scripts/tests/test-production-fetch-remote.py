@@ -1,5 +1,9 @@
 import base64
 import importlib.util
+import hashlib
+import os
+import stat
+from unittest import mock
 import pathlib
 import re
 import shlex
@@ -13,6 +17,25 @@ ARGS = ['a' * 24, 'b' * 40, 'c' * 64, '1024', 'd' * 64]
 
 
 class RemoteTests(unittest.TestCase):
+    def test_release_only_installer_compatibility_is_exact_and_nonexecuting(self):
+        current, previous = b'synthetic-current', b'synthetic-previous'
+        with mock.patch.object(module, 'STAGED_INSTALLER_CURRENT', hashlib.sha256(current).hexdigest()), \
+             mock.patch.object(module, 'STAGED_INSTALLER_PREVIOUS', hashlib.sha256(previous).hexdigest()):
+            template = "verified(stage/'production-host-install.py','" + module.STAGED_INSTALLER_CURRENT + "',4194304)"
+            code = module.release_bootstrap(template).replace('installer_info.st_uid != 0', 'installer_info.st_uid != os.getuid()')
+            with tempfile.TemporaryDirectory() as raw:
+                stage = pathlib.Path(raw); installer = stage / 'production-host-install.py'
+                for data in (current, previous):
+                    installer.write_bytes(data); installer.chmod(0o600)
+                    exec(code, {'stage': stage, 'os': os, 'stat': stat, 'hashlib': hashlib})
+                installer.write_bytes(b'foreign')
+                with self.assertRaisesRegex(ValueError, 'installer mismatch'):
+                    exec(code, {'stage': stage, 'os': os, 'stat': stat, 'hashlib': hashlib})
+                installer.unlink(); installer.symlink_to(stage / 'missing')
+                with self.assertRaises(OSError):
+                    exec(code, {'stage': stage, 'os': os, 'stat': stat, 'hashlib': hashlib})
+            with self.assertRaisesRegex(ValueError, 'pin mismatch'): module.release_bootstrap('changed template')
+
     def test_command_contains_locked_verified_dispatch(self):
         command = module.generate(ARGS)
         argv = shlex.split(command); self.assertEqual(argv[:4], ['exec', '/usr/bin/python3', '-I', '-c'])
