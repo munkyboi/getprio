@@ -5,12 +5,10 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 
 
 class WorkflowTests(unittest.TestCase):
-    def test_hold_precedes_single_locked_release(self):
+    def test_single_locked_release_uses_restricted_transport(self):
         source = (ROOT / '.github/workflows/deploy-digitalocean.yml').read_text()
-        hold = source.index('Hold until locked transport and release are integrated')
-        release = source.index('Fetch and release under the runtime lock')
-        self.assertLess(hold, release)
-        self.assertIn('exit 1', source[hold:release])
+        self.assertEqual(source.count('Fetch and release under the runtime lock'), 1)
+        self.assertNotIn('Hold until locked transport and release are integrated', source)
         self.assertNotIn('Transfer static bundle under the runtime lock', source)
         self.assertNotIn('Deploy over SSH', source)
         self.assertIn('fetch-depth: 0', source)
