@@ -114,15 +114,8 @@ def write_new(directory,name,data,mode):
     finally: os.close(fd)
 
 
-def run(fd,helper):
-    bridge=helper.load_bridge_helper(); identity=bridge.verify_lock(fd)
-    recovery=helper.load_pinned_helper(helper.RECOVERY_HELPER,helper.RECOVERY_HELPER_SHA256)
-    credentials_raw=helper.read_private(helper.CREDENTIALS,16384); credentials=json.loads(credentials_raw)
-    linked=helper.linked_receipts(bridge,recovery,credentials,identity)
-    raw=helper.read_private(MANIFEST,65536); value,api,control=parse_environment(raw,linked[4])
-    if (value['release']!=credentials['release'] or value['sourceDigest']!=credentials['sourceDigest'] or
-            helper.closure_digest()!=value['sourceDigest']): raise ValueError('source mismatch')
-    validate_accounts(linked[2]); units={}
+def checked_units(helper):
+    units={}
     for name,digest in UNIT_HASHES.items():
         path=ROOT/'deploy/systemd'/name; helper.ancestors(path.parent); data=helper.pinned_file_digest(path)
         if data!=digest: raise ValueError('unit mismatch')
@@ -132,6 +125,18 @@ def run(fd,helper):
     installed=UNITS/DB_UNIT
     if helper.pinned_file_digest(installed)!=UNIT_HASHES[DB_UNIT]: raise ValueError('sandbox database unit mismatch')
     del units[DB_UNIT]
+    return units
+
+
+def run(fd,helper):
+    bridge=helper.load_bridge_helper(); identity=bridge.verify_lock(fd)
+    recovery=helper.load_pinned_helper(helper.RECOVERY_HELPER,helper.RECOVERY_HELPER_SHA256)
+    credentials_raw=helper.read_private(helper.CREDENTIALS,16384); credentials=json.loads(credentials_raw)
+    linked=helper.linked_receipts(bridge,recovery,credentials,identity)
+    raw=helper.read_private(MANIFEST,65536); value,api,control=parse_environment(raw,linked[4])
+    if (value['release']!=credentials['release'] or value['sourceDigest']!=credentials['sourceDigest'] or
+            helper.closure_digest()!=value['sourceDigest']): raise ValueError('source mismatch')
+    validate_accounts(linked[2]); units=checked_units(helper)
     for directory,name in [(UNITS,key) for key in units]+[(ENVIRONMENT,'sandbox-api.env'),(ENVIRONMENT,'sandbox-control.env')]:
         if os.path.lexists(directory/name): raise ValueError('destination exists')
     if (bridge.verify_lock(fd)!=identity or helper.linked_receipts(bridge,recovery,credentials,identity)!=linked or

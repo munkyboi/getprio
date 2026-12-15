@@ -37,8 +37,8 @@ class ServiceSetupTest(unittest.TestCase):
                        lambda v:v['control'].__setitem__('DEVELOPER_API_KEY_PEPPER',v['api']['JWT_SECRET']),
                        lambda v:v['api'].__setitem__('JWT_SECRET','x'*40+'\nEVIL=yes'),
                        lambda v:v['control'].__setitem__('SANDBOX_CONTROL_TOKEN','wrong')):
-            value=self.manifest();mutate(value)
-            with self.assertRaises(ValueError): setup.parse_environment(json.dumps(value).encode(),123)
+            value=self.manifest();mutate(value); raw=json.dumps(value).encode()
+            with self.assertRaises(ValueError): setup.parse_environment(raw,123)
     def test_existing_destination_is_not_overwritten(self):
         with tempfile.TemporaryDirectory() as directory:
             path=pathlib.Path(directory)/'sandbox-api.env';path.write_bytes(b'prior')

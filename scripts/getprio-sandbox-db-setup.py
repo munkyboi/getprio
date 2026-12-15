@@ -61,7 +61,7 @@ def validate_receipts(bootstrap,helper,identity):
             helper.file_sha256(CONTROLDATA,256*1024*1024)!=manifest['controldataSha256']): raise ValueError('cluster manifest mismatch')
     result=subprocess.run([str(CONTROLDATA),str(DATA)],env={'PATH':'/usr/bin:/bin','HOME':'/nonexistent','LC_ALL':'C'},
         stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=15,check=True)
-    match=re.search(rb'^Database system identifier:\s*([1-9][0-9]*)\s*$',result.stdout,re.MULTILINE)
+    match=re.search(rb'^Database system identifier:\s*([1-9]\d*)\s*$',result.stdout,re.MULTILINE|re.ASCII)
     if not match or hashlib.sha256(match.group(1)).hexdigest()!=cluster.get('clusterFingerprint'): raise ValueError('cluster fingerprint mismatch')
     return account,cluster,raw
 
@@ -77,9 +77,9 @@ def run(fd,bootstrap,helper):
     try:
         item=os.fstat(directory)
         if item.st_uid!=0 or item.st_mode&0o022: raise ValueError('unsafe unit directory')
-        out=os.open(UNIT.name,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o644,dir_fd=directory)
+        out=os.open(UNIT.name,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600,dir_fd=directory)
         try:
-            os.fchmod(out,0o644); view=memoryview(data)
+            os.fchmod(out,0o600); view=memoryview(data)
             while view:
                 count=os.write(out,view)
                 if count<=0: raise OSError('short write')

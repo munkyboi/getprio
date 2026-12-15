@@ -54,6 +54,7 @@ class DatabaseSetupTest(unittest.TestCase):
                 setup.run(1, None, helper)
                 self.assertEqual(production.read_bytes(), b'production sentinel')
                 self.assertEqual(setup.UNIT.read_bytes(), source.read_bytes())
+                self.assertEqual(setup.UNIT.stat().st_mode & 0o777, 0o600)
                 with self.assertRaises(ValueError): setup.run(1, None, helper)
                 self.assertEqual(production.read_bytes(), b'production sentinel')
 
