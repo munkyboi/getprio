@@ -1,0 +1,66 @@
+import importlib.util
+import io
+import os
+import pathlib
+import subprocess
+import sys
+import tarfile
+import tempfile
+import unittest
+
+path = pathlib.Path(__file__).resolve().parents[1] / 'production-host-delivery.py'
+spec = importlib.util.spec_from_file_location('host_delivery', path)
+module = importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
+
+
+class DeliveryTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(); self.addCleanup(self.temp.cleanup)
+        self.key = pathlib.Path(self.temp.name) / 'key'; self.key.write_bytes(b'synthetic-key'); self.key.chmod(0o600)
+
+    def test_prepare_exact_archive(self):
+        receiver, data = module.prepare(path.parent, os.getuid())
+        self.assertTrue(receiver.startswith(b'#!/usr/bin/env python3'))
+        with tarfile.open(fileobj=io.BytesIO(data), mode='r:') as archive:
+            names = archive.getnames()
+            self.assertEqual(len(names), 20)
+            self.assertIn('production-host-install.py', names)
+            self.assertEqual(len(set(names)), len(names))
+
+    def test_pinned_host_transport_and_payload(self):
+        calls = []
+        def runner(args, **kwargs):
+            calls.append((args, kwargs))
+            if args[0].endswith('ssh-keyscan'): return subprocess.CompletedProcess(args, 0, b'fixture-key\n')
+            if args[0].endswith('ssh-keygen'): return subprocess.CompletedProcess(args, 0, ('256 ' + module.FINGERPRINT + ' fixture\n').encode())
+            return subprocess.CompletedProcess(args, 0, b'Reviewed program stage created; installation not started\n')
+        module.deliver(b'receiver', b'archive', self.key, runner)
+        self.assertEqual(len(calls), 3)
+        args, options = calls[-1]
+        self.assertIn('StrictHostKeyChecking=yes', args)
+        self.assertEqual(args[1:3], ['-F', '/dev/null'])
+        for option in ('ClearAllForwardings=yes', 'ForwardAgent=no', 'IdentityAgent=none', 'ProxyCommand=none', 'GlobalKnownHostsFile=/dev/null'):
+            self.assertIn(option, args)
+        self.assertEqual(options['env'], module.CLEAN_ENV)
+        self.assertEqual(options['input'], b'archive')
+        self.assertEqual(options['timeout'], 120)
+        self.assertIn('/usr/bin/python3 -I -c', args[-1])
+        known = next(x.split('=', 1)[1] for x in args if x.startswith('UserKnownHostsFile='))
+        self.assertFalse(os.path.exists(known))
+
+    def test_bad_host_key_stops_before_ssh(self):
+        calls = []
+        def runner(args, **kwargs):
+            calls.append(args)
+            return subprocess.CompletedProcess(args, 0, b'bad-key\n' if args[0].endswith('ssh-keyscan') else b'256 SHA256:wrong fixture\n')
+        with self.assertRaisesRegex(ValueError, 'host key mismatch'): module.deliver(b'receiver', b'archive', self.key, runner)
+        self.assertEqual(len(calls), 2)
+
+    def test_unsafe_key_and_missing_action_refuse(self):
+        self.key.chmod(0o644)
+        with self.assertRaisesRegex(ValueError, 'unsafe'): module.deliver(b'receiver', b'archive', self.key)
+        result = subprocess.run([sys.executable, str(path)], capture_output=True, check=False)
+        self.assertNotEqual(result.returncode, 0)
+
+
+if __name__ == '__main__': unittest.main()
