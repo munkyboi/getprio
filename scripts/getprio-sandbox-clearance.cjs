@@ -42,46 +42,48 @@ const SURFACES = `SELECT
  EXISTS(SELECT 1 FROM pg_catalog.pg_foreign_server s WHERE pg_catalog.has_server_privilege($1::oid,s.oid,'USAGE')) AS foreign_server,
  EXISTS(SELECT 1 FROM pg_catalog.pg_largeobject_metadata o WHERE pg_catalog.has_largeobject_privilege($1::oid,o.oid,'SELECT')
  OR pg_catalog.has_largeobject_privilege($1::oid,o.oid,'UPDATE')) AS large_object`;
-const decimal = value => typeof value==='string' && /^[1-9][0-9]*$/.test(value);
+const decimal = value => typeof value==='string' && /^[1-9]\d*$/.test(value);
+
+const extensionPaths = { btree_gist: ['public','$libdir/btree_gist'], plpgsql: ['pg_catalog','$libdir/plpgsql'] };
+async function verifyRoleSurfaces(target, role, receipt, identity) {
+      const result=await target.query(ROUTINES,[role]);
+      if (!Array.isArray(result?.rows)) throw new Error('Invalid sandbox evidence');
+      for (const row of result.rows) {
+        const expected=extensionPaths[row.extension];
+        if (!expected || row.schema!==expected[0] || row.library!==expected[1] || row.language!=='c' ||
+            row.definer!==false || row.owner!==identity.rows[0].admin || !/^\w+$/.test(row.name)) throw new Error('Invalid sandbox evidence');
+      }
+      const repeated=await target.query(ROUTINES,[role]);
+      if (JSON.stringify(repeated?.rows)!==JSON.stringify(result.rows)) throw new Error('Invalid sandbox evidence');
+      const other=await target.query(NON_EXTENSION,[role]);
+      if (!Array.isArray(other?.rows) || other.rows.some(row=>row.schema!=='public' || row.definer!==false ||
+          row.language!=='plpgsql' || row.is_trigger!==true || row.owner!==receipt.ownerId)) throw new Error('Invalid sandbox evidence');
+      const surfaces=await target.query(SURFACES,[role]);
+      if (surfaces?.rows?.length!==1 || ['create_schema','foreign_server','large_object'].some(key=>surfaces.rows[0][key]!==false) ||
+          Object.keys(surfaces.rows[0]).length!==3) throw new Error('Invalid sandbox evidence');
+      if (JSON.stringify((await target.query(NON_EXTENSION,[role]))?.rows)!==JSON.stringify(other.rows) ||
+          JSON.stringify((await target.query(SURFACES,[role]))?.rows)!==JSON.stringify(surfaces.rows)) throw new Error('Invalid sandbox evidence');
+}
 
 // Caller must hold the authenticated writer lock and bind this read-only audit
 // to the same marker, receipt, trusted source and host-library provenance.
 async function verifySandboxClearance({ admin, production, target, receipt, loginRoleId } = {}) {
   try {
-    if (!receipt || !decimal(receipt.runtimeId) || !decimal(loginRoleId)) throw Error();
+    if (!receipt || !decimal(receipt.runtimeId) || !decimal(loginRoleId)) throw new Error('Invalid sandbox evidence');
     const recovered=await verifySandboxRecovery({ admin,production,target,receipt });
-    if (recovered?.identityAndSchemaInvariantsVerified!==true || recovered.tableAclVerified!==true || recovered.safeToClear!==false) throw Error();
+    if (recovered?.identityAndSchemaInvariantsVerified!==true || recovered.tableAclVerified!==true || recovered.safeToClear!==false) throw new Error('Invalid sandbox evidence');
     const identity=await admin.query(IDENTITY);
-    if (identity?.rows?.length!==1 || !decimal(identity.rows[0].admin)) throw Error();
+    if (identity?.rows?.length!==1 || !decimal(identity.rows[0].admin)) throw new Error('Invalid sandbox evidence');
     const login=await target.query(LOGIN,[loginRoleId]);
     const direct=await target.query(DIRECT,[loginRoleId]);
     if (login?.rows?.length!==1 || login.rows[0].login!==true || login.rows[0].inherit!==true || login.rows[0].elevated!==false ||
-        JSON.stringify(login.rows[0].memberships)!==JSON.stringify([receipt.runtimeId]) || direct?.rows?.length!==1 || direct.rows[0].granted!==false) throw Error();
+        JSON.stringify(login.rows[0].memberships)!==JSON.stringify([receipt.runtimeId]) || direct?.rows?.length!==1 || direct.rows[0].granted!==false) throw new Error('Invalid sandbox evidence');
     const extensions=await target.query(EXTENSIONS);
-    if (JSON.stringify(extensions?.rows)!==JSON.stringify([{name:'btree_gist',schema:'public'},{name:'plpgsql',schema:'pg_catalog'}])) throw Error();
-    for (const role of [receipt.runtimeId,loginRoleId]) {
-      const result=await target.query(ROUTINES,[role]);
-      if (!Array.isArray(result?.rows)) throw Error();
-      for (const row of result.rows) {
-        const expected=row.extension==='btree_gist' ? ['public','$libdir/btree_gist'] :
-          row.extension==='plpgsql' ? ['pg_catalog','$libdir/plpgsql'] : null;
-        if (!expected || row.schema!==expected[0] || row.library!==expected[1] || row.language!=='c' ||
-            row.definer!==false || row.owner!==identity.rows[0].admin || !/^[a-zA-Z0-9_]+$/.test(row.name)) throw Error();
-      }
-      const repeated=await target.query(ROUTINES,[role]);
-      if (JSON.stringify(repeated?.rows)!==JSON.stringify(result.rows)) throw Error();
-      const other=await target.query(NON_EXTENSION,[role]);
-      if (!Array.isArray(other?.rows) || other.rows.some(row=>row.schema!=='public' || row.definer!==false ||
-          row.language!=='plpgsql' || row.is_trigger!==true || row.owner!==receipt.ownerId)) throw Error();
-      const surfaces=await target.query(SURFACES,[role]);
-      if (surfaces?.rows?.length!==1 || ['create_schema','foreign_server','large_object'].some(key=>surfaces.rows[0][key]!==false) ||
-          Object.keys(surfaces.rows[0]).length!==3) throw Error();
-      if (JSON.stringify((await target.query(NON_EXTENSION,[role]))?.rows)!==JSON.stringify(other.rows) ||
-          JSON.stringify((await target.query(SURFACES,[role]))?.rows)!==JSON.stringify(surfaces.rows)) throw Error();
-    }
-    if (JSON.stringify((await target.query(EXTENSIONS))?.rows)!==JSON.stringify(extensions.rows)) throw Error();
+    if (JSON.stringify(extensions?.rows)!==JSON.stringify([{name:'btree_gist',schema:'public'},{name:'plpgsql',schema:'pg_catalog'}])) throw new Error('Invalid sandbox evidence');
+    for (const role of [receipt.runtimeId,loginRoleId]) await verifyRoleSurfaces(target, role, receipt, identity);
+    if (JSON.stringify((await target.query(EXTENSIONS))?.rows)!==JSON.stringify(extensions.rows)) throw new Error('Invalid sandbox evidence');
     if (JSON.stringify((await target.query(LOGIN,[loginRoleId]))?.rows)!==JSON.stringify(login.rows) ||
-        JSON.stringify((await target.query(DIRECT,[loginRoleId]))?.rows)!==JSON.stringify(direct.rows)) throw Error();
+        JSON.stringify((await target.query(DIRECT,[loginRoleId]))?.rows)!==JSON.stringify(direct.rows)) throw new Error('Invalid sandbox evidence');
     // This partial read-only audit does not authorize marker removal.
     return { recoveryVerified:true, extensionSurfaceVerified:true, safeToClear:false };
   } catch { throw new Error('Sandbox clearance unavailable; preserve pending state.'); }

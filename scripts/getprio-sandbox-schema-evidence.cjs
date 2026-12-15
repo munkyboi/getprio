@@ -1,6 +1,6 @@
 'use strict';
 const { createHash } = require('node:crypto');
-const decimal=value=>typeof value==='string' && /^[1-9][0-9]*$/.test(value);
+const decimal=value=>typeof value==='string' && /^[1-9]\d*$/.test(value);
 const reachable=`(pg_catalog.has_table_privilege($1::oid,c.oid,'SELECT,INSERT,UPDATE,DELETE') OR
  pg_catalog.has_any_column_privilege($1::oid,c.oid,'SELECT,INSERT,UPDATE') OR
  pg_catalog.has_table_privilege($2::oid,c.oid,'SELECT,INSERT,UPDATE,DELETE') OR
@@ -76,23 +76,15 @@ const queries=[
  AND (pg_catalog.has_schema_privilege($1::oid,tn.oid,'USAGE') OR pg_catalog.has_schema_privilege($2::oid,tn.oid,'USAGE'))
  ORDER BY source_type,target_type`];
 
-// Data only. Caller must authenticate expected evidence, hold the writer lock,
-// and control privileged DDL throughout the read-only transaction.
-async function measureSandboxSchema({client,runtimeId,loginRoleId}={}) {
-  try {
-    if (!client || typeof client.query!=='function' || !decimal(runtimeId) || !decimal(loginRoleId)) throw Error();
-    const contextSql="SELECT current_setting('search_path') AS search_path, current_setting('server_version_num') AS version";
-    const context=await client.query(contextSql);
-    if (context?.rows?.length!==1 || context.rows[0].search_path!=='pg_catalog, public' || !/^[1-9][0-9]*$/.test(context.rows[0].version)) throw Error();
-    const collect=async()=>{
+async function collect(client, runtimeId, loginRoleId) {
       const all=[];let size=0;
       for (const sql of queries) {
         const rows=[];
         for (let offset=0;offset<=20000;offset+=100) {
           const result=await client.query(sql+' LIMIT 100 OFFSET $3',[runtimeId,loginRoleId,offset]);
-          if (!Array.isArray(result?.rows) || result.rows.length>100 || (offset===20000 && result.rows.length)) throw Error();
+          if (!Array.isArray(result?.rows) || result.rows.length>100 || (offset===20000 && result.rows.length)) throw new Error('Invalid sandbox evidence');
           for (const row of result.rows) {
-            const bytes=Buffer.byteLength(JSON.stringify(row));if (bytes>65536 || (size+=bytes)>4*1024*1024) throw Error();
+            const bytes=Buffer.byteLength(JSON.stringify(row));if (bytes>65536 || (size+=bytes)>4*1024*1024) throw new Error('Invalid sandbox evidence');
             rows.push(row);
           }
           if (result.rows.length<100) break;
@@ -100,11 +92,20 @@ async function measureSandboxSchema({client,runtimeId,loginRoleId}={}) {
         all.push(rows);
       }
       const encoded=JSON.stringify(all);
-      if (Buffer.byteLength(encoded)>4*1024*1024) throw Error();
+      if (Buffer.byteLength(encoded)>4*1024*1024) throw new Error('Invalid sandbox evidence');
       return createHash('sha256').update(encoded).digest('hex');
-    };
-    const first=await collect();
-    if (await collect()!==first || JSON.stringify((await client.query(contextSql))?.rows)!==JSON.stringify(context.rows)) throw Error();
+}
+
+// Data only. Caller must authenticate expected evidence, hold the writer lock,
+// and control privileged DDL throughout the read-only transaction.
+async function measureSandboxSchema({client,runtimeId,loginRoleId}={}) {
+  try {
+    if (!client || typeof client.query!=='function' || !decimal(runtimeId) || !decimal(loginRoleId)) throw new Error('Invalid sandbox evidence');
+    const contextSql="SELECT current_setting('search_path') AS search_path, current_setting('server_version_num') AS version";
+    const context=await client.query(contextSql);
+    if (context?.rows?.length!==1 || context.rows[0].search_path!=='pg_catalog, public' || !/^[1-9]\d*$/.test(context.rows[0].version)) throw new Error('Invalid sandbox evidence');
+    const first=await collect(client,runtimeId,loginRoleId);
+    if (await collect(client,runtimeId,loginRoleId)!==first || JSON.stringify((await client.query(contextSql))?.rows)!==JSON.stringify(context.rows)) throw new Error('Invalid sandbox evidence');
     return createHash('sha256').update(JSON.stringify({context:context.rows[0],schema:first})).digest('hex');
   } catch { throw new Error('Sandbox schema evidence unavailable.'); }
 }
