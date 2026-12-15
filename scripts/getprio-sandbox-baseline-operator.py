@@ -48,6 +48,8 @@ process.stdin.setEncoding('utf8');process.stdin.on('data',x=>s+=x);
 process.stdin.on('end',async()=>{try{const v=JSON.parse(s);if(v.sandboxBridge===true)v.sandboxClientFactory=require('./scripts/sandbox-provision-client.cjs').createSandboxProvisionClient;
 process.stdout.write(await m.measureSandboxBaseline(v),()=>process.exit(0))}catch{process.exit(1)}})"""
 
+WRITER_LOCK = 'writer.lock'
+PENDING_MARKER = 'operation.pending'
 FIELDS = {'version', 'release', 'issuedAt', 'expiresAt', 'clusterId', 'databaseId', 'roleId', 'productionClusterId', 'productionDatabaseId'}
 
 
@@ -306,24 +308,25 @@ def measure(lock, handoff, renewal, credentials, release, environment, helper, i
     return result, identity
 
 
-def finish(lock, opened, handoff, renewal, credentials, credentials_raw, release, helper, identity, receipt_identity, recovery, linked, marker, result):
+def finish(lock_info, handoff, renewal, credentials, credentials_raw, release, helper, identity, receipt_identity, recovery, linked, marker, result):
+    lock, opened = lock_info
     separate = credentials if credentials.get('clusterMode') == 'separate' else None
     validate_result(result.stdout, release, int(time.time() * 1000), separate)
     if closure_digest() != credentials['sourceDigest']: raise ValueError('source changed')
     validate_result(result.stdout, release, int(time.time() * 1000), separate)
-    verify_named_inode(CONTROL / 'writer.lock', opened, owner=0)
-    verify_named_inode(CONTROL / 'operation.pending', marker, owner=0)
+    verify_named_inode(CONTROL / WRITER_LOCK, opened, owner=0)
+    verify_named_inode(CONTROL / PENDING_MARKER, marker, owner=0)
     if (read_private(CREDENTIALS,16384) != credentials_raw or
             (handoff and (helper.verify_lock(lock)!=identity or linked_receipts(helper,recovery,credentials,receipt_identity) != linked or
                           (renewal is not None and renewal[1]()!=identity)))):
         raise ValueError('sandbox receipts changed')
     if handoff: publish(DESTINATION.parent, result.stdout, owner=0, group=linked[4])
     else: publish(DESTINATION.parent, result.stdout, owner=0)
-    verify_named_inode(CONTROL / 'writer.lock', opened, owner=0)
-    verify_named_inode(CONTROL / 'operation.pending', marker, owner=0)
+    verify_named_inode(CONTROL / WRITER_LOCK, opened, owner=0)
+    verify_named_inode(CONTROL / PENDING_MARKER, marker, owner=0)
     if handoff and (helper.verify_lock(lock)!=identity or (renewal is not None and renewal[1]()!=identity)): raise ValueError('sandbox lock changed')
     if not handoff:
-        os.unlink(CONTROL / 'operation.pending')
+        os.unlink(CONTROL / PENDING_MARKER)
         fd = os.open(CONTROL, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
         try: os.fsync(fd)
         finally: os.close(fd)
@@ -340,7 +343,7 @@ def run_locked(lock, opened, handoff, renewal):
     helper = load_bridge_helper() if credentials.get('clusterMode') == 'separate' else None
     identity = receipt_identity = recovery = linked = None
     if handoff:
-        marker = protected(CONTROL/'operation.pending',False,private=True)
+        marker = protected(CONTROL/PENDING_MARKER,False,private=True)
         if stat.S_IMODE(marker.st_mode) != 0o600: raise ValueError('unsafe pending marker')
         identity = helper.verify_lock(lock)
         receipt_identity=renewal[0] if renewal is not None else identity
@@ -349,17 +352,17 @@ def run_locked(lock, opened, handoff, renewal):
         linked = linked_receipts(helper,recovery,credentials,receipt_identity)
     else:
         directory = os.open(CONTROL, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-        try: marker = write_new(directory, 'operation.pending', b'Sandbox baseline operation requires recovery review.\n'); os.fsync(directory)
+        try: marker = write_new(directory, PENDING_MARKER, b'Sandbox baseline operation requires recovery review.\n'); os.fsync(directory)
         finally: os.close(directory)
     try:
         result, identity = measure(lock, handoff, renewal, credentials, release, environment, helper, identity, receipt_identity, recovery, linked)
-        finish(lock, opened, handoff, renewal, credentials, credentials_raw, release, helper, identity, receipt_identity, recovery, linked, marker, result)
+        finish((lock, opened), handoff, renewal, credentials, credentials_raw, release, helper, identity, receipt_identity, recovery, linked, marker, result)
     finally:
         # On any uncertain failure the durable pending marker stays put.
         pass
 
 
-def main(inherited_lock=None, renewal=None):
+def validate_invocation(inherited_lock, renewal):
     args=sys.argv[1:]
     handoff=args == ['--writers-independently-frozen','--existing-pending']
     if os.geteuid() != 0 or (not handoff and args != ['--writers-independently-frozen']):
@@ -368,17 +371,22 @@ def main(inherited_lock=None, renewal=None):
         raise ValueError('invalid inherited lock')
     if renewal is not None and (inherited_lock is None or not isinstance(renewal,tuple) or len(renewal)!=2 or not callable(renewal[1])):
         raise ValueError('invalid renewal context')
+    return handoff
+
+
+def main(inherited_lock=None, renewal=None):
+    handoff = validate_invocation(inherited_lock, renewal)
     for item in (CONTROL, CREDENTIALS.parent, DESTINATION.parent, ROOT, pathlib.Path('/usr/bin')): ancestors(item)
     protected('/etc/machine-id', False)
     with open('/etc/machine-id', 'rb') as machine:
         if hashlib.sha256(machine.read(4097)).hexdigest() != MACHINE_SHA256: raise ValueError('host identity mismatch')
     protected(CONTROL, True, private=True); protected(CREDENTIALS.parent, True, private=True)
-    lock = os.open(CONTROL / 'writer.lock', os.O_RDWR | os.O_NOFOLLOW) if inherited_lock is None else os.dup(inherited_lock)
+    lock = os.open(CONTROL / WRITER_LOCK, os.O_RDWR | os.O_NOFOLLOW) if inherited_lock is None else os.dup(inherited_lock)
     try:
-        opened = os.fstat(lock); named = protected(CONTROL / 'writer.lock', False, private=True)
+        opened = os.fstat(lock); named = protected(CONTROL / WRITER_LOCK, False, private=True)
         if (opened.st_dev, opened.st_ino) != (named.st_dev, named.st_ino): raise ValueError('lock changed')
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        named = protected(CONTROL / 'writer.lock', False, private=True)
+        named = protected(CONTROL / WRITER_LOCK, False, private=True)
         if (opened.st_dev, opened.st_ino) != (named.st_dev, named.st_ino): raise ValueError('lock changed')
         if read_private(CONTROL / 'installation.complete', 128) != b'getprio-runtime-lock-v1\n' or os.path.lexists(CONTROL / 'installation.pending'): raise ValueError('lock unavailable')
         run_locked(lock, opened, handoff, renewal)

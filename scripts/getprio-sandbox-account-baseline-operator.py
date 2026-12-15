@@ -19,7 +19,7 @@ BASELINE = pathlib.Path('/etc/getprio/sandbox-isolation-baseline.json')
 DESTINATION = pathlib.Path('/etc/getprio/sandbox-account-authority-role.json')
 CONFIG = pathlib.Path('/root/getprio-sandbox-baseline/account-credentials.json')
 HELPER = ROOT/'scripts/getprio-sandbox-baseline-operator.py'
-HELPER_SHA256 = '11ca9a44495b76215f5615bdcabc39ea8307fff9b57df0f66a65ceb342f2e6d5'
+HELPER_SHA256 = 'd94ec51ae7be61325b1bb95a32af87a59c457520965ea80e236c8faaa3f1b5d9'
 JS = r'''const M=require('node:module'),p=require('node:path');
 const allowed=['backend','scripts','node_modules'].map(x=>p.resolve(process.cwd(),x)),resolve=M._resolveFilename;
 M._resolveFilename=function(...a){const x=resolve.apply(this,a);if(typeof x!=='string')throw Error();

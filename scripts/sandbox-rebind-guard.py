@@ -4,16 +4,19 @@ import hashlib
 import re
 
 
-def bind(helper, bridge, recovery, checkpoint, fd, evidence, credentials, operation_id):
+def validate_context(fd,operation_id):
     if type(fd) is not int or fd<0 or not isinstance(operation_id,str) or not re.fullmatch(r'[a-f0-9]{64}',operation_id):
         raise ValueError('invalid renewal context')
+
+
+def bind(helper, bridge, recovery, checkpoint, fd, evidence, credentials, operation_id):
+    validate_context(fd,operation_id)
     expected=checkpoint.canonical(evidence)
     saved_credentials=copy.deepcopy(credentials)
     marker_data=checkpoint.RENEWAL_PREFIX+operation_id.encode('ascii')+b'\n'
-    original=None
+    original=[]
 
     def verify():
-        nonlocal original
         current=bridge.verify_lock(fd)
         if not isinstance(current,tuple) or len(current)!=4: raise ValueError('invalid lock identity')
         if helper.read_private(helper.CONTROL/'operation.pending',4096)!=marker_data:
@@ -31,13 +34,12 @@ def bind(helper, bridge, recovery, checkpoint, fd, evidence, credentials, operat
                 helper.read_private(helper.CONTROL/'operation.pending',4096)!=marker_data or
                 helper.read_private(helper.CONTROL/checkpoint.CHECKPOINT,4096)!=expected):
             raise ValueError('renewal evidence changed')
-        if original is None: original=(current,receipt_identity,linked)
-        elif original!=(current,receipt_identity,linked): raise ValueError('renewal context changed')
+        if not original: original.append((current,receipt_identity,linked))
+        elif original[0]!=(current,receipt_identity,linked): raise ValueError('renewal context changed')
         return current
 
     verify()
-    if original is None: raise ValueError('renewal context unavailable')
-    return original[1],verify
+    return original[0][1],verify
 
 
 if __name__=='__main__':
