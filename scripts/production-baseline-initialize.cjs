@@ -21,7 +21,11 @@ function writeOrVerify(directory, name, data, owner = 0) {
     catch (error) {
       if (error.code !== 'EEXIST') throw error;
       const existing = fs.openSync(filename, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
-      try { const info = fs.fstatSync(existing); if (!info.isFile() || info.uid !== owner || info.nlink !== 1 || (info.mode & 0o777) !== 0o600 || info.size !== Buffer.byteLength(data) || fs.readFileSync(existing, 'utf8') !== data) throw new Error('Existing baseline differs'); fs.fsyncSync(existing); }
+      try {
+        const info = fs.fstatSync(existing);
+        if (!info.isFile() || info.uid !== owner || info.nlink !== 1 || (info.mode & 0o777) !== 0o600 || info.size !== Buffer.byteLength(data) || fs.readFileSync(existing, 'utf8') !== data) throw new Error('Existing baseline differs');
+        fs.fsyncSync(existing);
+      }
       finally { fs.closeSync(existing); }
       fs.fsyncSync(parent);
       return;
@@ -38,8 +42,8 @@ function validateDatabaseUrl(value) {
 
 async function measureDatabase(effective) {
   validateDatabaseUrl(effective.DATABASE_URL);
-  const { Client } = require('/var/www/getprio/node_modules/pg');
-  const { createDatabasePoolConfig } = require('/var/www/getprio/backend/src/config/databaseSsl.js');
+  const { Client } = require(path.join(ROOT, 'node_modules/pg'));
+  const { createDatabasePoolConfig } = require(path.join(ROOT, 'backend/src/config/databaseSsl.js'));
   const config = createDatabasePoolConfig({ connectionString: effective.DATABASE_URL, enabled: effective.DATABASE_SSL === 'true', ca: effective.DATABASE_SSL_CA || '', caFile: effective.DATABASE_SSL_CA_FILE || '' });
   const client = new Client({ ...config, connectionTimeoutMillis: 5000, query_timeout: 5000, statement_timeout: 5000 });
   try {
@@ -75,7 +79,7 @@ async function run(lockFd) {
   const command = require('./production-release-command.cjs');
   const launcher = require('./production-release-launcher.cjs');
   const closure = require('./production-runtime-closure.cjs');
-  const parse = require('/var/www/getprio/node_modules/dotenv').parse;
+  const parse = require(path.join(ROOT, 'node_modules/dotenv')).parse;
   command.verifyBoundary(lockFd);
   const source = command.protectedOldCommit();
   command.verifyLiveSource(lockFd, require('node:crypto').randomBytes(12).toString('hex'), source, source);

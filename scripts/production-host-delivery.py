@@ -23,12 +23,14 @@ HOST = '167.71.210.149'
 FINGERPRINT = 'SHA256:+KJhms/JRby5FCWLE6E51OR03rSaHA9NcOB4lIydQPE'
 RECEIVER_SHA256 = '7d78751ee282f2f8d052b3654e557349a5faf6454f3c7a77633ba4b66ed4d818'
 SOURCE_BOOTSTRAP_SHA256 = '702c4e88a9526186c79f36043063b9fea2324e7b6029e19d50e5c7a3e55db9ca'
-BASELINE_RECOVERY_SHA256 = '8a3653f9a3e9b0933ee2cbb39c7c36a1533e1adbabb8f18d294b7b1e0bd658a5'
-BASELINE_BOOTSTRAP_SHA256 = '579bf496e46e002c6671971eddd900b11c0e38e23e61f7b2f722d257388b7192'
-BASELINE_INITIALIZER_SHA256 = '1feaf5bfa4abb544c9082f32a437a031795b1cdf7d029b14452e40d84fb468da'
+BASELINE_RECOVERY_SHA256 = 'a611501f092c0dbb747d9bdf21b50e6e0e1703411a2e0c0819e7c2187adbcbb7'
+BASELINE_BOOTSTRAP_SHA256 = 'd2829559ab40300049cf07a0b2b9856f8a9c9562528132e3c072da90205a9952'
+BASELINE_INITIALIZER_SHA256 = '9307ffe6e7218f54846337d5e121ee13a4d4341e74082300bc89f1d3a9e7d400'
 SOURCE_BUNDLE_SHA256 = '3a9385e3bcb30ae3f86c6f55ed6ab8eb2ce54c56b1e354a0cbbbcf9cc40239bb'
 KEY = pathlib.Path.home() / '.ssh/getprio_do_deploy'
 MAX_FILE = 4 * 1024 * 1024
+LOCKED_INSTALL_EXEC = "os.execv('/usr/bin/python3',['/usr/bin/python3','-I',str(lock/'getprio-runtime-lock.py'),'--lock-file',str(lock/'writer.lock'),'--timeout','5','--','/usr/bin/python3','-I',str(stage/'production-host-install.py')])"
+TEMPLATE_MISMATCH = 'bootstrap template mismatch'
 CLEAN_ENV = {'PATH': '/usr/bin:/bin', 'HOME': str(pathlib.Path.home()), 'LANG': 'C'}
 
 
@@ -109,9 +111,13 @@ verified(stage/'production-host-install.py','dee5724142ba8d1b7ebfadd7ab7a6a648c5
 os.execv('/usr/bin/python3',['/usr/bin/python3','-I',str(lock/'getprio-runtime-lock.py'),'--lock-file',str(lock/'writer.lock'),'--timeout','5','--','/usr/bin/python3','-I',str(stage/'production-host-install.py')])"""
 
 
+def encoded_expression(encoded, label):
+    return "import base64;exec(compile(base64.b64decode('" + encoded + "'),'<" + label + ">','exec'))"
+
+
 def remote_python(source):
     encoded = base64.b64encode(source).decode('ascii')
-    expression = "import base64;exec(compile(base64.b64decode('" + encoded + "'),'<verified-program>','exec'))"
+    expression = encoded_expression(encoded, 'verified-program')
     return 'exec /usr/bin/python3 -I -c ' + shlex.quote(expression)
 
 
@@ -124,16 +130,20 @@ def install(key, runner=subprocess.run):
               b'Protected programs installed; pending retained by wrapper on uncertainty\n', runner)
 
 
+
+def locked_bootstrap_program(expression):
+    replacement = "os.execv('/usr/bin/python3',['/usr/bin/python3','-I',str(lock/'getprio-runtime-lock.py'),'--lock-file',str(lock/'writer.lock'),'--timeout','5','--','/usr/bin/python3','-I','-c'," + repr(expression) + "])"
+    if INSTALL_BOOTSTRAP.count(LOCKED_INSTALL_EXEC) != 1: raise ValueError(TEMPLATE_MISMATCH)
+    return INSTALL_BOOTSTRAP.replace(LOCKED_INSTALL_EXEC, replacement).encode('ascii')
+
+
 def initialize_source(directory, data, key, runner=subprocess.run):
     bootstrap = read_file(directory / 'production-source-bootstrap.py', os.getuid())
     if hashlib.sha256(bootstrap).hexdigest() != SOURCE_BOOTSTRAP_SHA256: raise ValueError('source bootstrap mismatch')
     if len(data) > MAX_FILE or hashlib.sha256(data).hexdigest() != SOURCE_BUNDLE_SHA256: raise ValueError('source bundle mismatch')
     encoded = base64.b64encode(bootstrap).decode('ascii')
-    expression = "import base64;exec(compile(base64.b64decode('" + encoded + "'),'<source-bootstrap>','exec'))"
-    old = "os.execv('/usr/bin/python3',['/usr/bin/python3','-I',str(lock/'getprio-runtime-lock.py'),'--lock-file',str(lock/'writer.lock'),'--timeout','5','--','/usr/bin/python3','-I',str(stage/'production-host-install.py')])"
-    new = "os.execv('/usr/bin/python3',['/usr/bin/python3','-I',str(lock/'getprio-runtime-lock.py'),'--lock-file',str(lock/'writer.lock'),'--timeout','5','--','/usr/bin/python3','-I','-c'," + repr(expression) + "])"
-    if INSTALL_BOOTSTRAP.count(old) != 1: raise ValueError('bootstrap template mismatch')
-    program = INSTALL_BOOTSTRAP.replace(old, new).encode('ascii')
+    expression = encoded_expression(encoded, 'source-bootstrap')
+    program = locked_bootstrap_program(expression)
     transport(remote_python(program), data, key, b'Observed source baseline verified\n', runner)
 
 
@@ -143,11 +153,8 @@ def initialize_baselines(directory, key, runner=subprocess.run):
     if hashlib.sha256(bootstrap).hexdigest() != BASELINE_BOOTSTRAP_SHA256 or hashlib.sha256(initializer).hexdigest() != BASELINE_INITIALIZER_SHA256:
         raise ValueError('baseline program mismatch')
     encoded = base64.b64encode(bootstrap).decode('ascii')
-    expression = "import base64;exec(compile(base64.b64decode('" + encoded + "'),'<baseline-bootstrap>','exec'))"
-    old = "os.execv('/usr/bin/python3',['/usr/bin/python3','-I',str(lock/'getprio-runtime-lock.py'),'--lock-file',str(lock/'writer.lock'),'--timeout','5','--','/usr/bin/python3','-I',str(stage/'production-host-install.py')])"
-    new = "os.execv('/usr/bin/python3',['/usr/bin/python3','-I',str(lock/'getprio-runtime-lock.py'),'--lock-file',str(lock/'writer.lock'),'--timeout','5','--','/usr/bin/python3','-I','-c'," + repr(expression) + "])"
-    if INSTALL_BOOTSTRAP.count(old) != 1: raise ValueError('bootstrap template mismatch')
-    program = INSTALL_BOOTSTRAP.replace(old, new).encode('ascii')
+    expression = encoded_expression(encoded, 'baseline-bootstrap')
+    program = locked_bootstrap_program(expression)
     transport(remote_python(program), initializer, key, b'Baselines verified\n', runner, timeout=360)
 
 
@@ -158,10 +165,10 @@ def recover_baselines(directory, key, runner=subprocess.run):
     if hashlib.sha256(recovery).hexdigest() != BASELINE_RECOVERY_SHA256 or hashlib.sha256(bootstrap).hexdigest() != BASELINE_BOOTSTRAP_SHA256 or hashlib.sha256(initializer).hexdigest() != BASELINE_INITIALIZER_SHA256:
         raise ValueError('baseline program mismatch')
     encoded = base64.b64encode(recovery).decode('ascii')
-    expression = "import base64;exec(compile(base64.b64decode('" + encoded + "'),'<baseline-recovery>','exec'))"
-    old = "os.execv('/usr/bin/python3',['/usr/bin/python3','-I',str(lock/'getprio-runtime-lock.py'),'--lock-file',str(lock/'writer.lock'),'--timeout','5','--','/usr/bin/python3','-I',str(stage/'production-host-install.py')])"
+    expression = encoded_expression(encoded, 'baseline-recovery')
+    old = LOCKED_INSTALL_EXEC
     new = "os.execv('/usr/bin/python3',['/usr/bin/python3','-I','-c'," + repr(expression) + "])"
-    if INSTALL_BOOTSTRAP.count(old) != 1: raise ValueError('bootstrap template mismatch')
+    if INSTALL_BOOTSTRAP.count(old) != 1: raise ValueError(TEMPLATE_MISMATCH)
     program = INSTALL_BOOTSTRAP.replace(old, new).encode('ascii')
     payload = len(bootstrap).to_bytes(4, 'big') + bootstrap + initializer
     transport(remote_python(program), payload, key, b'Baseline recovery verified\n', runner, timeout=360)

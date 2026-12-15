@@ -1,3 +1,4 @@
+import hashlib
 import importlib.util
 import os
 import pathlib
@@ -14,6 +15,9 @@ bootstrap = load('production-baseline-bootstrap')
 
 
 class RecoveryTests(unittest.TestCase):
+    def test_bootstrap_pin_matches_repository_source(self):
+        self.assertEqual(hashlib.sha256((ROOT / 'production-baseline-bootstrap.py').read_bytes()).hexdigest(), recovery.BOOTSTRAP_SHA)
+
     def test_specific_marker_required_and_failure_retains_pending(self):
         with tempfile.TemporaryDirectory() as raw:
             directory = pathlib.Path(raw); generic = directory / 'operation.pending'; generic.write_bytes(recovery.GENERIC); generic.chmod(0o600)

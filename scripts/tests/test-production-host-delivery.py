@@ -129,6 +129,11 @@ class DeliveryTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'program mismatch'): module.recover_baselines(root, self.key, runner)
             self.assertEqual(len(calls), 3)
 
+    def test_baseline_program_pins_match_repository(self):
+        scripts = path.parent
+        for name, digest in (('production-baseline-bootstrap.py', module.BASELINE_BOOTSTRAP_SHA256), ('production-baseline-recovery.py', module.BASELINE_RECOVERY_SHA256), ('production-baseline-initialize.cjs', module.BASELINE_INITIALIZER_SHA256)):
+            self.assertEqual(hashlib.sha256((scripts / name).read_bytes()).hexdigest(), digest)
+
     def test_bad_host_key_stops_before_ssh(self):
         calls = []
         def runner(args, **kwargs):

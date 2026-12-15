@@ -16,9 +16,10 @@ spec.loader.exec_module(module)
 class ChildTests(unittest.TestCase):
     def test_success_and_nonzero(self):
         with tempfile.TemporaryFile() as lock:
-            self.assertEqual(module.run_child([sys.executable, '-c', "print('ok')"], b'', lock.fileno(), 3), b'ok\n')
+            fd = lock.fileno()
+            self.assertEqual(module.run_child([sys.executable, '-c', "print('ok')"], b'', fd, 3), b'ok\n')
             with self.assertRaisesRegex(ValueError, 'initializer failed'):
-                module.run_child([sys.executable, '-c', 'raise SystemExit(3)'], b'', lock.fileno(), 3)
+                module.run_child([sys.executable, '-c', 'raise SystemExit(3)'], b'', fd, 3)
 
     def test_marker_is_new_private_and_identity_checked(self):
         with tempfile.TemporaryDirectory() as root:
@@ -34,11 +35,12 @@ class ChildTests(unittest.TestCase):
     def test_timeout_stops_descendant_group(self):
         with tempfile.TemporaryDirectory() as root, tempfile.TemporaryFile() as lock:
             sentinel = pathlib.Path(root) / 'unexpected'
+            fd = lock.fileno()
             child = "import pathlib,time;time.sleep(1);pathlib.Path(%r).write_text('bad')" % str(sentinel)
             for tail in ('time.sleep(5)', 'pass'):
                 parent = "import subprocess,sys,time;subprocess.Popen([sys.executable,'-c',%r]);%s" % (child, tail)
                 with self.assertRaises(TimeoutError):
-                    module.run_child([sys.executable, '-c', parent], b'', lock.fileno(), 0.2)
+                    module.run_child([sys.executable, '-c', parent], b'', fd, 0.2)
                 time.sleep(1.2)
                 self.assertFalse(sentinel.exists())
 

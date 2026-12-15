@@ -13,8 +13,9 @@ import sys
 import types
 
 LOCK = pathlib.Path('/root/getprio-runtime-lock')
-BOOTSTRAP_SHA = '579bf496e46e002c6671971eddd900b11c0e38e23e61f7b2f722d257388b7192'
+BOOTSTRAP_SHA = 'd2829559ab40300049cf07a0b2b9856f8a9c9562528132e3c072da90205a9952'
 RECOVERY_SHA = '422ba0f661b34a1c99acecf3bb6c176fff7643b3baab05533ce4537a0e9fe966'
+PENDING = 'operation.pending'
 GENERIC = b'Runtime operation requires quiescence verification after interruption.\n'
 LIMIT = 4 * 1024 * 1024
 
@@ -24,12 +25,12 @@ def recover(bootstrap, initializer, source_recovery):
         directory = os.open(LOCK, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
         previous = os.environ.get('GETPRIO_RUNTIME_LOCK_FD')
         try:
-            generic = bootstrap.marker_state(directory, 'operation.pending', GENERIC)
+            generic = bootstrap.marker_state(directory, PENDING, GENERIC)
             bootstrap.marker_state(directory, bootstrap.MARKER_NAME, bootstrap.MARKER_BYTES)
             os.environ['GETPRIO_RUNTIME_LOCK_FD'] = str(fd)
             with contextlib.redirect_stdout(io.StringIO()): bootstrap.run(initializer, recovering=True)
-            if bootstrap.marker_state(directory, 'operation.pending', GENERIC) != generic: raise ValueError('pending marker changed')
-            os.unlink('operation.pending', dir_fd=directory)
+            if bootstrap.marker_state(directory, PENDING, GENERIC) != generic: raise ValueError('pending marker changed')
+            os.unlink(PENDING, dir_fd=directory)
             os.fsync(directory)
         finally:
             os.close(directory)
