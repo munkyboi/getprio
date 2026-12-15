@@ -40,6 +40,7 @@ real_write=setup.write_new
 try:
     for scenario in ('success','partial'):
         target=root/scenario; units=target/'units'; environment=target/'environment'; units.mkdir(parents=True); environment.mkdir()
+        shutil.copyfile(checkout/'deploy/systemd'/setup.DB_UNIT,units/setup.DB_UNIT)
         calls=[]
         def write(directory,name,data,mode):
             if scenario=='partial' and len(calls)==2: raise OSError('synthetic interruption')
@@ -57,7 +58,7 @@ try:
                 else: raise AssertionError('partial retry overwrote files')
         if not pending.exists(): raise AssertionError('pending marker removed')
         if scenario=='success':
-            if len(calls)!=len(setup.UNIT_HASHES)+2: raise AssertionError('missing setup files')
+            if len(calls)!=len(setup.UNIT_HASHES)-1+2: raise AssertionError('missing setup files')
             for path in environment.iterdir():
                 if path.stat().st_mode&0o777!=0o600: raise AssertionError('unsafe environment mode')
         elif len(calls)!=2: raise AssertionError('unexpected partial output')

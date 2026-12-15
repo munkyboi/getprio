@@ -25,6 +25,7 @@ UNIT_HASHES={
  'getprio-sandbox-control.service':'b20c342298049926494c86c129431443e00d49229b31bddba20d10eaa28beb63',
  'getprio-sandbox-ingress.service':'a2881fb75f6356d3190809e1b44587dc37f3fcb60708425327d6df58194bd2e5',
  'getprio-sandbox.target':'e2bb6460ac26df1f24fbf5105ecb663e3294577d42bc9b1365c2de6f4720456e'}
+DB_UNIT='getprio-sandbox-db.service'
 API_KEYS={'DATABASE_URL','JWT_SECRET','CSRF_SECRET','MFA_ENCRYPTION_SECRET','MFA_RECOVERY_PEPPER','DEVELOPER_API_KEY_PEPPER','SANDBOX_CONTROL_TOKEN'}
 CONTROL_KEYS={'SANDBOX_CONTROL_DATABASE_URL','SANDBOX_CONTROL_TOKEN','DEVELOPER_API_KEY_PEPPER'}
 SECRET_KEYS=('JWT_SECRET','CSRF_SECRET','MFA_ENCRYPTION_SECRET','MFA_RECOVERY_PEPPER','DEVELOPER_API_KEY_PEPPER')
@@ -128,6 +129,9 @@ def run(fd,helper):
         units[name]=path.read_bytes()
         if hashlib.sha256(units[name]).hexdigest()!=digest: raise ValueError('unit changed')
     helper.ancestors(UNITS); helper.ancestors(ENVIRONMENT)
+    installed=UNITS/DB_UNIT
+    if helper.pinned_file_digest(installed)!=UNIT_HASHES[DB_UNIT]: raise ValueError('sandbox database unit mismatch')
+    del units[DB_UNIT]
     for directory,name in [(UNITS,key) for key in units]+[(ENVIRONMENT,'sandbox-api.env'),(ENVIRONMENT,'sandbox-control.env')]:
         if os.path.lexists(directory/name): raise ValueError('destination exists')
     if (bridge.verify_lock(fd)!=identity or helper.linked_receipts(bridge,recovery,credentials,identity)!=linked or

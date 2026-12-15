@@ -53,9 +53,10 @@ class ServiceSetupTest(unittest.TestCase):
     def test_partial_write_stops_and_never_clears_pending(self):
         with tempfile.TemporaryDirectory() as directory:
             root=pathlib.Path(directory); unit=root/'deploy/systemd'; unit.mkdir(parents=True)
-            names=['one.service','two.service']; contents={name:name.encode() for name in names}
+            names=[setup.DB_UNIT,'one.service','two.service']; contents={name:name.encode() for name in names}
             for name,data in contents.items(): (unit/name).write_bytes(data)
             hashes={name:hashlib.sha256(data).hexdigest() for name,data in contents.items()}
+            (root/setup.DB_UNIT).write_bytes(contents[setup.DB_UNIT])
             value=self.manifest(); raw=json.dumps(value).encode(); credentials={'release':value['release'],'sourceDigest':value['sourceDigest']}
             bridge=SimpleNamespace(verify_lock=lambda _:(1,2,3,4)); linked=({},b'provision',b'accounts',b'runtime',123)
             helper=SimpleNamespace(CREDENTIALS=root/'credentials',RECOVERY_HELPER='r',RECOVERY_HELPER_SHA256='h',
@@ -63,7 +64,7 @@ class ServiceSetupTest(unittest.TestCase):
                 read_private=lambda path,_:raw if path==root/'manifest' else json.dumps(credentials).encode(),
                 linked_receipts=lambda *_:linked,closure_digest=lambda:value['sourceDigest'],ancestors=lambda _:None,
                 pinned_file_digest=lambda path:hashlib.sha256(path.read_bytes()).hexdigest())
-            for failure in range(len(names)+2):
+            for failure in range(len(names)-1+2):
                 calls=[]
                 def write(_directory,name,_data,_mode):
                     if len(calls)==failure: raise OSError('synthetic interruption')
