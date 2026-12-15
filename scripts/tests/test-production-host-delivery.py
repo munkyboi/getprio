@@ -48,6 +48,19 @@ class DeliveryTests(unittest.TestCase):
         known = next(x.split('=', 1)[1] for x in args if x.startswith('UserKnownHostsFile='))
         self.assertFalse(os.path.exists(known))
 
+    def test_explicit_install_uses_pinned_wrapper_and_empty_input(self):
+        calls = []
+        def runner(args, **kwargs):
+            calls.append((args, kwargs))
+            if args[0].endswith('ssh-keyscan'): return subprocess.CompletedProcess(args, 0, b'fixture-key\n')
+            if args[0].endswith('ssh-keygen'): return subprocess.CompletedProcess(args, 0, ('256 ' + module.FINGERPRINT + ' fixture\n').encode())
+            return subprocess.CompletedProcess(args, 0, b'Protected programs installed; pending retained by wrapper on uncertainty\n')
+        module.install(self.key, runner)
+        self.assertEqual(calls[-1][1]['input'], b'')
+        self.assertIn('production-host-install.py', module.INSTALL_BOOTSTRAP)
+        self.assertIn('getprio-runtime-lock.py', module.INSTALL_BOOTSTRAP)
+        self.assertIn('dee5724142ba8d1b7ebfadd7ab7a6a648c5fd8031b8ae229c1ee468d7ba87543', module.INSTALL_BOOTSTRAP)
+
     def test_bad_host_key_stops_before_ssh(self):
         calls = []
         def runner(args, **kwargs):

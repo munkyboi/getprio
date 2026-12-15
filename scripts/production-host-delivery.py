@@ -3,8 +3,7 @@
 
 The checked SSH host key authenticates transport. The remote receiver validates
 host identity before any staging. The user must independently freeze writers and
-trust this caller/interpreter; failures may leave a stage for review. This does
-not invoke the installer or change a running service.
+trust this caller/interpreter; failures may leave a stage for review. Staging and installation are separate explicit actions; neither restarts a service.
 """
 import ast
 import base64
@@ -62,7 +61,7 @@ def prepare(directory, owner):
     return receiver, payload.getvalue()
 
 
-def deliver(receiver, payload, key, runner=subprocess.run):
+def transport(remote, payload, key, expected, runner=subprocess.run):
     read_file(key, os.getuid(), private=True)
     if str(ipaddress.ip_address(HOST)) != HOST: raise ValueError('invalid host')
     scan = runner(['/usr/bin/ssh-keyscan', '-T', '5', '-t', 'ed25519', HOST], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=8, check=True, env=CLEAN_ENV).stdout
@@ -78,27 +77,62 @@ def deliver(receiver, payload, key, runner=subprocess.run):
             if count <= 0: raise OSError('known hosts write failed')
             view = view[count:]
         os.close(fd); fd = -1
-        encoded = base64.b64encode(receiver).decode('ascii')
-        expression = "import base64;exec(compile(base64.b64decode('" + encoded + "'),'<verified-stage>','exec'))"
-        remote = 'exec /usr/bin/python3 -I -c ' + shlex.quote(expression)
         command = ['/usr/bin/ssh', '-F', '/dev/null', '-o', 'BatchMode=yes', '-o', 'ClearAllForwardings=yes', '-o', 'ForwardAgent=no', '-o', 'ForwardX11=no', '-o', 'IdentityAgent=none', '-o', 'ProxyCommand=none', '-o', 'ProxyJump=none', '-o', 'PermitLocalCommand=no', '-o', 'CanonicalizeHostname=no', '-o', 'GlobalKnownHostsFile=/dev/null', '-o', 'ConnectTimeout=8', '-o', 'ServerAliveInterval=10', '-o', 'ServerAliveCountMax=3', '-o', 'IdentitiesOnly=yes', '-o', 'StrictHostKeyChecking=yes', '-o', 'UserKnownHostsFile=' + name, '-i', str(key), 'root@' + HOST, remote]
         result = runner(command, input=payload, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=120, check=True, env=CLEAN_ENV)
-        if result.stdout != b'Reviewed program stage created; installation not started\n': raise ValueError('unexpected staging response')
+        if result.stdout != expected: raise ValueError('unexpected staging response')
     finally:
         if fd >= 0: os.close(fd)
         os.unlink(name)
 
 
+INSTALL_BOOTSTRAP = r"""import hashlib,os,pathlib,stat
+root=pathlib.Path('/root'); stage=root/'getprio-host-stage'; lock=root/'getprio-runtime-lock'
+for directory in (pathlib.Path('/'),root,stage,lock):
+    info=directory.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or info.st_mode & (0o077 if directory in (stage,lock) else 0o022): raise ValueError('unsafe directory')
+def verified(file,digest,limit):
+    fd=os.open(file,os.O_RDONLY|os.O_NOFOLLOW)
+    try:
+        info=os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_nlink != 1 or info.st_mode & 0o022 or info.st_size > limit: raise ValueError('unsafe file')
+        with os.fdopen(os.dup(fd),'rb') as stream: data=stream.read(limit+1)
+        if len(data)!=info.st_size or hashlib.sha256(data).hexdigest()!=digest: raise ValueError('file mismatch')
+    finally: os.close(fd)
+verified(pathlib.Path('/etc/machine-id'),'a1644e17f16f3cb9b6ee4de5b90a0132ddb461137949c9493d3168d5ce489e94',128)
+verified(lock/'getprio-runtime-lock.py','632931590d559211a09e040824ee66bb658229d976da98023834e93c52c33caf',1048576)
+verified(stage/'production-host-install.py','dee5724142ba8d1b7ebfadd7ab7a6a648c5fd8031b8ae229c1ee468d7ba87543',4194304)
+os.execv('/usr/bin/python3',['/usr/bin/python3','-I',str(lock/'getprio-runtime-lock.py'),'--lock-file',str(lock/'writer.lock'),'--timeout','5','--','/usr/bin/python3','-I',str(stage/'production-host-install.py')])"""
+
+
+def remote_python(source):
+    encoded = base64.b64encode(source).decode('ascii')
+    expression = "import base64;exec(compile(base64.b64decode('" + encoded + "'),'<verified-program>','exec'))"
+    return 'exec /usr/bin/python3 -I -c ' + shlex.quote(expression)
+
+
+def deliver(receiver, payload, key, runner=subprocess.run):
+    transport(remote_python(receiver), payload, key, b'Reviewed program stage created; installation not started\n', runner)
+
+
+def install(key, runner=subprocess.run):
+    transport(remote_python(INSTALL_BOOTSTRAP.encode('ascii')), b'', key,
+              b'Protected programs installed; pending retained by wrapper on uncertainty\n', runner)
+
+
 def main():
-    if sys.argv[1:] != ['--stage']: raise ValueError('explicit staging action required')
-    directory = pathlib.Path(__file__).resolve().parent
-    receiver, payload = prepare(directory, os.getuid())
-    deliver(receiver, payload, KEY)
-    print('Reviewed program stage created; installation not started')
+    if sys.argv[1:] == ['--stage']:
+        receiver, payload = prepare(pathlib.Path(__file__).resolve().parent, os.getuid())
+        deliver(receiver, payload, KEY)
+        print('Reviewed program stage created; installation not started')
+    elif sys.argv[1:] == ['--install']:
+        install(KEY)
+        print('Protected programs installed')
+    else:
+        raise ValueError('explicit action required')
 
 
 if __name__ == '__main__':
     try: main()
     except Exception:
-        print('Delivery unavailable; preserve and inspect any host stage before retry', file=sys.stderr)
+        print('Operation unavailable; preserve and inspect host stage and pending state before retry', file=sys.stderr)
         sys.exit(1)
