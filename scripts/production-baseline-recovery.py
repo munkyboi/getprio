@@ -13,8 +13,8 @@ import sys
 import types
 
 LOCK = pathlib.Path('/root/getprio-runtime-lock')
-BOOTSTRAP_SHA = 'd2829559ab40300049cf07a0b2b9856f8a9c9562528132e3c072da90205a9952'
-RECOVERY_SHA = '422ba0f661b34a1c99acecf3bb6c176fff7643b3baab05533ce4537a0e9fe966'
+BOOTSTRAP_SHA = '4839c562d06ad858682011858b1926f908e58327c6f3f3583bf41b7ef7716fc9'
+RECOVERY_SHA = 'cf2fe67c26485564eaa35a0aa6115acd06f30248bfac382db44a889909ac6cca'
 PENDING = 'operation.pending'
 GENERIC = b'Runtime operation requires quiescence verification after interruption.\n'
 LIMIT = 4 * 1024 * 1024

@@ -62,7 +62,7 @@ class DeliveryTests(unittest.TestCase):
         self.assertEqual(calls[-1][1]['input'], b'')
         self.assertIn('production-host-install.py', module.INSTALL_BOOTSTRAP)
         self.assertIn('getprio-runtime-lock.py', module.INSTALL_BOOTSTRAP)
-        self.assertIn('dee5724142ba8d1b7ebfadd7ab7a6a648c5fd8031b8ae229c1ee468d7ba87543', module.INSTALL_BOOTSTRAP)
+        self.assertIn('d1f9bddb91f39be829e7b3de279d4b9153f61ecefff06d1e47165b5bab1851ae', module.INSTALL_BOOTSTRAP)
 
     def test_source_action_pins_code_and_bundle_before_transport(self):
         root = pathlib.Path(self.temp.name); bootstrap = root / 'production-source-bootstrap.py'; bundle = root / 'bundle'

@@ -12,7 +12,7 @@ import types
 
 LOCK = pathlib.Path('/root/getprio-runtime-lock')
 STAGE = pathlib.Path('/root/getprio-host-stage')
-INSTALLER_SHA = 'dee5724142ba8d1b7ebfadd7ab7a6a648c5fd8031b8ae229c1ee468d7ba87543'
+INSTALLER_SHA = 'd1f9bddb91f39be829e7b3de279d4b9153f61ecefff06d1e47165b5bab1851ae'
 INITIALIZER_SHA = '9307ffe6e7218f54846337d5e121ee13a4d4341e74082300bc89f1d3a9e7d400'
 LIMIT = 4 * 1024 * 1024
 

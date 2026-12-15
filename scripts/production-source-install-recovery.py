@@ -60,9 +60,9 @@ PROGRAMS = {
     'production-source-bundle-import.py': '3e455ba100cc77156d19dfdb1e64fc1bd1e12c8afd92144fbafe2c1e109ecedc',
     'production-source-baseline-init.py': '8033668f4d6880192db9b77dbb706322d78da89237fa5d11fb42ace18e30da2e',
     'production-stage-verifier.py': 'edb6c34979e460ac593468f6e298ce8b6bdf225ae915baaff7f28b2fd48ac2f4',
-    'production-backend-adapter.py': 'cf5bbf21812940b56c0bbf1484604fe833de2150dd41efac7536747358bae5e3',
-    'production-release-pm2.py': '741924147218b138e544143dd6c96c5e6b197efab44cad3c505d5285f6356a1d',
-    'maintenance-622-bounded.py': '0715bd85629e923a9e451ec2748002370caa534283b452ec94a95353a0bd743a',
+    'production-backend-adapter.py': '24190521f26d295b0d211a135f6fb7859324e1ac2389aa75a83e1d88ab3723e4',
+    'production-release-pm2.py': '8cc224cd15efb15cf8036b3d343c5c3cfa3a0c31e680cbf072e15cdb6fe6299f',
+    'maintenance-622-bounded.py': '497790fa24cac6dd2127c7d58af6f4ebf761848d70476b461668929f4e53d823',
 }
 
 
