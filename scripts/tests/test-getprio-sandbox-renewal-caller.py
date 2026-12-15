@@ -23,7 +23,7 @@ class CallerTest(unittest.TestCase):
         scripts=pathlib.Path(__file__).parents[1]
         for filename,digest in caller.MODULES.values():
             self.assertEqual(hashlib.sha256((scripts/filename).read_bytes()).hexdigest(),digest)
-    def fixture(self,fail=False):
+    def fixture(self,fail=False,key_fail=False):
         events=[]; identity=(1,2,3,4)
         credentials={'release':'a'*40,'sourceDigest':'b'*64}
         config={'release':'a'*40,'sourceDigest':'b'*64,'accountUrl':'synthetic','roleFingerprint':'c'*64}
@@ -31,6 +31,7 @@ class CallerTest(unittest.TestCase):
         def read(path,_):
             if path==pathlib.Path('/credentials'): return json.dumps(credentials).encode()
             if path==pathlib.Path('/config'): return json.dumps(config).encode()
+            if path==pathlib.Path('/key-config'): return json.dumps({**config,'roleFingerprint':'d'*64}).encode()
             return b'original marker'
         bridge=SimpleNamespace(verify_lock=lambda _:identity)
         helper=SimpleNamespace(CREDENTIALS=pathlib.Path('/credentials'),CONTROL=caller.CONTROL,PRODUCTION_DB='e'*64,
@@ -44,7 +45,12 @@ class CallerTest(unittest.TestCase):
             if fail: raise ValueError('synthetic failure')
         def complete(fd,path,verify,accept,evidence,operation_id=None):
             self.assertEqual(verify(fd),identity); self.assertTrue(accept(evidence)); events.append('completed')
+        def publish_key(_fd,renewal):
+            self.assertEqual(renewal[1](),identity); events.append('key')
+            if key_fail: raise ValueError('synthetic key failure')
+        key=SimpleNamespace(CONFIG=pathlib.Path('/key-config'),DESTINATION=pathlib.Path('/key-role'),main=publish_key)
         modules={'baseline':helper,'account':account,'pair':SimpleNamespace(publish_pair=publish),
+                 'key':key,
                  'checkpoint':SimpleNamespace(RENEWAL_PREFIX=b'sandbox-renewal-v1:',complete=complete)}
         return modules,events
     def test_completes_only_after_pair_and_both_validations(self):
@@ -52,12 +58,23 @@ class CallerTest(unittest.TestCase):
         with patch.object(caller.os.path,'lexists',return_value=True), patch.object(caller,'lock_only',return_value=(1,2)), \
              patch.object(caller,'read_role',return_value=b'role'):
             caller.run(7,modules,authorize_completion=lambda *_:True)
-        self.assertEqual(events,['pair','base verified','account verified','completed'])
+        self.assertEqual(events,['pair','key','base verified','account verified','account verified','completed'])
     def test_successful_publish_does_not_clear_without_recovery_audit(self):
         modules,events=self.fixture()
         with patch.object(caller.os.path,'lexists',return_value=True), patch.object(caller,'lock_only',return_value=(1,2)):
             with self.assertRaises(ValueError): caller.run(7,modules)
-        self.assertEqual(events,['pair'])
+        self.assertEqual(events,['pair','key'])
+    def test_key_failure_keeps_pending(self):
+        modules,events=self.fixture(key_fail=True)
+        with patch.object(caller.os.path,'lexists',return_value=True), patch.object(caller,'lock_only',return_value=(1,2)):
+            with self.assertRaises(ValueError): caller.run(7,modules,authorize_completion=lambda *_:True)
+        self.assertEqual(events,['pair','key'])
+    def test_rejects_shared_authority_role_before_publish(self):
+        modules,events=self.fixture()
+        original=modules['baseline'].read_private
+        modules['baseline'].read_private=lambda path,limit: original(pathlib.Path('/config'),limit) if path==pathlib.Path('/key-config') else original(path,limit)
+        with self.assertRaises(ValueError): caller.run(7,modules)
+        self.assertEqual(events,[])
     def test_failure_never_completes_pending_operation(self):
         modules,events=self.fixture(fail=True)
         with patch.object(caller.os.path,'lexists',return_value=True), patch.object(caller,'lock_only',return_value=(1,2)):

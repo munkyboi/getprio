@@ -5,7 +5,7 @@ const fs = require("node:fs/promises");
 const os = require("node:os");
 const path = require("node:path");
 const crypto = require("node:crypto");
-const { startSandboxKeyControlPlane, createPrimaryQuery, createPrimaryClientFactory } = require("../src/services/sandboxKeyControlPlane");
+const { startSandboxKeyControlPlane, createPrimaryQuery, createPrimaryClientFactory, createSandboxKeyQuery } = require("../src/services/sandboxKeyControlPlane");
 const { createSandboxKeyClient } = require("../src/services/sandboxKeyTransport");
 const token = "T".repeat(43);
 const raw = "gpk_sbx_" + "a".repeat(43);
@@ -34,7 +34,8 @@ test("private socket composes fresh primary reads, hash parity and immediate rev
   t.after(() => fs.rm(dir, { force: true, recursive: true }));
   const state = { queries: [] };
   class SyntheticClient { constructor() { return clients(state)(); } }
-  const { server, socketPath } = await startSandboxKeyControlPlane({ directory: dir, groupId: process.getgid(), token, pepper, connectionString: "postgres://127.0.0.1/control", Client: SyntheticClient });
+  const { server, socketPath } = await startSandboxKeyControlPlane({ directory: dir, groupId: process.getgid(), token, pepper, connectionString: "postgres://127.0.0.1/control", Client: SyntheticClient, release: "a".repeat(40) },
+    { loadBaseline: () => ({ roleId: "123" }), verifyConnection: async () => true });
   t.after(() => new Promise((resolve) => server.close(resolve)));
   const lookup = createSandboxKeyClient({ socketPath, token });
   assert.equal((await lookup(raw)).projectId, "2");
@@ -54,6 +55,16 @@ test("replicas, reused clients and query failures fail closed without leaking de
   await assert.rejects(reused("SELECT 1", []), /unavailable/);
   const unavailable = createPrimaryQuery({ createClient: () => ({ connect: async () => { throw new Error(raw); }, query: async () => {}, end: async () => {} }) });
   await assert.rejects(unavailable("SELECT 1", []), (error) => !error.message.includes(raw));
+});
+
+test("key authority verifies its pinned role before and after each lookup", async () => {
+  const state = { queries: [] }; let checks = 0; let role = "123";
+  class SyntheticClient { constructor() { return clients(state)(); } }
+  const query = createSandboxKeyQuery({ connectionString: "postgres://127.0.0.1/control", Client: SyntheticClient, release: "a".repeat(40) },
+    { loadBaseline: () => ({ roleId: role }), verifyConnection: async () => { checks++; if (checks === 1) role = "456"; return true; } });
+  await assert.rejects(query("SELECT 1", []), /unavailable/);
+  assert.equal(checks, 1);
+  assert.ok(state.queries.includes("ROLLBACK"));
 });
 
 test("sets bounded client/server timeouts and rejects write-capable roles", async () => {

@@ -59,8 +59,10 @@ try:
         if not pending.exists(): raise AssertionError('pending marker removed')
         if scenario=='success':
             if len(calls)!=len(setup.UNIT_HASHES)-1+2: raise AssertionError('missing setup files')
-            for path in environment.iterdir():
+            for path in (environment/'sandbox-api.env',environment/'sandbox-control.env'):
                 if path.stat().st_mode&0o777!=0o600: raise AssertionError('unsafe environment mode')
+            info=(environment/'sandbox-key-authority').stat()
+            if info.st_uid!=0 or info.st_gid!=123 or info.st_mode&0o777!=0o750: raise AssertionError('unsafe key directory')
         elif len(calls)!=2: raise AssertionError('unexpected partial output')
 finally: os.close(fd)
 print('PASS: new-only synthetic files and partial-failure retention; retained',root)

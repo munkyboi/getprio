@@ -30,6 +30,7 @@ class ServiceSetupTest(unittest.TestCase):
         value,api,control=setup.parse_environment(json.dumps(self.manifest()).encode(),123)
         self.assertIn(b'SANDBOX_ISOLATED_RUNTIME="true"',api)
         self.assertIn(b'SANDBOX_CONTROL_GROUP_ID="123"',control)
+        self.assertIn(b'SANDBOX_CONTROL_RELEASE="' + b'a'*40 + b'"',control)
         self.assertNotIn(value['control']['SANDBOX_CONTROL_DATABASE_URL'].encode(),api)
         self.assertNotIn(value['control']['DEVELOPER_API_KEY_PEPPER'].encode(),api)
     def test_rejects_wrong_target_shared_secret_and_injection(self):
@@ -50,6 +51,18 @@ class ServiceSetupTest(unittest.TestCase):
             with patch.object(setup.os,'fstat',side_effect=current):
                 with self.assertRaises(FileExistsError): setup.write_new(directory,'sandbox-api.env',b'new',0o600)
             self.assertEqual(path.read_bytes(),b'prior')
+    def test_key_directory_is_private_and_new_only(self):
+        with tempfile.TemporaryDirectory() as directory:
+            real=setup.os.fstat
+            def current(fd):
+                item=real(fd)
+                return SimpleNamespace(st_uid=0,st_gid=123,st_mode=item.st_mode)
+            with patch.object(setup,'ENVIRONMENT',pathlib.Path(directory)), patch.object(setup.os,'fstat',side_effect=current), \
+                 patch.object(setup.os,'fchown'):
+                setup.create_key_directory(123)
+                path=pathlib.Path(directory)/'sandbox-key-authority'
+                self.assertEqual(path.stat().st_mode&0o777,0o750)
+                with self.assertRaises(FileExistsError): setup.create_key_directory(123)
     def test_partial_write_stops_and_never_clears_pending(self):
         with tempfile.TemporaryDirectory() as directory:
             root=pathlib.Path(directory); unit=root/'deploy/systemd'; unit.mkdir(parents=True)

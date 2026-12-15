@@ -77,7 +77,8 @@ def parse_environment(raw,group):
             not re.fullmatch(r'[A-Za-z0-9_-]{43,256}',api['SANDBOX_CONTROL_TOKEN']) or type(group) is not int or group<=0): raise ValueError('invalid control identity')
     api={**api,'SANDBOX_ISOLATED_RUNTIME':'true','NODE_ENV':'production','API_ENVIRONMENT':'sandbox',
          'DEVELOPER_WEBHOOK_DISPATCH_ENABLED':'false','SANDBOX_KEY_SOCKET_PATH':'/run/getprio-sandbox-control/sandbox-key.sock'}
-    control={**control,'SANDBOX_CONTROL_SOCKET_DIR':'/run/getprio-sandbox-control','SANDBOX_CONTROL_GROUP_ID':str(group)}
+    control={**control,'SANDBOX_CONTROL_SOCKET_DIR':'/run/getprio-sandbox-control','SANDBOX_CONTROL_GROUP_ID':str(group),
+             'SANDBOX_CONTROL_RELEASE':value['release']}
     def encode(values):
         return ''.join(f'{key}="{values[key].replace(chr(92),chr(92)*2).replace(chr(34),chr(92)+chr(34))}"\n' for key in sorted(values)).encode()
     return value,encode(api),encode(control)
@@ -114,6 +115,23 @@ def write_new(directory,name,data,mode):
     finally: os.close(fd)
 
 
+def create_key_directory(group):
+    parent=os.open(ENVIRONMENT,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+    try:
+        item=os.fstat(parent)
+        if item.st_uid!=0 or item.st_mode&0o022: raise ValueError('unsafe destination')
+        os.mkdir('sandbox-key-authority',0o750,dir_fd=parent)
+        directory=os.open('sandbox-key-authority',os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW,dir_fd=parent)
+        try:
+            os.fchown(directory,0,group); os.fchmod(directory,0o750)
+            info=os.fstat(directory)
+            if info.st_uid!=0 or info.st_gid!=group or stat.S_IMODE(info.st_mode)!=0o750: raise ValueError('unsafe key directory')
+            os.fsync(directory)
+        finally: os.close(directory)
+        os.fsync(parent)
+    finally: os.close(parent)
+
+
 def checked_units(helper):
     units={}
     for name,digest in UNIT_HASHES.items():
@@ -137,12 +155,13 @@ def run(fd,helper):
     if (value['release']!=credentials['release'] or value['sourceDigest']!=credentials['sourceDigest'] or
             helper.closure_digest()!=value['sourceDigest']): raise ValueError('source mismatch')
     validate_accounts(linked[2]); units=checked_units(helper)
-    for directory,name in [(UNITS,key) for key in units]+[(ENVIRONMENT,'sandbox-api.env'),(ENVIRONMENT,'sandbox-control.env')]:
+    for directory,name in [(UNITS,key) for key in units]+[(ENVIRONMENT,'sandbox-api.env'),(ENVIRONMENT,'sandbox-control.env'),(ENVIRONMENT,'sandbox-key-authority')]:
         if os.path.lexists(directory/name): raise ValueError('destination exists')
     if (bridge.verify_lock(fd)!=identity or helper.linked_receipts(bridge,recovery,credentials,identity)!=linked or
             helper.read_private(MANIFEST,65536)!=raw or helper.read_private(helper.CREDENTIALS,16384)!=credentials_raw): raise ValueError('setup changed')
     for name,data in units.items(): write_new(UNITS,name,data,0o644)
     write_new(ENVIRONMENT,'sandbox-api.env',api,0o600); write_new(ENVIRONMENT,'sandbox-control.env',control,0o600)
+    create_key_directory(linked[4])
     if (bridge.verify_lock(fd)!=identity or helper.closure_digest()!=value['sourceDigest'] or
             helper.linked_receipts(bridge,recovery,credentials,identity)!=linked or helper.read_private(MANIFEST,65536)!=raw or
             helper.read_private(helper.CREDENTIALS,16384)!=credentials_raw): raise ValueError('setup changed')

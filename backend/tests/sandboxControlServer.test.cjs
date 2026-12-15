@@ -2,7 +2,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { loadSandboxControlConfig, startControlFromEnv } = require("../src/sandboxControlServer");
-const base = { SANDBOX_CONTROL_SOCKET_DIR: "/private/control", SANDBOX_CONTROL_GROUP_ID: "123", SANDBOX_CONTROL_TOKEN: "T".repeat(43), SANDBOX_CONTROL_DATABASE_URL: "postgres://127.0.0.1/control", DEVELOPER_API_KEY_PEPPER: "dedicated-pepper", JWT_SECRET: "jwt-secret" };
+const base = { SANDBOX_CONTROL_SOCKET_DIR: "/private/control", SANDBOX_CONTROL_GROUP_ID: "123", SANDBOX_CONTROL_TOKEN: "T".repeat(43), SANDBOX_CONTROL_DATABASE_URL: "postgres://127.0.0.1/control", SANDBOX_CONTROL_RELEASE: "a".repeat(40), DEVELOPER_API_KEY_PEPPER: "dedicated-pepper", JWT_SECRET: "jwt-secret" };
 test("only explicitly starts with dedicated config and uses issuance pepper precedence", async () => {
   let actual;
   class FakeClient {}

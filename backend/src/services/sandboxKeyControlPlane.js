@@ -2,6 +2,7 @@
 const { createSandboxKeyAuthorization } = require("./sandboxKeyAuthorization");
 const { createSandboxKeyHandler, createSandboxKeyHasher } = require("./sandboxKeyTransport");
 const { startSandboxKeyListener } = require("./sandboxKeyListener");
+const { loadSandboxKeyBaseline, verifySandboxKeyConnection } = require("./sandboxKeyAuthorityBaseline");
 
 // createClient must return a NEW dedicated pg.Client each time, configured
 // with a read-only control-plane role and bounded connection/query timeouts.
@@ -74,12 +75,26 @@ function createPrimaryClientFactory({ connectionString, Client, timeoutMs = 3000
 }
 
 // Explicit startup only: this module does not mount routes or start itself.
-async function startSandboxKeyControlPlane({ directory, groupId, token, pepper, connectionString, Client, timeoutMs = 3000 }) {
+function createSandboxKeyQuery({ connectionString, Client, release, timeoutMs = 3000, queryFactory = createPrimaryQuery },
+  { loadBaseline = loadSandboxKeyBaseline, verifyConnection = verifySandboxKeyConnection } = {}) {
+  if (typeof release !== "string" || !/^[a-f0-9]{40}$/.test(release)) throw new TypeError("Key release identity required.");
   const createClient = createPrimaryClientFactory({ connectionString, Client, timeoutMs });
-  const query = createPrimaryQuery({ createClient, timeoutMs });
+  const snapshots = new WeakMap();
+  const verifyClient = async (client) => {
+    const baseline = loadBaseline(release), previous = snapshots.get(client);
+    if (previous && JSON.stringify(previous) !== JSON.stringify(baseline)) throw new Error("Key baseline changed.");
+    if (await verifyConnection(client, baseline) !== true) throw new Error("Key authority identity unavailable.");
+    if (previous) snapshots.delete(client); else snapshots.set(client, baseline);
+    return true;
+  };
+  return queryFactory({ createClient, timeoutMs, verifyClient });
+}
+
+async function startSandboxKeyControlPlane({ directory, groupId, token, pepper, connectionString, Client, release, timeoutMs = 3000 }, dependencies) {
+  const query = createSandboxKeyQuery({ connectionString, Client, release, timeoutMs }, dependencies);
   const authorize = createSandboxKeyAuthorization({ query });
   const hashKey = createSandboxKeyHasher({ pepper, maxConcurrent: 1 });
   const handler = createSandboxKeyHandler({ token, hashKey, authorize, maxConcurrent: 8, timeoutMs });
   return startSandboxKeyListener({ directory, groupId, handler, timeoutMs });
 }
-module.exports = { createPrimaryQuery, createPrimaryClientFactory, startSandboxKeyControlPlane };
+module.exports = { createPrimaryQuery, createPrimaryClientFactory, createSandboxKeyQuery, startSandboxKeyControlPlane };
