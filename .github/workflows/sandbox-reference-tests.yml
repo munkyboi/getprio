@@ -6,6 +6,9 @@ on:
       - 'scripts/sandbox-reference-child.cjs'
       - 'scripts/sandbox-reference-socket.cjs'
       - 'scripts/sandbox-reference-pg-identity.cjs'
+      - 'scripts/sandbox-reference-postgres.cjs'
+      - 'scripts/tests/test-sandbox-reference-postgres.cjs'
+      - 'scripts/tests/sandbox-reference-postgres-vm.*'
       - 'scripts/tests/test-sandbox-reference-pg-identity.cjs'
       - 'scripts/tests/test-sandbox-reference-socket.cjs'
       - 'scripts/tests/sandbox-reference-socket-vm.*'
@@ -33,4 +36,4 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: node --test scripts/tests/test-getprio-sandbox-reference.cjs scripts/tests/test-getprio-sandbox-schema-evidence.cjs scripts/tests/test-getprio-sandbox-clearance.cjs scripts/tests/test-sandbox-reference-child.cjs scripts/tests/test-sandbox-reference-socket.cjs scripts/tests/test-sandbox-reference-pg-identity.cjs
+      - run: node --test scripts/tests/test-getprio-sandbox-reference.cjs scripts/tests/test-getprio-sandbox-schema-evidence.cjs scripts/tests/test-getprio-sandbox-clearance.cjs scripts/tests/test-sandbox-reference-child.cjs scripts/tests/test-sandbox-reference-socket.cjs scripts/tests/test-sandbox-reference-pg-identity.cjs scripts/tests/test-sandbox-reference-postgres.cjs
