@@ -262,6 +262,103 @@ def verify_named_inode(path, expected, *, owner):
         raise ValueError('protected operation identity changed')
 
 
+def read_credentials(handoff):
+    credentials_raw = read_private(CREDENTIALS, 16384)
+    credentials = json.loads(credentials_raw)
+    if (not isinstance(credentials, dict) or set(credentials) not in ({'productionUrl', 'sandboxUrl', 'sourceDigest', 'release'},
+            {'productionUrl', 'sandboxUrl', 'sourceDigest', 'release', 'clusterMode',
+             'sandboxClusterFingerprint', 'sandboxDatabaseId', 'sandboxRoleId'}) or
+            not all(isinstance(v, str) and v for v in credentials.values()) or (not re.fullmatch(r'[a-f0-9]{64}', credentials['sourceDigest']) or not re.fullmatch(r'[a-f0-9]{40}', credentials['release']))):
+        raise ValueError('invalid credentials')
+    if 'clusterMode' in credentials and (credentials['clusterMode'] != 'separate' or
+            not re.fullmatch(r'[a-f0-9]{64}',credentials['sandboxClusterFingerprint']) or
+            not all(re.fullmatch(r'[1-9]\d*',credentials[key],flags=re.ASCII) for key in ('sandboxDatabaseId','sandboxRoleId'))):
+        raise ValueError('invalid cluster mode')
+    if handoff and credentials.get('clusterMode') != 'separate': raise ValueError('separate cluster required')
+    protected(NODE, False)
+    with open(NODE, 'rb') as handle:
+        if hashlib.sha256(handle.read()).hexdigest() != NODE_SHA256: raise ValueError('unexpected node')
+    if closure_digest() != credentials['sourceDigest']: raise ValueError('unapproved source closure')
+    return credentials_raw, credentials
+
+
+def measure(lock, handoff, renewal, credentials, release, environment, helper, identity, receipt_identity, recovery, linked):
+    evidence = {'productionUrl': credentials['productionUrl'], 'sandboxUrl': credentials['sandboxUrl'],
+                'productionDatabaseFingerprint': PRODUCTION_DB, 'productionRoleFingerprint': PRODUCTION_ROLE, 'release': release}
+    if credentials.get('clusterMode') == 'separate':
+        evidence.update({'sandboxBridge':True,'sandboxClusterFingerprint':credentials['sandboxClusterFingerprint'],
+                         'sandboxDatabaseId':credentials['sandboxDatabaseId'],'sandboxRoleId':credentials['sandboxRoleId']})
+        identity = helper.verify_lock(lock)
+        bridge = helper.bridge_context(lock, identity)
+    else: bridge = contextlib.nullcontext()
+    with bridge:
+        if handoff:
+            provision,provision_raw,_,_,_ = linked
+            receipt = recovery.parse_receipt(provision_raw,provision,receipt_identity,helper)
+            recovery_input={'adminUrl':provision['adminUrl'],'productionUrl':provision['productionUrl'],'receipt':receipt}
+            verified=subprocess.run([NODE,str(recovery.CHILD)],cwd=ROOT,env=environment,input=json.dumps(recovery_input).encode(),
+                stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=100,check=True,pass_fds=(lock,))
+            if (verified.stdout != b'verified-hold' or linked_receipts(helper,recovery,credentials,receipt_identity) != linked or
+                    (renewal is not None and renewal[1]()!=identity)):
+                raise ValueError('sandbox recovery changed')
+        result = subprocess.run([NODE, '-e', JS], cwd=ROOT, env=environment, input=json.dumps(evidence).encode(),
+                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=30, check=True, pass_fds=(lock,))
+    return result, identity
+
+
+def finish(lock, opened, handoff, renewal, credentials, credentials_raw, release, helper, identity, receipt_identity, recovery, linked, marker, result):
+    separate = credentials if credentials.get('clusterMode') == 'separate' else None
+    validate_result(result.stdout, release, int(time.time() * 1000), separate)
+    if closure_digest() != credentials['sourceDigest']: raise ValueError('source changed')
+    validate_result(result.stdout, release, int(time.time() * 1000), separate)
+    verify_named_inode(CONTROL / 'writer.lock', opened, owner=0)
+    verify_named_inode(CONTROL / 'operation.pending', marker, owner=0)
+    if (read_private(CREDENTIALS,16384) != credentials_raw or
+            (handoff and (helper.verify_lock(lock)!=identity or linked_receipts(helper,recovery,credentials,receipt_identity) != linked or
+                          (renewal is not None and renewal[1]()!=identity)))):
+        raise ValueError('sandbox receipts changed')
+    if handoff: publish(DESTINATION.parent, result.stdout, owner=0, group=linked[4])
+    else: publish(DESTINATION.parent, result.stdout, owner=0)
+    verify_named_inode(CONTROL / 'writer.lock', opened, owner=0)
+    verify_named_inode(CONTROL / 'operation.pending', marker, owner=0)
+    if handoff and (helper.verify_lock(lock)!=identity or (renewal is not None and renewal[1]()!=identity)): raise ValueError('sandbox lock changed')
+    if not handoff:
+        os.unlink(CONTROL / 'operation.pending')
+        fd = os.open(CONTROL, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try: os.fsync(fd)
+        finally: os.close(fd)
+
+
+def run_locked(lock, opened, handoff, renewal):
+    # All read-only identity and release checks occur before the marker.
+    credentials_raw, credentials = read_credentials(handoff)
+    # Release and source digest are supplied together in the private,
+    # independently verified operator manifest. Never execute repository
+    # Git configuration or hooks in the privileged producer.
+    release = credentials['release']
+    environment = {'PATH': '/usr/bin:/bin', 'HOME': '/nonexistent'}
+    helper = load_bridge_helper() if credentials.get('clusterMode') == 'separate' else None
+    identity = receipt_identity = recovery = linked = None
+    if handoff:
+        marker = protected(CONTROL/'operation.pending',False,private=True)
+        if stat.S_IMODE(marker.st_mode) != 0o600: raise ValueError('unsafe pending marker')
+        identity = helper.verify_lock(lock)
+        receipt_identity=renewal[0] if renewal is not None else identity
+        if renewal is not None and renewal[1]()!=identity: raise ValueError('renewal changed')
+        recovery = load_pinned_helper(RECOVERY_HELPER,RECOVERY_HELPER_SHA256)
+        linked = linked_receipts(helper,recovery,credentials,receipt_identity)
+    else:
+        directory = os.open(CONTROL, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try: marker = write_new(directory, 'operation.pending', b'Sandbox baseline operation requires recovery review.\n'); os.fsync(directory)
+        finally: os.close(directory)
+    try:
+        result, identity = measure(lock, handoff, renewal, credentials, release, environment, helper, identity, receipt_identity, recovery, linked)
+        finish(lock, opened, handoff, renewal, credentials, credentials_raw, release, helper, identity, receipt_identity, recovery, linked, marker, result)
+    finally:
+        # On any uncertain failure the durable pending marker stays put.
+        pass
+
+
 def main(inherited_lock=None, renewal=None):
     args=sys.argv[1:]
     handoff=args == ['--writers-independently-frozen','--existing-pending']
@@ -284,85 +381,7 @@ def main(inherited_lock=None, renewal=None):
         named = protected(CONTROL / 'writer.lock', False, private=True)
         if (opened.st_dev, opened.st_ino) != (named.st_dev, named.st_ino): raise ValueError('lock changed')
         if read_private(CONTROL / 'installation.complete', 128) != b'getprio-runtime-lock-v1\n' or os.path.lexists(CONTROL / 'installation.pending'): raise ValueError('lock unavailable')
-        # All read-only identity and release checks occur before the marker.
-        credentials_raw = read_private(CREDENTIALS, 16384)
-        credentials = json.loads(credentials_raw)
-        if (not isinstance(credentials, dict) or set(credentials) not in ({'productionUrl', 'sandboxUrl', 'sourceDigest', 'release'},
-                {'productionUrl', 'sandboxUrl', 'sourceDigest', 'release', 'clusterMode',
-                 'sandboxClusterFingerprint', 'sandboxDatabaseId', 'sandboxRoleId'}) or
-                not all(isinstance(v, str) and v for v in credentials.values()) or (not re.fullmatch(r'[a-f0-9]{64}', credentials['sourceDigest']) or not re.fullmatch(r'[a-f0-9]{40}', credentials['release']))):
-            raise ValueError('invalid credentials')
-        if 'clusterMode' in credentials and (credentials['clusterMode'] != 'separate' or
-                not re.fullmatch(r'[a-f0-9]{64}',credentials['sandboxClusterFingerprint']) or
-                not all(re.fullmatch(r'[1-9]\d*',credentials[key],flags=re.ASCII) for key in ('sandboxDatabaseId','sandboxRoleId'))):
-            raise ValueError('invalid cluster mode')
-        if handoff and credentials.get('clusterMode') != 'separate': raise ValueError('separate cluster required')
-        protected(NODE, False)
-        with open(NODE, 'rb') as handle:
-            if hashlib.sha256(handle.read()).hexdigest() != NODE_SHA256: raise ValueError('unexpected node')
-        if closure_digest() != credentials['sourceDigest']: raise ValueError('unapproved source closure')
-        # Release and source digest are supplied together in the private,
-        # independently verified operator manifest. Never execute repository
-        # Git configuration or hooks in the privileged producer.
-        release = credentials['release']
-        environment = {'PATH': '/usr/bin:/bin', 'HOME': '/nonexistent'}
-        helper = load_bridge_helper() if credentials.get('clusterMode') == 'separate' else None
-        if handoff:
-            marker = protected(CONTROL/'operation.pending',False,private=True)
-            if stat.S_IMODE(marker.st_mode) != 0o600: raise ValueError('unsafe pending marker')
-            identity = helper.verify_lock(lock)
-            receipt_identity=renewal[0] if renewal is not None else identity
-            if renewal is not None and renewal[1]()!=identity: raise ValueError('renewal changed')
-            recovery = load_pinned_helper(RECOVERY_HELPER,RECOVERY_HELPER_SHA256)
-            linked = linked_receipts(helper,recovery,credentials,receipt_identity)
-        else:
-            directory = os.open(CONTROL, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-            try: marker = write_new(directory, 'operation.pending', b'Sandbox baseline operation requires recovery review.\n'); os.fsync(directory)
-            finally: os.close(directory)
-        try:
-            evidence = {'productionUrl': credentials['productionUrl'], 'sandboxUrl': credentials['sandboxUrl'],
-                        'productionDatabaseFingerprint': PRODUCTION_DB, 'productionRoleFingerprint': PRODUCTION_ROLE, 'release': release}
-            if credentials.get('clusterMode') == 'separate':
-                evidence.update({'sandboxBridge':True,'sandboxClusterFingerprint':credentials['sandboxClusterFingerprint'],
-                                 'sandboxDatabaseId':credentials['sandboxDatabaseId'],'sandboxRoleId':credentials['sandboxRoleId']})
-                identity = helper.verify_lock(lock)
-                bridge = helper.bridge_context(lock, identity)
-            else: bridge = contextlib.nullcontext()
-            with bridge:
-                if handoff:
-                    provision,provision_raw,_,_,_ = linked
-                    receipt = recovery.parse_receipt(provision_raw,provision,receipt_identity,helper)
-                    recovery_input={'adminUrl':provision['adminUrl'],'productionUrl':provision['productionUrl'],'receipt':receipt}
-                    verified=subprocess.run([NODE,str(recovery.CHILD)],cwd=ROOT,env=environment,input=json.dumps(recovery_input).encode(),
-                        stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=100,check=True,pass_fds=(lock,))
-                    if (verified.stdout != b'verified-hold' or linked_receipts(helper,recovery,credentials,receipt_identity) != linked or
-                            (renewal is not None and renewal[1]()!=identity)):
-                        raise ValueError('sandbox recovery changed')
-                result = subprocess.run([NODE, '-e', JS], cwd=ROOT, env=environment, input=json.dumps(evidence).encode(),
-                                        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=30, check=True, pass_fds=(lock,))
-            separate = credentials if credentials.get('clusterMode') == 'separate' else None
-            validate_result(result.stdout, release, int(time.time() * 1000), separate)
-            if closure_digest() != credentials['sourceDigest']: raise ValueError('source changed')
-            validate_result(result.stdout, release, int(time.time() * 1000), separate)
-            verify_named_inode(CONTROL / 'writer.lock', opened, owner=0)
-            verify_named_inode(CONTROL / 'operation.pending', marker, owner=0)
-            if (read_private(CREDENTIALS,16384) != credentials_raw or
-                    (handoff and (helper.verify_lock(lock)!=identity or linked_receipts(helper,recovery,credentials,receipt_identity) != linked or
-                                  (renewal is not None and renewal[1]()!=identity)))):
-                raise ValueError('sandbox receipts changed')
-            if handoff: publish(DESTINATION.parent, result.stdout, owner=0, group=linked[4])
-            else: publish(DESTINATION.parent, result.stdout, owner=0)
-            verify_named_inode(CONTROL / 'writer.lock', opened, owner=0)
-            verify_named_inode(CONTROL / 'operation.pending', marker, owner=0)
-            if handoff and (helper.verify_lock(lock)!=identity or (renewal is not None and renewal[1]()!=identity)): raise ValueError('sandbox lock changed')
-            if not handoff:
-                os.unlink(CONTROL / 'operation.pending')
-                fd = os.open(CONTROL, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-                try: os.fsync(fd)
-                finally: os.close(fd)
-        finally:
-            # On any uncertain failure the durable pending marker stays put.
-            pass
+        run_locked(lock, opened, handoff, renewal)
     finally: os.close(lock)
 
 

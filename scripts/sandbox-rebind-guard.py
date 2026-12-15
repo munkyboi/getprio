@@ -36,6 +36,7 @@ def bind(helper, bridge, recovery, checkpoint, fd, evidence, credentials, operat
         return current
 
     verify()
+    if original is None: raise ValueError('renewal context unavailable')
     return original[1],verify
 
 

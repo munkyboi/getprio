@@ -19,7 +19,7 @@ BASELINE = pathlib.Path('/etc/getprio/sandbox-isolation-baseline.json')
 DESTINATION = pathlib.Path('/etc/getprio/sandbox-account-authority-role.json')
 CONFIG = pathlib.Path('/root/getprio-sandbox-baseline/account-credentials.json')
 HELPER = ROOT/'scripts/getprio-sandbox-baseline-operator.py'
-HELPER_SHA256 = '083304b74ceebc20d4ffb7e1a051b3ef4377e50a1d6dacd59d32ec666df07c66'
+HELPER_SHA256 = '11ca9a44495b76215f5615bdcabc39ea8307fff9b57df0f66a65ceb342f2e6d5'
 JS = r'''const M=require('node:module'),p=require('node:path');
 const allowed=['backend','scripts','node_modules'].map(x=>p.resolve(process.cwd(),x)),resolve=M._resolveFilename;
 M._resolveFilename=function(...a){const x=resolve.apply(this,a);if(typeof x!=='string')throw Error();
@@ -107,6 +107,36 @@ def publish(directory, raw, group):
     finally: os.close(fd)
 
 
+def run_locked(fd,helper,renewal):
+    if helper.read_private(CONTROL/'installation.complete',128)!=b'getprio-runtime-lock-v1\n' or os.path.lexists(CONTROL/'installation.pending'):
+        raise ValueError('lock unavailable')
+    bridge=helper.load_bridge_helper(); identity=bridge.verify_lock(fd)
+    receipt_identity=renewal[0] if renewal is not None else identity
+    if renewal is not None and renewal[1]()!=identity: raise ValueError('renewal changed')
+    recovery=helper.load_pinned_helper(helper.RECOVERY_HELPER,helper.RECOVERY_HELPER_SHA256)
+    credentials_raw=helper.read_private(helper.CREDENTIALS,16384); credentials=json.loads(credentials_raw)
+    config_raw=helper.read_private(CONFIG,16384); config=json.loads(config_raw)
+    if (not isinstance(config,dict) or set(config)!={'accountUrl','roleFingerprint','release','sourceDigest'} or
+            not all(isinstance(v,str) and v for v in config.values()) or not re.fullmatch(r'[a-f0-9]{64}',config['roleFingerprint']) or
+            config['release']!=credentials.get('release') or config['sourceDigest']!=credentials.get('sourceDigest') or
+            helper.closure_digest()!=config['sourceDigest']): raise ValueError('invalid configuration')
+    helper.protected(helper.NODE,False)
+    if hashlib.sha256(pathlib.Path(helper.NODE).read_bytes()).hexdigest()!=helper.NODE_SHA256: raise ValueError('node mismatch')
+    linked=helper.linked_receipts(bridge,recovery,credentials,receipt_identity)
+    raw=read_baseline(helper); helper.validate_result(raw,config['release'],int(time.time()*1000),credentials); base=json.loads(raw)
+    request={'accountUrl':config['accountUrl'],'base':base,'databaseFingerprint':helper.PRODUCTION_DB,
+             'roleFingerprint':config['roleFingerprint'],'release':config['release']}
+    result=subprocess.run([helper.NODE,'-e',JS],cwd=ROOT,env={'PATH':'/usr/bin:/bin','HOME':'/nonexistent'},
+        input=json.dumps(request).encode(),stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=30,check=True,pass_fds=(fd,))
+    validate_account(result.stdout,base,config['roleFingerprint'],int(time.time()*1000))
+    if (bridge.verify_lock(fd)!=identity or helper.linked_receipts(bridge,recovery,credentials,receipt_identity)!=linked or
+            (renewal is not None and renewal[1]()!=identity) or
+            helper.read_private(helper.CREDENTIALS,16384)!=credentials_raw or helper.read_private(CONFIG,16384)!=config_raw or
+            helper.closure_digest()!=config['sourceDigest'] or read_baseline(helper)!=raw): raise ValueError('state changed')
+    publish(DESTINATION.parent,result.stdout,linked[4])
+    if bridge.verify_lock(fd)!=identity or (renewal is not None and renewal[1]()!=identity): raise ValueError('lock changed')
+
+
 def main(inherited_lock=None, renewal=None):
     if os.geteuid()!=0 or sys.argv[1:]!=['--writers-independently-frozen','--existing-pending']:
         raise ValueError('freeze and pending required')
@@ -121,33 +151,7 @@ def main(inherited_lock=None, renewal=None):
     fd=os.open(CONTROL/'writer.lock',os.O_RDWR|os.O_NOFOLLOW) if inherited_lock is None else os.dup(inherited_lock)
     try:
         fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
-        if helper.read_private(CONTROL/'installation.complete',128)!=b'getprio-runtime-lock-v1\n' or os.path.lexists(CONTROL/'installation.pending'):
-            raise ValueError('lock unavailable')
-        bridge=helper.load_bridge_helper(); identity=bridge.verify_lock(fd)
-        receipt_identity=renewal[0] if renewal is not None else identity
-        if renewal is not None and renewal[1]()!=identity: raise ValueError('renewal changed')
-        recovery=helper.load_pinned_helper(helper.RECOVERY_HELPER,helper.RECOVERY_HELPER_SHA256)
-        credentials_raw=helper.read_private(helper.CREDENTIALS,16384); credentials=json.loads(credentials_raw)
-        config_raw=helper.read_private(CONFIG,16384); config=json.loads(config_raw)
-        if (not isinstance(config,dict) or set(config)!={'accountUrl','roleFingerprint','release','sourceDigest'} or
-                not all(isinstance(v,str) and v for v in config.values()) or not re.fullmatch(r'[a-f0-9]{64}',config['roleFingerprint']) or
-                config['release']!=credentials.get('release') or config['sourceDigest']!=credentials.get('sourceDigest') or
-                helper.closure_digest()!=config['sourceDigest']): raise ValueError('invalid configuration')
-        helper.protected(helper.NODE,False)
-        if hashlib.sha256(pathlib.Path(helper.NODE).read_bytes()).hexdigest()!=helper.NODE_SHA256: raise ValueError('node mismatch')
-        linked=helper.linked_receipts(bridge,recovery,credentials,receipt_identity)
-        raw=read_baseline(helper); helper.validate_result(raw,config['release'],int(time.time()*1000),credentials); base=json.loads(raw)
-        request={'accountUrl':config['accountUrl'],'base':base,'databaseFingerprint':helper.PRODUCTION_DB,
-                 'roleFingerprint':config['roleFingerprint'],'release':config['release']}
-        result=subprocess.run([helper.NODE,'-e',JS],cwd=ROOT,env={'PATH':'/usr/bin:/bin','HOME':'/nonexistent'},
-            input=json.dumps(request).encode(),stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=30,check=True,pass_fds=(fd,))
-        validate_account(result.stdout,base,config['roleFingerprint'],int(time.time()*1000))
-        if (bridge.verify_lock(fd)!=identity or helper.linked_receipts(bridge,recovery,credentials,receipt_identity)!=linked or
-                (renewal is not None and renewal[1]()!=identity) or
-                helper.read_private(helper.CREDENTIALS,16384)!=credentials_raw or helper.read_private(CONFIG,16384)!=config_raw or
-                helper.closure_digest()!=config['sourceDigest'] or read_baseline(helper)!=raw): raise ValueError('state changed')
-        publish(DESTINATION.parent,result.stdout,linked[4])
-        if bridge.verify_lock(fd)!=identity or (renewal is not None and renewal[1]()!=identity): raise ValueError('lock changed')
+        run_locked(fd,helper,renewal)
     finally: os.close(fd)
 
 
