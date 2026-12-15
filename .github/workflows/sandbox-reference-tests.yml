@@ -1,0 +1,28 @@
+name: Sandbox reference diagnostics
+on:
+  pull_request:
+    paths:
+      - 'scripts/getprio-sandbox-reference.cjs'
+      - 'scripts/getprio-sandbox-schema-evidence.cjs'
+      - 'scripts/getprio-sandbox-clearance.cjs'
+      - 'scripts/getprio-sandbox-provisioner.cjs'
+      - 'scripts/getprio-sandbox-recovery.cjs'
+      - 'scripts/helpers/migration-order.cjs'
+      - 'database/**'
+      - 'scripts/tests/test-getprio-sandbox-reference.cjs'
+      - 'scripts/tests/test-getprio-sandbox-schema-evidence.cjs'
+      - 'scripts/tests/test-getprio-sandbox-clearance.cjs'
+      - '.github/workflows/sandbox-reference-tests.yml'
+permissions:
+  contents: read
+jobs:
+  reference:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --test scripts/tests/test-getprio-sandbox-reference.cjs scripts/tests/test-getprio-sandbox-schema-evidence.cjs scripts/tests/test-getprio-sandbox-clearance.cjs
