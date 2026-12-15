@@ -2,6 +2,8 @@ import importlib.util
 import hashlib
 import json
 import pathlib
+import subprocess
+import sys
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -11,6 +13,12 @@ caller=importlib.util.module_from_spec(spec); spec.loader.exec_module(caller)
 
 
 class CallerTest(unittest.TestCase):
+    def test_direct_cli_refuses_untrusted_invocation(self):
+        path=pathlib.Path(__file__).parents[1]/'getprio-sandbox-renewal-caller.py'
+        result=subprocess.run([sys.executable,'-I',str(path)],capture_output=True,check=False)
+        self.assertNotEqual(result.returncode,0)
+        self.assertIn(b'refused',result.stderr)
+
     def test_pinned_module_hashes_match_checkout(self):
         scripts=pathlib.Path(__file__).parents[1]
         for filename,digest in caller.MODULES.values():
