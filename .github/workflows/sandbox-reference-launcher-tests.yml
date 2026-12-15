@@ -1,0 +1,23 @@
+name: Sandbox reference launcher tests
+on:
+  pull_request:
+    paths:
+      - 'scripts/sandbox-reference-*.py'
+      - 'scripts/tests/test-sandbox-reference-*.py'
+      - 'scripts/tests/sandbox-reference-*-vm.py'
+      - '.github/workflows/sandbox-reference-launcher-tests.yml'
+permissions:
+  contents: read
+jobs:
+  launcher:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Test held reference launcher components
+        run: |
+          python3 scripts/tests/test-sandbox-reference-ipc.py
+          python3 scripts/tests/test-sandbox-reference-cgroup.py
+          python3 scripts/tests/test-sandbox-reference-supervisor.py
+          python3 scripts/tests/test-sandbox-reference-isolate.py
