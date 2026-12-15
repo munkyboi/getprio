@@ -53,6 +53,25 @@ def verify_evidence(parent, journal, owner, expected_old):
         if hashlib.sha256(current).hexdigest() != digest or current != saved: raise ValueError('original program mismatch')
 
 
+def finish(parent, journal, name, jinfo, pending, identity, owner, boundary):
+    again, named = private_file(parent, PENDING, owner, 1024)
+    current_journal = os.stat(name, dir_fd=parent, follow_symlinks=False)
+    if again != pending or named != identity or (current_journal.st_dev, current_journal.st_ino) != (jinfo.st_dev, jinfo.st_ino):
+        raise ValueError('operation changed')
+    # Synchronize evidence before removing the single matched marker.
+    for item in ('caller-anchor', MANIFEST, 'recovered', 'old-baseline'):
+        evidence = os.open(item, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=journal)
+        try: os.fsync(evidence)
+        finally: os.close(evidence)
+    os.fsync(journal); os.fsync(parent)
+    if boundary() is not True: raise ValueError(BOUNDARY_ERROR)
+    final = os.stat(PENDING, dir_fd=parent, follow_symlinks=False)
+    if (final.st_dev, final.st_ino, final.st_ctime_ns) != identity: raise ValueError('pending marker changed')
+    os.unlink(PENDING, dir_fd=parent)
+    os.fsync(parent)
+    return 'cleared'
+
+
 def reconcile(directory, identifier, boundary, verify, *, expected_pending, owner=0, expected_old=OLD):
     if not isinstance(identifier, str) or not re.fullmatch(r'[a-f0-9]{24}', identifier) or not callable(boundary) or not callable(verify) or not isinstance(expected_pending, tuple) or len(expected_pending)!=3 or any(not isinstance(x,int) or x<0 for x in expected_pending):
         raise ValueError('invalid reconciliation request')
@@ -76,22 +95,7 @@ def reconcile(directory, identifier, boundary, verify, *, expected_pending, owne
         verify_evidence(parent, journal, owner, expected_old)
         if verify() is not True: raise ValueError('recovery verification required')
         if boundary() is not True: raise ValueError(BOUNDARY_ERROR)
-        again, named = private_file(parent, PENDING, owner, 1024)
-        current_journal = os.stat(name, dir_fd=parent, follow_symlinks=False)
-        if again != pending or named != identity or (current_journal.st_dev, current_journal.st_ino) != (jinfo.st_dev, jinfo.st_ino):
-            raise ValueError('operation changed')
-        # Synchronize evidence before removing the single matched marker.
-        for item in ('caller-anchor', MANIFEST, 'recovered', 'old-baseline'):
-            evidence = os.open(item, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=journal)
-            try: os.fsync(evidence)
-            finally: os.close(evidence)
-        os.fsync(journal); os.fsync(parent)
-        if boundary() is not True: raise ValueError(BOUNDARY_ERROR)
-        final = os.stat(PENDING, dir_fd=parent, follow_symlinks=False)
-        if (final.st_dev, final.st_ino, final.st_ctime_ns) != identity: raise ValueError('pending marker changed')
-        os.unlink(PENDING, dir_fd=parent)
-        os.fsync(parent)
-        return 'cleared'
+        return finish(parent, journal, name, jinfo, pending, identity, owner, boundary)
     finally:
         if journal >= 0: os.close(journal)
         os.close(parent)
