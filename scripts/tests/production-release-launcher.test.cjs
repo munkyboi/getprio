@@ -42,13 +42,13 @@ test('upload passes stdin and lock to receiver before transaction and stops on u
 });
 
 test('transaction runs full preflight before staging or applying', () => {
-  const events = [], id = 'a'.repeat(24), context = { stage: '/root/getprio-runtime-lock/static-stage.' + id };
+  const events = [], id = 'a'.repeat(24), target = 'c'.repeat(40), context = { stage: '/root/getprio-runtime-lock/static-stage.' + id };
   const expectedStaticDigest = crypto.createHash('sha256').update('[]').digest('hex');
   const run = makeTransaction({ preflightCheck: () => events.push('preflight'), capture: () => (events.push('current'), {}), measure: () => (events.push('candidate'), {}),
     inventory: () => (events.push('inventory'), []), prepare: () => (events.push('static-prepare'), 'static-anchor'),
-    backendPrepare: () => (events.push('backend-prepare'), 'backend-anchor'), makeBackend: () => (events.push('backend-adapter'), {}),
+    backendPrepare: (_operation, options) => { assert.equal(options.target, target); events.push('backend-prepare'); return 'backend-anchor'; }, makeBackend: () => (events.push('backend-adapter'), {}),
     apply: () => (events.push('apply'), 'released') });
-  assert.equal(run({ context, lockFd: 5, expectedStaticDigest }), 'released');
+  assert.equal(run({ context, lockFd: 5, expectedStaticDigest, target }), 'released');
   assert.deepEqual(events, ['preflight', 'current', 'candidate', 'inventory', 'static-prepare', 'backend-prepare', 'backend-adapter', 'apply']);
   const fail = makeTransaction({ preflightCheck: () => { throw new Error('preflight hold'); } });
   assert.throws(() => fail({ context, lockFd: 5, expectedStaticDigest }), /preflight hold/);

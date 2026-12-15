@@ -7,12 +7,13 @@ const PYTHON = '/usr/bin/python3';
 const PROGRAM = '/root/getprio-runtime-lock/production-backend-adapter.py';
 const PREFIX = '/var/www/getprio/backend/.release-state.';
 
-function invoke(operation, { lockFd, id, anchor }, spawn = spawnSync) {
+function invoke(operation, { lockFd, id, anchor, target }, spawn = spawnSync) {
   if (!['prepare', 'apply', 'verify-recovered'].includes(operation) ||
       !Number.isInteger(lockFd) || lockFd < 3 || lockFd > 1024 || !/^[a-f0-9]{24}$/.test(id || '') ||
       (operation !== 'prepare' && !/^[a-f0-9]{64}$/.test(anchor || '')) ||
-      (operation === 'prepare' && anchor !== undefined)) throw new Error('Invalid backend request');
-  const input = JSON.stringify({ operation, state: PREFIX + id, ...(anchor === undefined ? {} : { anchor }) });
+      (operation === 'prepare' && (anchor !== undefined || !/^[a-f0-9]{40}$/.test(target || ''))) ||
+      (operation !== 'prepare' && target !== undefined)) throw new Error('Invalid backend request');
+  const input = JSON.stringify({ operation, state: PREFIX + id, ...(anchor === undefined ? {} : { anchor }), ...(target === undefined ? {} : { target }) });
   const descriptors = Array.from({ length: lockFd + 1 }, () => 'ignore');
   descriptors[0] = 'pipe'; descriptors[1] = 'pipe'; descriptors[2] = 'ignore'; descriptors[lockFd] = lockFd;
   const result = spawn(PYTHON, ['-I', PROGRAM], {

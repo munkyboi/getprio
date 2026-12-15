@@ -154,7 +154,7 @@ function makeTransaction({ preflightCheck, capture, measure, inventory, prepare,
     const digest = crypto.createHash('sha256').update(JSON.stringify(inventory(context))).digest('hex');
     if (digest !== expectedStaticDigest) throw new Error('Static artifact digest changed; retain pending state');
     const anchor = prepare({ context, lockFd, inventoryDigest: digest, effectiveBefore: current, effectiveAfter: candidate });
-    const backendAnchor = backendPrepare('prepare', { lockFd, id: match[1] });
+    const backendAnchor = backendPrepare('prepare', { lockFd, id: match[1], target: request.target });
     return apply({ context, lockFd, anchor, backend: makeBackend({ lockFd, id: match[1], anchor: backendAnchor }) });
   };
 }
