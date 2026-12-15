@@ -223,6 +223,7 @@ def publish(directory, raw, *, owner, group=None):
         name = 'sandbox-isolation-baseline.json'
         try: existing = os.open(name, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=fd)
         except FileNotFoundError: existing = None
+        backup = None
         if existing is not None:
             try:
                 item = os.fstat(existing)
@@ -230,13 +231,38 @@ def publish(directory, raw, *, owner, group=None):
                 before = os.read(existing, 4097)
                 if len(before) != item.st_size: raise ValueError('prior baseline changed')
             finally: os.close(existing)
-            write_new(fd, '.baseline-backup-' + secrets.token_hex(16), before)
+            backup = '.baseline-auto-backup-' + secrets.token_hex(16)
+            write_new(fd, backup, before)
             os.fsync(fd)
         temp = '.baseline-new-' + secrets.token_hex(16)
         write_new(fd, temp, raw, group=group)
         os.replace(temp, name, src_dir_fd=fd, dst_dir_fd=fd)
         os.fsync(fd)
+        if backup is not None: prune_backups(fd, '.baseline-auto-backup-', owner, 4096, backup)
     finally: os.close(fd)
+
+
+def prune_backups(directory, prefix, owner, limit, keep):
+    """Retain the newest verified backup; refuse ambiguous owned-looking entries."""
+    backups=[]
+    for name in os.listdir(directory):
+        if not re.fullmatch(re.escape(prefix)+r'[a-f0-9]{32}',name): continue
+        item=os.stat(name,dir_fd=directory,follow_symlinks=False)
+        if (not stat.S_ISREG(item.st_mode) or item.st_uid!=owner or item.st_nlink!=1 or
+                item.st_mode&0o022 or item.st_size>limit): raise ValueError('unsafe baseline backup')
+        backups.append((name,item.st_dev,item.st_ino,item.st_size,item.st_mtime_ns,item.st_ctime_ns))
+    saved={entry[0]:entry[1:] for entry in backups}
+    if keep not in saved: raise ValueError('latest baseline backup missing')
+    def unchanged(name):
+        item=os.stat(name,dir_fd=directory,follow_symlinks=False)
+        identity=(item.st_dev,item.st_ino,item.st_size,item.st_mtime_ns,item.st_ctime_ns)
+        return (stat.S_ISREG(item.st_mode) and item.st_uid==owner and item.st_nlink==1 and
+                not item.st_mode&0o022 and item.st_size<=limit and identity==saved[name])
+    for name,*_ in backups:
+        if name==keep: continue
+        if not unchanged(keep) or not unchanged(name): raise ValueError('baseline backup changed')
+        os.unlink(name,dir_fd=directory)
+    if len(backups)>1: os.fsync(directory)
 
 
 def write_new(directory, name, data, *, group=None):

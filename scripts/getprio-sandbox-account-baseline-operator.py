@@ -19,7 +19,7 @@ BASELINE = pathlib.Path('/etc/getprio/sandbox-isolation-baseline.json')
 DESTINATION = pathlib.Path('/etc/getprio/sandbox-account-authority-role.json')
 CONFIG = pathlib.Path('/root/getprio-sandbox-baseline/account-credentials.json')
 HELPER = ROOT/'scripts/getprio-sandbox-baseline-operator.py'
-HELPER_SHA256 = 'd94ec51ae7be61325b1bb95a32af87a59c457520965ea80e236c8faaa3f1b5d9'
+HELPER_SHA256 = '8594bc314dc817693caacd6c71101a489b6a10a428f60ee8323163565d6b41a4'
 JS = r'''const M=require('node:module'),p=require('node:path');
 const allowed=['backend','scripts','node_modules'].map(x=>p.resolve(process.cwd(),x)),resolve=M._resolveFilename;
 M._resolveFilename=function(...a){const x=resolve.apply(this,a);if(typeof x!=='string')throw Error();
@@ -75,7 +75,7 @@ def validate_account(raw, base, fingerprint, now):
         raise ValueError('invalid account baseline')
 
 
-def publish(directory, raw, group):
+def publish(directory, raw, group, helper):
     fd=os.open(directory,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
     name=DESTINATION.name; temp='.account-baseline-'+secrets.token_hex(16)
     try:
@@ -85,8 +85,9 @@ def publish(directory, raw, group):
         except FileNotFoundError: old=None
         if old is not None and (not stat.S_ISREG(old.st_mode) or old.st_uid!=0 or old.st_nlink!=1 or old.st_mode&0o022 or old.st_size>1024):
             raise ValueError('unsafe old baseline')
+        backup=None
         if old is not None:
-            backup='.account-baseline-backup-'+secrets.token_hex(16)
+            backup='.account-baseline-auto-backup-'+secrets.token_hex(16)
             os.link(name,backup,src_dir_fd=fd,dst_dir_fd=fd,follow_symlinks=False)
             copied=os.stat(backup,dir_fd=fd,follow_symlinks=False)
             if (copied.st_dev,copied.st_ino)!=(old.st_dev,old.st_ino): raise ValueError('old baseline changed')
@@ -104,6 +105,7 @@ def publish(directory, raw, group):
             os.fsync(file)
         finally: os.close(file)
         os.replace(temp,name,src_dir_fd=fd,dst_dir_fd=fd); os.fsync(fd)
+        if backup is not None: helper.prune_backups(fd,'.account-baseline-auto-backup-',0,1024,backup)
     finally: os.close(fd)
 
 
@@ -133,7 +135,7 @@ def run_locked(fd,helper,renewal):
             (renewal is not None and renewal[1]()!=identity) or
             helper.read_private(helper.CREDENTIALS,16384)!=credentials_raw or helper.read_private(CONFIG,16384)!=config_raw or
             helper.closure_digest()!=config['sourceDigest'] or read_baseline(helper)!=raw): raise ValueError('state changed')
-    publish(DESTINATION.parent,result.stdout,linked[4])
+    publish(DESTINATION.parent,result.stdout,linked[4],helper)
     if bridge.verify_lock(fd)!=identity or (renewal is not None and renewal[1]()!=identity): raise ValueError('lock changed')
 
 
