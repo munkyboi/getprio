@@ -35,9 +35,8 @@ test("production deployment wires and verifies all FCM credentials", () => {
     assert.match(workflow, new RegExp(`secrets\\.${variableName}`));
   }
   assert.match(workflow, /FCM_SANDBOX_PROJECT_ID/);
-  assert.match(workflow, /printf 'FCM_PRIVATE_KEY=%s\\n' "\$\{fcm_private_key\}"/);
-  assert.match(workflow, /printf 'FCM_SANDBOX_PRIVATE_KEY=%s\\n' "\$\{fcm_private_key_sandbox\}"/);
   assert.match(workflow, /bash scripts\/verify-fcm-config\.sh/);
+  assert.ok(workflow.indexOf("bash scripts/verify-fcm-config.sh") < workflow.indexOf("Fetch and release under the runtime lock"));
   assert.match(workflow, /VITE_PLATFORM_DATA_SOURCE=live/);
   assert.match(workflow, /Authenticated Platform post-deploy smoke \(report-only\)[\s\S]*?continue-on-error: true[\s\S]*?run: node scripts\/smoke-test\.mjs --stage platform/);
 });

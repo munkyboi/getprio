@@ -37,6 +37,17 @@ jobs:
         run: |
           npm ci --include=dev --bin-links=true --ignore-scripts
           npm ci --prefix platform-dashboard-shadcn --include=dev --bin-links=true --ignore-scripts
+          bash scripts/verify-build-tools.sh
+
+      - name: Verify Firebase configuration
+        env:
+          FCM_PROJECT_ID: ${{ secrets.FCM_PROJECT_ID }}
+          FCM_CLIENT_EMAIL: ${{ secrets.FCM_CLIENT_EMAIL }}
+          FCM_PRIVATE_KEY: ${{ secrets.FCM_PRIVATE_KEY }}
+          FCM_SANDBOX_PROJECT_ID: ${{ secrets.FCM_SANDBOX_PROJECT_ID }}
+          FCM_SANDBOX_CLIENT_EMAIL: ${{ secrets.FCM_SANDBOX_CLIENT_EMAIL }}
+          FCM_SANDBOX_PRIVATE_KEY: ${{ secrets.FCM_SANDBOX_PRIVATE_KEY }}
+        run: bash scripts/verify-fcm-config.sh
 
       - name: Build and fingerprint static bundle
         id: static_bundle
