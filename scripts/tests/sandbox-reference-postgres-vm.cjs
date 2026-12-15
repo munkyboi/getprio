@@ -15,12 +15,12 @@ const boundary=async()=>true;
     rootIdentity:{dev:String(root.dev),ino:String(root.ino)},sandboxClusterFingerprint:'2'.repeat(64),productionClusterFingerprint:'3'.repeat(64),
     verifyBoundary:boundary,attest:async evidence=>{attested=evidence.operationId==='1'.repeat(64) && evidence.pid>0 && !!evidence.startTime;return attested;},
     run:async ({admin,connectTarget,referenceClusterFingerprint})=>{
-      if (!attested) throw Error('Missing synthetic attestation');
+      if (!attested) throw new Error('Missing synthetic attestation');
       return buildSandboxReference({admin,connectTarget,referenceClusterFingerprint,
         sandboxClusterFingerprint:'2'.repeat(64),productionClusterFingerprint:'3'.repeat(64),
         release:'a'.repeat(40),sourceDigest:'b'.repeat(64),libraryHashes:{btree_gist:'c'.repeat(64),plpgsql:'d'.repeat(64)},
         verifyBoundary:boundary,persistMarker:async()=>{fs.writeFileSync(path.join(base,'pending'),'synthetic',{flag:'wx',mode:0o600});marked=true;return true;}});
     }});
-  if (!attested || !marked || result.safeToClear!==false || result.pendingReview!==true || !/^[a-f0-9]{64}$/.test(result.schemaHash)) throw Error('Invalid result');
+  if (!attested || !marked || result.safeToClear!==false || result.pendingReview!==true || !/^[a-f0-9]{64}$/.test(result.schemaHash)) throw new Error('Invalid result');
   fs.writeFileSync(path.join(base,'result'),'PASS\n',{flag:'wx',mode:0o600});
 })().catch(()=>{fs.writeFileSync(path.join(base,'result'),'FAIL\n',{flag:'wx',mode:0o600});process.exitCode=1;});

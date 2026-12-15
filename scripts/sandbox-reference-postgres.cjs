@@ -5,6 +5,7 @@
 const fs=require('node:fs');
 const {spawn}=require('node:child_process');
 const {createHash}=require('node:crypto');
+const {createRequire}=require('node:module');
 const identity=require('./sandbox-reference-pg-identity.cjs');
 const BASE='/var/lib/getprio-reference';
 const DATA=BASE+'/data';
@@ -43,9 +44,9 @@ function runBinary(executable,args,timeoutMs=30000) {
   return new Promise((resolve,reject)=>{
     const child=spawn(executable,args,{env:ENV,stdio:['ignore','pipe','ignore'],shell:false}); let data=Buffer.alloc(0); let done=false;
     const timer=setTimeout(()=>finish(new Error('Reference command timed out')),timeoutMs);
-    function finish(error) { if(done)return;done=true;clearTimeout(timer);child.unref();if(error)reject(error);else resolve(data.toString('utf8')); }
+    function finish(error) { if(done) { return; } done=true;clearTimeout(timer);child.unref();if(error)reject(error);else resolve(data.toString('utf8')); }
     child.on('error',finish);
-    child.stdout.on('data',chunk=>{if(data.length+chunk.length>65536)return finish(new Error('Reference command output too large'));data=Buffer.concat([data,chunk]);});
+    child.stdout.on('data',chunk=>{if(data.length+chunk.length>65536) { return finish(new Error('Reference command output too large')); }data=Buffer.concat([data,chunk]);});
     child.on('close',code=>finish(code===0?null:new Error('Reference command failed')));
   });
 }
@@ -55,7 +56,9 @@ function controlId(output) {
   return matches[0][1];
 }
 function fixedClient(database) {
-  const {Client}=require('/opt/getprio/node_modules/pg');
+  const load=createRequire('/opt/getprio/package.json');
+  if (load.resolve('pg')!=='/opt/getprio/node_modules/pg/lib/index.js') throw new Error('Invalid reference client');
+  const {Client}=load('pg');
   return new Client({host:'127.0.0.1',port:PORT,user:'getprio_reference',database,ssl:false,
     connectionTimeoutMillis:1000,statement_timeout:10000,query_timeout:11000});
 }
@@ -81,7 +84,7 @@ async function readyServer(server,uid,gid,deadline) {
 }
 async function startReferencePostgres({operationId,uid,gid,rootIdentity,sandboxClusterFingerprint,productionClusterFingerprint,
   verifyBoundary,attest,run}={}) {
-  let admin;
+  let admin; let result; let failed=false;
   try {
     if (typeof operationId!=='string' || !HEX.test(operationId) || !Number.isSafeInteger(uid) || uid<=0 ||
         !Number.isSafeInteger(gid) || gid<=0 || process.getuid()!==uid || process.getgid()!==gid ||
@@ -114,17 +117,18 @@ async function startReferencePostgres({operationId,uid,gid,rootIdentity,sandboxC
       end:()=>bounded(()=>client.end(),3000)
     });
     const connectTarget=async name=>{
-      if(name!=='getprio_sandbox')throw new Error('Invalid reference target');
+      if(name!=='getprio_sandbox') { throw new Error('Invalid reference target'); }
       await guard();const client=fixedClient(name);
       try { await client.connect();await guard();return guarded(client); }
       catch(error) { try { await bounded(()=>client.end(),3000); } catch {} throw error; }
     };
-    const result=await bounded(()=>run({admin:guarded(admin),connectTarget,referenceClusterFingerprint}),90000);
+    result=await bounded(()=>run({admin:guarded(admin),connectTarget,referenceClusterFingerprint}),90000);
     identity.verifyPostgres(server.pid,uid,gid,startTime); await sqlIdentity(admin,systemId);
     if (!await boundary()) throw new Error('Reference boundary changed');
-    return result;
-  } catch { throw new Error('Sandbox reference PostgreSQL unavailable; retain pending state.'); }
-  finally { if(admin) { try { await bounded(()=>admin.end(),3000); } catch { throw new Error('Sandbox reference PostgreSQL unavailable; retain pending state.'); } } }
+  } catch { failed=true; }
+  finally { if(admin) { try { await bounded(()=>admin.end(),3000); } catch { failed=true; } } }
+  if (failed) throw new Error('Sandbox reference PostgreSQL unavailable; retain pending state.');
+  return result;
 }
 if (require.main===module) { process.stderr.write('Sandbox reference PostgreSQL is held until its authenticated caller is installed.\n'); process.exitCode=1; }
 module.exports={startReferencePostgres,controlId};

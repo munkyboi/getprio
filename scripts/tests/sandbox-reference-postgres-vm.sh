@@ -22,7 +22,7 @@ python3 - "$source_dir" "$dir/base" <<'PY'
 import pathlib,sys
 root=pathlib.Path(sys.argv[1]); base=sys.argv[2]
 p=root/'scripts/sandbox-reference-postgres.cjs'; s=p.read_text()
-for old,new in [("const BASE='/var/lib/getprio-reference';",f"const BASE='{base}';"),("const PG='/usr/lib/postgresql/16/bin/';","const PG='/usr/lib/postgresql/18/bin/';"),("require('/opt/getprio/node_modules/pg')","require('/usr/share/nodejs/pg')")]:
+for old,new in [("const BASE='/var/lib/getprio-reference';",f"const BASE='{base}';"),("const PG='/usr/lib/postgresql/16/bin/';","const PG='/usr/lib/postgresql/18/bin/';"),("createRequire('/opt/getprio/package.json')","createRequire('/usr/share/nodejs/pg/package.json')"),("/opt/getprio/node_modules/pg/lib/index.js","/usr/share/nodejs/pg/lib/index.js")]:
     if s.count(old)!=1: raise SystemExit('unexpected adaptation')
     s=s.replace(old,new)
 p.write_text(s)
