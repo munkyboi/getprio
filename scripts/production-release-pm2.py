@@ -54,8 +54,8 @@ class ProductionPM2:
     def _lock(self):
         verify_inherited_lock(self.fd)
 
-    def snapshot_digest(self):
-        """Hash PM2's inherited string environment; this is not live app config."""
+    def inherited_environment(self):
+        """Read PM2's inherited string environment; this is not live app config."""
         self._lock()
         result = subprocess.run(base.pm2_command(self.pm2, ['jlist']), env=base.pm2_environment(),
                                 stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
@@ -73,7 +73,29 @@ class ProductionPM2:
         env = meta.get('env')
         if not isinstance(env, dict) or any(not isinstance(k, str) for k in env):
             raise RuntimeError('PM2 environment unavailable')
-        strings = {key: value for key, value in env.items() if isinstance(value, str)}
+        return {key: value for key, value in env.items() if isinstance(value, str)}
+
+    def current_revision(self):
+        revision = self.inherited_environment().get('DEPLOY_SHA')
+        if not isinstance(revision, str) or not re.fullmatch(r'[a-f0-9]{40}', revision):
+            raise RuntimeError('existing PM2 revision unavailable')
+        return revision
+
+    def capture_ready_revision(self):
+        inherited = self.inherited_environment()
+        if inherited.get('PM2_HOME') != str(base.PRODUCTION_PM2_HOME) or any(
+                key in ('NODE_OPTIONS', 'NODE_PATH') or key.startswith(('LD_', 'DYLD_')) for key in inherited):
+            raise RuntimeError('unsafe PM2 environment')
+        revision = self.current_revision()
+        _, pid = base.verify_pm2(self.pm2, base.PRODUCTION_ROOT, EXECUTABLE, ARGUMENTS)
+        base.validate_listener(base.PRODUCTION_HEALTH_URL, pid)
+        if not base.healthy(base.PRODUCTION_HEALTH_URL, timeout=2, expected_sha=revision):
+            raise RuntimeError('current PM2 revision not verified by health')
+        return revision
+
+    def snapshot_digest(self):
+        strings = self.inherited_environment()
+        strings.pop('DEPLOY_SHA', None)
         encoded = json.dumps(strings, sort_keys=True, separators=(',', ':'), ensure_ascii=True).encode()
         return hashlib.sha256(encoded).hexdigest()
 
@@ -107,15 +129,24 @@ class ProductionPM2:
                               pid, base.PRODUCTION_HEALTH_URL)
         self.stopped = True
 
-    def start_and_verify(self):
+    def start_and_verify(self, revision):
         self._lock()
-        if not self.stopped:
+        if not self.stopped or not isinstance(revision, str) or not re.fullmatch(r'[a-f0-9]{40}', revision):
             raise RuntimeError('API was not verified stopped')
+        inherited = self.inherited_environment()
+        if any(k in ('NODE_OPTIONS', 'NODE_PATH') or k.startswith(('LD_', 'DYLD_')) for k in inherited):
+            raise RuntimeError('unsafe PM2 environment')
+        inherited['DEPLOY_SHA'] = revision
+        inherited['PM2_HOME'] = str(base.PRODUCTION_PM2_HOME)
         # Once the restart RPC is issued the previous stopped proof is stale,
         # including if the RPC times out or the daemon continues asynchronously.
         self.stopped = False
         self.pid = None
-        base.run_pm2(self.pm2, ['restart', 'getprio-api'])
+        result = subprocess.run(base.pm2_command(self.pm2, ['restart', 'getprio-api', '--update-env']),
+                                env=inherited, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL, timeout=60)
+        if result.returncode:
+            raise RuntimeError('PM2 command failed; outcome may be uncertain')
         deadline = time.monotonic() + 30
         while True:
             try:
@@ -132,7 +163,7 @@ class ProductionPM2:
 
     def ready(self, revision):
         self._lock()
-        if self.stopped or self.pid is None or revision not in ('candidate', 'old'):
+        if self.stopped or self.pid is None or not isinstance(revision, str) or not re.fullmatch(r'[a-f0-9]{40}', revision):
             raise ValueError('valid running state required')
         deadline = time.monotonic() + 30
         while time.monotonic() < deadline:
@@ -140,10 +171,7 @@ class ProductionPM2:
             if pid != self.pid:
                 raise RuntimeError('API identity changed')
             base.validate_listener(base.PRODUCTION_HEALTH_URL, pid)
-            # Plain PM2 restart retains its existing DEPLOY_SHA. The caller must
-            # separately verify the checkout; the health response establishes
-            # readiness, not loaded-build identity.
-            if base.healthy(base.PRODUCTION_HEALTH_URL, timeout=2):
+            if self.current_revision() == revision and base.healthy(base.PRODUCTION_HEALTH_URL, timeout=2, expected_sha=revision):
                 return True
             time.sleep(.2)
         return False

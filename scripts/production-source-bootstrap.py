@@ -13,7 +13,7 @@ import types
 
 LOCK = pathlib.Path('/root/getprio-runtime-lock')
 ROOT = pathlib.Path('/var/www/getprio')
-RECOVERY_SHA256 = '422ba0f661b34a1c99acecf3bb6c176fff7643b3baab05533ce4537a0e9fe966'
+RECOVERY_SHA256 = 'cf2fe67c26485564eaa35a0aa6115acd06f30248bfac382db44a889909ac6cca'
 BUNDLE_SHA256 = '3a9385e3bcb30ae3f86c6f55ed6ab8eb2ce54c56b1e354a0cbbbcf9cc40239bb'
 MAX_BUNDLE = 32 * 1024 * 1024
 

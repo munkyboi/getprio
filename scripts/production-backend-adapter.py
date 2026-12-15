@@ -159,7 +159,7 @@ def _trusted_tree(path):
         raise ValueError('unsafe source tree')
 
 
-def prepare_fixture(root, candidate, state, runtime, *, validate_fixture):
+def prepare_fixture(root, candidate, state, runtime, *, target, validate_fixture):
     root = _fixture(root, validate_fixture)
     _backend(root)
     candidate, state = pathlib.Path(candidate), pathlib.Path(state)
@@ -170,12 +170,15 @@ def prepare_fixture(root, candidate, state, runtime, *, validate_fixture):
     _trusted_tree(source)
     _trusted_tree(candidate)
     old_hash, new_hash = base.tree_hash(source), base.tree_hash(candidate)
-    if old_hash == new_hash:
-        raise ValueError('candidate does not change source')
     if os.stat(source.parent).st_dev != os.stat(candidate.parent).st_dev:
         raise ValueError('cross-device source')
     config = _dotenv(root)
+    if not isinstance(target, str) or not re.fullmatch(r'[a-f0-9]{40}', target):
+        raise ValueError('target revision required')
+    original_revision = runtime.capture_ready_revision()
     baseline = runtime.snapshot_digest()
+    if runtime.current_revision() != original_revision:
+        raise ValueError('runtime revision changed during preparation')
     if not isinstance(baseline, str) or len(baseline) != 64:
         raise ValueError('runtime snapshot unavailable')
     base.sync_tree(candidate)
@@ -187,6 +190,7 @@ def prepare_fixture(root, candidate, state, runtime, *, validate_fixture):
         os.fsync(backend_fd)
     finally: os.close(backend_fd)
     manifest = json.dumps({'old': old_hash, 'new': new_hash, 'dotenv': config,
+                           'originalRevision': original_revision, 'target': target,
                            'runtime': baseline, 'candidate': str(candidate)},
                           sort_keys=True, separators=(',', ':')).encode()
     _write_state(state, MANIFEST, manifest)
@@ -198,7 +202,8 @@ def _verify_before(root, source, candidate, manifest, runtime):
     _trusted_tree(source)
     _trusted_tree(candidate)
     if (base.tree_hash(source) != manifest['old'] or base.tree_hash(candidate) != manifest['new'] or
-            _dotenv(root) != manifest['dotenv'] or runtime.snapshot_digest() != manifest['runtime']):
+            _dotenv(root) != manifest['dotenv'] or runtime.snapshot_digest() != manifest['runtime'] or
+            runtime.current_revision() != manifest['originalRevision']):
         raise ValueError('before-image drift')
 
 
@@ -227,12 +232,11 @@ def apply_fixture(root, state, anchor, runtime, *, validate_fixture):
     _move(state, 'src', 'old-src', target_state=True)
     _move(state, candidate.name, 'src')
     _phase(state, 'start-intent')
-    runtime.start_and_verify()
-    # A plain PM2 restart must retain the inherited environment that was
-    # authenticated before the swap; an uncertain result retains pending state.
-    if _dotenv(root) != manifest['dotenv'] or runtime.snapshot_digest() != manifest['runtime']:
+    runtime.start_and_verify(manifest['target'])
+    if (_dotenv(root) != manifest['dotenv'] or runtime.snapshot_digest() != manifest['runtime'] or
+            runtime.current_revision() != manifest['target']):
         raise RuntimeError('post-restart configuration changed; retain pending state')
-    if runtime.ready('candidate'):
+    if runtime.ready(manifest['target']):
         _phase(state, 'complete')
         return 'released'
     _phase(state, 'rollback-stop-intent')
@@ -244,8 +248,8 @@ def apply_fixture(root, state, anchor, runtime, *, validate_fixture):
     _phase(state, 'rollback-swap-intent')
     _move(state, 'src', 'failed-src', target_state=True)
     _move(state, 'old-src', 'src', source_state=True)
-    runtime.start_and_verify()
-    if not runtime.ready('old') or runtime.snapshot_digest() != manifest['runtime']:
+    runtime.start_and_verify(manifest['originalRevision'])
+    if not runtime.ready(manifest['originalRevision']) or runtime.snapshot_digest() != manifest['runtime']:
         raise RuntimeError('restored runtime unverified')
     _phase(state, 'recovered')
     return 'recovered'
@@ -268,7 +272,7 @@ def verify_recovered(root, state, anchor, runtime, runtime_module):
     _trusted_tree(source)
     _, runtime.pid = base.verify_pm2(runtime.pm2, root, runtime_module.EXECUTABLE, runtime_module.ARGUMENTS)
     if (base.tree_hash(source) != manifest['old'] or _dotenv(root) != manifest['dotenv'] or
-            runtime.snapshot_digest() != manifest['runtime'] or not runtime.ready('old')):
+            runtime.snapshot_digest() != manifest['runtime'] or not runtime.ready(manifest['originalRevision'])):
         raise ValueError('recovered state unverified')
     return 'verified'
 
@@ -293,7 +297,7 @@ def _read_request():
     if len(raw) > 2048:
         raise ValueError('request too large')
     request = json.loads(raw, object_pairs_hook=_unique_pairs)
-    if not isinstance(request, dict) or set(request) not in ({'operation', 'state'}, {'operation', 'state', 'anchor'}):
+    if not isinstance(request, dict) or set(request) not in ({'operation', 'state', 'target'}, {'operation', 'state', 'anchor'}):
         raise ValueError('invalid request')
     operation, raw_state = request['operation'], request['state']
     match = re.fullmatch(r'/var/www/getprio/backend/\.release-state\.([a-f0-9]{24})', raw_state) if isinstance(raw_state, str) else None
@@ -306,17 +310,21 @@ def _read_request():
     if not _valid_anchor(operation, anchor):
         raise ValueError('invalid anchor')
     state = pathlib.Path('/var/www/getprio/backend') / ('.release-state.' + ident)
-    return operation, state, ident, anchor
+    target = request.get('target')
+    if operation == 'prepare':
+        if not isinstance(target, str) or not re.fullmatch(r'[a-f0-9]{40}', target): raise ValueError('invalid target')
+    elif target is not None: raise ValueError('invalid target')
+    return operation, state, ident, anchor, target
 
 
 def main():
-    operation, state, ident, anchor = _read_request()
+    operation, state, ident, anchor, target = _read_request()
     root = pathlib.Path('/var/www/getprio')
     runtime_module, fd = _production_guard(root)
     runtime = runtime_module.ProductionPM2(fd)
     if operation == 'prepare':
         candidate = root / 'backend' / ('.release-stage.' + ident)
-        result = prepare_fixture(root, candidate, state, runtime, validate_fixture=_production_guard)
+        result = prepare_fixture(root, candidate, state, runtime, target=target, validate_fixture=_production_guard)
     elif operation == 'apply':
         result = apply_fixture(root, state, anchor, runtime, validate_fixture=_production_guard)
     else:

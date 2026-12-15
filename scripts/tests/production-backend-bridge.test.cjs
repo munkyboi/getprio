@@ -28,3 +28,14 @@ test('invalid input, timeout and unrecognized response fail closed', () => {
   assert.throws(() => invoke('apply', { id, anchor, lockFd: 5 }, () => ({ error: new Error('timeout') })), /outcome uncertain/);
   assert.throws(() => invoke('apply', { id, anchor, lockFd: 5 }, () => ({ status: 0, stdout: 'unexpected\n' })), /Invalid backend response/);
 });
+test('prepare binds the validated target revision', () => {
+  const target = 'c'.repeat(40);
+  let request;
+  assert.equal(invoke('prepare', { id, lockFd: 5, target }, (_bin, _args, options) => {
+    request = JSON.parse(options.input);
+    return { status: 0, stdout: anchor + '\n' };
+  }), anchor);
+  assert.equal(request.target, target);
+  assert.throws(() => invoke('prepare', { id, lockFd: 5 }), /Invalid backend request/);
+  assert.throws(() => invoke('apply', { id, lockFd: 5, anchor, target }), /Invalid backend request/);
+});

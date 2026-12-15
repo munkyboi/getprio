@@ -15,13 +15,17 @@ class Runtime:
     def __init__(self, fail_candidate=False):
         self.stopped = False
         self.fail_candidate = fail_candidate
+        self.revision = '1' * 40
 
     def snapshot_digest(self): return 'a' * 64
+    def current_revision(self): return self.revision
+    def capture_ready_revision(self): return self.current_revision()
     def stop_and_verify(self): self.stopped = True
-    def start_and_verify(self):
+    def start_and_verify(self, revision):
         if not self.stopped: raise AssertionError('start without stop')
         self.stopped = False
-    def ready(self, which): return not (which == 'candidate' and self.fail_candidate)
+        self.revision = revision
+    def ready(self, which): return not (which == '2' * 40 and self.fail_candidate)
 
 
 class BackendAdapter(unittest.TestCase):
@@ -43,7 +47,7 @@ class BackendAdapter(unittest.TestCase):
 
     def tearDown(self): self.temp.cleanup()
     def validate(self, root): self.assertEqual(root, self.root)
-    def prepare(self): return adapter.prepare_fixture(self.root, self.candidate, self.state, self.runtime, validate_fixture=self.validate)
+    def prepare(self): return adapter.prepare_fixture(self.root, self.candidate, self.state, self.runtime, target='2' * 40, validate_fixture=self.validate)
     def apply(self, anchor): return adapter.apply_fixture(self.root, self.state, anchor, self.runtime, validate_fixture=self.validate)
 
     def test_success_preserves_config_and_retains_before_image(self):
@@ -52,6 +56,62 @@ class BackendAdapter(unittest.TestCase):
         self.assertEqual((self.source / 'app.js').read_text(), 'new source')
         self.assertEqual((self.state / 'old-src/app.js').read_text(), 'old source')
         self.assertEqual((self.backend / '.env.local').read_text(), 'GOOGLE_CLIENT_SECRET=synthetic\n')
+        self.assertEqual(self.runtime.revision, '2' * 40)
+
+    def test_missing_original_revision_refused_before_state_or_stop(self):
+        self.runtime.current_revision = mock.Mock(side_effect=RuntimeError('existing PM2 revision unavailable'))
+        with self.assertRaisesRegex(RuntimeError, 'revision unavailable'): self.prepare()
+        self.assertFalse(self.state.exists())
+        self.assertFalse(self.runtime.stopped)
+
+    def test_unhealthy_original_revision_refused_before_state_or_stop(self):
+        self.runtime.capture_ready_revision = mock.Mock(side_effect=RuntimeError('current PM2 revision not verified by health'))
+        with self.assertRaisesRegex(RuntimeError, 'not verified by health'): self.prepare()
+        self.assertFalse(self.state.exists())
+        self.assertFalse(self.runtime.stopped)
+
+    def test_unchanged_source_can_advance_revision_with_before_image(self):
+        (self.candidate / 'app.js').write_text('old source')
+        anchor = self.prepare()
+        self.assertEqual(self.apply(anchor), 'released')
+        self.assertEqual((self.source / 'app.js').read_text(), 'old source')
+        self.assertEqual((self.state / 'old-src/app.js').read_text(), 'old source')
+        self.assertEqual(self.runtime.revision, '2' * 40)
+
+    def test_unchanged_source_readiness_failure_restores_revision(self):
+        (self.candidate / 'app.js').write_text('old source')
+        self.runtime.fail_candidate = True
+        anchor = self.prepare()
+        self.assertEqual(self.apply(anchor), 'recovered')
+        self.assertEqual((self.source / 'app.js').read_text(), 'old source')
+        self.assertEqual(self.runtime.revision, '1' * 40)
+
+    def test_unchanged_source_interrupted_swap_retains_anchored_state(self):
+        (self.candidate / 'app.js').write_text('old source')
+        anchor = self.prepare()
+        real_move = adapter._move
+        calls = []
+        def interrupt_second(*args, **kwargs):
+            calls.append(args)
+            if len(calls) == 2: raise OSError('synthetic interruption')
+            return real_move(*args, **kwargs)
+        with mock.patch.object(adapter, '_move', side_effect=interrupt_second):
+            with self.assertRaisesRegex(OSError, 'interruption'): self.apply(anchor)
+        self.assertTrue((self.state / 'phase-swap-intent').exists())
+        self.assertEqual((self.state / 'old-src/app.js').read_text(), 'old source')
+        self.assertFalse(self.source.exists())
+        self.assertFalse((self.state / 'phase-complete').exists())
+        self.assertTrue(self.runtime.stopped)
+
+    def test_unchanged_source_restart_uncertainty_retains_both_trees(self):
+        (self.candidate / 'app.js').write_text('old source')
+        anchor = self.prepare()
+        self.runtime.start_and_verify = mock.Mock(side_effect=TimeoutError('synthetic unknown restart'))
+        with self.assertRaisesRegex(TimeoutError, 'unknown restart'): self.apply(anchor)
+        self.assertTrue((self.state / 'phase-start-intent').exists())
+        self.assertEqual((self.state / 'old-src/app.js').read_text(), 'old source')
+        self.assertEqual((self.source / 'app.js').read_text(), 'old source')
+        self.assertFalse((self.state / 'phase-complete').exists())
 
     def test_known_readiness_failure_restores_old_source(self):
         self.runtime.fail_candidate = True
@@ -60,6 +120,7 @@ class BackendAdapter(unittest.TestCase):
         self.assertEqual((self.source / 'app.js').read_text(), 'old source')
         self.assertEqual((self.state / 'failed-src/app.js').read_text(), 'new source')
         self.assertFalse(self.runtime.stopped)
+        self.assertEqual(self.runtime.revision, '1' * 40)
 
     def test_drift_refuses_before_runtime_stop(self):
         anchor = self.prepare()
@@ -71,8 +132,8 @@ class BackendAdapter(unittest.TestCase):
     def test_post_restart_environment_drift_retains_uncertain_state(self):
         anchor = self.prepare()
         original_start = self.runtime.start_and_verify
-        def start_with_drift():
-            original_start()
+        def start_with_drift(revision):
+            original_start(revision)
             self.runtime.snapshot_digest = lambda: 'b' * 64
         self.runtime.start_and_verify = start_with_drift
         with self.assertRaisesRegex(RuntimeError, 'post-restart configuration changed'):
@@ -128,14 +189,14 @@ class BackendAdapter(unittest.TestCase):
                 guard.assert_not_called()
 
     def test_cli_reconstructs_fixed_state_from_valid_identifier(self):
-        raw = b'{"operation":"prepare","state":"/var/www/getprio/backend/.release-state.0123456789abcdef01234567"}'
+        raw = b'{"operation":"prepare","state":"/var/www/getprio/backend/.release-state.0123456789abcdef01234567","target":"2222222222222222222222222222222222222222"}'
         with mock.patch.object(adapter.sys, 'stdin', io.TextIOWrapper(io.BytesIO(raw))):
-            operation, state, ident, anchor = adapter._read_request()
-        self.assertEqual((operation, ident, anchor), ('prepare', '0123456789abcdef01234567', None))
+            operation, state, ident, anchor, target = adapter._read_request()
+        self.assertEqual((operation, ident, anchor, target), ('prepare', '0123456789abcdef01234567', None, '2' * 40))
         self.assertEqual(state, pathlib.Path('/var/www/getprio/backend/.release-state.' + ident))
 
     def test_cli_dispatches_fixed_prepare_without_secrets_in_response(self):
-        raw = b'{"operation":"prepare","state":"/var/www/getprio/backend/.release-state.aaaaaaaaaaaaaaaaaaaaaaaa"}'
+        raw = b'{"operation":"prepare","state":"/var/www/getprio/backend/.release-state.aaaaaaaaaaaaaaaaaaaaaaaa","target":"2222222222222222222222222222222222222222"}'
         module = mock.Mock()
         with mock.patch.object(adapter.sys, 'stdin', io.TextIOWrapper(io.BytesIO(raw))), \
              mock.patch.object(adapter, '_production_guard', return_value=(module, 5)), \

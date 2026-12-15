@@ -186,7 +186,8 @@ def trusted_executable(candidate):
 
 
 def pm2_command(binary, args):
-    if args not in (['jlist'], ['stop', 'getprio-api'], ['restart', 'getprio-api']):
+    if args not in (['jlist'], ['stop', 'getprio-api'], ['restart', 'getprio-api'],
+                    ['restart', 'getprio-api', '--update-env']):
         raise RuntimeError('unsupported PM2 operation')
     if os.geteuid() == 0:
         # Resolve the fixed production executable at the point of use: a
