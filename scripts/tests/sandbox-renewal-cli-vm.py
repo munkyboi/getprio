@@ -32,6 +32,6 @@ for key,text in modules.items():
 entry=scripts/'getprio-sandbox-renewal-caller.py'; entry.write_text(caller); entry.chmod(0o600)
 result=subprocess.run(['/usr/bin/python3','-I',str(entry),'--writers-independently-frozen','--existing-pending'],
                       stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=30)
-if result.returncode or not (output/'pair-ran').exists() or (control/'operation.pending').exists():
-    raise AssertionError('synthetic fixed-path CLI refused')
-print('PASS: direct isolated fixed-path CLI with synthetic pinned modules and real flock.')
+if result.returncode==0 or not (output/'pair-ran').exists() or not (control/'operation.pending').exists():
+    raise AssertionError('synthetic fixed-path CLI failed to hold pending')
+print('PASS: direct fixed-path CLI holds pending without a recovery audit.')

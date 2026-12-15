@@ -90,7 +90,7 @@ def prepare(fd,modules,helper,bridge,recovery,credentials,accept_old):
     return evidence, renewal, operation_id, verify
 
 
-def run(fd,modules):
+def run(fd,modules,authorize_completion=None):
     helper=modules['baseline']; account=modules['account']; checkpoint=modules['checkpoint']
     bridge=helper.load_bridge_helper(); recovery=helper.load_pinned_helper(helper.RECOVERY_HELPER,helper.RECOVERY_HELPER_SHA256)
     credentials_raw=helper.read_private(helper.CREDENTIALS,16384); credentials=json.loads(credentials_raw)
@@ -111,6 +111,10 @@ def run(fd,modules):
         raw=account.read_baseline(helper); helper.validate_result(raw,config['release'],int(time.time()*1000),credentials)
         account.validate_account(read_role(helper,account.DESTINATION),json.loads(raw),config['roleFingerprint'],int(time.time()*1000))
         return renewal is None or bool(renewal[1]())
+    # The existing recovery child explicitly reports safeToClear=false. A
+    # separately authenticated audit must authorize clearing this marker.
+    if not callable(authorize_completion) or authorize_completion(fd,evidence,renewal) is not True:
+        raise ValueError('sandbox recovery completion remains unverified')
     checkpoint.complete(fd,CONTROL,verify,accept_complete,evidence,operation_id=operation_id)
 
 

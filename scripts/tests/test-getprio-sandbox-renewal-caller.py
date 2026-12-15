@@ -51,8 +51,13 @@ class CallerTest(unittest.TestCase):
         modules,events=self.fixture()
         with patch.object(caller.os.path,'lexists',return_value=True), patch.object(caller,'lock_only',return_value=(1,2)), \
              patch.object(caller,'read_role',return_value=b'role'):
-            caller.run(7,modules)
+            caller.run(7,modules,authorize_completion=lambda *_:True)
         self.assertEqual(events,['pair','base verified','account verified','completed'])
+    def test_successful_publish_does_not_clear_without_recovery_audit(self):
+        modules,events=self.fixture()
+        with patch.object(caller.os.path,'lexists',return_value=True), patch.object(caller,'lock_only',return_value=(1,2)):
+            with self.assertRaises(ValueError): caller.run(7,modules)
+        self.assertEqual(events,['pair'])
     def test_failure_never_completes_pending_operation(self):
         modules,events=self.fixture(fail=True)
         with patch.object(caller.os.path,'lexists',return_value=True), patch.object(caller,'lock_only',return_value=(1,2)):

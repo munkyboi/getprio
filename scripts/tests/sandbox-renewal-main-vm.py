@@ -21,12 +21,20 @@ caller.load=load_verified
 directory=helper.DESTINATION.parent
 legacy=[directory/('.baseline-backup-'+'a'*32),directory/('.account-baseline-backup-'+'b'*32)]
 for path in legacy: path.write_bytes(b'preserve synthetic legacy'); path.chmod(0o600)
+completed=[]; original_pair=modules['pair'].publish_pair
+def record_pair(*args):
+    original_pair(*args); completed.append(True)
+modules['pair'].publish_pair=record_pair
 with base['patch'].object(helper.grp,'getgrgid',return_value=SimpleNamespace(gr_name='getprio-sandbox-control')), \
      base['patch'].object(helper.pwd,'getpwnam',return_value=base['account']), \
      base['patch'].object(subprocess,'run',side_effect=base['fixture_run']):
-    caller.main()
-if (fixture['fixture']['control']/'operation.pending').exists(): raise AssertionError('main left pending marker')
+    try: caller.main()
+    except ValueError as error:
+        if str(error)!='sandbox recovery completion remains unverified': raise
+    else: raise AssertionError('main cleared marker without recovery audit')
+if completed!=[True]: raise AssertionError('publishers did not both complete')
+if not (fixture['fixture']['control']/'operation.pending').exists(): raise AssertionError('main lost pending marker')
 if any(path.read_bytes()!=b'preserve synthetic legacy' for path in legacy): raise AssertionError('legacy backup changed')
 if len(list(directory.glob('.baseline-auto-backup-*')))>1 or len(list(directory.glob('.account-baseline-auto-backup-*')))>1:
     raise AssertionError('tagged backup retention failed')
-print('PASS: authenticated main with real pinned module reads and synthetic runtime adapters; retained',root)
+print('PASS: main reads pinned modules and holds pending without recovery audit; retained',root)
