@@ -35,6 +35,16 @@ def ready(channel, event, deadline, verify_boundary):
                 return
 
 
+def frame_size(data, expected):
+    if expected is None and len(data) >= 4:
+        expected = int.from_bytes(data[:4], 'big')
+        if expected > LIMIT:
+            raise ValueError('Reference attestation too large')
+    if expected is not None and len(data) > expected + 4:
+        raise ValueError('Unexpected reference attestation data')
+    return expected
+
+
 def read_request(channel, deadline, verify_boundary):
     data = bytearray()
     expected = None
@@ -46,12 +56,7 @@ def read_request(channel, deadline, verify_boundary):
                 raise ValueError('Invalid reference attestation frame')
             return bytes(data[4:])
         data.extend(part)
-        if expected is None and len(data) >= 4:
-            expected = int.from_bytes(data[:4], 'big')
-            if expected > LIMIT:
-                raise ValueError('Reference attestation too large')
-        if expected is not None and len(data) > expected + 4:
-            raise ValueError('Unexpected reference attestation data')
+        expected = frame_size(data, expected)
 
 
 def approve(channel, operation_id, verify_boundary, verify_server, timeout=10):

@@ -28,7 +28,7 @@ function startTime(pid) {
 function verifyStatus(pid, uid, gid) {
   const lines = readBounded(`/proc/${pid}/status`).split('\n');
   const field = name => { const matches=lines.filter(line=>line.startsWith(`${name}:`));
-    if (matches.length !== 1) throw new Error('Invalid reference process'); return matches[0].split(':')[1].trim(); };
+    if (matches.length !== 1) { throw new Error('Invalid reference process'); } return matches[0].split(':')[1].trim(); };
   const matchesIds = (name, value) => { const ids=field(name).split(/\s+/); return ids.length === 4 && ids.every(id=>id === String(value)); };
   if (field('Pid') !== String(pid) || !matchesIds('Uid',uid) || !matchesIds('Gid',gid) || field('Groups') !== '' ||
       ['CapInh','CapPrm','CapEff','CapBnd','CapAmb'].some(name=>!/^0+$/.test(field(name))) || field('NoNewPrivs') !== '1') {
@@ -58,7 +58,7 @@ function verifyListener(pid) {
   const expected = `socket:[${matches[0][9]}]`;
   const owned = fs.readdirSync(`/proc/${pid}/fd`).some(fd=>{
     try { return fs.readlinkSync(`/proc/${pid}/fd/${fd}`) === expected; }
-    catch (error) { if (error.code === 'ENOENT') return false; throw error; }
+    catch (error) { if (error.code === 'ENOENT') { return false; } throw error; }
   });
   if (!owned) throw new Error('Invalid reference listener');
 }
