@@ -1,4 +1,5 @@
 import importlib.util
+import hashlib
 import json
 import os
 import pathlib
@@ -12,6 +13,12 @@ setup=importlib.util.module_from_spec(spec); spec.loader.exec_module(setup)
 
 
 class ServiceSetupTest(unittest.TestCase):
+    def test_pins_match_repository_units_and_helper(self):
+        root=pathlib.Path(__file__).parents[2]
+        self.assertEqual(hashlib.sha256((root/'scripts/getprio-sandbox-baseline-operator.py').read_bytes()).hexdigest(),setup.HELPER_SHA256)
+        for name,digest in setup.UNIT_HASHES.items():
+            self.assertEqual(hashlib.sha256((root/'deploy/systemd'/name).read_bytes()).hexdigest(),digest)
+
     def manifest(self):
         api={name:(name+'x'*40) for name in setup.SECRET_KEYS}
         api.update({'DATABASE_URL':'postgres://getprio_sandbox_login:synthetic@127.0.0.1:55432/getprio_sandbox',
@@ -48,7 +55,6 @@ class ServiceSetupTest(unittest.TestCase):
             root=pathlib.Path(directory); unit=root/'deploy/systemd'; unit.mkdir(parents=True)
             names=['one.service','two.service']; contents={name:name.encode() for name in names}
             for name,data in contents.items(): (unit/name).write_bytes(data)
-            import hashlib
             hashes={name:hashlib.sha256(data).hexdigest() for name,data in contents.items()}
             value=self.manifest(); raw=json.dumps(value).encode(); credentials={'release':value['release'],'sourceDigest':value['sourceDigest']}
             bridge=SimpleNamespace(verify_lock=lambda _:(1,2,3,4)); linked=({},b'provision',b'accounts',b'runtime',123)
