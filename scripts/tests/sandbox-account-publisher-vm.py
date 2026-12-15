@@ -41,7 +41,7 @@ with base['patch'].object(helper.grp,'getgrgid',return_value=base['SimpleNamespa
         publisher.CONFIG.write_bytes(json.dumps(config).encode())
 result=json.loads(publisher.DESTINATION.read_bytes())
 if result['roleId']!=role or not base['pending'].exists(): raise AssertionError('invalid publication')
-backups=list(publisher.DESTINATION.parent.glob('.account-baseline-backup-*'))
+backups=list(publisher.DESTINATION.parent.glob('.account-baseline-auto-backup-*'))
 if len(backups)!=1 or backups[0].read_bytes()!=b'old synthetic baseline': raise AssertionError('backup missing')
 for user,allowed in ((base['account'],True),(base['unrelated'],False)):
     response=base['actual_run'](['/usr/bin/setpriv','--reuid',str(user.pw_uid),'--regid',str(user.pw_gid),

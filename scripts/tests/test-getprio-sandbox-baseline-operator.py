@@ -39,8 +39,28 @@ class BaselineOperator(unittest.TestCase):
             target.write_bytes(b'prior'); target.chmod(0o600)
             operator.publish(directory, b'new', owner=os.getuid())
             self.assertEqual(target.read_bytes(), b'new')
-            backups = list(pathlib.Path(directory).glob('.baseline-backup-*'))
+            backups = list(pathlib.Path(directory).glob('.baseline-auto-backup-*'))
             self.assertEqual(len(backups), 1); self.assertEqual(backups[0].read_bytes(), b'prior')
+
+    def test_repeated_publication_retains_only_immediately_previous_backup(self):
+        with tempfile.TemporaryDirectory(prefix='sandbox-publisher-retention-') as directory:
+            target=pathlib.Path(directory)/'sandbox-isolation-baseline.json'
+            target.write_bytes(b'first'); target.chmod(0o600)
+            unrelated=pathlib.Path(directory)/'.baseline-auto-backup-unrelated'; unrelated.write_bytes(b'keep')
+            legacy=pathlib.Path(directory)/('.baseline-backup-'+'f'*32); legacy.write_bytes(b'legacy'); legacy.chmod(0o600)
+            operator.publish(directory,b'second',owner=os.getuid())
+            operator.publish(directory,b'third',owner=os.getuid())
+            backups=[p for p in pathlib.Path(directory).glob('.baseline-auto-backup-*') if p!=unrelated]
+            self.assertEqual(len(backups),1); self.assertEqual(backups[0].read_bytes(),b'second')
+            self.assertEqual(unrelated.read_bytes(),b'keep'); self.assertEqual(legacy.read_bytes(),b'legacy')
+            self.assertEqual(target.read_bytes(),b'third')
+
+    def test_unsafe_owned_looking_backup_is_preserved_and_refused(self):
+        with tempfile.TemporaryDirectory(prefix='sandbox-publisher-retention-') as directory:
+            target=pathlib.Path(directory)/'sandbox-isolation-baseline.json'; target.write_bytes(b'prior'); target.chmod(0o600)
+            unsafe=pathlib.Path(directory)/('.baseline-auto-backup-'+'a'*32); unsafe.symlink_to(target)
+            with self.assertRaises(ValueError): operator.publish(directory,b'new',owner=os.getuid())
+            self.assertTrue(unsafe.is_symlink()); self.assertEqual(target.read_bytes(),b'new')
 
     def test_group_publication_is_readable_without_write_access(self):
         with tempfile.TemporaryDirectory(prefix='sandbox-publisher-group-') as directory:
