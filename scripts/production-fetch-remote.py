@@ -10,7 +10,7 @@ import sys
 
 HERE = pathlib.Path(__file__).resolve().parent
 FETCH_SHA = '7dbf24403c08d130453555203b6fd457abf1cedc42bec9805b64db471c1e0e4d'
-SOURCE_SHA = '702c4e88a9526186c79f36043063b9fea2324e7b6029e19d50e5c7a3e55db9ca'
+SOURCE_SHA = '10e9a1015be0afdfe3debd07bd017da09c35f3a0b89c061e1e0dc7afb038792d'
 
 
 def generate(args, directory=HERE):

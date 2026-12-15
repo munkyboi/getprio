@@ -21,10 +21,10 @@ import tempfile
 
 HOST = '167.71.210.149'
 FINGERPRINT = 'SHA256:+KJhms/JRby5FCWLE6E51OR03rSaHA9NcOB4lIydQPE'
-RECEIVER_SHA256 = '7d78751ee282f2f8d052b3654e557349a5faf6454f3c7a77633ba4b66ed4d818'
-SOURCE_BOOTSTRAP_SHA256 = '702c4e88a9526186c79f36043063b9fea2324e7b6029e19d50e5c7a3e55db9ca'
-BASELINE_RECOVERY_SHA256 = 'a611501f092c0dbb747d9bdf21b50e6e0e1703411a2e0c0819e7c2187adbcbb7'
-BASELINE_BOOTSTRAP_SHA256 = 'd2829559ab40300049cf07a0b2b9856f8a9c9562528132e3c072da90205a9952'
+RECEIVER_SHA256 = 'f7da5eab4cea844d1f5e0d641c3b4379d94fc696aab94adc135d85cc9027131e'
+SOURCE_BOOTSTRAP_SHA256 = '10e9a1015be0afdfe3debd07bd017da09c35f3a0b89c061e1e0dc7afb038792d'
+BASELINE_RECOVERY_SHA256 = '2673d1fc728dfeb457f6790fda3af9801fb63a8e286727056b6f307ef81f1d5e'
+BASELINE_BOOTSTRAP_SHA256 = '4839c562d06ad858682011858b1926f908e58327c6f3f3583bf41b7ef7716fc9'
 BASELINE_INITIALIZER_SHA256 = '9307ffe6e7218f54846337d5e121ee13a4d4341e74082300bc89f1d3a9e7d400'
 SOURCE_BUNDLE_SHA256 = '3a9385e3bcb30ae3f86c6f55ed6ab8eb2ce54c56b1e354a0cbbbcf9cc40239bb'
 KEY = pathlib.Path.home() / '.ssh/getprio_do_deploy'
@@ -107,7 +107,7 @@ def verified(file,digest,limit):
     finally: os.close(fd)
 verified(pathlib.Path('/etc/machine-id'),'a1644e17f16f3cb9b6ee4de5b90a0132ddb461137949c9493d3168d5ce489e94',128)
 verified(lock/'getprio-runtime-lock.py','632931590d559211a09e040824ee66bb658229d976da98023834e93c52c33caf',1048576)
-verified(stage/'production-host-install.py','dee5724142ba8d1b7ebfadd7ab7a6a648c5fd8031b8ae229c1ee468d7ba87543',4194304)
+verified(stage/'production-host-install.py','d1f9bddb91f39be829e7b3de279d4b9153f61ecefff06d1e47165b5bab1851ae',4194304)
 os.execv('/usr/bin/python3',['/usr/bin/python3','-I',str(lock/'getprio-runtime-lock.py'),'--lock-file',str(lock/'writer.lock'),'--timeout','5','--','/usr/bin/python3','-I',str(stage/'production-host-install.py')])"""
 
 
