@@ -1,0 +1,45 @@
+name: Production Platform smoke
+
+on:
+  workflow_dispatch:
+    inputs:
+      expected_sha:
+        description: Full deployed commit SHA
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: production-deploy
+  cancel-in-progress: false
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    environment:
+      name: production
+    steps:
+      - name: Checkout smoke runner
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Verify deployed revision and Platform access
+        env:
+          PLATFORM_SMOKE_EMAIL: ${{ secrets.PLATFORM_SMOKE_EMAIL }}
+          PLATFORM_SMOKE_PASSWORD: ${{ secrets.PLATFORM_SMOKE_PASSWORD }}
+          PLATFORM_SMOKE_TOTP_SECRET: ${{ secrets.PLATFORM_SMOKE_TOTP_SECRET }}
+          PLATFORM_RELEASE_EVIDENCE_SECRET: ${{ secrets.PLATFORM_RELEASE_EVIDENCE_SECRET }}
+          SMOKE_EXPECTED_DEPLOY_SHA: ${{ inputs.expected_sha }}
+          SMOKE_API_URL: https://api.getprio.online/api
+          SMOKE_PLATFORM_URL: https://platform.getprio.online
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF" == refs/heads/main && "$SMOKE_EXPECTED_DEPLOY_SHA" =~ ^[a-f0-9]{40}$ ]] || exit 1
+          node scripts/smoke-test.mjs --stage platform
