@@ -1,3 +1,4 @@
+import hashlib
 import importlib.util
 import io
 import os
@@ -7,6 +8,7 @@ import sys
 import tarfile
 import tempfile
 import unittest
+from unittest import mock
 
 path = pathlib.Path(__file__).resolve().parents[1] / 'production-host-delivery.py'
 spec = importlib.util.spec_from_file_location('host_delivery', path)
@@ -60,6 +62,23 @@ class DeliveryTests(unittest.TestCase):
         self.assertIn('production-host-install.py', module.INSTALL_BOOTSTRAP)
         self.assertIn('getprio-runtime-lock.py', module.INSTALL_BOOTSTRAP)
         self.assertIn('dee5724142ba8d1b7ebfadd7ab7a6a648c5fd8031b8ae229c1ee468d7ba87543', module.INSTALL_BOOTSTRAP)
+
+    def test_source_action_pins_code_and_bundle_before_transport(self):
+        root = pathlib.Path(self.temp.name); bootstrap = root / 'production-source-bootstrap.py'; bundle = root / 'bundle'
+        bootstrap.write_bytes(b'synthetic code'); bootstrap.chmod(0o600); bundle.write_bytes(b'synthetic bundle'); bundle.chmod(0o600)
+        calls = []
+        def runner(args, **kwargs):
+            calls.append((args, kwargs))
+            if args[0].endswith('ssh-keyscan'): return subprocess.CompletedProcess(args, 0, b'fixture-key\n')
+            if args[0].endswith('ssh-keygen'): return subprocess.CompletedProcess(args, 0, ('256 ' + module.FINGERPRINT + ' fixture\n').encode())
+            return subprocess.CompletedProcess(args, 0, b'Observed source baseline verified\n')
+        with mock.patch.object(module, 'SOURCE_BOOTSTRAP_SHA256', hashlib.sha256(bootstrap.read_bytes()).hexdigest()), \
+             mock.patch.object(module, 'SOURCE_BUNDLE_SHA256', hashlib.sha256(bundle.read_bytes()).hexdigest()):
+            module.initialize_source(root, bundle, self.key, runner)
+            self.assertEqual(calls[-1][1]['input'], b'synthetic bundle')
+            bundle.write_bytes(b'tampered')
+            with self.assertRaisesRegex(ValueError, 'bundle mismatch'): module.initialize_source(root, bundle, self.key, runner)
+            self.assertEqual(len(calls), 3)
 
     def test_bad_host_key_stops_before_ssh(self):
         calls = []
