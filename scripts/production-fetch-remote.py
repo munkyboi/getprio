@@ -14,7 +14,7 @@ SOURCE_SHA = '702c4e88a9526186c79f36043063b9fea2324e7b6029e19d50e5c7a3e55db9ca'
 
 
 def generate(args, directory=HERE):
-    if len(args) != 5 or not re.fullmatch(r'[a-f0-9]{24}', args[0]) or not re.fullmatch(r'[a-f0-9]{40}', args[1]) or not re.fullmatch(r'[a-f0-9]{64}', args[2]) or not re.fullmatch(r'[1-9][0-9]{0,9}', args[3]) or int(args[3]) > 512 * 1024 * 1024 or not re.fullmatch(r'[a-f0-9]{64}', args[4]): raise ValueError('invalid request')
+    if len(args) != 5 or not re.fullmatch(r'[a-f0-9]{24}', args[0]) or not re.fullmatch(r'[a-f0-9]{40}', args[1]) or not re.fullmatch(r'[a-f0-9]{64}', args[2]) or not re.fullmatch(r'[1-9]\d{0,9}', args[3], re.ASCII) or int(args[3]) > 512 * 1024 * 1024 or not re.fullmatch(r'[a-f0-9]{64}', args[4]): raise ValueError('invalid request')
     spec = importlib.util.spec_from_file_location('host_delivery', directory / 'production-host-delivery.py')
     delivery = importlib.util.module_from_spec(spec); spec.loader.exec_module(delivery)
     fetch = delivery.read_file(directory / 'production-fetch-release.py', os.getuid())

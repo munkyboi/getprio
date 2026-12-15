@@ -25,7 +25,7 @@ class RemoteTests(unittest.TestCase):
         self.assertIn(repr(ARGS), outer)
 
     def test_invalid_request_rejected(self):
-        for args in (ARGS[:-1], ['x'] + ARGS[1:], ARGS[:3] + ['0'] + ARGS[4:], ARGS[:3] + ['536870913'] + ARGS[4:]):
+        for args in (ARGS[:-1], ['x'] + ARGS[1:], ARGS[:3] + ['0'] + ARGS[4:], ARGS[:3] + ['1١'] + ARGS[4:], ARGS[:3] + ['536870913'] + ARGS[4:]):
             with self.assertRaisesRegex(ValueError, 'invalid request'): module.generate(args)
 
     def test_program_tamper_rejected(self):
