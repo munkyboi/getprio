@@ -23,6 +23,8 @@ on:
       - 'scripts/production-baseline-recovery.py'
       - 'scripts/tests/test-production-baseline-recovery.py'
       - 'scripts/production-fetch-release.py'
+      - 'scripts/production-fetch-remote.py'
+      - 'scripts/tests/test-production-fetch-remote.py'
       - 'scripts/tests/test-production-fetch-release.py'
       - 'scripts/tests/production-baseline-initialize.test.cjs'
       - 'scripts/tests/test-production-baseline-bootstrap.py'
@@ -56,7 +58,6 @@ on:
       - 'scripts/tests/production-static-transaction.test.cjs'
       - 'scripts/tests/test-production-static-stage.py'
       - 'scripts/tests/test-production-source-stage.py'
-      - '.github/workflows/deploy-digitalocean.yml'
       - 'scripts/production-schema-check.cjs'
       - 'scripts/production-stage-verifier.py'
       - 'scripts/tests/production-schema-check.test.cjs'
@@ -98,6 +99,7 @@ jobs:
           python3 scripts/tests/test-production-baseline-bootstrap.py
           python3 scripts/tests/test-production-baseline-recovery.py
           python3 scripts/tests/test-production-fetch-release.py
+          python3 scripts/tests/test-production-fetch-remote.py
           node --test scripts/tests/production-baseline-initialize.test.cjs
           python3 scripts/tests/test-production-source-install-recovery.py
           python3 scripts/tests/test-production-backend-adapter.py
