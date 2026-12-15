@@ -48,7 +48,7 @@ async function handleFrame(bytes, { operationId, admin, connectTarget, persistMa
     if (await verifyBoundary() !== true) throw new Error('Invalid reference boundary');
     const after = await admin.query(IDENTITY);
     const final = after?.rows?.length === 1 ? after.rows[0] : null;
-    if (!result || result.safeToClear !== false || result.pendingReview !== true || !final ||
+    if (result?.safeToClear !== false || result.pendingReview !== true || !final ||
         final.cluster_id !== row.cluster_id || final.database_id !== row.database_id ||
         final.database_name !== row.database_name || final.replica !== false || await verifyBoundary() !== true) throw new Error('Invalid reference result');
     const reply = Buffer.from(JSON.stringify({ operationId, result }));
