@@ -18,6 +18,10 @@ on:
       - 'scripts/production-host-stage.py'
       - 'scripts/production-host-delivery.py'
       - 'scripts/production-source-bootstrap.py'
+      - 'scripts/production-baseline-initialize.cjs'
+      - 'scripts/production-baseline-bootstrap.py'
+      - 'scripts/tests/production-baseline-initialize.test.cjs'
+      - 'scripts/tests/test-production-baseline-bootstrap.py'
       - 'scripts/production-source-install-recovery.py'
       - 'scripts/production-release-request.cjs'
       - 'scripts/production-static-artifact.cjs'
@@ -87,6 +91,8 @@ jobs:
           python3 scripts/tests/test-production-host-stage.py
           python3 scripts/tests/test-production-host-delivery.py
           python3 scripts/tests/test-production-source-bootstrap.py
+          python3 scripts/tests/test-production-baseline-bootstrap.py
+          node --test scripts/tests/production-baseline-initialize.test.cjs
           python3 scripts/tests/test-production-source-install-recovery.py
           python3 scripts/tests/test-production-backend-adapter.py
           python3 scripts/tests/test-production-static-stage.py

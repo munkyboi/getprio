@@ -23,6 +23,8 @@ HOST = '167.71.210.149'
 FINGERPRINT = 'SHA256:+KJhms/JRby5FCWLE6E51OR03rSaHA9NcOB4lIydQPE'
 RECEIVER_SHA256 = '7d78751ee282f2f8d052b3654e557349a5faf6454f3c7a77633ba4b66ed4d818'
 SOURCE_BOOTSTRAP_SHA256 = '702c4e88a9526186c79f36043063b9fea2324e7b6029e19d50e5c7a3e55db9ca'
+BASELINE_BOOTSTRAP_SHA256 = '7ae958371caab355502f6e40e36779b06eb6a1e93613c3f5cf51163563794b38'
+BASELINE_INITIALIZER_SHA256 = 'c577737edeaff74f318cb5bfad337a282ef1398edc6b424b4bd60ef4fa41d5a9'
 SOURCE_BUNDLE_SHA256 = '3a9385e3bcb30ae3f86c6f55ed6ab8eb2ce54c56b1e354a0cbbbcf9cc40239bb'
 KEY = pathlib.Path.home() / '.ssh/getprio_do_deploy'
 MAX_FILE = 4 * 1024 * 1024
@@ -63,7 +65,7 @@ def prepare(directory, owner):
     return receiver, payload.getvalue()
 
 
-def transport(remote, payload, key, expected, runner=subprocess.run):
+def transport(remote, payload, key, expected, runner=subprocess.run, timeout=120):
     read_file(key, os.getuid(), private=True)
     if str(ipaddress.ip_address(HOST)) != HOST: raise ValueError('invalid host')
     scan = runner(['/usr/bin/ssh-keyscan', '-T', '5', '-t', 'ed25519', HOST], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=8, check=True, env=CLEAN_ENV).stdout
@@ -80,7 +82,7 @@ def transport(remote, payload, key, expected, runner=subprocess.run):
             view = view[count:]
         os.close(fd); fd = -1
         command = ['/usr/bin/ssh', '-F', '/dev/null', '-o', 'BatchMode=yes', '-o', 'ClearAllForwardings=yes', '-o', 'ForwardAgent=no', '-o', 'ForwardX11=no', '-o', 'IdentityAgent=none', '-o', 'ProxyCommand=none', '-o', 'ProxyJump=none', '-o', 'PermitLocalCommand=no', '-o', 'CanonicalizeHostname=no', '-o', 'GlobalKnownHostsFile=/dev/null', '-o', 'ConnectTimeout=8', '-o', 'ServerAliveInterval=10', '-o', 'ServerAliveCountMax=3', '-o', 'IdentitiesOnly=yes', '-o', 'StrictHostKeyChecking=yes', '-o', 'UserKnownHostsFile=' + name, '-i', str(key), 'root@' + HOST, remote]
-        result = runner(command, input=payload, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=120, check=True, env=CLEAN_ENV)
+        result = runner(command, input=payload, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=timeout, check=True, env=CLEAN_ENV)
         if result.stdout != expected: raise ValueError('unexpected staging response')
     finally:
         if fd >= 0: os.close(fd)
@@ -134,6 +136,20 @@ def initialize_source(directory, data, key, runner=subprocess.run):
     transport(remote_python(program), data, key, b'Observed source baseline verified\n', runner)
 
 
+def initialize_baselines(directory, key, runner=subprocess.run):
+    bootstrap = read_file(directory / 'production-baseline-bootstrap.py', os.getuid())
+    initializer = read_file(directory / 'production-baseline-initialize.cjs', os.getuid())
+    if hashlib.sha256(bootstrap).hexdigest() != BASELINE_BOOTSTRAP_SHA256 or hashlib.sha256(initializer).hexdigest() != BASELINE_INITIALIZER_SHA256:
+        raise ValueError('baseline program mismatch')
+    encoded = base64.b64encode(bootstrap).decode('ascii')
+    expression = "import base64;exec(compile(base64.b64decode('" + encoded + "'),'<baseline-bootstrap>','exec'))"
+    old = "os.execv('/usr/bin/python3',['/usr/bin/python3','-I',str(lock/'getprio-runtime-lock.py'),'--lock-file',str(lock/'writer.lock'),'--timeout','5','--','/usr/bin/python3','-I',str(stage/'production-host-install.py')])"
+    new = "os.execv('/usr/bin/python3',['/usr/bin/python3','-I',str(lock/'getprio-runtime-lock.py'),'--lock-file',str(lock/'writer.lock'),'--timeout','5','--','/usr/bin/python3','-I','-c'," + repr(expression) + "])"
+    if INSTALL_BOOTSTRAP.count(old) != 1: raise ValueError('bootstrap template mismatch')
+    program = INSTALL_BOOTSTRAP.replace(old, new).encode('ascii')
+    transport(remote_python(program), initializer, key, b'Baselines verified\n', runner, timeout=360)
+
+
 def main():
     if sys.argv[1:] == ['--stage']:
         receiver, payload = prepare(pathlib.Path(__file__).resolve().parent, os.getuid())
@@ -145,6 +161,9 @@ def main():
     elif sys.argv[1:] == ['--source']:
         initialize_source(pathlib.Path(__file__).resolve().parent, sys.stdin.buffer.read(MAX_FILE + 1), KEY)
         print('Observed source baseline verified')
+    elif sys.argv[1:] == ['--baselines']:
+        initialize_baselines(pathlib.Path(__file__).resolve().parent, KEY)
+        print('Baselines verified')
     else:
         raise ValueError('explicit action required')
 

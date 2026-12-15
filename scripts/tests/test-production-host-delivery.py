@@ -91,6 +91,25 @@ class DeliveryTests(unittest.TestCase):
             module.main()
         self.assertEqual(initialize.call_args.args[1], payload[:module.MAX_FILE + 1])
 
+    def test_baselines_action_pins_both_programs_before_ssh(self):
+        root = pathlib.Path(self.temp.name)
+        bootstrap = root / 'production-baseline-bootstrap.py'; bootstrap.write_bytes(b'bootstrap'); bootstrap.chmod(0o600)
+        initializer = root / 'production-baseline-initialize.cjs'; initializer.write_bytes(b'initializer'); initializer.chmod(0o600)
+        calls = []
+        def runner(args, **kwargs):
+            calls.append((args, kwargs))
+            if args[0].endswith('ssh-keyscan'): return subprocess.CompletedProcess(args, 0, b'fixture-key\n')
+            if args[0].endswith('ssh-keygen'): return subprocess.CompletedProcess(args, 0, ('256 ' + module.FINGERPRINT + ' fixture\n').encode())
+            return subprocess.CompletedProcess(args, 0, b'Baselines verified\n')
+        with mock.patch.object(module, 'BASELINE_BOOTSTRAP_SHA256', hashlib.sha256(b'bootstrap').hexdigest()), \
+             mock.patch.object(module, 'BASELINE_INITIALIZER_SHA256', hashlib.sha256(b'initializer').hexdigest()):
+            module.initialize_baselines(root, self.key, runner)
+            self.assertEqual(calls[-1][1]['input'], b'initializer')
+            self.assertEqual(calls[-1][1]['timeout'], 360)
+            initializer.write_bytes(b'tampered')
+            with self.assertRaisesRegex(ValueError, 'program mismatch'): module.initialize_baselines(root, self.key, runner)
+            self.assertEqual(len(calls), 3)
+
     def test_bad_host_key_stops_before_ssh(self):
         calls = []
         def runner(args, **kwargs):
