@@ -27,16 +27,20 @@ class LoaderTest(unittest.TestCase):
 
     def test_tampered_missing_and_extra_files_refuse(self):
         value = payload(); value['files']['caller'] = base64.b64encode(b'foreign').decode()
-        with self.assertRaises(ValueError): loader.validate_payload(json.dumps(value).encode())
+        raw = json.dumps(value).encode()
+        with self.assertRaises(ValueError): loader.validate_payload(raw)
         value = payload(); del value['files']['caller']
-        with self.assertRaises(ValueError): loader.validate_payload(json.dumps(value).encode())
+        raw = json.dumps(value).encode()
+        with self.assertRaises(ValueError): loader.validate_payload(raw)
         value = payload(); value['files']['foreign'] = ''
-        with self.assertRaises(ValueError): loader.validate_payload(json.dumps(value).encode())
+        raw = json.dumps(value).encode()
+        with self.assertRaises(ValueError): loader.validate_payload(raw)
 
     def test_duplicate_keys_and_invalid_id_refuse(self):
         with self.assertRaises(ValueError): loader.validate_payload(b'{"id":"a","id":"b"}')
         value = payload(); value['id'] = 'x' * 24
-        with self.assertRaises(ValueError): loader.validate_payload(json.dumps(value).encode())
+        raw = json.dumps(value).encode()
+        with self.assertRaises(ValueError): loader.validate_payload(raw)
 
     def test_child_timeout_and_exited_leader_are_uncertain(self):
         import os
@@ -45,7 +49,7 @@ class LoaderTest(unittest.TestCase):
         if not node: self.skipTest('node unavailable')
         fd = os.open('/dev/null', os.O_RDONLY)
         try:
-            with self.assertRaises(TimeoutError):
+            with self.assertRaises(loader.subprocess.TimeoutExpired):
                 loader.run_node(b'', fd, node=node, source='setTimeout(()=>{},5000)', timeout=0.1)
             # An exiting leader with a surviving same-group child must refuse.
             code = "require('child_process').spawn(process.execPath,['-e','setTimeout(()=>{},300)'],{stdio:'ignore'}).unref()"
@@ -66,7 +70,7 @@ class LoaderTest(unittest.TestCase):
         child = MagicMock(); child.pid = 12345; child.returncode = None
         child.communicate.side_effect = [OSError('broken'), (None, None)]
         with patch.object(loader.subprocess, 'Popen', return_value=child), patch.object(loader.os, 'killpg') as kill:
-            with self.assertRaisesRegex(RuntimeError, 'interrupted'): loader.run_node(b'', 3)
+            with self.assertRaisesRegex(OSError, 'broken'): loader.run_node(b'', 3)
         kill.assert_called_once_with(12345, loader.signal.SIGKILL)
         self.assertEqual(child.communicate.call_count, 2)
 

@@ -91,19 +91,17 @@ def run_node(raw, fd, node='/usr/bin/node', source=NODE_SOURCE, timeout=300):
     env = {'PATH': '/usr/bin:/bin', 'HOME': '/root', 'GETPRIO_RUNTIME_LOCK_FD': str(fd)}
     process = subprocess.Popen([node, '-e', source], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
                                stderr=subprocess.DEVNULL, env=env, pass_fds=(fd,), start_new_session=True)
+    communicated = False
     try:
         process.communicate(input=raw, timeout=timeout)
-    except BaseException as error:
-        # The unreaped leader anchors its process group while it is signalled.
-        if process.returncode is None:
-            try: os.killpg(process.pid, signal.SIGKILL)
-            except ProcessLookupError: pass
-        try: process.communicate(timeout=10)
-        except BaseException as cleanup_error:
-            raise RuntimeError('uncertain descendants; inspect pending operation') from cleanup_error
-        if isinstance(error, subprocess.TimeoutExpired):
-            raise TimeoutError('upgrade timed out; inspect pending operation') from error
-        raise RuntimeError('upgrade interrupted; inspect pending operation') from error
+        communicated = True
+    finally:
+        if not communicated:
+            # The unreaped leader anchors its process group while signalled.
+            if process.returncode is None:
+                try: os.killpg(process.pid, signal.SIGKILL)
+                except ProcessLookupError: pass
+            process.communicate(timeout=10)
     if process.returncode != 0: raise ValueError('upgrade failed')
     try: os.killpg(process.pid, 0)
     except ProcessLookupError: return
