@@ -111,7 +111,7 @@ async function startReferencePostgres({operationId,uid,gid,rootIdentity,sandboxC
     if (!await boundary() || await bounded(()=>attest({operationId,pid:server.pid,startTime}),10000)!==true) throw new Error('Reference server unverified');
     identity.verifyPostgres(server.pid,uid,gid,startTime); await sqlIdentity(admin,systemId);
     if (!await boundary()) throw new Error('Reference boundary changed');
-    const guard=async()=>{if(!await boundary())throw new Error('Reference boundary changed');identity.verifyPostgres(server.pid,uid,gid,startTime);};
+    const guard=async()=>{if(!await boundary()) { throw new Error('Reference boundary changed'); } identity.verifyPostgres(server.pid,uid,gid,startTime);};
     const guarded=client=>({
       query:async(...args)=>{await guard();const value=await client.query(...args);await guard();return value;},
       end:()=>bounded(()=>client.end(),3000)
