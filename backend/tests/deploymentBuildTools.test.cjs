@@ -34,5 +34,6 @@ test("production deployment forces executable links and verifies tools before da
   assert.match(workflow, /npm ci --prefix platform-dashboard-shadcn --include=dev --bin-links=true/);
   const verification = workflow.indexOf("bash scripts/verify-build-tools.sh");
   assert.ok(verification > workflow.indexOf("npm ci --prefix platform-dashboard-shadcn"));
-  assert.ok(verification < workflow.indexOf("npm run db:migrate"));
+  assert.ok(verification < workflow.indexOf("Build and fingerprint static bundle"));
+  assert.ok(verification < workflow.indexOf("Fetch and release under the runtime lock"));
 });
