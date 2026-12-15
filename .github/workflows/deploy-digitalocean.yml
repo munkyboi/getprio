@@ -63,11 +63,6 @@ jobs:
           VITE_REBUILD_MARKETING=1 node scripts/release-bundle.mjs materialize "$stage" "$RELEASE_TARGET"
           node scripts/production-static-artifact.cjs "$stage" "$RELEASE_TARGET"
 
-      - name: Hold until locked transport and release are integrated
-        run: |
-          echo 'Protected staging transport and release activation remain incomplete.'
-          exit 1
-
       - name: Fetch and release under the runtime lock
         id: deploy-production
         env:
