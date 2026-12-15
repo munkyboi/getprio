@@ -74,7 +74,7 @@ test('rejects a lost boundary before returning a response', async()=>{
   const p = await pair();
   try {
     const done=serveSocket(p.socket,{operationId:'a'.repeat(64),dependencies:{verifyBoundary:async()=>false},
-      handle:async(bytes,options)=>{ if (!await options.verifyBoundary()) throw new Error('boundary'); return Buffer.from('reply'); }});
+      handle:async(bytes,options)=>{ if (!await options.verifyBoundary()) { throw new Error('boundary'); } return Buffer.from('reply'); }});
     p.client.end(frame(Buffer.from('request')));
     await assert.rejects(done,/retain pending/);
   } finally { p.close(); }

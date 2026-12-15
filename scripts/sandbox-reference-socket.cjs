@@ -4,7 +4,7 @@
 const { handleFrame, MAX_FRAME } = require('./sandbox-reference-child.cjs');
 
 function serveSocket(socket, { operationId, dependencies, timeoutMs = 30000, handle = handleFrame } = {}) {
-  if (!socket || socket.allowHalfOpen !== true || typeof socket.on !== 'function' || typeof socket.end !== 'function' ||
+  if (socket?.allowHalfOpen !== true || typeof socket.on !== 'function' || typeof socket.end !== 'function' ||
       !dependencies || typeof dependencies.verifyBoundary !== 'function' || typeof handle !== 'function' ||
       !Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 120000) {
     return Promise.reject(new Error('Sandbox reference socket unavailable.'));
