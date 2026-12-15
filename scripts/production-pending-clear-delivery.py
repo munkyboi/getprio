@@ -11,39 +11,121 @@ SOCKET='socket:['
 SYSTEMCTL='/usr/bin/systemctl'
 WATCHER_CHANGED='watcher interpreter changed'
 
+def verify_listener(proc,pid,procstat,root):
+    import os,pathlib,stat
+    sockpath=pathlib.Path('/root/.pm2/rpc.sock');sockinfo=sockpath.lstat()
+    if not stat.S_ISSOCK(sockinfo.st_mode) or sockinfo.st_uid!=0:raise ValueError('PM2 socket unavailable')
+    entries=[line.split() for line in pathlib.Path('/proc/net/unix').read_text().splitlines()[1:]]
+    sockets=[x[6] for x in entries if len(x)>=8 and x[7]==str(sockpath)]
+    if len(sockets)!=1:raise ValueError('PM2 socket identity unavailable')
+    def links(process):
+     result=[]
+     for item in (process/'fd').iterdir():
+      try:result.append(os.readlink(item))
+      except FileNotFoundError:pass
+     return result
+    if SOCKET+sockets[0]+']' not in links(proc):raise ValueError('PM2 socket owner mismatch')
+    inodes=[]
+    for net in ('/proc/net/tcp','/proc/net/tcp6'):
+     for line in pathlib.Path(net).read_text().splitlines()[1:]:
+      item=line.split()
+      if item[1].split(':')[1]=='1388' and item[3]=='0A':inodes.append(item[9])
+    if len(inodes)!=1:raise ValueError('listener unavailable')
+    listener=[]
+    for candidate in pathlib.Path(PROC).iterdir():
+     if not candidate.name.isdigit():continue
+     try:
+      if SOCKET+inodes[0]+']' in links(candidate):listener.append(candidate)
+     except (FileNotFoundError,ProcessLookupError):pass
+    if len(listener)!=1:raise ValueError('listener owner unavailable')
+    app=listener[0]; appstat=procstat(app);appstart=appstat[19]
+    if (app/'status').read_text().split('Uid:',1)[1].split()[0]!='0' or b'node' not in (app/'cmdline').read_bytes():raise ValueError('listener identity mismatch')
+    if os.path.realpath(app/'exe')!=os.path.realpath(NODE) or os.readlink(app/'cwd') not in (str(root),str(root/'backend')):raise ValueError('listener executable mismatch')
+    parent=int(appstat[1]);ancestors=set()
+    while parent>1 and parent not in ancestors:
+     ancestors.add(parent);parent=int(procstat(pathlib.Path(PROC)/str(parent))[1])
+    if pid not in ancestors:raise ValueError('listener ancestry mismatch')
+    return sockpath,sockinfo,sockets,inodes,app,appstart,links
+
+
+def verify_package_state(procstat,lock):
+    import hashlib,os,pathlib,stat,subprocess
+    for n in ('apt-daily.service','apt-daily-upgrade.service'):
+     r=subprocess.run([SYSTEMCTL,'is-active',n],stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=10,text=True)
+     if r.stdout.strip()!='inactive':raise ValueError('package service active')
+    for n in ('/var/lib/dpkg/lock','/var/lib/dpkg/lock-frontend','/var/lib/apt/lists/lock','/var/cache/apt/archives/lock'):
+     if subprocess.run(['/usr/bin/fuser',n],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=10).returncode!=1:raise ValueError('package lock active')
+    watcherfile=pathlib.Path('/usr/share/unattended-upgrades/unattended-upgrade-shutdown');wi=watcherfile.lstat()
+    if not stat.S_ISREG(wi.st_mode) or wi.st_uid!=0 or wi.st_mode&0o022:raise ValueError('unsafe watcher')
+    watcher_pid=subprocess.run([SYSTEMCTL,'show','unattended-upgrades.service','--property=MainPID','--value'],stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=10,text=True).stdout.strip()
+    if not watcher_pid.isdigit() or int(watcher_pid)<=1:raise ValueError('package watcher unavailable')
+    def watcher_exe(p):
+     f=os.open(p/'exe',os.O_RDONLY)
+     try:
+      item=os.fstat(f)
+      if not stat.S_ISREG(item.st_mode) or item.st_uid!=0 or item.st_mode&0o022 or item.st_size>134217728:raise ValueError('unsafe watcher interpreter')
+      h=hashlib.sha256();total=0
+      while True:
+       chunk=os.read(f,65536)
+       if not chunk:break
+       total+=len(chunk)
+       if total>item.st_size:raise ValueError(WATCHER_CHANGED)
+       h.update(chunk)
+      after=os.fstat(f)
+      if total!=item.st_size or (after.st_dev,after.st_ino,after.st_size)!=(item.st_dev,item.st_ino,item.st_size):raise ValueError(WATCHER_CHANGED)
+      if h.hexdigest()!='1643dacd9feaedc58f3cc581e4d22577dfe25c09b10282936186ccf0f2e61118':raise ValueError(WATCHER_CHANGED)
+      return (item.st_dev,item.st_ino)
+     finally:os.close(f)
+    watcher_seen=None;watcher_binary=None
+    for p in pathlib.Path(PROC).iterdir():
+     if not p.name.isdigit() or int(p.name) in (os.getpid(),os.getppid()):continue
+     try:
+      args=(p/'cmdline').read_bytes().split(b'\0');cmd=b' '.join(args)
+      watcher=(p.name==watcher_pid and [x for x in args if x]==[b'/usr/bin/python3',b'/usr/share/unattended-upgrades/unattended-upgrade-shutdown',b'--wait-for-signal'] and procstat(p)[0]=='S' and procstat(p)[1]=='1' and (p/'status').read_text().split('Uid:',1)[1].split()[0]=='0')
+      if watcher:watcher_seen=procstat(p)[19];watcher_binary=watcher_exe(p)
+      if not watcher and any(x in cmd for x in (b'apt-get',b'unattended-upgrade',b'/usr/bin/dpkg',b'production-fetch-release.py',b'production-release-command.cjs',b'production-upgrade-delivery.py')):raise ValueError('competing writer')
+     except (FileNotFoundError,ProcessLookupError):pass
+    if os.statvfs(lock).f_bavail*os.statvfs(lock).f_frsize < 1024**3:raise ValueError('insufficient space')
+    wp=pathlib.Path(PROC)/watcher_pid;wa=[x for x in (wp/'cmdline').read_bytes().split(b'\0') if x];ws=procstat(wp)
+    if watcher_seen is None or ws[19]!=watcher_seen or ws[0]!='S' or ws[1]!='1' or watcher_exe(wp)!=watcher_binary or wa!=[b'/usr/bin/python3',b'/usr/share/unattended-upgrades/unattended-upgrade-shutdown',b'--wait-for-signal'] or subprocess.run([SYSTEMCTL,'show','unattended-upgrades.service','--property=MainPID','--value'],stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=10,text=True).stdout.strip()!=watcher_pid:raise ValueError('package watcher changed')
+
+
+def read_verified(path,limit,private=False):
+    import os,stat
+    fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW)
+    try:
+     i=os.fstat(fd)
+     if not stat.S_ISREG(i.st_mode) or i.st_uid!=0 or i.st_nlink!=1 or i.st_mode&0o022 or (private and stat.S_IMODE(i.st_mode)!=0o600) or i.st_size>limit:raise ValueError('unsafe file')
+     with os.fdopen(os.dup(fd),'rb') as f:data=f.read(limit+1)
+     if len(data)!=i.st_size:raise ValueError('changed file')
+     return data
+    finally:os.close(fd)
+
+
 def verify_locked(fd, identifier, initializer):
     import fcntl,hashlib,importlib.util,json,os,pathlib,stat,subprocess,sys
     sys.dont_write_bytecode=True
     lock=pathlib.Path('/root/getprio-runtime-lock');stage=pathlib.Path('/root/getprio-host-stage');root=pathlib.Path('/var/www/getprio');target='2066773a7aeeaec0d671209df60b85045f09f3dc'
-    def read(path,limit,private=False):
-     fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW)
-     try:
-      i=os.fstat(fd)
-      if not stat.S_ISREG(i.st_mode) or i.st_uid!=0 or i.st_nlink!=1 or i.st_mode&0o022 or (private and stat.S_IMODE(i.st_mode)!=0o600) or i.st_size>limit:raise ValueError('unsafe file')
-      with os.fdopen(os.dup(fd),'rb') as f:data=f.read(limit+1)
-      if len(data)!=i.st_size:raise ValueError('changed file')
-      return data
-     finally:os.close(fd)
     for d in (pathlib.Path('/'),pathlib.Path('/root'),lock,stage,pathlib.Path('/var'),pathlib.Path('/var/www'),root):
      i=d.lstat()
      if not stat.S_ISDIR(i.st_mode) or i.st_uid!=0 or i.st_mode&(0o077 if d in (lock,stage) else 0o022):raise ValueError('unsafe directory')
-    if hashlib.sha256(read(pathlib.Path('/etc/machine-id'),128)).hexdigest()!='a1644e17f16f3cb9b6ee4de5b90a0132ddb461137949c9493d3168d5ce489e94':raise ValueError('host mismatch')
-    if hashlib.sha256(read(stage/'production-host-install.py',4194304)).hexdigest()!='dee5724142ba8d1b7ebfadd7ab7a6a648c5fd8031b8ae229c1ee468d7ba87543':raise ValueError('stage mismatch')
+    if hashlib.sha256(read_verified(pathlib.Path('/etc/machine-id'),128)).hexdigest()!='a1644e17f16f3cb9b6ee4de5b90a0132ddb461137949c9493d3168d5ce489e94':raise ValueError('host mismatch')
+    if hashlib.sha256(read_verified(stage/'production-host-install.py',4194304)).hexdigest()!='dee5724142ba8d1b7ebfadd7ab7a6a648c5fd8031b8ae229c1ee468d7ba87543':raise ValueError('stage mismatch')
     for name,digest in MANIFEST.items():
-     if hashlib.sha256(read(lock/name,4194304)).hexdigest()!=digest:raise ValueError('program mismatch')
-    if hashlib.sha256(read(lock/'getprio-runtime-lock.py',1048576)).hexdigest()!='632931590d559211a09e040824ee66bb658229d976da98023834e93c52c33caf':raise ValueError('wrapper mismatch')
-    if read(lock/'installation.complete',128,True)!=b'getprio-runtime-lock-v1\n' or os.path.lexists(lock/INSTALLATION_PENDING):raise ValueError('installation state')
-    pending=lock/'operation.pending';pending_info=pending.lstat();pending_data=read(pending,1024,True)
+     if hashlib.sha256(read_verified(lock/name,4194304)).hexdigest()!=digest:raise ValueError('program mismatch')
+    if hashlib.sha256(read_verified(lock/'getprio-runtime-lock.py',1048576)).hexdigest()!='632931590d559211a09e040824ee66bb658229d976da98023834e93c52c33caf':raise ValueError('wrapper mismatch')
+    if read_verified(lock/'installation.complete',128,True)!=b'getprio-runtime-lock-v1\n' or os.path.lexists(lock/INSTALLATION_PENDING):raise ValueError('installation state')
+    pending=lock/'operation.pending';pending_info=pending.lstat();pending_data=read_verified(pending,1024,True)
     if not pending_data:raise ValueError('pending unavailable')
     i=os.fstat(fd);n=(lock/'writer.lock').lstat()
     if not stat.S_ISREG(i.st_mode) or i.st_uid!=0 or i.st_nlink!=1 or stat.S_IMODE(i.st_mode)!=0o600 or (i.st_dev,i.st_ino)!=(64769,4933) or (i.st_dev,i.st_ino)!=(n.st_dev,n.st_ino):raise ValueError('lock mismatch')
-    if os.path.lexists(lock/INSTALLATION_PENDING) or (pending.lstat().st_dev,pending.lstat().st_ino)!=(pending_info.st_dev,pending_info.st_ino) or read(pending,1024,True)!=pending_data:raise ValueError('pending state changed')
-    if read(lock/'production-source-baseline.json',256,True)!=('{"commit":"'+target+'"}').encode():raise ValueError('source baseline mismatch')
-    runtime=read(lock/'production-runtime-baseline.json',67108864,True);database=json.loads(read(lock/'production-database-baseline.json',4096,True))
+    if os.path.lexists(lock/INSTALLATION_PENDING) or (pending.lstat().st_dev,pending.lstat().st_ino)!=(pending_info.st_dev,pending_info.st_ino) or read_verified(pending,1024,True)!=pending_data:raise ValueError('pending state changed')
+    if read_verified(lock/'production-source-baseline.json',256,True)!=('{"commit":"'+target+'"}').encode():raise ValueError('source baseline mismatch')
+    runtime=read_verified(lock/'production-runtime-baseline.json',67108864,True);database=json.loads(read_verified(lock/'production-database-baseline.json',4096,True))
     journal=lock/('upgrade.'+identifier);ji=journal.lstat()
     if not stat.S_ISDIR(ji.st_mode) or ji.st_uid!=0 or stat.S_IMODE(ji.st_mode)!=0o700:raise ValueError('unsafe journal')
-    anchor=read(journal/'caller-anchor',128,True);manifest_data=read(journal/'manifest.json',65536,True)
-    if len(anchor)!=65 or anchor[-1:]!=b'\n' or hashlib.sha256(manifest_data).hexdigest().encode()!=anchor[:-1] or read(journal/'recovered',128,True)!=b'verified\n' or os.path.lexists(journal/'complete'):raise ValueError('recovery evidence mismatch')
+    anchor=read_verified(journal/'caller-anchor',128,True);manifest_data=read_verified(journal/'manifest.json',65536,True)
+    if len(anchor)!=65 or anchor[-1:]!=b'\n' or hashlib.sha256(manifest_data).hexdigest().encode()!=anchor[:-1] or read_verified(journal/'recovered',128,True)!=b'verified\n' or os.path.lexists(journal/'complete'):raise ValueError('recovery evidence mismatch')
     manifest=json.loads(manifest_data)
     if hashlib.sha256(runtime).hexdigest()!=manifest.get('oldBaseline'):raise ValueError('old baseline mismatch')
     spec=importlib.util.spec_from_file_location('preflight_verifier',lock/'production-stage-verifier.py');v=importlib.util.module_from_spec(spec);spec.loader.exec_module(v)
@@ -51,46 +133,12 @@ def verify_locked(fd, identifier, initializer):
     node="const c=require('/root/getprio-runtime-lock/production-runtime-closure.cjs'),d=require('/root/getprio-runtime-lock/production-release-command.cjs');c.assertMatches(d.fixedRoots(),d.protectedRecords(),0,['backend','developer-portal','frontend','platform-dashboard'].map(n=>'/var/www/getprio/'+n))"
     env={'PATH':'/usr/bin:/bin','HOME':'/root','PM2_HOME':'/root/.pm2'}
     subprocess.run([NODE,'-e',node],env=env,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=150,check=True)
-    pid_data=read(pathlib.Path('/root/.pm2/pm2.pid'),64)
+    pid_data=read_verified(pathlib.Path('/root/.pm2/pm2.pid'),64)
     if not pid_data.strip().isdigit():raise ValueError('PM2 daemon unavailable')
     def procstat(path):return (path/'stat').read_text().rsplit(')',1)[1].split()
     pid=int(pid_data.strip());proc=pathlib.Path(PROC)/str(pid);before=procstat(proc)[19]
     if (proc/'status').read_text().split('Uid:',1)[1].split()[0]!='0' or b'PM2' not in (proc/'cmdline').read_bytes():raise ValueError('PM2 daemon mismatch')
-    def verify_listener():
-        sockpath=pathlib.Path('/root/.pm2/rpc.sock');sockinfo=sockpath.lstat()
-        if not stat.S_ISSOCK(sockinfo.st_mode) or sockinfo.st_uid!=0:raise ValueError('PM2 socket unavailable')
-        entries=[line.split() for line in pathlib.Path('/proc/net/unix').read_text().splitlines()[1:]]
-        sockets=[x[6] for x in entries if len(x)>=8 and x[7]==str(sockpath)]
-        if len(sockets)!=1:raise ValueError('PM2 socket identity unavailable')
-        def links(process):
-         result=[]
-         for item in (process/'fd').iterdir():
-          try:result.append(os.readlink(item))
-          except FileNotFoundError:pass
-         return result
-        if SOCKET+sockets[0]+']' not in links(proc):raise ValueError('PM2 socket owner mismatch')
-        inodes=[]
-        for net in ('/proc/net/tcp','/proc/net/tcp6'):
-         for line in pathlib.Path(net).read_text().splitlines()[1:]:
-          item=line.split()
-          if item[1].split(':')[1]=='1388' and item[3]=='0A':inodes.append(item[9])
-        if len(inodes)!=1:raise ValueError('listener unavailable')
-        listener=[]
-        for candidate in pathlib.Path(PROC).iterdir():
-         if not candidate.name.isdigit():continue
-         try:
-          if SOCKET+inodes[0]+']' in links(candidate):listener.append(candidate)
-         except (FileNotFoundError,ProcessLookupError):pass
-        if len(listener)!=1:raise ValueError('listener owner unavailable')
-        app=listener[0]; appstat=procstat(app);appstart=appstat[19]
-        if (app/'status').read_text().split('Uid:',1)[1].split()[0]!='0' or b'node' not in (app/'cmdline').read_bytes():raise ValueError('listener identity mismatch')
-        if os.path.realpath(app/'exe')!=os.path.realpath(NODE) or os.readlink(app/'cwd') not in (str(root),str(root/'backend')):raise ValueError('listener executable mismatch')
-        parent=int(appstat[1]);ancestors=set()
-        while parent>1 and parent not in ancestors:
-         ancestors.add(parent);parent=int(procstat(pathlib.Path(PROC)/str(parent))[1])
-        if pid not in ancestors:raise ValueError('listener ancestry mismatch')
-        return sockpath,sockinfo,sockets,inodes,app,appstart,links
-    sockpath,sockinfo,sockets,inodes,app,appstart,links=verify_listener()
+    sockpath,sockinfo,sockets,inodes,app,appstart,links=verify_listener(proc,pid,procstat,root)
     inherited={}
     for item in (app/'environ').read_bytes().split(b'\0'):
      if b'=' in item:
@@ -100,48 +148,9 @@ def verify_locked(fd, identifier, initializer):
     subprocess.run([NODE,'-e',dbjs],input=json.dumps({'source':initializer,'inherited':inherited,'database':database}).encode(),env=env,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=30,check=True)
     spec=importlib.util.spec_from_file_location('preflight_maintenance',lock/'maintenance-622-bounded.py');m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)
     if not m.healthy('http://127.0.0.1:5000/api/health',timeout=3,expected_sha=target):raise ValueError('health mismatch')
-    def verify_package_state():
-        for n in ('apt-daily.service','apt-daily-upgrade.service'):
-         r=subprocess.run([SYSTEMCTL,'is-active',n],stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=10,text=True)
-         if r.stdout.strip()!='inactive':raise ValueError('package service active')
-        for n in ('/var/lib/dpkg/lock','/var/lib/dpkg/lock-frontend','/var/lib/apt/lists/lock','/var/cache/apt/archives/lock'):
-         if subprocess.run(['/usr/bin/fuser',n],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=10).returncode!=1:raise ValueError('package lock active')
-        watcherfile=pathlib.Path('/usr/share/unattended-upgrades/unattended-upgrade-shutdown');wi=watcherfile.lstat()
-        if not stat.S_ISREG(wi.st_mode) or wi.st_uid!=0 or wi.st_mode&0o022:raise ValueError('unsafe watcher')
-        watcher_pid=subprocess.run([SYSTEMCTL,'show','unattended-upgrades.service','--property=MainPID','--value'],stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=10,text=True).stdout.strip()
-        if not watcher_pid.isdigit() or int(watcher_pid)<=1:raise ValueError('package watcher unavailable')
-        def watcher_exe(p):
-         f=os.open(p/'exe',os.O_RDONLY)
-         try:
-          item=os.fstat(f)
-          if not stat.S_ISREG(item.st_mode) or item.st_uid!=0 or item.st_mode&0o022 or item.st_size>134217728:raise ValueError('unsafe watcher interpreter')
-          h=hashlib.sha256();total=0
-          while True:
-           chunk=os.read(f,65536)
-           if not chunk:break
-           total+=len(chunk)
-           if total>item.st_size:raise ValueError(WATCHER_CHANGED)
-           h.update(chunk)
-          after=os.fstat(f)
-          if total!=item.st_size or (after.st_dev,after.st_ino,after.st_size)!=(item.st_dev,item.st_ino,item.st_size):raise ValueError(WATCHER_CHANGED)
-          if h.hexdigest()!='1643dacd9feaedc58f3cc581e4d22577dfe25c09b10282936186ccf0f2e61118':raise ValueError(WATCHER_CHANGED)
-          return (item.st_dev,item.st_ino)
-         finally:os.close(f)
-        watcher_seen=None;watcher_binary=None
-        for p in pathlib.Path(PROC).iterdir():
-         if not p.name.isdigit() or int(p.name) in (os.getpid(),os.getppid()):continue
-         try:
-          args=(p/'cmdline').read_bytes().split(b'\0');cmd=b' '.join(args)
-          watcher=(p.name==watcher_pid and [x for x in args if x]==[b'/usr/bin/python3',b'/usr/share/unattended-upgrades/unattended-upgrade-shutdown',b'--wait-for-signal'] and procstat(p)[0]=='S' and procstat(p)[1]=='1' and (p/'status').read_text().split('Uid:',1)[1].split()[0]=='0')
-          if watcher:watcher_seen=procstat(p)[19];watcher_binary=watcher_exe(p)
-          if not watcher and any(x in cmd for x in (b'apt-get',b'unattended-upgrade',b'/usr/bin/dpkg',b'production-fetch-release.py',b'production-release-command.cjs',b'production-upgrade-delivery.py')):raise ValueError('competing writer')
-         except (FileNotFoundError,ProcessLookupError):pass
-        if os.statvfs(lock).f_bavail*os.statvfs(lock).f_frsize < 1024**3:raise ValueError('insufficient space')
-        wp=pathlib.Path(PROC)/watcher_pid;wa=[x for x in (wp/'cmdline').read_bytes().split(b'\0') if x];ws=procstat(wp)
-        if watcher_seen is None or ws[19]!=watcher_seen or ws[0]!='S' or ws[1]!='1' or watcher_exe(wp)!=watcher_binary or wa!=[b'/usr/bin/python3',b'/usr/share/unattended-upgrades/unattended-upgrade-shutdown',b'--wait-for-signal'] or subprocess.run([SYSTEMCTL,'show','unattended-upgrades.service','--property=MainPID','--value'],stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=10,text=True).stdout.strip()!=watcher_pid:raise ValueError('package watcher changed')
-    verify_package_state()
+    verify_package_state(procstat,lock)
     if procstat(proc)[19]!=before or procstat(app)[19]!=appstart or sockpath.lstat().st_ino!=sockinfo.st_ino or SOCKET+sockets[0]+']' not in links(proc) or SOCKET+inodes[0]+']' not in links(app):raise ValueError('runtime changed')
-    if os.path.lexists(lock/INSTALLATION_PENDING) or (pending.lstat().st_dev,pending.lstat().st_ino)!=(pending_info.st_dev,pending_info.st_ino) or read(pending,1024,True)!=pending_data or read(lock/'installation.complete',128,True)!=b'getprio-runtime-lock-v1\n':raise ValueError('installation changed')
+    if os.path.lexists(lock/INSTALLATION_PENDING) or (pending.lstat().st_dev,pending.lstat().st_ino)!=(pending_info.st_dev,pending_info.st_ino) or read_verified(pending,1024,True)!=pending_data or read_verified(lock/'installation.complete',128,True)!=b'getprio-runtime-lock-v1\n':raise ValueError('installation changed')
     endlock=(lock/'writer.lock').lstat();opened=os.fstat(fd)
     if (endlock.st_dev,endlock.st_ino)!=(opened.st_dev,opened.st_ino) or stat.S_IMODE(endlock.st_mode)!=0o600 or endlock.st_uid!=0:raise ValueError('lock changed')
     return True
@@ -208,9 +217,7 @@ def stop_verifier(pid,group_ready):
         time.sleep(.05)
 
 
-def bounded_verify(action, timeout=240):
-    # Parent keeps the pending flock; a child can only perform read-only checks.
-    if not callable(action) or timeout <= 0: raise ValueError('invalid verifier')
+def start_verifier(action):
     read_fd,write_fd=os.pipe()
     try: pid=os.fork()
     except BaseException:
@@ -221,6 +228,13 @@ def bounded_verify(action, timeout=240):
             os._exit(0 if action() is True else 1)
         finally:
             os._exit(1)
+    return pid,read_fd,write_fd
+
+
+def bounded_verify(action, timeout=240):
+    # Parent keeps the pending flock; a child can only perform read-only checks.
+    if not callable(action) or timeout <= 0: raise ValueError('invalid verifier')
+    pid,read_fd,write_fd=start_verifier(action)
     os.close(write_fd);reaped=False;group_ready=False
     try:
         ready,_,_=select.select([read_fd],[],[],10)
