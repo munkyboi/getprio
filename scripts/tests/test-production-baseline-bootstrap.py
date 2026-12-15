@@ -20,6 +20,17 @@ class ChildTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'initializer failed'):
                 module.run_child([sys.executable, '-c', 'raise SystemExit(3)'], b'', lock.fileno(), 3)
 
+    def test_marker_is_new_private_and_identity_checked(self):
+        with tempfile.TemporaryDirectory() as root:
+            directory = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                identity = module.create_marker(directory, os.geteuid())
+                with self.assertRaises(FileExistsError): module.create_marker(directory, os.geteuid())
+                with self.assertRaisesRegex(ValueError, 'changed'): module.remove_marker(directory, (0, 0), os.geteuid())
+                module.remove_marker(directory, identity, os.geteuid())
+                self.assertFalse((pathlib.Path(root) / module.MARKER_NAME).exists())
+            finally: os.close(directory)
+
     def test_timeout_stops_descendant_group(self):
         with tempfile.TemporaryDirectory() as root, tempfile.TemporaryFile() as lock:
             sentinel = pathlib.Path(root) / 'unexpected'

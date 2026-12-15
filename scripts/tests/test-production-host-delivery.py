@@ -110,6 +110,25 @@ class DeliveryTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'program mismatch'): module.initialize_baselines(root, self.key, runner)
             self.assertEqual(len(calls), 3)
 
+    def test_recovery_action_pins_and_frames_all_programs(self):
+        root = pathlib.Path(self.temp.name)
+        names = ('production-baseline-recovery.py', 'production-baseline-bootstrap.py', 'production-baseline-initialize.cjs')
+        for name in names: (root / name).write_bytes(name.encode()); (root / name).chmod(0o600)
+        calls = []
+        def runner(args, **kwargs):
+            calls.append((args, kwargs))
+            if args[0].endswith('ssh-keyscan'): return subprocess.CompletedProcess(args, 0, b'fixture-key\n')
+            if args[0].endswith('ssh-keygen'): return subprocess.CompletedProcess(args, 0, ('256 ' + module.FINGERPRINT + ' fixture\n').encode())
+            return subprocess.CompletedProcess(args, 0, b'Baseline recovery verified\n')
+        pins = [hashlib.sha256(name.encode()).hexdigest() for name in names]
+        with mock.patch.object(module, 'BASELINE_RECOVERY_SHA256', pins[0]), mock.patch.object(module, 'BASELINE_BOOTSTRAP_SHA256', pins[1]), mock.patch.object(module, 'BASELINE_INITIALIZER_SHA256', pins[2]):
+            module.recover_baselines(root, self.key, runner)
+            payload = calls[-1][1]['input']; size = int.from_bytes(payload[:4], 'big')
+            self.assertEqual(payload[4:4+size], names[1].encode()); self.assertEqual(payload[4+size:], names[2].encode())
+            (root / names[0]).write_bytes(b'tampered')
+            with self.assertRaisesRegex(ValueError, 'program mismatch'): module.recover_baselines(root, self.key, runner)
+            self.assertEqual(len(calls), 3)
+
     def test_bad_host_key_stops_before_ssh(self):
         calls = []
         def runner(args, **kwargs):

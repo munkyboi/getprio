@@ -48,7 +48,38 @@ def run_child(command, data, fd, timeout=300):
     return output
 
 
-def run(data):
+MARKER_NAME = 'baseline-initialization.pending'
+MARKER_BYTES = b'getprio-baseline-initialization-v1\n'
+
+
+def marker_state(directory, name, expected, owner=0):
+    fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=directory)
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != owner or info.st_nlink != 1 or stat.S_IMODE(info.st_mode) != 0o600 or info.st_size != len(expected) or os.read(fd, len(expected) + 1) != expected:
+            raise ValueError('unsafe operation marker')
+        return (info.st_dev, info.st_ino)
+    finally: os.close(fd)
+
+
+def create_marker(directory, owner=0):
+    fd = os.open(MARKER_NAME, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=directory)
+    try:
+        os.fchmod(fd, 0o600)
+        if os.write(fd, MARKER_BYTES) != len(MARKER_BYTES): raise OSError('short marker write')
+        os.fsync(fd)
+    finally: os.close(fd)
+    os.fsync(directory)
+    return marker_state(directory, MARKER_NAME, MARKER_BYTES, owner)
+
+
+def remove_marker(directory, expected, owner=0):
+    if marker_state(directory, MARKER_NAME, MARKER_BYTES, owner) != expected: raise ValueError('operation marker changed')
+    os.unlink(MARKER_NAME, dir_fd=directory)
+    os.fsync(directory)
+
+
+def run(data, recovering=False):
     if os.geteuid() != 0 or not sys.flags.isolated or len(sys.argv) != 1 or len(data) > LIMIT or hashlib.sha256(data).hexdigest() != INITIALIZER_SHA:
         raise ValueError('invalid invocation')
     for directory in (pathlib.Path('/'), pathlib.Path('/root'), STAGE, LOCK):
@@ -66,9 +97,14 @@ def run(data):
     fd = int(os.environ.get('GETPRIO_RUNTIME_LOCK_FD', '-1'))
     if fd < 3 or fd > 1024: raise ValueError('lock unavailable')
     expression = "const fs=require('fs'),Module=require('module');const m=new Module('/root/getprio-runtime-lock/production-baseline-initialize.cjs');m.filename='/root/getprio-runtime-lock/production-baseline-initialize.cjs';m.paths=Module._nodeModulePaths('/root/getprio-runtime-lock');m._compile(fs.readFileSync(0,'utf8'),m.filename);m.exports.run(Number(process.env.GETPRIO_RUNTIME_LOCK_FD)).then(()=>process.stdout.write('Baselines verified\\n')).catch(()=>{process.exitCode=1})"
-    output = run_child(['/usr/bin/node', '-e', expression], data, fd)
-    if output != b'Baselines verified\n': raise ValueError('initializer unavailable')
-    verifier._locked_production()
+    directory = os.open(LOCK, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        marker = marker_state(directory, MARKER_NAME, MARKER_BYTES) if recovering else create_marker(directory)
+        output = run_child(['/usr/bin/node', '-e', expression], data, fd)
+        if output != b'Baselines verified\n': raise ValueError('initializer unavailable')
+        verifier._locked_production()
+        remove_marker(directory, marker)
+    finally: os.close(directory)
     print('Baselines verified')
 
 
