@@ -31,9 +31,13 @@ function writeOrVerify(directory, name, data, owner = 0) {
   } finally { fs.closeSync(parent); }
 }
 
+function validateDatabaseUrl(value) {
+  const target = new URL(value);
+  if (!['postgres:', 'postgresql:'].includes(target.protocol) || !['localhost', '127.0.0.1', '[::1]'].includes(target.hostname) || (target.port && target.port !== '5432') || target.search || target.hash) throw new Error('Local database required');
+}
+
 async function measureDatabase(effective) {
-  const target = new URL(effective.DATABASE_URL);
-  if (!['postgres:', 'postgresql:'].includes(target.protocol) || !['localhost', '127.0.0.1', '[::1]'].includes(target.hostname) || (target.port && target.port !== '5432')) throw new Error('Local database required');
+  validateDatabaseUrl(effective.DATABASE_URL);
   const { Client } = require('/var/www/getprio/node_modules/pg');
   const { createDatabasePoolConfig } = require('/var/www/getprio/backend/src/config/databaseSsl.js');
   const config = createDatabasePoolConfig({ connectionString: effective.DATABASE_URL, enabled: effective.DATABASE_SSL === 'true', ca: effective.DATABASE_SSL_CA || '', caFile: effective.DATABASE_SSL_CA_FILE || '' });
@@ -89,4 +93,4 @@ if (require.main === module) {
     run(fd).then(() => process.stdout.write('Baselines verified\n')).catch(() => { console.error('Protected baseline initialization unavailable; retain pending state'); process.exitCode = 1; });
   }
 }
-module.exports = { writeOrVerify, measureDatabase, initialize, run };
+module.exports = { writeOrVerify, validateDatabaseUrl, measureDatabase, initialize, run };

@@ -38,3 +38,9 @@ test('existing baseline is accepted only if private and byte-identical', { skip:
     assert.throws(() => writeOrVerify(dir, 'baseline', '{"x":1}', process.geteuid()), /differs/);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('database URL cannot override its local endpoint via parameters', () => {
+  const { validateDatabaseUrl } = require('../production-baseline-initialize.cjs');
+  validateDatabaseUrl('postgresql://user:password@127.0.0.1:5432/fixture');
+  for (const url of ['postgresql://user@127.0.0.1/fixture?host=remote', 'postgresql://user@127.0.0.1/fixture?port=9999', 'postgresql://user@remote/fixture', 'postgresql://user@localhost/fixture#fragment']) assert.throws(() => validateDatabaseUrl(url), /Local database required/);
+});
