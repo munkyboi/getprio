@@ -8,6 +8,7 @@ import stat
 CHECKPOINT='sandbox-completion.json'
 PENDING='operation.pending'
 RECEIPTS={'accounts','provision','runtime'}
+RENEWAL_PREFIX=b'sandbox-renewal-v1:'
 
 
 def canonical(value):
@@ -56,14 +57,18 @@ def create_file(directory,name,data):
     finally: os.close(fd)
 
 
-def complete(lock_fd, path, verify, accept, evidence, *, owner=0):
+def complete(lock_fd, path, verify, accept, evidence, *, owner=0, operation_id=None):
     """Durably checkpoint previously verified evidence then remove only its marker."""
     identity=verify(lock_fd); data=canonical(evidence)
     if accept(evidence) is not True: raise ValueError('evidence mismatch')
     directory=directory_fd(path,owner)
     try:
-        marker,_=private_file(directory,PENDING,owner)
+        marker,marker_raw=private_file(directory,PENDING,owner)
         if (marker.st_dev,marker.st_ino)!=identity[2:]: raise ValueError('marker changed')
+        if marker_raw.startswith(RENEWAL_PREFIX):
+            if (not isinstance(operation_id,str) or not re.fullmatch(r'[a-f0-9]{64}',operation_id) or
+                    marker_raw!=RENEWAL_PREFIX+operation_id.encode('ascii')+b'\n'): raise ValueError('renewal identity mismatch')
+        elif operation_id is not None: raise ValueError('unexpected renewal identity')
         if (evidence['markerDev'],evidence['markerIno'])!=identity[2:]:
             try: _,existing=private_file(directory,CHECKPOINT,owner)
             except FileNotFoundError: raise ValueError('initial marker mismatch')
@@ -82,8 +87,8 @@ def complete(lock_fd, path, verify, accept, evidence, *, owner=0):
             if existing!=data: raise ValueError('different checkpoint')
             os.fsync(directory)
         if verify(lock_fd)!=identity or accept(evidence) is not True: raise ValueError('lock or evidence changed')
-        current,_=private_file(directory,PENDING,owner)
-        if (current.st_dev,current.st_ino)!=(marker.st_dev,marker.st_ino): raise ValueError('marker changed')
+        current,current_raw=private_file(directory,PENDING,owner)
+        if (current.st_dev,current.st_ino)!=(marker.st_dev,marker.st_ino) or current_raw!=marker_raw: raise ValueError('marker changed')
         os.unlink(PENDING,dir_fd=directory); os.fsync(directory)
     finally: os.close(directory)
 
@@ -97,12 +102,14 @@ def begin(lock_fd,path,verify_lock,accept,*,owner=0):
         value=json.loads(raw)
         if canonical(value)!=raw or accept(value) is not True: raise ValueError('checkpoint rejected')
         if verify_lock(lock_fd)!=lock_identity: raise ValueError('lock changed')
-        marker=create_file(directory,PENDING,b'Sandbox baseline renewal requires recovery review.\n')
+        operation_id=secrets.token_hex(32)
+        marker_data=RENEWAL_PREFIX+operation_id.encode('ascii')+b'\n'
+        marker=create_file(directory,PENDING,marker_data)
         os.fsync(directory)
-        current,_=private_file(directory,PENDING,owner)
-        if (current.st_dev,current.st_ino)!=(marker.st_dev,marker.st_ino) or verify_lock(lock_fd)!=lock_identity:
+        current,current_raw=private_file(directory,PENDING,owner)
+        if (current.st_dev,current.st_ino)!=(marker.st_dev,marker.st_ino) or current_raw!=marker_data or verify_lock(lock_fd)!=lock_identity:
             raise ValueError('marker or lock changed')
-        return value,(marker.st_dev,marker.st_ino)
+        return value,(marker.st_dev,marker.st_ino,operation_id)
     finally: os.close(directory)
 
 

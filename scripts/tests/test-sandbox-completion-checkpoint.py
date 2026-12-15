@@ -25,13 +25,36 @@ class CheckpointTest(unittest.TestCase):
         self.complete(); self.assertFalse(self.marker.exists())
         lockid=self.identity[:2]
         value,marker=module.begin(self.fd,self.root,lambda _:lockid,lambda x:x==self.evidence,owner=os.getuid())
-        self.assertEqual(value,self.evidence); self.assertEqual(marker,(self.marker.stat().st_dev,self.marker.stat().st_ino))
-        self.assertNotEqual(marker,self.identity[2:])
-        renewed=(*lockid,*marker)
-        module.complete(self.fd,self.root,lambda _:renewed,lambda x:x==self.evidence,self.evidence,owner=os.getuid())
+        self.assertEqual(value,self.evidence); self.assertEqual(marker[:2],(self.marker.stat().st_dev,self.marker.stat().st_ino))
+        self.assertEqual(len(marker[2]),64)
+        renewed=(*lockid,*marker[:2])
+        with self.assertRaises(ValueError):
+            module.complete(self.fd,self.root,lambda _:renewed,lambda x:x==self.evidence,self.evidence,owner=os.getuid())
+        with self.assertRaises(ValueError):
+            module.complete(self.fd,self.root,lambda _:renewed,lambda x:x==self.evidence,self.evidence,owner=os.getuid(),operation_id='f'*64)
+        module.complete(self.fd,self.root,lambda _:renewed,lambda x:x==self.evidence,self.evidence,owner=os.getuid(),operation_id=marker[2])
         self.assertFalse(self.marker.exists())
         module.begin(self.fd,self.root,lambda _:lockid,lambda x:x==self.evidence,owner=os.getuid())
         self.assertTrue(self.marker.exists())
+    def test_wrong_operation_identity_keeps_new_marker(self):
+        self.complete(); lockid=self.identity[:2]
+        _,marker=module.begin(self.fd,self.root,lambda _:lockid,lambda _:True,owner=os.getuid())
+        renewed=(*lockid,*marker[:2])
+        with self.assertRaises(ValueError):
+            module.complete(self.fd,self.root,lambda _:renewed,lambda _:True,self.evidence,owner=os.getuid(),operation_id='0'*64)
+        self.assertTrue(self.marker.exists())
+    def test_inode_reuse_still_requires_fresh_operation_id(self):
+        self.complete(); lockid=self.identity[:2]
+        _,marker=module.begin(self.fd,self.root,lambda _:lockid,lambda _:True,owner=os.getuid())
+        # Model a filesystem reusing the original inode without relying on allocator behavior.
+        reused={**self.evidence,'markerDev':marker[0],'markerIno':marker[1]}
+        (self.root/module.CHECKPOINT).write_bytes(module.canonical(reused))
+        renewed=(*lockid,*marker[:2])
+        with self.assertRaises(ValueError):
+            module.complete(self.fd,self.root,lambda _:renewed,lambda _:True,reused,owner=os.getuid())
+        self.assertTrue(self.marker.exists())
+        module.complete(self.fd,self.root,lambda _:renewed,lambda _:True,reused,owner=os.getuid(),operation_id=marker[2])
+        self.assertFalse(self.marker.exists())
     def test_rejected_evidence_preserves_marker(self):
         with self.assertRaises(ValueError):
             module.complete(self.fd,self.root,lambda _:self.identity,lambda _:False,self.evidence,owner=os.getuid())
