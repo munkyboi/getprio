@@ -108,6 +108,7 @@ def exchange(*, argv, operation_id, request, verify_boundary, verify_child, atta
                 verify_child(process.pid, attach_fd) is not True or process.poll() is not None):
             raise ValueError('Reference child attachment unverified')
         send_bytes(parent, b'G' + len(payload).to_bytes(4, 'big') + payload, deadline, verify_boundary)
+        parent.shutdown(socket.SHUT_WR)
         result = receive_frame(parent, deadline, verify_boundary)
         if (not isinstance(result, dict) or set(result) != {'operationId', 'result'} or
                 result['operationId'] != operation_id):
