@@ -4,6 +4,7 @@ on:
     paths:
       - 'scripts/getprio-sandbox-baseline-operator.py'
       - 'scripts/getprio-sandbox-account-baseline-operator.py'
+      - 'scripts/getprio-sandbox-key-baseline-operator.py'
       - 'scripts/sandbox-baseline-pair.py'
       - 'scripts/sandbox-rebind-guard.py'
       - 'scripts/getprio-sandbox-renewal-caller.py'
@@ -11,6 +12,7 @@ on:
       - 'backend/tests/sandboxBaselineMeasurement.test.cjs'
       - 'scripts/tests/test-getprio-sandbox-baseline-operator.py'
       - 'scripts/tests/test-getprio-sandbox-account-baseline-operator.py'
+      - 'scripts/tests/test-getprio-sandbox-key-baseline-operator.py'
       - 'scripts/tests/test-sandbox-baseline-pair.py'
       - 'scripts/tests/test-sandbox-rebind-guard.py'
       - 'scripts/tests/test-getprio-sandbox-renewal-caller.py'
@@ -36,6 +38,7 @@ jobs:
           node-version: '22'
       - run: python3 scripts/tests/test-getprio-sandbox-baseline-operator.py
       - run: python3 scripts/tests/test-getprio-sandbox-account-baseline-operator.py
+      - run: python3 scripts/tests/test-getprio-sandbox-key-baseline-operator.py
       - run: python3 scripts/tests/test-sandbox-baseline-pair.py
       - run: python3 scripts/tests/test-sandbox-rebind-guard.py
       - run: python3 scripts/tests/test-getprio-sandbox-renewal-caller.py
