@@ -42,5 +42,12 @@ class PairTest(unittest.TestCase):
                               SimpleNamespace(main=lambda _: calls.append('account')),lambda _:next(values))
         self.assertEqual(calls,['baseline'])
 
+    def test_passes_authenticated_renewal_to_both_phases(self):
+        calls=[]; renewal=((1,2,3,4),lambda:(1,2,8,9))
+        first=SimpleNamespace(main=lambda fd,ctx:calls.append(('baseline',fd,ctx)))
+        second=SimpleNamespace(main=lambda fd,ctx:calls.append(('account',fd,ctx)))
+        pair.publish_pair(7,first,second,lambda _:(1,2,8,9),renewal)
+        self.assertEqual(calls,[('baseline',7,renewal),('account',7,renewal)])
+
 
 if __name__=='__main__': unittest.main()

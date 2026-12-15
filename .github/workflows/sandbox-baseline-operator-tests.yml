@@ -5,11 +5,13 @@ on:
       - 'scripts/getprio-sandbox-baseline-operator.py'
       - 'scripts/getprio-sandbox-account-baseline-operator.py'
       - 'scripts/sandbox-baseline-pair.py'
+      - 'scripts/sandbox-rebind-guard.py'
       - 'scripts/sandbox-provision-client.cjs'
       - 'backend/tests/sandboxBaselineMeasurement.test.cjs'
       - 'scripts/tests/test-getprio-sandbox-baseline-operator.py'
       - 'scripts/tests/test-getprio-sandbox-account-baseline-operator.py'
       - 'scripts/tests/test-sandbox-baseline-pair.py'
+      - 'scripts/tests/test-sandbox-rebind-guard.py'
       - 'scripts/getprio-sandbox-provision-operator.py'
       - 'scripts/tests/test-getprio-sandbox-provision-operator.py'
       - 'scripts/tests/test-getprio-sandbox-provision-operator-pg.py'
@@ -33,6 +35,7 @@ jobs:
       - run: python3 scripts/tests/test-getprio-sandbox-baseline-operator.py
       - run: python3 scripts/tests/test-getprio-sandbox-account-baseline-operator.py
       - run: python3 scripts/tests/test-sandbox-baseline-pair.py
+      - run: python3 scripts/tests/test-sandbox-rebind-guard.py
       - run: node --test backend/tests/sandboxBaselineMeasurement.test.cjs
       - run: python3 scripts/tests/test-getprio-sandbox-provision-operator.py
   synthetic-postgres-operator:
