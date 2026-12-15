@@ -5,6 +5,8 @@ on:
       - 'scripts/production-deploy-preflight.cjs'
       - 'scripts/production-upgrade-pending-clear.py'
       - 'scripts/tests/test-production-upgrade-pending-clear.py'
+      - 'scripts/production-pending-clear-delivery.py'
+      - 'scripts/tests/test-production-pending-clear-delivery.py'
       - 'scripts/production-upgrade-delivery.py'
       - 'scripts/tests/test-production-upgrade-delivery.py'
       - 'scripts/production-launcher-upgrade-loader.py'
@@ -104,6 +106,7 @@ jobs:
           python3 -m unittest scripts/tests/test-production-launcher-upgrade-loader.py
           python3 -m unittest scripts/tests/test-production-upgrade-delivery.py
           python3 -m unittest scripts/tests/test-production-upgrade-pending-clear.py
+          python3 -m unittest scripts/tests/test-production-pending-clear-delivery.py
           node --test scripts/tests/production-backend-bridge.test.cjs scripts/tests/production-release-coordinator.test.cjs scripts/tests/production-release-launcher.test.cjs scripts/tests/production-release-request.test.cjs scripts/tests/production-static-artifact.test.cjs scripts/tests/production-static-transaction.test.cjs scripts/tests/production-deploy-workflow.test.cjs
           node --test scripts/tests/production-release-entrypoint.test.cjs
           node --test scripts/tests/production-release-command.test.cjs
