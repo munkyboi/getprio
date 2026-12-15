@@ -11,6 +11,8 @@ const NAME = /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/;
 const ALLOWED = new Set(['production-release-launcher.cjs', 'production-backend-bridge.cjs',
   'production-backend-adapter.py', 'production-release-pm2.py', 'maintenance-622-bounded.py',
   'production-source-install-recovery.py']);
+const UNMEASURED = new Set(['production-source-install-recovery.py']);
+const compare = (a, b) => a < b ? -1 : a > b ? 1 : 0;
 const digest = (data) => crypto.createHash('sha256').update(data).digest('hex');
 
 function privateDirectory(directory, owner) {
@@ -52,9 +54,9 @@ function newOrExact(directory, name, bytes, owner) {
   }
 }
 
-function replacementRecords(records, directory, replacements) {
+function replacementRecords(records, directory, replacements, excluded = []) {
   if (!Array.isArray(records)) throw new Error('Invalid runtime baseline');
-  const remaining = new Set(Object.keys(replacements));
+  const remaining = new Set(Object.keys(replacements).filter((name) => !excluded.includes(name)));
   const next = records.map((record) => {
     const name = path.basename(record?.path || '');
     if (record?.path !== path.join(directory, name) || !remaining.has(name)) return record;
@@ -66,23 +68,28 @@ function replacementRecords(records, directory, replacements) {
   return next;
 }
 
-function prepare({ directory, journal, replacements, expectedHashes, verify, boundary, owner = process.getuid() }) {
+function prepare({ directory, journal, replacements, expectedHashes, expectedUnmeasured = {}, verify, boundary, owner = process.getuid() }) {
   if (typeof verify !== 'function' || typeof boundary !== 'function') throw new Error('Trusted caller required');
   boundary();
   privateDirectory(directory, owner);
   if (path.dirname(journal) !== directory || !/^upgrade\.[a-f0-9]{24}$/.test(path.basename(journal)) || fs.existsSync(journal)) throw new Error('Invalid upgrade journal');
-  const names = Object.keys(replacements || {}).sort();
-  if (!names.length || names.length > 32 || JSON.stringify(names) !== JSON.stringify(Object.keys(expectedHashes || {}).sort()) ||
+  const names = Object.keys(replacements || {}).sort(compare);
+  if (!names.length || names.length > 32 || JSON.stringify(names) !== JSON.stringify(Object.keys(expectedHashes || {}).sort(compare)) ||
       names.some((name) => !NAME.test(name) || !ALLOWED.has(name) || !HASH.test(expectedHashes[name] || '') || !Buffer.isBuffer(replacements[name]) || replacements[name].length > 4 * 1024 * 1024 || digest(replacements[name]) !== expectedHashes[name])) throw new Error('Invalid authenticated replacements');
+  const excluded = Object.keys(expectedUnmeasured).sort(compare);
+  if (JSON.stringify(excluded) !== JSON.stringify(names.filter((name) => UNMEASURED.has(name)).sort(compare)) ||
+      excluded.some((name) => !HASH.test(expectedUnmeasured[name] || ''))) throw new Error('Invalid unmeasured program anchors');
   const baselinePath = path.join(directory, 'production-runtime-baseline.json');
   const baselineBytes = privateBytes(baselinePath, owner);
   const oldRecords = JSON.parse(baselineBytes.toString('utf8'));
-  const nextRecords = replacementRecords(oldRecords, directory, replacements);
+  if (Array.isArray(oldRecords) && oldRecords.some((record) => excluded.some((name) => record?.path === path.join(directory, name)))) throw new Error('Unexpected unmeasured program in baseline');
+  const nextRecords = replacementRecords(oldRecords, directory, replacements, excluded);
   const originals = {};
   for (const name of names) {
     originals[name] = privateBytes(path.join(directory, name), owner, 4 * 1024 * 1024);
     const record = oldRecords.find((item) => item.path === path.join(directory, name));
-    if (!record || record.size !== originals[name].length || record.sha256 !== digest(originals[name])) throw new Error('Original program differs from baseline');
+    if (excluded.includes(name) ? digest(originals[name]) !== expectedUnmeasured[name] :
+        (!record || record.size !== originals[name].length || record.sha256 !== digest(originals[name]))) throw new Error('Original program differs from baseline');
   }
   verify(oldRecords);
   boundary();
@@ -93,7 +100,7 @@ function prepare({ directory, journal, replacements, expectedHashes, verify, bou
     newFile(journal, 'old.' + name, originals[name]);
     newFile(journal, 'new.' + name, replacements[name]);
   }
-  const manifest = Buffer.from(JSON.stringify({ names, oldBaseline: digest(baselineBytes), nextBaseline: digest(Buffer.from(JSON.stringify(nextRecords))), old: Object.fromEntries(names.map((name) => [name, digest(originals[name])])), next: expectedHashes }));
+  const manifest = Buffer.from(JSON.stringify({ names, unmeasured: excluded, oldBaseline: digest(baselineBytes), nextBaseline: digest(Buffer.from(JSON.stringify(nextRecords))), old: Object.fromEntries(names.map((name) => [name, digest(originals[name])])), next: expectedHashes }));
   newFile(journal, 'manifest.json', manifest);
   newFile(journal, 'next-baseline', Buffer.from(JSON.stringify(nextRecords)));
   boundary();
@@ -111,6 +118,7 @@ function apply({ directory, journal, anchor, verify, boundary, owner = process.g
   const manifest = JSON.parse(manifestBytes.toString('utf8'));
   const names = manifest.names;
   if (!Array.isArray(names) || !names.length || names.length > 32 || new Set(names).size !== names.length || names.some((name) => typeof name !== 'string' || !NAME.test(name) || !ALLOWED.has(name))) throw new Error('Invalid upgrade manifest');
+  if (JSON.stringify(manifest.unmeasured) !== JSON.stringify(names.filter((name) => UNMEASURED.has(name)).sort(compare))) throw new Error('Invalid unmeasured inventory');
   const oldBaseline = privateBytes(path.join(journal, 'old-baseline'), owner);
   const nextBaseline = privateBytes(path.join(journal, 'next-baseline'), owner);
   if (digest(oldBaseline) !== manifest.oldBaseline || digest(nextBaseline) !== manifest.nextBaseline) throw new Error('Upgrade baseline mismatch');
@@ -154,6 +162,7 @@ function recover({ directory, journal, anchor, verify, boundary, owner = process
   if (digest(bytes) !== anchor) throw new Error('Upgrade anchor mismatch');
   const manifest = JSON.parse(bytes.toString('utf8')), names = manifest.names;
   if (!Array.isArray(names) || !names.length || names.length > 32 || new Set(names).size !== names.length || names.some((name) => typeof name !== 'string' || !NAME.test(name) || !ALLOWED.has(name))) throw new Error('Invalid upgrade manifest');
+  if (JSON.stringify(manifest.unmeasured) !== JSON.stringify(names.filter((name) => UNMEASURED.has(name)).sort(compare))) throw new Error('Invalid unmeasured inventory');
   const oldBaseline = privateBytes(path.join(journal, 'old-baseline'), owner);
   if (digest(oldBaseline) !== manifest.oldBaseline) throw new Error('Original baseline mismatch');
   const baselinePath = path.join(directory, 'production-runtime-baseline.json');
@@ -167,7 +176,7 @@ function recover({ directory, journal, anchor, verify, boundary, owner = process
     if (digest(backup) !== manifest.old[name] || ![manifest.old[name], manifest.next[name]].includes(digest(actual))) throw new Error('Unknown program state');
     current[name] = actual;
   }
-  verify(replacementRecords(oldRecords, directory, current));
+  verify(replacementRecords(oldRecords, directory, current, manifest.unmeasured));
   boundary();
   for (const [index, name] of names.entries()) {
     const data = privateBytes(path.join(journal, 'old.' + name), owner, 4 * 1024 * 1024);
@@ -200,6 +209,11 @@ function verifyComplete({ directory, journal, anchor, verify, boundary, owner = 
   const manifestBytes = privateBytes(path.join(journal, 'manifest.json'), owner);
   if (digest(manifestBytes) !== anchor) throw new Error('Upgrade anchor mismatch');
   const manifest = JSON.parse(manifestBytes.toString('utf8'));
+  if (!Array.isArray(manifest.names) || !manifest.names.length || manifest.names.some((name) => !ALLOWED.has(name)) ||
+      JSON.stringify(manifest.unmeasured) !== JSON.stringify(manifest.names.filter((name) => UNMEASURED.has(name)).sort(compare))) throw new Error('Invalid upgrade manifest');
+  for (const name of manifest.names) {
+    if (!HASH.test(manifest.next?.[name] || '') || digest(privateBytes(path.join(directory, name), owner, 4 * 1024 * 1024)) !== manifest.next[name]) throw new Error('Completed program mismatch');
+  }
   const baseline = privateBytes(path.join(directory, 'production-runtime-baseline.json'), owner);
   if (digest(baseline) !== manifest.nextBaseline) throw new Error('Completed baseline mismatch');
   verify(JSON.parse(baseline.toString('utf8')));

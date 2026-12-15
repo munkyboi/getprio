@@ -122,3 +122,28 @@ test('rejects non-program paths and an unsafe boundary before creating journal',
   assert.throws(() => prepare({ ...f, replacements: { 'writer.lock': Buffer.from('bad') }, expectedHashes: { 'writer.lock': hash('bad') } }), /Invalid authenticated replacements/);
   assert.equal(fs.existsSync(f.journal), false);
 });
+
+test('separately pinned recovery helper outside the runtime inventory is upgraded and verified', (t) => {
+  const f = fixture(t), name = 'production-source-install-recovery.py';
+  fs.writeFileSync(path.join(f.directory, name), 'old-helper', { mode: 0o600 });
+  const options = { ...f, replacements: { ...f.replacements, [name]: Buffer.from('new-helper') },
+    expectedHashes: { ...f.expectedHashes, [name]: hash('new-helper') }, expectedUnmeasured: { [name]: hash('old-helper') } };
+  assert.throws(() => prepare({ ...options, expectedUnmeasured: {} }), /unmeasured program anchors/);
+  assert.throws(() => prepare({ ...options, expectedUnmeasured: { [name]: hash('foreign') } }), /differs from baseline/);
+  const anchor = prepare(options);
+  assert.equal(apply({ ...options, anchor }), 'upgraded');
+  assert.equal(verifyComplete({ ...options, anchor }), 'verified');
+  fs.writeFileSync(path.join(f.directory, name), 'foreign');
+  assert.throws(() => verifyComplete({ ...options, anchor }), /Completed program mismatch/);
+});
+
+test('separately pinned recovery helper is restored after interruption', (t) => {
+  const f = fixture(t), name = 'production-source-install-recovery.py';
+  fs.writeFileSync(path.join(f.directory, name), 'old-helper', { mode: 0o600 });
+  const options = { ...f, replacements: { ...f.replacements, [name]: Buffer.from('new-helper') },
+    expectedHashes: { ...f.expectedHashes, [name]: hash('new-helper') }, expectedUnmeasured: { [name]: hash('old-helper') } };
+  const anchor = prepare(options);
+  assert.throws(() => apply({ ...options, anchor, afterReplace: (index) => { if (index === 2) throw new Error('interrupted'); } }), /interrupted/);
+  assert.equal(recover({ ...options, anchor }), 'recovered');
+  assert.equal(fs.readFileSync(path.join(f.directory, name), 'utf8'), 'old-helper');
+});
