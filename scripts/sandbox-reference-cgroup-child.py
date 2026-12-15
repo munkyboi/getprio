@@ -11,27 +11,28 @@ import sys
 PYTHON = '/usr/bin/python3'
 ISOLATE = '/var/www/getprio-sandbox/scripts/sandbox-reference-isolate.py'
 ROOT_PARENT = '/var/lib/getprio-reference/roots'
+INVALID_REQUEST = 'Invalid reference child request'
 
 
 def number(value):
     if not isinstance(value, str) or not re.fullmatch(r'[1-9]\d{0,9}', value, re.ASCII):
-        raise ValueError('Invalid reference child request')
+        raise ValueError(INVALID_REQUEST)
     result = int(value)
     if result > 2147483647:
-        raise ValueError('Invalid reference child request')
+        raise ValueError(INVALID_REQUEST)
     return result
 
 
 def main():
     if len(sys.argv) != 9:
-        raise ValueError('Invalid reference child request')
+        raise ValueError(INVALID_REQUEST)
     root_fd, parent_fd, uid, gid = map(number, sys.argv[1:5])
     expected_parent, root_name = sys.argv[5:7]
     attach_fd, socket_fd = map(number, sys.argv[7:9])
     if (expected_parent != ROOT_PARENT or not re.fullmatch(r'[a-f0-9]{64}', root_name, re.ASCII) or
             min(root_fd, parent_fd, attach_fd, socket_fd) < 3 or
             len({root_fd, parent_fd, attach_fd, socket_fd}) != 4):
-        raise ValueError('Invalid reference child request')
+        raise ValueError(INVALID_REQUEST)
     if os.write(attach_fd, b'0') != 1:
         raise ValueError('Reference cgroup attach failed')
     os.close(attach_fd)

@@ -54,6 +54,12 @@ def send_bytes(channel, payload, deadline, verify_boundary):
         payload = payload[channel.send(payload):]
 
 
+def decode_frame(data, expected):
+    if expected is None or len(data) != expected + 4:
+        raise ValueError('Reference IPC ended early')
+    return json.loads(data[4:], object_pairs_hook=unique_object)
+
+
 def receive_frame(channel, deadline, verify_boundary):
     data = bytearray()
     expected = None
@@ -61,9 +67,7 @@ def receive_frame(channel, deadline, verify_boundary):
         wait_ready(channel, selectors.EVENT_READ, deadline, verify_boundary)
         part = channel.recv(MAX_FRAME + 5 - len(data))
         if not part:
-            if expected is None or len(data) != expected + 4:
-                raise ValueError('Reference IPC ended early')
-            return json.loads(data[4:], object_pairs_hook=unique_object)
+            return decode_frame(data, expected)
         data.extend(part)
         if expected is None and len(data) >= 4:
             expected = int.from_bytes(data[:4], 'big')
