@@ -23,7 +23,7 @@ def unique_object(pairs):
     return result
 
 
-def exchange(*, argv, operation_id, request, verify_boundary, verify_child, attach_fd, extra_fds=(), timeout=30):
+def validate_request(argv, operation_id, verify_boundary, verify_child, attach_fd, extra_fds, timeout):
     if (not isinstance(operation_id, str) or len(operation_id) != 64 or
             any(c not in '0123456789abcdef' for c in operation_id) or
             not isinstance(argv, tuple) or not argv or
@@ -33,6 +33,57 @@ def exchange(*, argv, operation_id, request, verify_boundary, verify_child, atta
             not callable(verify_boundary) or not callable(verify_child) or type(timeout) not in (int, float) or
             not 0 < timeout <= 120):
         raise ValueError('Invalid reference IPC request')
+
+
+def wait_ready(channel, event, deadline, verify_boundary):
+    with selectors.DefaultSelector() as selector:
+        selector.register(channel, event)
+        while True:
+            if verify_boundary() is not True:
+                raise ValueError('Reference boundary changed')
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise ValueError('Reference IPC timed out')
+            if selector.select(min(remaining, 0.1)):
+                return
+
+
+def send_bytes(channel, payload, deadline, verify_boundary):
+    while payload:
+        wait_ready(channel, selectors.EVENT_WRITE, deadline, verify_boundary)
+        payload = payload[channel.send(payload):]
+
+
+def receive_frame(channel, deadline, verify_boundary):
+    data = bytearray()
+    expected = None
+    while True:
+        wait_ready(channel, selectors.EVENT_READ, deadline, verify_boundary)
+        part = channel.recv(MAX_FRAME + 5 - len(data))
+        if not part:
+            if expected is None or len(data) != expected + 4:
+                raise ValueError('Reference IPC ended early')
+            return json.loads(data[4:], object_pairs_hook=unique_object)
+        data.extend(part)
+        if expected is None and len(data) >= 4:
+            expected = int.from_bytes(data[:4], 'big')
+            if expected > MAX_FRAME:
+                raise ValueError('Reference response too large')
+        if expected is not None and len(data) > expected + 4:
+            raise ValueError('Unexpected reference response data')
+
+
+def await_process(process, deadline, verify_boundary):
+    while process.poll() is None:
+        if time.monotonic() >= deadline or verify_boundary() is not True:
+            raise ValueError('Reference process did not finish safely')
+        time.sleep(0.05)
+    if process.returncode != 0 or verify_boundary() is not True:
+        raise ValueError('Reference process failed')
+
+
+def exchange(*, argv, operation_id, request, verify_boundary, verify_child, attach_fd, extra_fds=(), timeout=30):
+    validate_request(argv, operation_id, verify_boundary, verify_child, attach_fd, extra_fds, timeout)
     if verify_boundary() is not True:
         raise ValueError('Reference boundary unavailable')
     payload = json.dumps({'operationId': operation_id, 'request': request}, separators=(',', ':'), allow_nan=False).encode()
@@ -47,56 +98,18 @@ def exchange(*, argv, operation_id, request, verify_boundary, verify_child, atta
                                    env={'PATH': '/usr/bin:/bin', 'HOME': '/nonexistent', 'LC_ALL': 'C'})
         child.close()
         parent.setblocking(False)
-        outgoing = len(payload).to_bytes(4, 'big') + payload
-        attached = False
-        incoming = bytearray()
-        expected = None
         deadline = time.monotonic() + timeout
-        with selectors.DefaultSelector() as selector:
-            selector.register(parent, selectors.EVENT_READ)
-            while True:
-                if verify_boundary() is not True:
-                    raise ValueError('Reference boundary changed')
-                remaining = deadline - time.monotonic()
-                if remaining <= 0:
-                    raise ValueError('Reference IPC timed out')
-                for _, events in selector.select(min(remaining, 0.1)):
-                    if attached and events & selectors.EVENT_WRITE and outgoing:
-                        sent = parent.send(outgoing)
-                        outgoing = outgoing[sent:]
-                        if not outgoing:
-                            selector.modify(parent, selectors.EVENT_READ)
-                    if events & selectors.EVENT_READ:
-                        data = parent.recv(MAX_FRAME + 5 - len(incoming))
-                        if not data:
-                            if expected is None or len(incoming) != expected + 4:
-                                raise ValueError('Reference IPC ended early')
-                            result = json.loads(incoming[4:], object_pairs_hook=unique_object)
-                            if (not isinstance(result, dict) or set(result) != {'operationId', 'result'} or
-                                    result['operationId'] != operation_id):
-                                raise ValueError('Reference response mismatch')
-                            while process.poll() is None:
-                                if time.monotonic() >= deadline or verify_boundary() is not True:
-                                    raise ValueError('Reference process did not finish safely')
-                                time.sleep(0.05)
-                            if process.returncode != 0 or verify_boundary() is not True:
-                                raise ValueError('Reference process failed')
-                            return result['result']
-                        if not attached:
-                            if (data != b'A' or process.poll() is not None or
-                                    verify_child(process.pid, attach_fd) is not True or process.poll() is not None):
-                                raise ValueError('Reference child attachment unverified')
-                            parent.sendall(b'G')
-                            attached = True
-                            selector.modify(parent, selectors.EVENT_READ | selectors.EVENT_WRITE)
-                            continue
-                        incoming.extend(data)
-                        if expected is None and len(incoming) >= 4:
-                            expected = int.from_bytes(incoming[:4], 'big')
-                            if expected > MAX_FRAME:
-                                raise ValueError('Reference response too large')
-                        if expected is not None and len(incoming) > expected + 4:
-                            raise ValueError('Unexpected reference response data')
+        wait_ready(parent, selectors.EVENT_READ, deadline, verify_boundary)
+        if (parent.recv(2) != b'A' or process.poll() is not None or
+                verify_child(process.pid, attach_fd) is not True or process.poll() is not None):
+            raise ValueError('Reference child attachment unverified')
+        send_bytes(parent, b'G' + len(payload).to_bytes(4, 'big') + payload, deadline, verify_boundary)
+        result = receive_frame(parent, deadline, verify_boundary)
+        if (not isinstance(result, dict) or set(result) != {'operationId', 'result'} or
+                result['operationId'] != operation_id):
+            raise ValueError('Reference response mismatch')
+        await_process(process, deadline, verify_boundary)
+        return result['result']
     finally:
         parent.close()
         child.close()

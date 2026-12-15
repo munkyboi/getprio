@@ -3,6 +3,7 @@ import pathlib
 import os
 import sys
 import unittest
+from unittest import mock
 
 spec = importlib.util.spec_from_file_location('ipc', pathlib.Path(__file__).resolve().parents[1] / 'sandbox-reference-ipc.py')
 ipc = importlib.util.module_from_spec(spec)
@@ -29,18 +30,35 @@ class Tests(unittest.TestCase):
         self.assertEqual(ipc.exchange(argv=(sys.executable, '-c', CHILD), operation_id='a'*64,
                                       request={'release':'synthetic'}, verify_boundary=lambda: True, verify_child=lambda pid, fd: True, attach_fd=self.attach_fd), {'ok': True})
 
-    def test_attach_helper_handshakes_before_exec(self):
-        read_fd, write_fd = os.pipe()
-        try:
-            helper = str(pathlib.Path(__file__).resolve().parents[1] / 'sandbox-reference-cgroup-child.py')
-            target = CHILD.replace("s.sendall(b'A')\nif s.recv(1)!=b'G': sys.exit(1)\n", '').replace('int(sys.argv[2])', 'int(sys.argv[1])')
-            result = ipc.exchange(argv=(sys.executable, helper, sys.executable, '-c', target),
-                                  operation_id='a'*64, request={}, verify_boundary=lambda: True,
-                                  verify_child=lambda pid, fd: os.read(read_fd, 1) == b'0', attach_fd=write_fd)
-            self.assertEqual(result, {'ok': True})
-        finally:
-            os.close(read_fd)
-            os.close(write_fd)
+    def test_fixed_attach_helper_validates_and_executes_fixed_wrapper(self):
+        helper_spec = importlib.util.spec_from_file_location('helper', pathlib.Path(__file__).resolve().parents[1] / 'sandbox-reference-cgroup-child.py')
+        helper = importlib.util.module_from_spec(helper_spec); helper_spec.loader.exec_module(helper)
+        channel = mock.Mock(); channel.recv.return_value = b'G'
+        args = ['helper', '10', '11', '65534', '65534', helper.ROOT_PARENT, 'a'*64, '12', '13']
+        with mock.patch.object(helper.sys, 'argv', args), mock.patch.object(helper.os, 'write', return_value=1), \
+             mock.patch.object(helper.os, 'close'), mock.patch.object(helper.socket, 'socket', return_value=channel), \
+             mock.patch.object(helper.os, 'execve', side_effect=RuntimeError('synthetic')) as execute:
+            with self.assertRaisesRegex(RuntimeError, 'synthetic'):
+                helper.main()
+            self.assertEqual(execute.call_args.args[0], helper.PYTHON)
+            self.assertEqual(execute.call_args.args[1][:3], [helper.PYTHON, '-I', helper.ISOLATE])
+        args[5] = '/untrusted'
+        with mock.patch.object(helper.sys, 'argv', args), mock.patch.object(helper.os, 'execve') as execute:
+            with self.assertRaises(ValueError):
+                helper.main()
+            execute.assert_not_called()
+
+    def test_fixed_attach_helper_rejects_invalid_identities(self):
+        helper_spec = importlib.util.spec_from_file_location('helper', pathlib.Path(__file__).resolve().parents[1] / 'sandbox-reference-cgroup-child.py')
+        helper = importlib.util.module_from_spec(helper_spec); helper_spec.loader.exec_module(helper)
+        good = ['helper', '10', '11', '65534', '65534', helper.ROOT_PARENT, 'a'*64, '12', '13']
+        for index, bad in [(1, '0'), (2, '10'), (3, '0'), (4, '-1'), (5, '/other'),
+                           (6, '../root'), (7, '13'), (8, '01')]:
+            args = good.copy(); args[index] = bad
+            with mock.patch.object(helper.sys, 'argv', args), mock.patch.object(helper.os, 'execve') as execute:
+                with self.assertRaises(ValueError):
+                    helper.main()
+                execute.assert_not_called()
 
     def test_boundary_loss_and_timeout(self):
         with self.assertRaises(ValueError):
@@ -67,6 +85,21 @@ class Tests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 ipc.exchange(argv=(sys.executable, '-c', program), operation_id='a'*64,
                              request={}, verify_boundary=lambda: True, verify_child=lambda pid, fd: True, attach_fd=self.attach_fd)
+
+    def test_fragmented_frame_is_accepted(self):
+        fragmented = CHILD.replace("s.sendall(len(out).to_bytes(4,'big')+out)",
+                                   "[(s.sendall(bytes([item])), __import__('time').sleep(.001)) for item in len(out).to_bytes(4,'big')+out]")
+        result = ipc.exchange(argv=(sys.executable, '-c', fragmented), operation_id='a'*64,
+                              request={}, verify_boundary=lambda: True, verify_child=lambda pid, fd: True,
+                              attach_fd=self.attach_fd)
+        self.assertEqual(result, {'ok': True})
+
+    def test_partial_writes_are_retried(self):
+        channel = mock.Mock()
+        channel.send.side_effect = [1, 2]
+        with mock.patch.object(ipc, 'wait_ready'):
+            ipc.send_bytes(channel, b'abc', 10, lambda: True)
+        self.assertEqual([call.args[0] for call in channel.send.call_args_list], [b'abc', b'bc'])
 
     def test_wrong_nonce(self):
         bad = CHILD.replace("r['operationId']", "'b'*64")

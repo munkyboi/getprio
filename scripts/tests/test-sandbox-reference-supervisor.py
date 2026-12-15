@@ -54,8 +54,9 @@ class Tests(unittest.TestCase):
     def test_boundary_loss_after_cleanup_refuses_result(self):
         group = Group()
         checks = iter([True, False])
+        client = IPC(group)
         with self.assertRaisesRegex(ValueError, 'boundary changed'):
-            supervisor.run_reference(cgroup=group, ipc=IPC(group), parent_fd=1,
+            supervisor.run_reference(cgroup=group, ipc=client, parent_fd=1,
                                      verify_parent=lambda fd: True, verify_boundary=lambda: next(checks),
                                      argv=('fixed',), operation_id='a'*64, request={})
         self.assertEqual(group.events[-1], 'kill-and-wait')
@@ -65,8 +66,9 @@ class Tests(unittest.TestCase):
         class FailedIPC:
             def exchange(self, **kwargs):
                 raise ValueError('ipc failed')
+        client = FailedIPC()
         with self.assertRaisesRegex(ValueError, 'ipc failed'):
-            supervisor.run_reference(cgroup=group, ipc=FailedIPC(), parent_fd=1,
+            supervisor.run_reference(cgroup=group, ipc=client, parent_fd=1,
                                      verify_parent=lambda fd: True, verify_boundary=lambda: True,
                                      argv=('fixed',), operation_id='a'*64, request={})
         self.assertEqual(group.events[-2:], ['close-attach', 'kill-and-wait'])

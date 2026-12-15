@@ -67,7 +67,7 @@ def verify_attached(child_fd, pid):
                 status = source.read(65537)
             if len(status) > 65536:
                 return False
-            fields = dict(line.split(b':', 1) for line in status.splitlines() if b':' in line)
+            fields = {line.split(b':', 1)[0]: line.split(b':', 1)[1] for line in status.splitlines() if b':' in line}
             members = _read_at(child_fd, 'cgroup.procs', 65536).splitlines()
             return (fields.get(b'Pid', b'').strip() == str(pid).encode() and
                     fields.get(b'PPid', b'').strip() == str(os.getpid()).encode() and
@@ -91,6 +91,27 @@ def attach_handle(child_fd):
     finally:
         os.close(handle)
 
+
+def cleanup_cgroup(parent_fd, child_fd, name, parent_identity, identity, verify_parent, timeout):
+    entry = os.stat(name, dir_fd=parent_fd, follow_symlinks=False)
+    if (_identity(parent_fd) != parent_identity or verify_parent(parent_fd) is not True or
+            _identity(child_fd) != identity or (entry.st_dev, entry.st_ino) != identity):
+        raise ValueError('Reference cgroup identity changed')
+    # cgroup.kill affects this new-only subtree, including descendants.
+    _write_at(child_fd, 'cgroup.kill', b'1')
+    deadline = time.monotonic() + timeout
+    while True:
+        events = _read_at(child_fd, 'cgroup.events')
+        if events == b'populated 0\nfrozen 0\n':
+            break
+        if time.monotonic() >= deadline:
+            raise ValueError('Reference cgroup cleanup uncertain')
+        time.sleep(0.05)
+    entry = os.stat(name, dir_fd=parent_fd, follow_symlinks=False)
+    if (_identity(parent_fd) != parent_identity or verify_parent(parent_fd) is not True or
+            _identity(child_fd) != identity or (entry.st_dev, entry.st_ino) != identity):
+        raise ValueError('Reference cgroup identity changed')
+    os.rmdir(name, dir_fd=parent_fd)
 
 @contextlib.contextmanager
 def reference_cgroup(parent_fd, verify_parent, timeout=5):
@@ -119,25 +140,7 @@ def reference_cgroup(parent_fd, verify_parent, timeout=5):
         yield child_fd
     finally:
         try:
-            entry = os.stat(name, dir_fd=parent_fd, follow_symlinks=False)
-            if (_identity(parent_fd) != parent_identity or verify_parent(parent_fd) is not True or
-                    _identity(child_fd) != identity or (entry.st_dev, entry.st_ino) != identity):
-                raise ValueError('Reference cgroup identity changed')
-            # cgroup.kill affects this new-only subtree, including descendants.
-            _write_at(child_fd, 'cgroup.kill', b'1')
-            deadline = time.monotonic() + timeout
-            while True:
-                events = _read_at(child_fd, 'cgroup.events')
-                if events == b'populated 0\nfrozen 0\n':
-                    break
-                if time.monotonic() >= deadline:
-                    raise ValueError('Reference cgroup cleanup uncertain')
-                time.sleep(0.05)
-            entry = os.stat(name, dir_fd=parent_fd, follow_symlinks=False)
-            if (_identity(parent_fd) != parent_identity or verify_parent(parent_fd) is not True or
-                    _identity(child_fd) != identity or (entry.st_dev, entry.st_ino) != identity):
-                raise ValueError('Reference cgroup identity changed')
-            os.rmdir(name, dir_fd=parent_fd)
+            cleanup_cgroup(parent_fd, child_fd, name, parent_identity, identity, verify_parent, timeout)
         except Exception as exc:
             raise ValueError(f'Reference cgroup cleanup uncertain; retain {name}') from exc
         finally:

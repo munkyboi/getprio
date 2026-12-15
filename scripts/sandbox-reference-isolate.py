@@ -9,6 +9,7 @@ import errno
 import fcntl
 import os
 import resource
+import re
 import socket
 import struct
 import stat
@@ -31,6 +32,9 @@ PR_SET_NO_NEW_PRIVS = 38
 PR_CAP_AMBIENT = 47
 PR_CAP_AMBIENT_CLEAR_ALL = 4
 LINUX_CAPABILITY_VERSION_3 = 0x20080522
+ROOT_PARENT = '/var/lib/getprio-reference/roots'
+NODE = '/usr/bin/node'
+REFERENCE_CHILD = '/opt/getprio/scripts/sandbox-reference-child.cjs'
 
 
 class CapHeader(ctypes.Structure):
@@ -173,11 +177,13 @@ def wait_for(pid):
 
 
 def main():
-    if len(sys.argv) < 9 or os.geteuid() != 0:
+    if len(sys.argv) != 8 or os.geteuid() != 0:
         raise ValueError('Invalid reference isolation request')
     root_fd, parent_fd, uid, gid = (int(item) for item in sys.argv[1:5])
-    expected_parent, root_name, executable, socket_fd = sys.argv[5], sys.argv[6], sys.argv[7], int(sys.argv[-1])
-    if min(uid, gid) <= 0 or min(root_fd, parent_fd, socket_fd) < 3 or len({root_fd, parent_fd, socket_fd}) != 3 or not os.path.isabs(executable):
+    expected_parent, root_name, socket_fd = sys.argv[5], sys.argv[6], int(sys.argv[7])
+    if (min(uid, gid) <= 0 or max(uid, gid) > 2147483647 or min(root_fd, parent_fd, socket_fd) < 3 or
+            len({root_fd, parent_fd, socket_fd}) != 3 or expected_parent != ROOT_PARENT or
+            not re.fullmatch(r'[a-f0-9]{64}', root_name, re.ASCII)):
         raise ValueError('Invalid reference isolation identity')
     info = os.fstat(root_fd)
     if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
@@ -210,7 +216,7 @@ def main():
     if target:
         os.close(socket_fd)
         os._exit(max(0, min(255, wait_for(target))))
-    os.execve(executable, sys.argv[7:-1] + [str(socket_fd)],
+    os.execve(NODE, [NODE, REFERENCE_CHILD, str(socket_fd)],
               {'PATH': '/usr/bin:/bin', 'HOME': '/nonexistent', 'LC_ALL': 'C'})
 
 

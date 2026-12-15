@@ -19,7 +19,8 @@ cgroup = load('sandbox-reference-cgroup')
 ipc = load('sandbox-reference-ipc')
 supervisor = load('sandbox-reference-supervisor')
 fixture = pathlib.Path(tempfile.mkdtemp(prefix='getprio-reference-isolate.', dir='/var/tmp'))
-root = fixture / 'root'; root.mkdir(mode=0o755)
+root_name = 'a' * 64
+root = fixture / root_name; root.mkdir(mode=0o755)
 for path in ('bin', 'lib/aarch64-linux-gnu', 'proc', 'dev'):
     (root / path).mkdir(parents=True, exist_ok=True)
 for src, dst in (('/bin/busybox', 'bin/busybox'), ('/lib/ld-linux-aarch64.so.1', 'lib/ld-linux-aarch64.so.1'),
@@ -65,12 +66,28 @@ try:
     script += f'eval "exec 3<&$1"\n/bin/busybox dd bs=1 count={len(request)+4} of=/dev/null <&3 2>/dev/null\n'
     script += f"/bin/busybox printf '%b' '{escaped}' >&3\n"
     (root / 'probe').write_text(script); os.chmod(root / 'probe', 0o555)
+    (root / 'bin/reference').write_text('#!/bin/busybox sh\nexec /bin/busybox sh /probe "$2"\n')
+    os.chmod(root / 'bin/reference', 0o555)
+    isolate_source = (source / 'scripts/sandbox-reference-isolate.py').read_text()
+    child_source = (source / 'scripts/sandbox-reference-cgroup-child.py').read_text()
+    substitutions = [("ROOT_PARENT = '/var/lib/getprio-reference/roots'", f'ROOT_PARENT = {str(fixture)!r}'),
+                     ("NODE = '/usr/bin/node'", "NODE = '/bin/reference'")]
+    for original, replacement in substitutions:
+        if isolate_source.count(original) != 1: raise ValueError('Unexpected synthetic isolate source')
+        isolate_source = isolate_source.replace(original, replacement)
+    isolate_path = fixture / 'synthetic-isolate.py'
+    isolate_path.write_text(isolate_source); os.chmod(isolate_path, 0o500)
+    for original, replacement in [("ROOT_PARENT = '/var/lib/getprio-reference/roots'", f'ROOT_PARENT = {str(fixture)!r}'),
+                                  ("ISOLATE = '/var/www/getprio-sandbox/scripts/sandbox-reference-isolate.py'", f'ISOLATE = {str(isolate_path)!r}')]:
+        if child_source.count(original) != 1: raise ValueError('Unexpected synthetic child source')
+        child_source = child_source.replace(original, replacement)
+    child_path = fixture / 'synthetic-child.py'
+    child_path.write_text(child_source); os.chmod(child_path, 0o500)
     def verify_parent(fd):
         current = os.fstat(fd)
         return (current.st_dev, current.st_ino) == parent_identity and current.st_uid == 0
-    argv = (sys.executable, str(source / 'scripts/sandbox-reference-cgroup-child.py'),
-            sys.executable, str(source / 'scripts/sandbox-reference-isolate.py'),
-            str(root_fd), str(root_parent_fd), str(account.pw_uid), str(account.pw_gid), str(fixture), 'root', '/bin/busybox', 'sh', '/probe')
+    argv = (sys.executable, '-I', str(child_path), str(root_fd), str(root_parent_fd),
+            str(account.pw_uid), str(account.pw_gid), str(fixture), root_name)
     result = supervisor.run_reference(cgroup=cgroup, ipc=ipc, parent_fd=parent_fd,
                                       verify_parent=verify_parent, verify_boundary=lambda: True,
                                       argv=argv, operation_id=operation, request={}, extra_fds=(root_fd, root_parent_fd, injected), timeout=15)
