@@ -1,0 +1,21 @@
+name: Sandbox service setup fixture
+on:
+  pull_request:
+    paths:
+      - 'scripts/getprio-sandbox-service-setup.py'
+      - 'scripts/getprio-sandbox-db-setup.py'
+      - 'scripts/tests/test-getprio-sandbox-service-setup.py'
+      - 'scripts/tests/test-getprio-sandbox-db-setup.py'
+      - 'deploy/systemd/getprio-sandbox*'
+      - '.github/workflows/sandbox-service-setup-tests.yml'
+permissions:
+  contents: read
+jobs:
+  setup:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 scripts/tests/test-getprio-sandbox-service-setup.py
+      - run: python3 scripts/tests/test-getprio-sandbox-db-setup.py
