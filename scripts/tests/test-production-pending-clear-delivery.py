@@ -26,7 +26,8 @@ class DeliveryTest(unittest.TestCase):
   _,_,_,payload=m.prepare('a'*24,(1,2,3),ROOT,digest);value=json.loads(payload)
   for invalid in ([1,2], [True,2,3], [-1,2,3]):
    value['pending']=invalid
-   with self.assertRaises(ValueError):m.parse_request(json.dumps(value).encode())
+   encoded=json.dumps(value).encode()
+   with self.assertRaises(ValueError):m.parse_request(encoded)
   with self.assertRaises(ValueError):m.parse_request(b'{"id":"a","id":"b"}')
   with self.assertRaises(ValueError):m.prepare('a'*24,(1,2,3),ROOT,'0'*64)
  def test_bounded_verifier_success_failure_timeout_and_survivor(self):
