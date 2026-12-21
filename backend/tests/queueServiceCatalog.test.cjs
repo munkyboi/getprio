@@ -15,6 +15,7 @@ function fixture({authorized=true,queue=true,publishedQueue=queue,booking=false,
  });
  const service=loadModuleWithMocks(require.resolve('../src/services/queueServiceCatalogService'),{
   './serviceDeactivationService':catalog,'../repositories/resourceLedger':ledger,
+  './serviceLocationCutover':{checkLegacyStatus:async()=>{}},
   './entitlementResolver':{resolveTenantPolicy:async(tenantId,options)=>{assert.equal(tenantId,'1');assert.equal(options.client,client);assert.equal(options.lockPolicy,true);assert.equal(options.queueTypePolicy,true);return {lifecycle:{state:'active'},features:{queue:{enabled:publishedQueue}}};},assertFeature:require('../src/services/entitlementResolver').assertFeature},
   './entitlementAdmissionService':{admit:async input=>{assert.equal(input.featureKey,'queue');assert.equal(input.lockPolicy,true);calls.push('queue-feature');if(!queue)throw Object.assign(Error('No queue'),{statusCode:403});return {allowed:true};}},
   '../repositories/vendorServices':{createService:async data=>{calls.push('create');stored={_id:'2',...data};return stored;},updateService:async(id,changes)=>{assert.equal(id,'2');assert.ok(!Object.keys(changes).some(key=>/booking|price|payment/i.test(key)));calls.push('update');stored={...stored,...changes};return stored;}},

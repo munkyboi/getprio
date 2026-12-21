@@ -342,7 +342,7 @@ async function persist(client,booking,inputSnapshot,actorUserId,revision='1'){
  VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14::jsonb)`,[booking._id,revision,item.selectionId,booking.tenantId,booking.locationId,item.serviceId,item.resource.poolId,item.resourceMemberId||null,item.resourceMemberRevision||null,item.resource.totalUnits,item.durationMinutes,item.scheduledStartAt||snapshot.scheduledStartAt,item.scheduledEndAt||new Date(instant(snapshot.scheduledStartAt).getTime()+item.durationMinutes*60000),JSON.stringify(item)]);
  await client.query('UPDATE bookings SET selection_contract_version=4,selection_revision=$2,selection_payment_required=$3 WHERE id=$1',[booking._id,revision,Boolean(snapshot.paymentRequired)]);
 }
-async function assertFrozenResources(client,booking,snapshot){
+async function assertFrozenResources(client,booking,snapshot,{allowInactiveLocationService=false}={}){
  const scope=scopeOf(booking);
  for(const item of snapshot.captured.items){
    const row=(await client.query(`SELECT s.is_active AS service_active,l.is_active AS offered,p.capacity,p.tracking_enabled,p.archived_at,
@@ -351,13 +351,13 @@ async function assertFrozenResources(client,booking,snapshot){
       JOIN location_resource_pools p ON(p.tenant_id,p.location_id)=(l.tenant_id,l.location_id) AND p.id=$4
       LEFT JOIN resource_pool_members m ON(m.tenant_id,m.location_id,m.pool_id)=(p.tenant_id,p.location_id,p.id) AND m.id=$5
       WHERE s.tenant_id=$1 AND l.location_id=$2 AND s.id=$3`,[scope.tenantId,scope.locationId,item.serviceId,item.resource.poolId,item.resourceMemberId||null])).rows[0];
-   if(!row?.service_active||!row.offered||!row.tracking_enabled||row.archived_at||item.resource.totalUnits>row.capacity
+   if(!row?.service_active||(!row.offered&&!allowInactiveLocationService)||!row.tracking_enabled||row.archived_at||item.resource.totalUnits>row.capacity
      ||item.resourceMemberId&&(!row.member_active||row.member_archived))fail('BOOKING_RESOURCE_NEEDS_REVIEW','A booked resource is no longer enabled. Please reschedule or cancel this booking.');
  }
 }
 async function assertCurrentProtection(client,booking){
  const record=await current(client,booking,{lock:true});if(!record)return;
- await assertFrozenResources(client,booking,record.snapshot);
+ await assertFrozenResources(client,booking,record.snapshot,{allowInactiveLocationService:['confirmed','rescheduled'].includes(booking.status)});
  if(!['confirmed','rescheduled'].includes(booking.status))return;
  const rows=(await client.query('SELECT selection_id,state FROM booking_v4_reservations WHERE booking_id=$1 AND selection_revision=$2 ORDER BY selection_id FOR UPDATE',[booking._id,record.revision])).rows;
  if(rows.length!==record.snapshot.captured.items.length||rows.some(row=>!['protected','converted','released'].includes(row.state)||!record.snapshot.captured.items.some(item=>item.selectionId===row.selection_id)))

@@ -94,3 +94,16 @@ test('early linked booking projection requires arrival and preserves shifted res
  promises=[{units:1,resource_member_id:'member-one',starts_at:new Date('2026-11-02T11:45:00Z'),ends_at:new Date('2026-11-02T12:05:00Z')}];
  assert.equal((await read()).code,'BOOKING_RESOURCE_CONFLICT');
 });
+
+test('only confirmed or rescheduled linked bookings permit a disabled offering in projection',async()=>{
+ let status='confirmed';const options=[];
+ const item={selectionId:'selection',selectionKind:'resource',serviceSelectionId:'service',serviceId:'service',durationMinutes:30,resource:{poolId:'9',totalUnits:1}};
+ const projection=loadModuleWithMocks(require.resolve('../src/services/queueResourceConflictProjection'),{
+  './bookingSelectionServiceV4':{current:async()=>({revision:'1',snapshot:{scheduledStartAt:'2026-11-02T12:00:00Z',captured:{items:[item]}}}),assertFrozenResources:async(_c,_b,_s,option)=>options.push(option.allowInactiveLocationService),assertSchedule:async()=>{}},
+  '../repositories/bookings':{findBookingById:async()=>({_id:'1',status,queueTicketId:'2',scheduledStartAt:'2026-11-02T12:00:00Z',checkedInAt:'2026-11-02T11:50:00Z'})},
+  './bookingScheduledCapacityV4':{...require('../src/services/bookingScheduledCapacityV4'),readFuturePromises:async()=>[]},
+ });
+ const client={query:async sql=>sql.includes('JOIN ticket_service_plans')?{rows:[{id:'1'}]}:sql.includes('clock_timestamp() AS at')?{rows:[{at:'2026-11-02T11:55:00Z'}]}:sql.includes('SELECT capacity FROM location_resource_pools')?{rows:[{capacity:1}]}:{rows:[]}};
+ for(status of ['confirmed','rescheduled','pending','canceled']) await projection.readWaitingConflict(client,{tenantId:'1',locationId:'2'},{published_ticket_id:'2'},[{serviceSelectionId:'service',serviceId:'service',resources:[]}]);
+ assert.deepEqual(options,[true,true,false,false]);
+});

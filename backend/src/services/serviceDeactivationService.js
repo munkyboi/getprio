@@ -5,6 +5,7 @@ const { normalizeServicePayload, normalizeLocationServicesPayload } = require(".
 const services = require("../repositories/vendorServices");
 const { withTenantCatalogTransaction, advanceBranchRevisions } = require("../repositories/resourceLedger");
 const { readAuthorizedVendorQueueActor } = require("./vendorQueueTransactionService");
+const cutover = require("./serviceLocationCutover");
 
 async function withCatalog(tenant, actorUserId, callback) {
   return withTenantCatalogTransaction({
@@ -48,7 +49,18 @@ async function deactivateVendorService(tenant, serviceSlug, { actorUserId }) {
 }
 
 async function updateVendorService(tenant, serviceSlug, body, { actorUserId }) {
-  return withCatalogService(tenant, serviceSlug, actorUserId, (client, branchIds, service) => saveCatalogDefinition(client, branchIds, tenant, body, service));
+  return withCatalogService(tenant, serviceSlug, actorUserId, async (client, branchIds, service) => {
+    await cutover.checkLegacyStatus(client, tenant, service, body);
+    return saveCatalogDefinition(client, branchIds, tenant, body, service);
+  });
 }
 
-module.exports = { createVendorService, deactivateVendorService, updateVendorService, withCatalog, withCatalogService };
+async function updateLocationManagedVendorService(tenant, serviceSlug, body, expected, { actorUserId }) {
+  return withCatalogService(tenant, serviceSlug, actorUserId, async (client, branchIds, service) => {
+    const normalize = await cutover.checkManagedStatus(client, tenant, service, expected, body);
+    if (normalize) await locationServices.disableServiceMappings(tenant._id, service._id, { client });
+    return saveCatalogDefinition(client, branchIds, tenant, { ...body, isActive: normalize || service.isActive }, service);
+  });
+}
+
+module.exports = { createVendorService, deactivateVendorService, updateVendorService, updateLocationManagedVendorService, withCatalog, withCatalogService };
