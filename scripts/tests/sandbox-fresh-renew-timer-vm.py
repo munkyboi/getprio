@@ -106,6 +106,11 @@ changes = [('/var/www/getprio-sandbox', str(checkout), 1), ('/root/getprio-sandb
            ('getprio-sandbox-db.service', unit, 2), ('getprio-sandbox-db', 'postgres', 1),
            ('getprio-sandbox-control', 'root', 1), ('/usr/lib/postgresql/16/bin/postgres', '/usr/lib/postgresql/18/bin/postgres', 1)]
 replace_file('scripts/sandbox-fresh-renew-operator.py', changes)
+# Fixture-only evidence that this invocation reached the real pending check.
+gate = root / 'pending-gate-invocation'
+old_gate = '        renew.verify_previous_generation(control_fd, directories, names, 0, group)'
+new_gate = f"        pathlib.Path({str(gate)!r}).write_text(os.environ['INVOCATION_ID'])\n" + old_gate
+replace_file('scripts/sandbox-fresh-renew-operator.py', [(old_gate, new_gate, 1)])
 sha = lambda p: hashlib.sha256(p.read_bytes()).hexdigest()
 helper = checkout / 'scripts/getprio-sandbox-provision-operator.py'; bridge = checkout / 'scripts/sandbox-bridge-supervisor.py'
 replace_file('scripts/sandbox-fresh-renew-operator.py', [
@@ -168,5 +173,30 @@ for (const load of [base,key]) { let refused=false; try { load(release); } catch
 """
     subprocess.run(['/usr/bin/node', '-e', check_expiry, str(checkout), str(etc)],
                    check=True, timeout=10, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    # Simulate an unresolved prior publication while holding the real fixture lock.
+    lock = os.open(control / 'renew.lock', os.O_RDWR | os.O_NOFOLLOW)
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if show(main_unit, 'MainPID') != '0': raise ValueError('renewal active before failure injection')
+        before_invocation = show(main_unit, 'InvocationID')
+        paths = [control / 'renew-complete.json', etc / 'sandbox-isolation-baseline.json', key_dir / 'role.json']
+        prior = [path.read_bytes() for path in paths]
+        marker = renew.begin_pending(control_fd)
+        marker_bytes = (control / 'renew.pending').read_bytes()
+    finally: os.close(lock)
+    deadline = time.monotonic() + 20
+    while True:
+        current_invocation = show(main_unit, 'InvocationID')
+        if (re.fullmatch(r'[a-f0-9]{32}', current_invocation) and current_invocation != before_invocation and
+                show(main_unit, 'Result') == 'exit-code' and show(main_unit, 'MainPID') == '0' and
+                gate.is_file() and gate.read_text() == current_invocation): break
+        if show(timer_unit, 'InvocationID') != invocation or time.monotonic() >= deadline:
+            raise ValueError('UNCERTAIN: pending renewal was not refused')
+        time.sleep(.1)
+    failed_id = root / 'failed-unit-id'; failed_id.write_text(current_invocation); failed_id.chmod(0o600)
+    info = os.stat('renew.pending', dir_fd=control_fd, follow_symlinks=False)
+    if ((info.st_dev, info.st_ino) != marker or (control / 'renew.pending').read_bytes() != marker_bytes or
+            [path.read_bytes() for path in paths] != prior or bridge_dir.exists()):
+        raise ValueError('failed renewal changed committed state')
 finally: os.close(control_fd)
-print('PASS: timer produced two coherent generations and real readers refused expiry')
+print('PASS: timer renewed twice, readers refused expiry, and pending renewal preserved state')

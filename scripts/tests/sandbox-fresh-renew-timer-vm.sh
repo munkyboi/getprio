@@ -53,9 +53,21 @@ PYCHECK
         ( -n "$cgroup" && -e "/sys/fs/cgroup$cgroup" &&
           ( ! -r "/sys/fs/cgroup$cgroup/cgroup.events" ||
             $(awk '/^populated / {print $2}' "/sys/fs/cgroup$cgroup/cgroup.events") != 0 ) ) ]]; then failed=1; fi
+  if [[ -f "$dir/failed-unit-id" ]]; then
+    expected=$(cat "$dir/failed-unit-id")
+    actual=$(systemctl show "$renew.service" -p InvocationID --value 2>/dev/null || true)
+    if [[ ! "$expected" =~ ^[a-f0-9]{32}$ || "$actual" != "$expected" ||
+          $(systemctl show "$renew.service" -p Result --value 2>/dev/null || true) != exit-code ]]; then failed=1; fi
+  elif [[ $(systemctl show "$renew.service" -p ActiveState --value 2>/dev/null || true) == failed ]]; then failed=1
+  fi
   if [[ "$failed" != 0 ]]; then
     echo "UNCERTAIN: timer/service cleanup requires inspection; retained fixture: $dir" >&2
     return 1
+  fi
+  if [[ -f "$dir/failed-unit-id" ]]; then
+    [[ $(systemctl show "$renew.service" -p InvocationID --value 2>/dev/null || true) == "$expected" ]] || return 1
+    systemctl reset-failed "$renew.service" || return 1
+    [[ $(systemctl show "$renew.service" -p ActiveState --value 2>/dev/null || true) != failed ]] || return 1
   fi
   cleanup_unit "$sandbox" "$sandbox_id" || failed=1
   cleanup_unit "$prod" "$prod_id" || failed=1
