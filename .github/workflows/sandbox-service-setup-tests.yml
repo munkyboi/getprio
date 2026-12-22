@@ -26,5 +26,7 @@ jobs:
       - run: python3 scripts/tests/test-getprio-sandbox-service-setup.py
       - run: python3 scripts/tests/test-getprio-sandbox-db-setup.py
       - run: python3 scripts/tests/test-sandbox-fresh-renew.py
+        env:
+          TMPDIR: ${{ runner.temp }}
       - run: python3 scripts/tests/test-sandbox-fresh-renew-operator.py
       - run: node --test scripts/tests/sandbox-fresh-measure.test.cjs
