@@ -154,5 +154,19 @@ try:
         except (ValueError, FileNotFoundError): pass
         time.sleep(.1)
     if show(timer_unit, 'InvocationID') != invocation: raise ValueError('timer identity changed')
+    # Run the real baseline readers against fixture files, with only their fixed
+    # /etc path redirected and the clock advanced to the generated expiry.
+    check_expiry = r"""const fs=require('node:fs'), path=require('node:path');
+const root=process.argv[1], etc=process.argv[2], release='a'.repeat(40);
+for (const name of ['lstatSync','openSync']) { const original=fs[name]; fs[name]=function(p,...args) {
+  if (typeof p==='string' && (p==='/etc/getprio' || p.startsWith('/etc/getprio/'))) p=etc+p.slice('/etc/getprio'.length);
+  return original.call(this,p,...args); }; }
+const base=require(path.join(root,'backend/src/services/sandboxBaseline')).loadSandboxBaseline;
+const key=require(path.join(root,'backend/src/services/sandboxKeyAuthorityBaseline')).loadSandboxKeyBaseline;
+const current=base(release); key(release); Date.now=()=>current.expiresAt;
+for (const load of [base,key]) { let refused=false; try { load(release); } catch { refused=true; } if (!refused) process.exit(1); }
+"""
+    subprocess.run(['/usr/bin/node', '-e', check_expiry, str(checkout), str(etc)],
+                   check=True, timeout=10, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 finally: os.close(control_fd)
-print('PASS: synthetic systemd timer produced two coherent real operator generations')
+print('PASS: timer produced two coherent generations and real readers refused expiry')
