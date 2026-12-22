@@ -1,0 +1,10 @@
+[Unit]
+Description=Renew GetPrio sandbox baseline periodically
+
+[Timer]
+OnBootSec=1min
+OnUnitInactiveSec=5min
+Unit=getprio-sandbox-renewal.service
+
+[Install]
+WantedBy=timers.target

@@ -22,9 +22,11 @@ HELPER_SHA256='8594bc314dc817693caacd6c71101a489b6a10a428f60ee8323163565d6b41a4'
 UNIT_HASHES={
  'getprio-sandbox-db.service':'a8cbadffc4e095fbafa74af48da40b5c0733e3cc1f4e102d733877475c0bce97',
  'getprio-sandbox-api.service':'4606a3e9e780187b9c65437abe52c7e4bdd0980d74f33318767afcf654b10e4d',
- 'getprio-sandbox-control.service':'b20c342298049926494c86c129431443e00d49229b31bddba20d10eaa28beb63',
+ 'getprio-sandbox-control.service':'2fd3d61a3a447dac14ee977565b118f855182756f99eaba9e98742c21cf430d8',
  'getprio-sandbox-ingress.service':'a2881fb75f6356d3190809e1b44587dc37f3fcb60708425327d6df58194bd2e5',
- 'getprio-sandbox.target':'e2bb6460ac26df1f24fbf5105ecb663e3294577d42bc9b1365c2de6f4720456e'}
+ 'getprio-sandbox.target':'a86fca7c5ce7c471edfa178764b2914156ba16b34965a7084bedfdf196303ffa',
+ 'getprio-sandbox-renewal.service':'eae0bfb4ec38ea5929d76d389404e9cd11763fca4d77b1f8605afc850aab6081',
+ 'getprio-sandbox-renewal.timer':'6177a6c9e1c86ced6ed2ae6ef1f0746b29aa2750ead96841eabdf38a984f9130'}
 DB_UNIT='getprio-sandbox-db.service'
 API_KEYS={'DATABASE_URL','JWT_SECRET','CSRF_SECRET','MFA_ENCRYPTION_SECRET','MFA_RECOVERY_PEPPER','DEVELOPER_API_KEY_PEPPER','SANDBOX_CONTROL_TOKEN'}
 CONTROL_KEYS={'SANDBOX_CONTROL_DATABASE_URL','SANDBOX_CONTROL_TOKEN','DEVELOPER_API_KEY_PEPPER'}

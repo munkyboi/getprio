@@ -13,6 +13,16 @@ setup=importlib.util.module_from_spec(spec); spec.loader.exec_module(setup)
 
 
 class ServiceSetupTest(unittest.TestCase):
+    def test_renewal_precedes_key_control_and_timer_is_in_target(self):
+        root=pathlib.Path(__file__).parents[2]/'deploy/systemd'
+        control=(root/'getprio-sandbox-control.service').read_text()
+        target=(root/'getprio-sandbox.target').read_text()
+        timer=(root/'getprio-sandbox-renewal.timer').read_text()
+        self.assertIn('Requires=getprio-sandbox-renewal.service',control)
+        self.assertIn('After=getprio-sandbox-renewal.service',control)
+        self.assertIn('Wants=getprio-sandbox-renewal.timer',target)
+        self.assertIn('OnUnitInactiveSec=5min',timer)
+
     def test_pins_match_repository_units_and_helper(self):
         root=pathlib.Path(__file__).parents[2]
         self.assertEqual(hashlib.sha256((root/'scripts/getprio-sandbox-baseline-operator.py').read_bytes()).hexdigest(),setup.HELPER_SHA256)

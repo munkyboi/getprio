@@ -4,6 +4,12 @@ on:
     paths:
       - 'scripts/getprio-sandbox-service-setup.py'
       - 'scripts/getprio-sandbox-db-setup.py'
+      - 'scripts/sandbox-fresh-renew.py'
+      - 'scripts/sandbox-fresh-renew-operator.py'
+      - 'scripts/sandbox-fresh-measure.cjs'
+      - 'scripts/tests/test-sandbox-fresh-renew.py'
+      - 'scripts/tests/test-sandbox-fresh-renew-operator.py'
+      - 'scripts/tests/sandbox-fresh-measure.test.cjs'
       - 'scripts/tests/test-getprio-sandbox-service-setup.py'
       - 'scripts/tests/test-getprio-sandbox-db-setup.py'
       - 'deploy/systemd/getprio-sandbox*'
@@ -19,3 +25,6 @@ jobs:
           persist-credentials: false
       - run: python3 scripts/tests/test-getprio-sandbox-service-setup.py
       - run: python3 scripts/tests/test-getprio-sandbox-db-setup.py
+      - run: python3 scripts/tests/test-sandbox-fresh-renew.py
+      - run: python3 scripts/tests/test-sandbox-fresh-renew-operator.py
+      - run: node --test scripts/tests/sandbox-fresh-measure.test.cjs
