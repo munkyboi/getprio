@@ -100,9 +100,12 @@ class BridgeSupervisor(unittest.TestCase):
             with patch.object(module, 'DIRECTORY', directory), patch.object(module, 'SOCKET', endpoint), \
                  patch.object(module.os, 'geteuid', return_value=0), patch.object(module.os, 'lstat', side_effect=root_lstat), \
                  patch.object(module.subprocess, 'Popen', Child):
-                with module.provision_bridge(helper=helper, fd=7, lock_identity=(1, 2, 3, 4), db_pid=88):
+                with module.provision_bridge(helper=helper, fd=7, lock_identity=(1, 2, 3, 4), db_pid=88) as child:
                     self.assertTrue(endpoint.exists())
+                    self.assertIsInstance(child, Child)
+                    self.assertIsNone(child.poll())
                 self.assertFalse(directory.exists())
+                self.assertTrue(child.stopped)
 
     def test_refuses_existing_directory_before_start(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -13,7 +13,7 @@ async function buildSandboxAccountBaseline({ client, base, databaseFingerprint, 
         !/^[a-f0-9]{64}$/.test(databaseFingerprint) || !/^[a-f0-9]{64}$/.test(roleFingerprint) ||
         !/^[a-f0-9]{40}$/.test(release) || base.release !== release ||
         !decimal(base.productionClusterId) || !decimal(base.productionDatabaseId) ||
-        !Number.isSafeInteger(base.expiresAt)) throw new Error();
+        !Number.isSafeInteger(base.issuedAt) || !Number.isSafeInteger(base.expiresAt)) throw new Error();
     const result = await client.query(PROBE);
     const row = result?.rows?.length === 1 ? result.rows[0] : null;
     if (!row || ![row.cluster_id, row.database_id, row.role_id].every(decimal) || row.replica !== false ||
@@ -23,9 +23,11 @@ async function buildSandboxAccountBaseline({ client, base, databaseFingerprint, 
     const repeated = await client.query(PROBE);
     const again = repeated?.rows?.length === 1 ? repeated.rows[0] : null;
     if (!again || ["cluster_id", "database_id", "role_id", "replica"].some(key => row[key] !== again[key])) throw new Error();
-    const issuedAt = now();
-    const expiresAt = Math.min(base.expiresAt, issuedAt + 15 * 60 * 1000);
-    if (!Number.isSafeInteger(issuedAt) || expiresAt <= issuedAt) throw new Error();
+    const measuredAt = now();
+    const issuedAt = base.issuedAt;
+    const expiresAt = base.expiresAt;
+    if (!Number.isSafeInteger(measuredAt) || issuedAt > measuredAt || expiresAt <= measuredAt ||
+        expiresAt <= issuedAt || expiresAt - issuedAt > 15 * 60 * 1000) throw new Error();
     return JSON.stringify({ version: 1, release, roleId: row.role_id, issuedAt, expiresAt });
   } catch { throw new Error("Sandbox account baseline preparation failed."); }
 }

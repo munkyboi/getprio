@@ -70,7 +70,7 @@ def provision_bridge(*, helper, fd, lock_identity, db_pid):
                                  stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                  env={'PATH':'/usr/bin:/bin', 'HOME':'/nonexistent', 'LC_ALL':'C'}, pass_fds=(fd,))
         socket_identity = wait_for_socket(child, helper, fd, lock_identity)
-        yield
+        yield child
         if child.poll() is not None or helper.verify_lock(fd) != lock_identity:
             raise ValueError('Sandbox bridge changed')
     finally:

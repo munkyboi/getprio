@@ -1,6 +1,8 @@
 [Unit]
 Description=GetPrio sandbox key control
 PartOf=getprio-sandbox.target
+Requires=getprio-sandbox-renewal.service
+After=getprio-sandbox-renewal.service
 
 [Service]
 Type=simple

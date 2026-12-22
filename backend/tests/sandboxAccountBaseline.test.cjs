@@ -1,12 +1,14 @@
 "use strict";
 const test = require("node:test"); const assert = require("node:assert/strict"); const fs = require("node:fs");
+let issuedAt;
 const basePath = require.resolve("../src/services/sandboxBaseline");
-require.cache[basePath] = { id: basePath, filename: basePath, loaded: true, exports: { loadSandboxBaseline: () => ({ productionClusterId: "11", productionDatabaseId: "22", issuedAt: Date.now() - 2000, expiresAt: Date.now() + 120000 }) } };
+require.cache[basePath] = { id: basePath, filename: basePath, loaded: true, exports: { loadSandboxBaseline: () => ({ productionClusterId: "11", productionDatabaseId: "22", issuedAt, expiresAt: Date.now() + 120000 }) } };
 const { loadSandboxAccountBaseline, verifySandboxAccountConnection } = require("../src/services/sandboxAccountBaseline");
 const { loadSandboxKeyBaseline, verifySandboxKeyConnection } = require("../src/services/sandboxKeyAuthorityBaseline");
 const release = "a".repeat(40);
 function fixture(changes = {}) {
-  const now = Date.now(), value = { version: 1, release, roleId: "33", issuedAt: now - 1000, expiresAt: now + 60000, ...changes };
+  const now = Date.now(); issuedAt = now - 1000;
+  const value = { version: 1, release, roleId: "33", issuedAt, expiresAt: now + 60000, ...changes };
   const stat = () => ({ uid: 0, mode: 0o600, nlink: 1, size: 100, dev: 1, ino: 2, mtimeMs: 1, ctimeMs: 1, isFile: () => true, isSymbolicLink: () => false });
   const old = {}; for (const [name, fn] of Object.entries({ lstatSync: stat, fstatSync: stat, openSync: () => 9, readFileSync: () => JSON.stringify(value), closeSync: () => {} })) { old[name] = fs[name]; fs[name] = fn; }
   return () => { for (const [name, fn] of Object.entries(old)) fs[name] = fn; };

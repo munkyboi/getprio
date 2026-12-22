@@ -24,7 +24,7 @@ function loadSandboxAccountBaseline(release) {
     const role = JSON.parse(raw);
     if (raw !== JSON.stringify(role) || !role || Object.keys(role).sort((a, b) => a.localeCompare(b)).join(",") !== "expiresAt,issuedAt,release,roleId,version" ||
         role.version !== 1 || role.release !== release || typeof role.roleId !== "string" || !decimal.test(role.roleId) ||
-        !Number.isSafeInteger(role.issuedAt) || !Number.isSafeInteger(role.expiresAt) || role.issuedAt > Date.now() ||
+        !Number.isSafeInteger(role.issuedAt) || role.issuedAt !== base.issuedAt || !Number.isSafeInteger(role.expiresAt) || role.issuedAt > Date.now() ||
         role.expiresAt <= Date.now() || role.expiresAt <= role.issuedAt || role.expiresAt > base.expiresAt ||
         role.expiresAt - role.issuedAt > 15 * 60 * 1000) throw new Error();
     baseline = Object.freeze({ clusterId: base.productionClusterId, databaseId: base.productionDatabaseId, roleId: role.roleId, issuedAt: role.issuedAt, expiresAt: role.expiresAt, baseIssuedAt: base.issuedAt, baseExpiresAt: base.expiresAt });

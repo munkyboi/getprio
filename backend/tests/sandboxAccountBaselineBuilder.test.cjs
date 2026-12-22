@@ -7,11 +7,11 @@ const hash = (a, b) => createHash("sha256").update(`${a}:${b}`).digest("hex");
 const release = "a".repeat(40);
 const row = { cluster_id: "1", database_id: "2", role_id: "3", replica: false };
 const options = () => ({ client: { query: async () => ({ rows: [row] }) },
-  base: { release, productionClusterId: "1", productionDatabaseId: "2", expiresAt: 5000 },
+  base: { release, productionClusterId: "1", productionDatabaseId: "2", issuedAt: 900, expiresAt: 5000 },
   databaseFingerprint: hash("1", "2"), roleFingerprint: hash("1", "3"), release, now: () => 1000 });
 test("binds account authority to measured production identity and base expiry", async () => {
   assert.deepEqual(JSON.parse(await buildSandboxAccountBaseline(options())),
-    { version: 1, release, roleId: "3", issuedAt: 1000, expiresAt: 5000 });
+    { version: 1, release, roleId: "3", issuedAt: 900, expiresAt: 5000 });
 });
 test("rejects wrong role, replica, different base, and expired base", async () => {
   for (const mutate of [o => { o.roleFingerprint = hash("1", "4"); },

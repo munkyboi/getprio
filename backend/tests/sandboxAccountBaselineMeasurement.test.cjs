@@ -13,7 +13,7 @@ function fixture() {
     if (sql.includes("pg_control_system")) return { rows: [{ cluster_id:"1", database_id:"2", role_id:"3", replica:false }] }; return {}; } };
   return { calls, client, input: { createClient: () => client, release,
     databaseFingerprint: hash("1","2"), roleFingerprint: hash("1","3"),
-    base: { release, productionClusterId:"1", productionDatabaseId:"2", expiresAt: Date.now()+30000 } } };
+    base: { release, productionClusterId:"1", productionDatabaseId:"2", issuedAt: Date.now()-1000, expiresAt: Date.now()+30000 } } };
 }
 test("measures a pinned identity in a bounded read-only transaction and closes it", async () => {
   const { input, calls } = fixture();

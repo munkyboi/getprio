@@ -1,0 +1,17 @@
+[Unit]
+Description=GetPrio sandbox measured baseline renewal
+Requires=getprio-sandbox-db.service
+After=getprio-sandbox-db.service
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+WorkingDirectory=/var/www/getprio-sandbox
+UMask=0077
+PrivateTmp=yes
+NoNewPrivileges=yes
+TimeoutStartSec=300
+TimeoutStopSec=10
+KillMode=control-group
+ExecStart=/usr/bin/python3 -I /var/www/getprio-sandbox/scripts/sandbox-fresh-renew-operator.py --renew
