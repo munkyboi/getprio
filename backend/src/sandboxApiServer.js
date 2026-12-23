@@ -63,13 +63,17 @@ async function startSandboxApi({ environment, uid, release, Pool, Client, expres
     throw new Error("Sandbox API could not start safely.");
   }
 }
-async function main() {
-  const release = execFileSync("/usr/bin/git", ["-C", path.resolve(__dirname, "../.."), "rev-parse", "--verify", "HEAD"],
+function readSandboxRelease(runGit = execFileSync) {
+  const checkout = path.resolve(__dirname, "../..");
+  return runGit("/usr/bin/git", ["-c", `safe.directory=${checkout}`, "-C", checkout, "rev-parse", "--verify", "HEAD"],
     { encoding: "utf8", timeout: 5000, env: { PATH: "/usr/bin:/bin", HOME: "/nonexistent", GIT_CONFIG_NOSYSTEM: "1" } }).trim();
+}
+async function main() {
+  const release = readSandboxRelease();
   const { Pool, Client } = require("pg");
   const express = require("express");
   const running = await startSandboxApi({ environment: process.env, uid: process.getuid?.(), release, Pool, Client, express });
   for (const signal of ["SIGINT", "SIGTERM"]) process.once(signal, () => { running.close().then(() => process.exit(0), () => process.exit(1)); });
 }
 if (require.main === module) main().catch(() => { console.error("Sandbox API could not start safely."); process.exit(1); });
-module.exports = { startSandboxApi };
+module.exports = { startSandboxApi, readSandboxRelease };

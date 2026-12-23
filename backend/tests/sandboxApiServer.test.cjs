@@ -1,7 +1,19 @@
 "use strict";
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { startSandboxApi } = require('../src/sandboxApiServer');
+const { startSandboxApi, readSandboxRelease } = require('../src/sandboxApiServer');
+const path = require('node:path');
+test('release lookup trusts only the sandbox checkout for this Git invocation', () => {
+  const checkout = path.resolve(__dirname, '../..');
+  const result = readSandboxRelease((program, args, options) => {
+    assert.equal(program, '/usr/bin/git');
+    assert.deepEqual(args, ['-c', `safe.directory=${checkout}`, '-C', checkout, 'rev-parse', '--verify', 'HEAD']);
+    assert.equal(options.env.GIT_CONFIG_NOSYSTEM, '1');
+    assert.equal(options.env.HOME, '/nonexistent');
+    return 'a'.repeat(40) + '\n';
+  });
+  assert.equal(result, 'a'.repeat(40));
+});
 const env = { NODE_ENV:'production', API_ENVIRONMENT:'sandbox', SANDBOX_ISOLATED_RUNTIME:'true',
   DEVELOPER_WEBHOOK_DISPATCH_ENABLED:'false', DATABASE_URL:'postgres://fixture@127.0.0.1/synthetic' };
 function fixture() {
