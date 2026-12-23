@@ -26,6 +26,8 @@ test('refuses changed boundary, process, environment or database before output',
     f => { let n=0; f.input.snapshot=async()=>String(++n); },
     f => { let n=0; f.input.environment=async()=>({...f.values,JWT_SECRET:String(++n)}); },
     f => { f.input.measure=async()=>({clusterId:'1',databaseId:'2',roleId:'4'}); },
+    f => { f.input.measure=async()=>({clusterId:'1',databaseId:'2',roleId:'3',extra:'4'}); },
+    f => { f.input.baseline=async()=>({clusterId:'1',databaseId:'2'}); },
     f => { f.input.expectedRole=fp('1','4'); },
   ]) { const f=fixture(); change(f); await assert.rejects(capture(f.input),/Capture unavailable/); assert.equal(f.sent.length,0); }
 });

@@ -9,6 +9,8 @@ const fs = require('node:fs');
 const { createHash } = require('node:crypto');
 const decimal = value => typeof value === 'string' && /^[1-9][0-9]*$/.test(value);
 const fingerprint = (cluster, id) => createHash('sha256').update(`${cluster}:${id}`).digest('hex');
+const identityKeys = ['clusterId', 'databaseId', 'roleId'];
+const hasIdentityShape = value => value && Object.keys(value).length === identityKeys.length && identityKeys.every(key => Object.hasOwn(value, key));
 const fields = ['DATABASE_URL', 'DATABASE_SSL', 'DATABASE_SSL_CA', 'DATABASE_SSL_CA_FILE', 'DEVELOPER_API_KEY_PEPPER', 'JWT_SECRET'];
 
 function selectEnvironment(value) {
@@ -35,9 +37,8 @@ async function capture({ boundary, snapshot, environment, baseline, measure, out
     const first = selectEnvironment(await environment());
     const expected = await baseline();
     const actual = await measure(first);
-    if (!expected || !actual || Object.keys(expected).sort().join(',') !== 'clusterId,databaseId,roleId' ||
-        Object.keys(actual).sort().join(',') !== 'clusterId,databaseId,roleId' ||
-        !['clusterId', 'databaseId', 'roleId'].every(key => decimal(expected[key]) && actual[key] === expected[key]) ||
+    if (!hasIdentityShape(expected) || !hasIdentityShape(actual) ||
+        !identityKeys.every(key => decimal(expected[key]) && actual[key] === expected[key]) ||
         fingerprint(expected.clusterId, expected.databaseId) !== expectedDatabase ||
         fingerprint(expected.clusterId, expected.roleId) !== expectedRole) throw new Error();
     const second = selectEnvironment(await environment());
