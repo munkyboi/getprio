@@ -82,16 +82,18 @@ ssl_template = None
 out = []
 cursor = 0
 def secure_api_block(block):
-    if "proxy_pass http://127.0.0.1:5000;" not in block:
+    proxies = ("proxy_pass http://127.0.0.1:5000;", "proxy_pass http://unix:/run/getprio-sandbox/ingress.sock:;")
+    selected = next((proxy for proxy in proxies if proxy in block), None)
+    if not selected:
         return block
     names = re.search(r"\bserver_name\s+([^;]+);", block)
     if not names or not {"api.getprio.online", "sandbox-api.getprio.online"}.intersection(names.group(1).split()):
         return block
     block = re.sub(rf"\binclude\s+(?:{re.escape(realip_include)}|[^;]*getprio-cloudflare-realip\.conf);", "", block)
     block = re.sub(r"(\bserver_name\s+[^;]+;)", rf"\1\n  include {realip_include};", block, count=1)
-    for header in ("X-Real-IP", "X-Forwarded-For", "CF-Connecting-IP", "X-Forwarded-Host", "X-Forwarded-Proto", "X-Forwarded-Port", "Forwarded"):
+    for header in ("X-GetPrio-Ingress-Host", "X-Real-IP", "X-Forwarded-For", "CF-Connecting-IP", "X-Forwarded-Host", "X-Forwarded-Proto", "X-Forwarded-Port", "Forwarded"):
         block = re.sub(rf"\bproxy_set_header\s+{header}\s+[^;]+;", "", block, flags=re.I)
-    block = block.replace("proxy_pass http://127.0.0.1:5000;", "proxy_pass http://127.0.0.1:5000;\n    proxy_set_header X-Real-IP $remote_addr;\n    proxy_set_header X-Forwarded-For $remote_addr;\n    proxy_set_header CF-Connecting-IP $remote_addr;\n    proxy_set_header X-Forwarded-Host $host;\n    proxy_set_header X-Forwarded-Proto $scheme;\n    proxy_set_header X-Forwarded-Port $server_port;\n    proxy_set_header Forwarded \"\";")
+    block = block.replace(selected, selected + "\n    proxy_set_header X-GetPrio-Ingress-Host $host;\n    proxy_set_header X-Real-IP $remote_addr;\n    proxy_set_header X-Forwarded-For $remote_addr;\n    proxy_set_header CF-Connecting-IP $remote_addr;\n    proxy_set_header X-Forwarded-Host $host;\n    proxy_set_header X-Forwarded-Proto $scheme;\n    proxy_set_header X-Forwarded-Port $server_port;\n    proxy_set_header Forwarded \"\";")
     return block
 
 for match in server_start.finditer(text):
@@ -114,6 +116,14 @@ for match in server_start.finditer(text):
         ssl_template = ssl_template or block
     names = re.search(r"\bserver_name\s+([^;]+);", block)
     hosts = set(names.group(1).split()) if names else set()
+    if {"api.getprio.online", "sandbox-api.getprio.online"} <= hosts and "proxy_pass http://127.0.0.1:5000;" in block:
+        if block.count("proxy_pass http://127.0.0.1:5000;") != 1:
+            raise SystemExit("Ambiguous API proxy block.")
+        production = re.sub(r"(\bserver_name\s+)[^;]+;", rf"\1{' '.join(sorted(hosts - {'sandbox-api.getprio.online'}))};", block, count=1)
+        sandbox = re.sub(r"(\bserver_name\s+)[^;]+;", r"\1sandbox-api.getprio.online;", block, count=1)
+        sandbox = sandbox.replace("proxy_pass http://127.0.0.1:5000;", "proxy_pass http://unix:/run/getprio-sandbox/ingress.sock:;")
+        out.append(text[cursor:match.start()]); out.append(production + "\n" + sandbox); cursor = end
+        continue
     static_hosts = [host for host in mapping if host in hosts]
     if static_hosts:
         clones = []

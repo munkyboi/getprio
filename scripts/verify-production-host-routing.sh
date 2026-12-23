@@ -116,7 +116,7 @@ site, developer, config_dir, include = sys.argv[1:]
 paths = [pathlib.Path(site), pathlib.Path(developer)]
 if config_dir and pathlib.Path(config_dir).is_dir():
     paths.extend(path for path in pathlib.Path(config_dir).rglob("*") if path.is_file())
-checked = 0
+checked = set()
 for path in set(paths):
     text = path.read_text(errors="replace")
     for match in re.finditer(r"\bserver\s*\{", text):
@@ -130,13 +130,23 @@ for path in set(paths):
                 break
         block = text[match.start():end] if end else ""
         names = re.search(r"\bserver_name\s+([^;]+);", block)
-        if not names or not {"api.getprio.online", "sandbox-api.getprio.online"}.intersection(names.group(1).split()):
+        hosts = set(names.group(1).split()) if names else set()
+        api_hosts = {"api.getprio.online", "sandbox-api.getprio.online"}.intersection(hosts)
+        if not api_hosts:
             continue
-        if "proxy_pass http://127.0.0.1:5000;" not in block:
+        if "proxy_pass " not in block:
             continue
-        checked += 1
+        if len(api_hosts) != 1:
+            raise SystemExit("Production and sandbox API hosts must use separate proxy blocks")
+        host = next(iter(api_hosts))
+        proxy = ("proxy_pass http://127.0.0.1:5000;" if host == "api.getprio.online"
+                 else "proxy_pass http://unix:/run/getprio-sandbox/ingress.sock:;")
+        if re.findall(r"\bproxy_pass\s+[^;]+;", block) != [proxy]:
+            raise SystemExit("API host has an unexpected upstream")
+        checked.add(host)
         required = [
             f"include {include};",
+            "proxy_set_header X-GetPrio-Ingress-Host $host;",
             "proxy_set_header X-Real-IP $remote_addr;",
             "proxy_set_header X-Forwarded-For $remote_addr;",
             "proxy_set_header CF-Connecting-IP $remote_addr;",
@@ -147,8 +157,8 @@ for path in set(paths):
         ]
         if any(block.count(item) != 1 for item in required) or "$proxy_add_x_forwarded_for" in block:
             raise SystemExit("API ingress does not have the required sanitized client IP routing")
-if checked == 0:
-    raise SystemExit("No API ingress proxy was verified")
+if checked != {"api.getprio.online", "sandbox-api.getprio.online"}:
+    raise SystemExit("Both isolated API ingress proxies must be verified")
 PY
 
 echo "Production host routing verified: marketing, customer, vendor, platform, developers, API and sandbox API."
