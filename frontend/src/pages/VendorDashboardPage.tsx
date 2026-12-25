@@ -137,7 +137,7 @@ import {
 } from "@tabler/icons-react";
 import { VendorToastProvider, VendorToastViewport, useVendorNotifications } from "../vendor/VendorToasts";
 import { Navigate, NavLink, useLocation, useNavigate, useParams } from "react-router-dom";
-import { readBookingListRoute, writeBookingListRoute } from "../vendor/booking/bookingListRoute";
+import { readBookingListRoute, replaceBookingListRouteInHistory, writeBookingListRoute } from "../vendor/booking/bookingListRoute";
 import { BookingCalendar } from "../vendor/booking/BookingCalendar";
 import type {
   BillingOverviewResponse,
@@ -2357,8 +2357,7 @@ function VendorDashboardContent() {
   const [bookingDetailError, setBookingDetailError] = useState("");
   const [paymentRejectionReason, setPaymentRejectionReason] = useState("");
   function replaceBookingViewRoute(view: "table" | "calendar", calendarView: "month" | "week" | "day" | "agenda", calendarDate: string | null) {
-    const search = writeBookingListRoute(location.search, { search: bookingSearch, status: bookingStatusFilter, hideNonActive: hideNonActiveBookings, from: bookingDateRange[0], to: bookingDateRange[1], page: bookingPage, view, calendarView, calendarDate });
-    if (search !== location.search) navigate({ pathname: location.pathname, search, hash: location.hash }, { replace: true });
+    replaceBookingListRouteInHistory(window.location, window.history, { search: bookingSearch, status: bookingStatusFilter, hideNonActive: hideNonActiveBookings, from: bookingDateRange[0], to: bookingDateRange[1], page: bookingPage, view, calendarView, calendarDate });
   }
   function openBookingDetail(bookingId: string) {
     setError("");

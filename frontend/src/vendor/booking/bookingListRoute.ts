@@ -63,3 +63,9 @@ export function writeBookingListRoute(search: string, state: BookingListRouteSta
   const encoded = params.toString();
   return encoded ? `?${encoded}` : "";
 }
+
+/** Update the current entry without remounting the keyed Vendor dashboard. */
+export function replaceBookingListRouteInHistory(location: Pick<Location, "pathname" | "search" | "hash">, history: Pick<History, "state" | "replaceState">, state: BookingListRouteState): void {
+  const search = writeBookingListRoute(location.search, state);
+  if (search !== location.search) history.replaceState(history.state, "", `${location.pathname}${search}${location.hash}`);
+}

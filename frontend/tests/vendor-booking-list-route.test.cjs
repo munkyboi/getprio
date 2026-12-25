@@ -8,7 +8,7 @@ const source = fs.readFileSync(path.join(__dirname, "../src/vendor/booking/booki
 const output = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
 const routeModule = { exports: {} };
 new Function("module", "exports", output)(routeModule, routeModule.exports);
-const { readBookingListRoute, writeBookingListRoute } = routeModule.exports;
+const { readBookingListRoute, replaceBookingListRouteInHistory, writeBookingListRoute } = routeModule.exports;
 
 test("booking detail route carries the table view and business context back to bookings", () => {
   const search = writeBookingListRoute("?workspace=operations&business=main&location=main", {
@@ -43,4 +43,22 @@ test("booking detail return retains the selected calendar view", () => {
   assert.equal(readBookingListRoute(search).calendarView, "week");
   assert.equal(readBookingListRoute(search).calendarDate, "2026-03-08");
   assert.equal(readBookingListRoute("?bookingView=unknown").view, "table");
+});
+
+test("calendar navigation updates only the current history entry and preserves router state", () => {
+  const routerState = { idx: 7, key: "synthetic" };
+  const calls = [];
+  const history = { state: routerState, replaceState: (...args) => calls.push(args) };
+  const location = { pathname: "/dashboard/bookings", search: "?business=main&location=main", hash: "#section" };
+  replaceBookingListRouteInHistory(location, history, { search: "", status: "all", hideNonActive: false, from: null, to: null, page: 1, view: "calendar", calendarView: "week", calendarDate: "2026-03-08" });
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0][0], routerState);
+  const parsed = new URL(calls[0][2], "https://vendor.example");
+  assert.equal(parsed.pathname, location.pathname);
+  assert.equal(parsed.hash, location.hash);
+  assert.equal(parsed.searchParams.get("location"), "main");
+  const state = readBookingListRoute(parsed.search);
+  assert.equal(state.view, "calendar");
+  assert.equal(state.calendarView, "week");
+  assert.equal(state.calendarDate, "2026-03-08");
 });
