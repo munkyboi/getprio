@@ -9,6 +9,7 @@ export type BookingListRouteState = {
   from: Date | null;
   to: Date | null;
   page: number;
+  view?: "table" | "calendar";
 };
 
 function parseLocalDate(value: string | null): Date | null {
@@ -32,6 +33,7 @@ export function readBookingListRoute(search: string): BookingListRouteState {
     from: parseLocalDate(params.get("bookingFrom")),
     to: parseLocalDate(params.get("bookingTo")),
     page: Number.isSafeInteger(pageParam) && pageParam > 0 ? pageParam : 1,
+    view: params.get("bookingView") === "calendar" ? "calendar" : "table",
   };
 }
 
@@ -44,6 +46,7 @@ export function writeBookingListRoute(search: string, state: BookingListRouteSta
     bookingFrom: state.from ? formatLocalDate(state.from) : null,
     bookingTo: state.to ? formatLocalDate(state.to) : null,
     bookingPage: state.page > 1 ? String(state.page) : null,
+    bookingView: state.view === "calendar" ? "calendar" : null,
   };
   for (const [key, value] of Object.entries(values)) {
     if (value === null) params.delete(key);

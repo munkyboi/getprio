@@ -36,3 +36,9 @@ test("invalid booking view parameters fall back to a safe table view", () => {
   assert.equal(restored.page, 1);
   assert.equal(restored.from, null);
 });
+
+test("booking detail return retains the selected calendar view", () => {
+  const search = writeBookingListRoute("?business=main", { search: "", status: "all", hideNonActive: false, from: null, to: null, page: 1, view: "calendar" });
+  assert.equal(readBookingListRoute(search).view, "calendar");
+  assert.equal(readBookingListRoute("?bookingView=unknown").view, "table");
+});

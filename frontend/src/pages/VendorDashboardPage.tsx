@@ -13,6 +13,7 @@ import { publicQueueSnapshotFingerprint, queueStreamScope, useQueueStreamHealthy
 import { QueueServicePolicyEditor, policyReviewLocation, policyReviewTargetFromNavigation, scopedPolicyReviewTarget, withoutPolicyReviewTarget, type PolicyReviewTarget } from '../vendor/QueueServicePolicyEditor';
 import { NamedQueuePanel } from "../vendor/NamedQueuePanel";
 import { ButtonGroup, ButtonGroupSeparator } from "../vendor/components/ui/button-group";
+import { ToggleGroup, ToggleGroupItem } from "../vendor/components/ui/toggle-group";
 import { DateExceptionsGrid } from "../vendor/DateExceptionsGrid";
 import { WeeklyAvailabilityGrid } from "../vendor/WeeklyAvailabilityGrid";
 import { serviceEditorPath, resolveServiceEditor } from "../vendor/serviceEditorRoute";
@@ -137,6 +138,7 @@ import {
 import { VendorToastProvider, VendorToastViewport, useVendorNotifications } from "../vendor/VendorToasts";
 import { Navigate, NavLink, useLocation, useNavigate, useParams } from "react-router-dom";
 import { readBookingListRoute, writeBookingListRoute } from "../vendor/booking/bookingListRoute";
+import { BookingCalendar } from "../vendor/booking/BookingCalendar";
 import type {
   BillingOverviewResponse,
   CreateWalkInTicketRequest,
@@ -1962,7 +1964,7 @@ function useVendorCatalogQueries({
 }
 
 function useVendorActivityQueries({
-  token, selectedTenantSlug, selectedLocationSlug, locationQuery, canLoadProtectedDashboard, currentSection, hasActiveSubscription, effectiveEntitlements, canOperateBookingQueue, bookingPage, bookingSearch, bookingStatusFilter, hideNonActiveBookings, bookingDateRange,
+  token, selectedTenantSlug, selectedLocationSlug, locationQuery, canLoadProtectedDashboard, currentSection, hasActiveSubscription, effectiveEntitlements, canOperateBookingQueue, bookingPage, bookingSearch, bookingStatusFilter, hideNonActiveBookings, bookingDateRange, bookingView,
 }: {
   token: string | null;
   selectedTenantSlug: string;
@@ -1978,6 +1980,7 @@ function useVendorActivityQueries({
   bookingStatusFilter: BookingStatusFilter;
   hideNonActiveBookings: boolean;
   bookingDateRange: [Date | null, Date | null];
+  bookingView: "table" | "calendar";
 }) {
   const historyQuery = useQuery({
     queryKey: ["vendor-dashboard-history", token, selectedTenantSlug, selectedLocationSlug, currentSection, hasActiveSubscription],
@@ -2045,6 +2048,7 @@ function useVendorActivityQueries({
       selectedTenantSlug &&
       selectedLocationSlug &&
       currentSection === "bookings" &&
+      bookingView === "table" &&
       hasActiveSubscription &&
       canOperateBookingQueue &&
       canAccessVendorSection("bookings", effectiveEntitlements)
@@ -2362,6 +2366,7 @@ function VendorDashboardContent() {
       from: bookingDateRange[0],
       to: bookingDateRange[1],
       page: bookingPage,
+      view: bookingView,
     });
     if (currentSection === "bookings" && !bookingDetailOpen) {
       window.history.replaceState(window.history.state, "", `${location.pathname}${search}${location.hash}`);
@@ -2428,6 +2433,7 @@ function VendorDashboardContent() {
   const [hideNonActiveBookings, setHideNonActiveBookings] = useState(initialBookingListRoute.hideNonActive);
   const [bookingDateRange, setBookingDateRange] = useState<[Date | null, Date | null]>([initialBookingListRoute.from, initialBookingListRoute.to]);
   const [bookingPage, setBookingPage] = useState(initialBookingListRoute.page);
+  const [bookingView, setBookingView] = useState<"table" | "calendar">(initialBookingListRoute.view || "table");
   const [bookingPagination, setBookingPagination] = useState<PaginationMetadata | null>(null);
 
   const [rescheduleDialogOpen, setRescheduleDialogOpen] = useState(false);
@@ -2530,7 +2536,7 @@ function VendorDashboardContent() {
     token, selectedTenantSlug, selectedLocationSlug, locationQuery, isOwner, isAdmin, canLoadProtectedDashboard, effectiveEntitlements, walkInDialogOpen, resourceQueueEnabled, currentSection, bookingSettingsAllowed, serviceDialogOpen, routeServiceSlug,
   });
   const { historyQuery, clientsQuery, bookingListQuery, bookingAlertsQuery } = useVendorActivityQueries({
-    token, selectedTenantSlug, selectedLocationSlug, locationQuery, canLoadProtectedDashboard, currentSection, hasActiveSubscription, effectiveEntitlements, canOperateBookingQueue, bookingPage, bookingSearch, bookingStatusFilter, hideNonActiveBookings, bookingDateRange,
+    token, selectedTenantSlug, selectedLocationSlug, locationQuery, canLoadProtectedDashboard, currentSection, hasActiveSubscription, effectiveEntitlements, canOperateBookingQueue, bookingPage, bookingSearch, bookingStatusFilter, hideNonActiveBookings, bookingDateRange, bookingView,
   });
   useEffect(() => {
     if (!bookingDetailOpen || !bookingDetailModalId || !token || !selectedTenantSlug) {
@@ -3832,6 +3838,7 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
   }
 
   async function reloadBookings() {
+    await queryClient.invalidateQueries({ queryKey: ["vendor-booking-calendar", token, selectedTenantSlug, selectedLocationSlug] });
     await queryClient.invalidateQueries({
       queryKey: [
         "vendor-dashboard-bookings",
@@ -7882,10 +7889,14 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
               <h2 className="ops-heading">{canAdminBookings ? "Incoming booking requests" : "Booking check-in queue"}</h2>
               <p className="ops-muted">
                 Review scheduled services for {selectedLocation?.name || selectedLocationSlug}.
-                <span className="booking-summary-counts">{pendingBookings} pending · {actionableBookings} active</span>
+                {bookingView === "table" ? <span className="booking-summary-counts">{pendingBookings} pending · {actionableBookings} active</span> : null}
               </p>
             </div>
             <div className="request-card-actions">
+              <ToggleGroup value={[bookingView]} onValueChange={values => { if (values[0] === "table" || values[0] === "calendar") setBookingView(values[0]); }} aria-label="Booking display">
+                <ToggleGroupItem value="table">Table</ToggleGroupItem>
+                <ToggleGroupItem value="calendar">Calendar</ToggleGroupItem>
+              </ToggleGroup>
               <OperationButton onClick={reloadBookings} variant="outline">Refresh bookings</OperationButton>
             </div>
           </div>
@@ -7935,7 +7946,8 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
               </div>
             </div>
 
-              <OperationQueryState
+              {bookingView === "calendar" && token && selectedTenantSlug && selectedLocationSlug ? <BookingCalendar key={`${selectedTenantSlug}:${selectedLocationSlug}`} token={token} tenantSlug={selectedTenantSlug} locationSlug={selectedLocationSlug} timeZone={selectedLocation?.timezone || platformDefaultTimezone} search={bookingSearch} status={bookingStatusFilter} filterFrom={bookingDateRange[0] ? formatDateInputValue(bookingDateRange[0]) : null} filterTo={bookingDateRange[1] ? formatDateInputValue(bookingDateRange[1]) : null} onOpen={openBookingDetail} /> : null}
+              {bookingView === "table" ? <><OperationQueryState
                 loading={bookingListQuery.isPending}
                 error={bookingListQuery.error}
                 onRetry={() => void bookingListQuery.refetch()}
@@ -8219,7 +8231,7 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
                   title="No booking requests"
                   text="Incoming service booking requests for this location will appear here."
                 />
-              ))}
+              ))}</> : null}
           </div>
         </section>
       </OperationScope>

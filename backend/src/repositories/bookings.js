@@ -671,7 +671,11 @@ async function listBookingsForTenant(tenantId, options = {}) {
     filters.push("bookings.status <> 'completed'");
   }
 
-  if (options.scheduledDateFrom && options.scheduledDateTo) {
+  if (options.overlapDates && options.scheduledDateFrom && options.scheduledDateTo) {
+    params.push(String(options.scheduledDateFrom));
+    params.push(String(options.scheduledDateTo));
+    filters.push(`(bookings.scheduled_start_at AT TIME ZONE store_locations.timezone) < ($${params.length}::date + INTERVAL '1 day') AND (bookings.scheduled_end_at AT TIME ZONE store_locations.timezone) > $${params.length - 1}::date`);
+  } else if (options.scheduledDateFrom && options.scheduledDateTo) {
     params.push(String(options.scheduledDateFrom));
     params.push(String(options.scheduledDateTo));
     filters.push(`(bookings.scheduled_start_at AT TIME ZONE store_locations.timezone)::date BETWEEN $${params.length - 1}::date AND $${params.length}::date`);

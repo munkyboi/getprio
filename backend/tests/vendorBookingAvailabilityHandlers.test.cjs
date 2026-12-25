@@ -462,3 +462,20 @@ test("vendor list accepts expired and missed filters and forwards active-only sc
     assert.equal(options.locationId, 2);
   }
 });
+
+test("vendor booking handler forwards opt-in overlap filtering without changing default", async () => {
+  const results = [];
+  for (const overlapDates of [undefined, "true"]) {
+    await handleListBookings({
+      req: { user: {}, params: { tenantSlug: "tenant" }, query: { location: "main", scheduledDateFrom: "2026-03-08", scheduledDateTo: "2026-03-08", overlapDates } },
+      res: { json() {} }, getAuthorizedTenant: async () => ({ _id: 1 }), assertTenantPermission() {},
+      getLocationForTenant: async () => ({ _id: 2 }),
+      bookingService: { expirePendingBookingsForTenant: async () => {} },
+      bookingRepository: { listBookingsForTenant: async (_tenantId, options) => { results.push(options); return { bookings: [], totalItems: 0 }; } },
+      formatPaginationMetadata: () => ({}), parsePaginationParams: () => ({ page: 1, pageSize: 10 })
+    });
+  }
+  assert.equal(results[0].overlapDates, false);
+  assert.equal(results[1].overlapDates, true);
+  assert.equal(results[1].locationId, 2);
+});

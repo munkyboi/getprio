@@ -1,0 +1,11 @@
+.booking-calendar { padding: 16px; min-width: 0; --muted: var(--secondary); --secondary-foreground: var(--foreground); --input: var(--border); --popover: var(--card); --popover-foreground: var(--foreground); --radius: var(--radius-md); }
+.booking-calendar-toolbar, .booking-calendar-navigation { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.booking-calendar-toolbar { justify-content: space-between; padding: 8px; }
+.booking-calendar-surface { min-width: 0; overflow-x: auto; }
+.booking-calendar-surface .rbc-calendar { min-width: 640px; min-height: 600px; }
+.booking-calendar-surface .rbc-event:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.booking-calendar-event-button { display: block; width: 100%; min-height: 44px; padding: 0; border: 0; background: transparent; color: inherit; text-align: left; overflow-wrap: anywhere; cursor: pointer; }
+.booking-calendar-event-button:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.booking-calendar-scroll-hint { display: none; }
+@media (max-width: 48rem) { .booking-calendar-surface .rbc-calendar { min-width: 560px; } }
+@media (max-width: 48rem) { .booking-calendar-scroll-hint { display: block; } }
