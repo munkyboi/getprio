@@ -10,17 +10,14 @@ export function bookingLocalizer(timeZone: string) {
   Object.assign(inZone, moment);
   const localizer = momentLocalizer(inZone);
   const zoned = (value: Date) => moment(value).tz(timeZone);
-  // React Big Calendar's stock moment localizer calculates DST offsets in the
-  // browser timezone. Keep slot placement in the selected location's zone.
+  // Use elapsed instants for slots. Wall-clock construction duplicates or
+  // reverses slots when a location's clock jumps forward or backward.
   localizer.getTimezoneOffset = value => -zoned(value).utcOffset();
-  localizer.getDstOffset = (start, end) => zoned(end).utcOffset() - zoned(start).utcOffset();
-  localizer.getTotalMin = (start, end) => moment(end).diff(moment(start), "minutes") + localizer.getDstOffset(start, end);
-  localizer.getMinutesFromMidnight = value => zoned(value).hour() * 60 + zoned(value).minute();
+  localizer.getDstOffset = () => 0;
+  localizer.getTotalMin = (start, end) => moment(end).diff(moment(start), "minutes");
+  localizer.getMinutesFromMidnight = value => moment(value).diff(zoned(value).startOf("day"), "minutes");
   localizer.getSlotDate = (value, minute, offset) => {
-    const total = minute + offset;
-    const day = zoned(value).startOf("day").add(Math.floor(total / 1440), "days");
-    const wallMinutes = ((total % 1440) + 1440) % 1440;
-    return moment.tz(`${day.format("YYYY-MM-DD")} ${String(Math.floor(wallMinutes / 60)).padStart(2, "0")}:${String(wallMinutes % 60).padStart(2, "0")}`, "YYYY-MM-DD HH:mm", timeZone).toDate();
+    return new Date(zoned(value).startOf("day").valueOf() + (minute + offset) * 60_000);
   };
   return localizer;
 }

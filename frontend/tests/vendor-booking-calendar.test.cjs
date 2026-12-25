@@ -13,14 +13,16 @@ test('calendar uses the location timezone and preserves global moment timezone',
   const instant = new Date('2026-03-08T07:30:00Z');
   assert.equal(ny.format(instant, 'YYYY-MM-DD HH:mm'), '2026-03-08 03:30');
   assert.equal(manila.format(instant, 'YYYY-MM-DD HH:mm'), '2026-03-08 15:30');
-  assert.equal(ny.getMinutesFromMidnight(instant), 210);
-  assert.equal(ny.getSlotDate(instant, 180, 0).toISOString(), '2026-03-08T07:00:00.000Z');
-  assert.equal(ny.getDstOffset(ny.startOf(instant, 'day'), instant), 60);
+  assert.equal(ny.getMinutesFromMidnight(instant), 150);
+  assert.equal(ny.getSlotDate(instant, 150, 0).toISOString(), '2026-03-08T07:30:00.000Z');
   const fall = new Date('2026-11-01T07:30:00Z');
   assert.equal(ny.format(fall, 'YYYY-MM-DD HH:mm'), '2026-11-01 02:30');
-  assert.equal(ny.getMinutesFromMidnight(fall), 150);
-  assert.equal(ny.getSlotDate(fall, 150, 0).toISOString(), '2026-11-01T07:30:00.000Z');
-  assert.equal(ny.getDstOffset(ny.startOf(fall, 'day'), fall), -60);
+  assert.equal(ny.getMinutesFromMidnight(fall), 210);
+  assert.equal(ny.getSlotDate(fall, 210, 0).toISOString(), '2026-11-01T07:30:00.000Z');
+  for (const day of [instant, fall]) {
+    const slots = Array.from({ length: 12 }, (_, i) => ny.getSlotDate(day, 0, i * 30).getTime());
+    assert.ok(slots.every((slot, i) => i === 0 || slot > slots[i - 1]));
+  }
   assert.equal(moment.defaultZone, before);
 });
 

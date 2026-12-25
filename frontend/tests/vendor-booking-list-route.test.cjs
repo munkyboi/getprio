@@ -38,7 +38,9 @@ test("invalid booking view parameters fall back to a safe table view", () => {
 });
 
 test("booking detail return retains the selected calendar view", () => {
-  const search = writeBookingListRoute("?business=main", { search: "", status: "all", hideNonActive: false, from: null, to: null, page: 1, view: "calendar" });
+  const search = writeBookingListRoute("?business=main", { search: "", status: "all", hideNonActive: false, from: null, to: null, page: 1, view: "calendar", calendarView: "week", calendarDate: "2026-03-08" });
   assert.equal(readBookingListRoute(search).view, "calendar");
+  assert.equal(readBookingListRoute(search).calendarView, "week");
+  assert.equal(readBookingListRoute(search).calendarDate, "2026-03-08");
   assert.equal(readBookingListRoute("?bookingView=unknown").view, "table");
 });

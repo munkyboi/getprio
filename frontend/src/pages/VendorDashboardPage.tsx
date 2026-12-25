@@ -2356,6 +2356,10 @@ function VendorDashboardContent() {
   const [bookingDetailBooking, setBookingDetailBooking] = useState<VendorBookingSummary | null>(null);
   const [bookingDetailError, setBookingDetailError] = useState("");
   const [paymentRejectionReason, setPaymentRejectionReason] = useState("");
+  function replaceBookingViewRoute(view: "table" | "calendar", calendarView: "month" | "week" | "day" | "agenda", calendarDate: string | null) {
+    const search = writeBookingListRoute(location.search, { search: bookingSearch, status: bookingStatusFilter, hideNonActive: hideNonActiveBookings, from: bookingDateRange[0], to: bookingDateRange[1], page: bookingPage, view, calendarView, calendarDate });
+    if (search !== location.search) navigate({ pathname: location.pathname, search, hash: location.hash }, { replace: true });
+  }
   function openBookingDetail(bookingId: string) {
     setError("");
     setPaymentRejectionReason("");
@@ -2367,6 +2371,8 @@ function VendorDashboardContent() {
       to: bookingDateRange[1],
       page: bookingPage,
       view: bookingView,
+      calendarView: bookingCalendarView,
+      calendarDate: bookingCalendarDate,
     });
     if (currentSection === "bookings" && !bookingDetailOpen) {
       window.history.replaceState(window.history.state, "", `${location.pathname}${search}${location.hash}`);
@@ -2434,6 +2440,8 @@ function VendorDashboardContent() {
   const [bookingDateRange, setBookingDateRange] = useState<[Date | null, Date | null]>([initialBookingListRoute.from, initialBookingListRoute.to]);
   const [bookingPage, setBookingPage] = useState(initialBookingListRoute.page);
   const [bookingView, setBookingView] = useState<"table" | "calendar">(initialBookingListRoute.view || "table");
+  const [bookingCalendarView, setBookingCalendarView] = useState<"month" | "week" | "day" | "agenda">(initialBookingListRoute.calendarView || "month");
+  const [bookingCalendarDate, setBookingCalendarDate] = useState<string | null>(initialBookingListRoute.calendarDate || null);
   const [bookingPagination, setBookingPagination] = useState<PaginationMetadata | null>(null);
 
   const [rescheduleDialogOpen, setRescheduleDialogOpen] = useState(false);
@@ -3010,6 +3018,9 @@ function VendorDashboardContent() {
         canOperateBookingQueue &&
         canAccessVendorSection("bookings", effectiveEntitlements)
       ) {
+        if (bookingView === "calendar") {
+          void queryClient.invalidateQueries({ queryKey: ["vendor-booking-calendar", token, selectedTenantSlug, selectedLocationSlug], refetchType: "none" });
+        }
         void queryClient.invalidateQueries({
           queryKey: [
             "vendor-dashboard-bookings",
@@ -3050,6 +3061,7 @@ function VendorDashboardContent() {
     currentSection,
     effectiveEntitlements,
     bookingDateRange,
+    bookingView,
     bookingPage,
     bookingSearch,
     bookingStatusFilter,
@@ -3936,6 +3948,7 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
       setVendorBookings((current) =>
         current.map((item) => (item.id === response.booking.id ? response.booking : item))
       );
+      void queryClient.invalidateQueries({ queryKey: ["vendor-booking-calendar", token, selectedTenantSlug, selectedLocationSlug] });
       clearBookingAlert(response.booking.id);
       showSuccessNotification(
         status === "confirmed" ? "Booking confirmed" : "Booking canceled",
@@ -7893,7 +7906,7 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
               </p>
             </div>
             <div className="request-card-actions">
-              <ToggleGroup value={[bookingView]} onValueChange={values => { if (values[0] === "table" || values[0] === "calendar") setBookingView(values[0]); }} aria-label="Booking display">
+              <ToggleGroup value={[bookingView]} onValueChange={values => { if (values[0] === "table" || values[0] === "calendar") { setBookingView(values[0]); replaceBookingViewRoute(values[0], bookingCalendarView, bookingCalendarDate); } }} aria-label="Booking display">
                 <ToggleGroupItem value="table">Table</ToggleGroupItem>
                 <ToggleGroupItem value="calendar">Calendar</ToggleGroupItem>
               </ToggleGroup>
@@ -7946,7 +7959,7 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
               </div>
             </div>
 
-              {bookingView === "calendar" && token && selectedTenantSlug && selectedLocationSlug ? <BookingCalendar key={`${selectedTenantSlug}:${selectedLocationSlug}`} token={token} tenantSlug={selectedTenantSlug} locationSlug={selectedLocationSlug} timeZone={selectedLocation?.timezone || platformDefaultTimezone} search={bookingSearch} status={bookingStatusFilter} filterFrom={bookingDateRange[0] ? formatDateInputValue(bookingDateRange[0]) : null} filterTo={bookingDateRange[1] ? formatDateInputValue(bookingDateRange[1]) : null} onOpen={openBookingDetail} /> : null}
+              {bookingView === "calendar" && token && selectedTenantSlug && selectedLocationSlug ? <BookingCalendar key={`${selectedTenantSlug}:${selectedLocationSlug}`} token={token} tenantSlug={selectedTenantSlug} locationSlug={selectedLocationSlug} timeZone={selectedLocation?.timezone || platformDefaultTimezone} search={bookingSearch} status={bookingStatusFilter} filterFrom={bookingDateRange[0] ? formatDateInputValue(bookingDateRange[0]) : null} filterTo={bookingDateRange[1] ? formatDateInputValue(bookingDateRange[1]) : null} initialView={bookingCalendarView} initialDate={bookingCalendarDate || undefined} onCalendarStateChange={(view, date) => { if (view === "month" || view === "week" || view === "day" || view === "agenda") { setBookingCalendarView(view); setBookingCalendarDate(date); replaceBookingViewRoute("calendar", view, date); } }} onOpen={openBookingDetail} /> : null}
               {bookingView === "table" ? <><OperationQueryState
                 loading={bookingListQuery.isPending}
                 error={bookingListQuery.error}
