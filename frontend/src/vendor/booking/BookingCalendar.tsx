@@ -54,6 +54,7 @@ export function BookingCalendar({ token, tenantSlug, locationSlug, timeZone, sea
     title: `${booking.customerName || "Customer"} · ${booking.serviceName} · ${booking.expiredAt ? "expired" : booking.status}`,
     start: new Date(booking.scheduledStartAt), end: new Date(booking.scheduledEndAt), booking,
   })), [query.data]);
+  const changeView = (next: View) => { setView(next); onCalendarStateChange?.(next, dateInTimeZone(date, timeZone)); };
   return <section className="booking-calendar" aria-label="Booking calendar">
     <p className="ops-muted">Times shown in {timeZone}. Select a booking to view its details and actions.</p>
     {query.isSuccess ? <p className="ops-muted">Last updated {new Intl.DateTimeFormat(undefined, { timeZone, hour: "numeric", minute: "2-digit" }).format(query.dataUpdatedAt)}. Select Refresh bookings to check for changes.</p> : null}
@@ -66,9 +67,9 @@ export function BookingCalendar({ token, tenantSlug, locationSlug, timeZone, sea
     <div className="booking-calendar-surface" role="region" aria-label="Calendar schedule" tabIndex={0} aria-busy={query.isFetching}>
       <ShadcnBigCalendar<BookingEvent> localizer={localizer} events={range && query.isSuccess ? events : []} date={renderedDate} view={transitionWeek ? Views.AGENDA : view} views={[Views.MONTH, Views.WEEK, Views.DAY, Views.AGENDA]} length={transitionWeek ? 6 : 30}
         onNavigate={(next, _view, action) => { const actual = transitionWeek && (action === "PREV" || action === "NEXT") ? moment(date).tz(timeZone).add(action === "PREV" ? -1 : 1, "week").toDate() : next; setDate(actual); onCalendarStateChange?.(view, dateInTimeZone(actual, timeZone)); }}
-        onView={next => { setView(next); onCalendarStateChange?.(next, dateInTimeZone(date, timeZone)); }}
+        onView={changeView}
         onSelectEvent={event => onOpen(event.booking.id)}
-        components={{ toolbar: props => <CalendarToolbar {...props} view={view} />,
+        components={{ toolbar: props => <CalendarToolbar {...props} view={view} onView={changeView} />,
           eventWrapper: ({ event, ...props }) => { const children = (props as { children?: ReactNode }).children; return isValidElement(children) ? cloneElement(children as ReactElement<HTMLAttributes<HTMLElement>>, {
             role: "button", tabIndex: 0, "aria-label": `View ${event.title}`,
             onKeyDown: e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onOpen(event.booking.id); } },

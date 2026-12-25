@@ -55,3 +55,43 @@ test('calendar loads every page sequentially and rejects partial or changing res
   await assert.rejects(loadBookingCalendarPages(async page => ({ bookings: [{ id: 'duplicate' }], pagination: { page, pageSize: 1, totalPages: 2, totalItems: 2 } })), /changed/);
   await assert.rejects(loadBookingCalendarPages(async page => ({ bookings: [], pagination: { page, pageSize: 100, totalPages: 101, totalItems: 10001 } })), /Narrow/);
 });
+
+test('agenda remains selectable when a DST-transition week is rendered as agenda', () => {
+  const React = require('react');
+  const { renderToStaticMarkup } = require('react-dom/server');
+  const { QueryClient, QueryClientProvider } = require('@tanstack/react-query');
+  const wrapper = require.resolve('../src/vendor/components/shadcn-big-calendar/shadcn-big-calendar.ts');
+  const original = require.cache[wrapper];
+  const oldCss = require.extensions['.css'];
+  let captured;
+  require.extensions['.css'] = () => {};
+  require.cache[wrapper] = { id: wrapper, filename: wrapper, loaded: true, exports: { __esModule: true, default: props => { captured = props; return null; } } };
+  try {
+    const { BookingCalendar } = require('../src/vendor/booking/BookingCalendar.tsx');
+    const selected = [], opened = [];
+    const client = new QueryClient();
+    renderToStaticMarkup(React.createElement(QueryClientProvider, { client }, React.createElement(BookingCalendar, {
+      token: 'synthetic', tenantSlug: 'test', locationSlug: 'test', timeZone: 'America/New_York', search: '', status: 'all', filterFrom: null, filterTo: null,
+      initialView: 'week', initialDate: '2026-03-08', onOpen: id => opened.push(id), onCalendarStateChange: (view, date) => selected.push([view, date]),
+    })));
+    assert.equal(captured.view, 'agenda');
+    assert.equal(captured.length, 6);
+    const toolbar = captured.components.toolbar({ label: 'test', view: 'agenda', onNavigate() {}, onView() { throw new Error('underlying agenda handler must not suppress the choice'); } });
+    assert.equal(toolbar.props.view, 'week');
+    toolbar.props.onView('agenda');
+    assert.deepEqual(selected, [['agenda', '2026-03-08']]);
+    const event = { title: 'Customer · Service', booking: { id: 'booking-1' } };
+    const wrapped = captured.components.eventWrapper({ event, children: React.createElement('div', { role: 'button', tabIndex: 0 }) });
+    assert.equal(wrapped.props.role, 'button');
+    assert.equal(wrapped.props.tabIndex, 0);
+    wrapped.props.onKeyDown({ key: 'Enter', preventDefault() {} });
+    wrapped.props.onKeyDown({ key: ' ', preventDefault() {} });
+    const agendaButton = captured.components.agenda.event({ event });
+    assert.equal(agendaButton.type, 'button');
+    agendaButton.props.onClick({ stopPropagation() {} });
+    assert.deepEqual(opened, ['booking-1', 'booking-1', 'booking-1']);
+  } finally {
+    if (original) require.cache[wrapper] = original; else delete require.cache[wrapper];
+    if (oldCss) require.extensions['.css'] = oldCss; else delete require.extensions['.css'];
+  }
+});
