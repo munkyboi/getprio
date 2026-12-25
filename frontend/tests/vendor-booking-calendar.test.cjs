@@ -2,7 +2,7 @@ require('tsx/cjs');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const moment = require('moment-timezone');
-const { bookingLocalizer, rangeFor } = require('../src/vendor/booking/bookingCalendarLocalizer.ts');
+const { bookingLocalizer, rangeFor, weekHasOffsetChange } = require('../src/vendor/booking/bookingCalendarLocalizer.ts');
 const { intersectCalendarRange } = require('../src/vendor/booking/bookingCalendarDates.ts');
 const { loadBookingCalendarPages } = require('../src/vendor/booking/bookingCalendarData.ts');
 
@@ -23,6 +23,10 @@ test('calendar uses the location timezone and preserves global moment timezone',
     const slots = Array.from({ length: 12 }, (_, i) => ny.getSlotDate(day, 0, i * 30).getTime());
     assert.ok(slots.every((slot, i) => i === 0 || slot > slots[i - 1]));
   }
+  assert.equal(weekHasOffsetChange(instant, 'America/New_York'), true);
+  assert.equal(weekHasOffsetChange(fall, 'America/New_York'), true);
+  assert.equal(weekHasOffsetChange(instant, 'Asia/Manila'), false);
+  assert.equal(weekHasOffsetChange(new Date('2026-03-17T12:00:00Z'), 'America/New_York'), false);
   assert.equal(moment.defaultZone, before);
 });
 

@@ -12,7 +12,9 @@ export function bookingLocalizer(timeZone: string) {
   const zoned = (value: Date) => moment(value).tz(timeZone);
   // Use elapsed instants for slots. Wall-clock construction duplicates or
   // reverses slots when a location's clock jumps forward or backward.
-  localizer.getTimezoneOffset = value => -zoned(value).utcOffset();
+  // The library otherwise shifts the gutter to the previous day on DST days.
+  // Our elapsed-time slots already account for that change.
+  localizer.getTimezoneOffset = () => 0;
   localizer.getDstOffset = () => 0;
   localizer.getTotalMin = (start, end) => moment(end).diff(moment(start), "minutes");
   localizer.getMinutesFromMidnight = value => moment(value).diff(zoned(value).startOf("day"), "minutes");
@@ -20,6 +22,11 @@ export function bookingLocalizer(timeZone: string) {
     return new Date(zoned(value).startOf("day").valueOf() + (minute + offset) * 60_000);
   };
   return localizer;
+}
+
+export function weekHasOffsetChange(date: Date, zone: string): boolean {
+  const day = moment(date).tz(zone);
+  return day.clone().startOf("week").utcOffset() !== day.clone().endOf("week").utcOffset();
 }
 
 export function rangeFor(date: Date, view: View, zone: string): [string, string] {

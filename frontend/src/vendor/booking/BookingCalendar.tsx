@@ -10,7 +10,7 @@ import { ToggleGroup, ToggleGroupItem } from "../components/ui/toggle-group";
 import ShadcnBigCalendar from "../components/shadcn-big-calendar/shadcn-big-calendar";
 import { loadBookingCalendarPages } from "./bookingCalendarData";
 import { dateInTimeZone, intersectCalendarRange } from "./bookingCalendarDates";
-import { bookingLocalizer, rangeFor } from "./bookingCalendarLocalizer";
+import { bookingLocalizer, rangeFor, weekHasOffsetChange } from "./bookingCalendarLocalizer";
 import "./bookingCalendar.css";
 
 type Props = {
@@ -39,6 +39,10 @@ export function BookingCalendar({ token, tenantSlug, locationSlug, timeZone, sea
   const [view, setView] = useState<View>(initialView || Views.MONTH);
   const [date, setDate] = useState(() => initialDate ? moment.tz(`${initialDate} 12:00`, "YYYY-MM-DD HH:mm", timeZone).toDate() : new Date());
   const localizer = useMemo(() => bookingLocalizer(timeZone), [timeZone]);
+  // A shared week gutter cannot align 23/25-hour and 24-hour days accurately.
+  // Use the template's agenda presentation for that one transition week.
+  const transitionWeek = view === Views.WEEK && weekHasOffsetChange(date, timeZone);
+  const renderedDate = transitionWeek ? moment(date).tz(timeZone).startOf("week").toDate() : date;
   const [from, to] = rangeFor(date, view, timeZone);
   const range = intersectCalendarRange(from, to, filterFrom, filterTo);
   const query = useQuery({
@@ -52,17 +56,19 @@ export function BookingCalendar({ token, tenantSlug, locationSlug, timeZone, sea
   })), [query.data]);
   return <section className="booking-calendar" aria-label="Booking calendar">
     <p className="ops-muted">Times shown in {timeZone}. Select a booking to view its details and actions.</p>
+    {query.isSuccess ? <p className="ops-muted">Last updated {new Intl.DateTimeFormat(undefined, { timeZone, hour: "numeric", minute: "2-digit" }).format(query.dataUpdatedAt)}. Select Refresh bookings to check for changes.</p> : null}
+    {transitionWeek ? <p role="status">This week includes a clock change. Showing the week as a list so booking times stay accurate.</p> : null}
     {query.isSuccess && query.isStale ? <p role="status">Bookings may have changed. Select Refresh bookings for the latest.</p> : null}
     {!range ? <p role="status">No dates in this calendar range match the selected date filter.</p> : null}
     {range && query.isPending ? <p role="status">Loading bookings…</p> : null}
     {range && query.isError ? <div role="alert"><p>Could not load all bookings for this calendar. Try again.</p><Button type="button" variant="outline" onClick={() => void query.refetch()}>Retry calendar</Button></div> : null}
     <p className="booking-calendar-scroll-hint ops-muted">Scroll horizontally to see the full calendar.</p>
     <div className="booking-calendar-surface" role="region" aria-label="Calendar schedule" tabIndex={0} aria-busy={query.isFetching}>
-      <ShadcnBigCalendar<BookingEvent> localizer={localizer} events={range && query.isSuccess ? events : []} date={date} view={view} views={[Views.MONTH, Views.WEEK, Views.DAY, Views.AGENDA]} length={30}
-        onNavigate={next => { setDate(next); onCalendarStateChange?.(view, dateInTimeZone(next, timeZone)); }}
+      <ShadcnBigCalendar<BookingEvent> localizer={localizer} events={range && query.isSuccess ? events : []} date={renderedDate} view={transitionWeek ? Views.AGENDA : view} views={[Views.MONTH, Views.WEEK, Views.DAY, Views.AGENDA]} length={transitionWeek ? 6 : 30}
+        onNavigate={(next, _view, action) => { const actual = transitionWeek && (action === "PREV" || action === "NEXT") ? moment(date).tz(timeZone).add(action === "PREV" ? -1 : 1, "week").toDate() : next; setDate(actual); onCalendarStateChange?.(view, dateInTimeZone(actual, timeZone)); }}
         onView={next => { setView(next); onCalendarStateChange?.(next, dateInTimeZone(date, timeZone)); }}
         onSelectEvent={event => onOpen(event.booking.id)}
-        components={{ toolbar: CalendarToolbar,
+        components={{ toolbar: props => <CalendarToolbar {...props} view={view} />,
           eventWrapper: ({ event, ...props }) => { const children = (props as { children?: ReactNode }).children; return isValidElement(children) ? cloneElement(children as ReactElement<HTMLAttributes<HTMLElement>>, {
             role: "button", tabIndex: 0, "aria-label": `View ${event.title}`,
             onKeyDown: e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onOpen(event.booking.id); } },
