@@ -542,7 +542,7 @@
 .entity-card { height:100%;min-width:0; }
 .entity-card h3 { margin:0;font:inherit;overflow-wrap:anywhere; }
 .entity-card p { overflow-wrap:anywhere; }
-.entity-card-footer { display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;margin-top:auto;border-top:1px solid #3f3f46; }
+.entity-card-footer { display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;margin-top:auto;border-top:1px solid var(--border); }
 .entity-badges { display:flex;flex-wrap:wrap;gap:4px;margin:6px 0; }
 .location-icon-actions { display:flex;flex-wrap:wrap;gap:4px; }
 .location-toggle { min-height:44px;display:flex;flex-wrap:wrap;align-items:center;gap:8px; }
