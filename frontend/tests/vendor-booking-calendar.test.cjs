@@ -1,8 +1,9 @@
+process.env.TSX_TSCONFIG_PATH = require('node:path').resolve(__dirname, '../tsconfig.json');
 require('tsx/cjs');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const moment = require('moment-timezone');
-const { bookingLocalizer, rangeFor, weekHasOffsetChange } = require('../src/vendor/booking/bookingCalendarLocalizer.ts');
+const { bookingLocalizer, formatOffsetTime, rangeFor, weekHasOffsetChange } = require('../src/vendor/booking/bookingCalendarLocalizer.ts');
 const { intersectCalendarRange } = require('../src/vendor/booking/bookingCalendarDates.ts');
 const { loadBookingCalendarPages } = require('../src/vendor/booking/bookingCalendarData.ts');
 
@@ -27,6 +28,7 @@ test('calendar uses the location timezone and preserves global moment timezone',
   assert.equal(weekHasOffsetChange(fall, 'America/New_York'), true);
   assert.equal(weekHasOffsetChange(instant, 'Asia/Manila'), false);
   assert.equal(weekHasOffsetChange(new Date('2026-03-17T12:00:00Z'), 'America/New_York'), false);
+  assert.notEqual(formatOffsetTime(new Date('2026-11-01T05:30:00Z'), 'America/New_York'), formatOffsetTime(new Date('2026-11-01T06:30:00Z'), 'America/New_York'));
   assert.equal(moment.defaultZone, before);
 });
 
@@ -76,6 +78,7 @@ test('agenda remains selectable when a DST-transition week is rendered as agenda
     })));
     assert.equal(captured.view, 'agenda');
     assert.equal(captured.length, 6);
+    assert.notEqual(captured.formats.agendaTimeFormat(new Date('2026-11-01T05:30:00Z')), captured.formats.agendaTimeFormat(new Date('2026-11-01T06:30:00Z')));
     const toolbar = captured.components.toolbar({ label: 'test', view: 'agenda', onNavigate() {}, onView() { throw new Error('underlying agenda handler must not suppress the choice'); } });
     assert.equal(toolbar.props.view, 'week');
     toolbar.props.onView('agenda');

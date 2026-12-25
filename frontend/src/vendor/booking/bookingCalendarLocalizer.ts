@@ -29,6 +29,15 @@ export function weekHasOffsetChange(date: Date, zone: string): boolean {
   return day.clone().startOf("week").utcOffset() !== day.clone().endOf("week").utcOffset();
 }
 
+export function dayHasOffsetChange(date: Date, zone: string): boolean {
+  const day = moment(date).tz(zone);
+  return day.clone().startOf("day").utcOffset() !== day.clone().endOf("day").utcOffset();
+}
+
+export function formatOffsetTime(date: Date, zone: string): string {
+  return new Intl.DateTimeFormat(undefined, { timeZone: zone, hour: "numeric", minute: "2-digit", timeZoneName: "shortOffset" }).format(date);
+}
+
 export function rangeFor(date: Date, view: View, zone: string): [string, string] {
   const day = moment(date).tz(zone);
   const start = day.clone(); const end = day.clone();

@@ -10,7 +10,7 @@ import { ToggleGroup, ToggleGroupItem } from "../components/ui/toggle-group";
 import ShadcnBigCalendar from "../components/shadcn-big-calendar/shadcn-big-calendar";
 import { loadBookingCalendarPages } from "./bookingCalendarData";
 import { dateInTimeZone, intersectCalendarRange } from "./bookingCalendarDates";
-import { bookingLocalizer, rangeFor, weekHasOffsetChange } from "./bookingCalendarLocalizer";
+import { bookingLocalizer, dayHasOffsetChange, formatOffsetTime, rangeFor, weekHasOffsetChange } from "./bookingCalendarLocalizer";
 import "./bookingCalendar.css";
 
 type Props = {
@@ -43,6 +43,13 @@ export function BookingCalendar({ token, tenantSlug, locationSlug, timeZone, sea
   // Use the template's agenda presentation for that one transition week.
   const transitionWeek = view === Views.WEEK && weekHasOffsetChange(date, timeZone);
   const renderedDate = transitionWeek ? moment(date).tz(timeZone).startOf("week").toDate() : date;
+  const showOffsets = view === Views.AGENDA || transitionWeek || (view === Views.DAY && dayHasOffsetChange(date, timeZone));
+  const formats = showOffsets ? {
+    timeGutterFormat: (value: Date) => formatOffsetTime(value, timeZone),
+    eventTimeRangeFormat: ({ start, end }: { start: Date; end: Date }) => `${formatOffsetTime(start, timeZone)} – ${formatOffsetTime(end, timeZone)}`,
+    agendaTimeFormat: (value: Date) => formatOffsetTime(value, timeZone),
+    agendaTimeRangeFormat: ({ start, end }: { start: Date; end: Date }) => `${formatOffsetTime(start, timeZone)} – ${formatOffsetTime(end, timeZone)}`,
+  } : undefined;
   const [from, to] = rangeFor(date, view, timeZone);
   const range = intersectCalendarRange(from, to, filterFrom, filterTo);
   const query = useQuery({
@@ -65,7 +72,7 @@ export function BookingCalendar({ token, tenantSlug, locationSlug, timeZone, sea
     {range && query.isError ? <div role="alert"><p>Could not load all bookings for this calendar. Try again.</p><Button type="button" variant="outline" onClick={() => void query.refetch()}>Retry calendar</Button></div> : null}
     <p className="booking-calendar-scroll-hint ops-muted">Scroll horizontally to see the full calendar.</p>
     <div className="booking-calendar-surface" role="region" aria-label="Calendar schedule" tabIndex={0} aria-busy={query.isFetching}>
-      <ShadcnBigCalendar<BookingEvent> localizer={localizer} events={range && query.isSuccess ? events : []} date={renderedDate} view={transitionWeek ? Views.AGENDA : view} views={[Views.MONTH, Views.WEEK, Views.DAY, Views.AGENDA]} length={transitionWeek ? 6 : 30}
+      <ShadcnBigCalendar<BookingEvent> localizer={localizer} events={range && query.isSuccess ? events : []} date={renderedDate} view={transitionWeek ? Views.AGENDA : view} views={[Views.MONTH, Views.WEEK, Views.DAY, Views.AGENDA]} length={transitionWeek ? 6 : 30} formats={formats}
         onNavigate={(next, _view, action) => { const actual = transitionWeek && (action === "PREV" || action === "NEXT") ? moment(date).tz(timeZone).add(action === "PREV" ? -1 : 1, "week").toDate() : next; setDate(actual); onCalendarStateChange?.(view, dateInTimeZone(actual, timeZone)); }}
         onView={changeView}
         onSelectEvent={event => onOpen(event.booking.id)}
