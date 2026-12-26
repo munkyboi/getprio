@@ -73,6 +73,7 @@ export function ManualGuestBookingDialog({ token, tenantSlug, locationSlug, loca
   useEffect(() => {
     if (!dateEdited.current) { const current = dateInTimeZone(new Date(), timezone); defaultDate.current = current; setDate(current); }
   }, [timezone]);
+  const [datePickerOpen, setDatePickerOpen] = useState(false);
   const [slots, setSlots] = useState<BookingSlotSummary[]>([]);
   const [slotsSearched, setSlotsSearched] = useState(false);
   const [slot, setSlot] = useState('');
@@ -112,6 +113,7 @@ export function ManualGuestBookingDialog({ token, tenantSlug, locationSlug, loca
   const invalidate = () => { version.current++; setSlots([]); setSlotsSearched(false); setSlot(''); setQuote(null); setError(''); setErrorCode(''); };
   const reportError = (reason: unknown, fallback: string) => { setError(reason instanceof Error ? reason.message : fallback); setErrorCode(reason instanceof ApiError ? reason.code || '' : ''); };
   const close = () => {
+    if (datePickerOpen) { setDatePickerOpen(false); return; }
     if (busy) return;
     if ((name || phone || email || selected.length || resourceSelections.length || (dateEdited.current && date !== defaultDate.current)) && !window.confirm(retryPayload ? 'The appointment may have been created. Check bookings before starting another. Close this form?' : 'Discard this appointment?')) return;
     onClose();
@@ -157,7 +159,7 @@ export function ManualGuestBookingDialog({ token, tenantSlug, locationSlug, loca
         <fieldset disabled={locked}><legend>How should services run?</legend><label><input type="radio" name="manual-execution-mode" checked={executionMode === 'parallel'} onChange={() => { invalidate(); setExecutionMode('parallel'); }} /> In parallel</label><label><input type="radio" name="manual-execution-mode" checked={executionMode === 'sequential'} onChange={() => { invalidate(); setExecutionMode('sequential'); }} /> Back-to-back</label></fieldset>
         {mode === 'resource' && resourceSelections.length > 0 && !ready ? <p role="status">Complete each selected resource and extra, including valid quantities and duration counts.</p> : null}
         {mode === 'resource' && selectableCatalog ? <><p>Choose services and resources. Reservations are checked when the booking is created. Services requiring advance payment remain pending until verified.</p><BookingSelectionEditorV4 catalog={selectableCatalog} value={resourceSelections} executionMode={executionMode} disabled={locked} renderPresentation={model => <ResourceChoices {...model} />} onChange={value => { invalidate(); setResourceSelections(value); }} /></> : <fieldset><legend>Services</legend>{legacyServices.length ? legacyServices.map(service => <div key={service.id}><label><input type="checkbox" checked={selected.includes(service.slug)} disabled={locked} onChange={event => { const checked = event.target.checked; invalidate(); if (checked) setQuantities(current => ({ ...current, [service.slug]: current[service.slug] ?? service.bookingQuantityMin ?? 1 })); setSelected(current => checked ? [...current, service.slug] : current.filter(slug => slug !== service.slug)); }} /> {service.name}{service.manualPaymentRequired ? ' — advance payment required; booking stays pending' : ''}</label>{selected.includes(service.slug) && service.allowBookingQuantity ? <label>{service.bookingQuantityLabel || 'Quantity'}<Input type="number" min={service.bookingQuantityMin || 1} max={service.bookingQuantityMax || 24} value={quantities[service.slug] ?? 1} disabled={locked} onChange={event => { invalidate(); setQuantities(current => ({ ...current, [service.slug]: Number(event.target.value) })); }} /></label> : null}</div>) : <p>No other services are available at this location.</p>}</fieldset>}
-        <BookingDatePicker today={today()} value={date} onChange={value => { dateEdited.current = true; invalidate(); setDate(value); }} disabled={locked} />
+        <BookingDatePicker today={today()} value={date} open={datePickerOpen} onOpenChange={setDatePickerOpen} onChange={value => { dateEdited.current = true; invalidate(); setDate(value); }} disabled={locked} />
         <Button type="button" variant="outline" disabled={locked || !ready || !isCurrentOrFutureDate(date, today())} onClick={() => void findSlots()}>Find available times</Button>
         {slotsSearched && !slots.some(item => item.isAvailable) ? <p role="status">No available times for this date and selection.</p> : null}
         {slots.length ? <label>Available time<select value={slot} disabled={locked} onChange={event => { setSlot(event.target.value); setQuote(null); setError(''); setErrorCode(''); }}><option value="">Choose a time</option>{slots.filter(item => item.isAvailable && isFutureSlot(String(item.startAt))).map(item => <option key={String(item.startAt)} value={String(item.startAt)}>{formatTime(item.startAt)}</option>)}</select></label> : null}
