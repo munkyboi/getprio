@@ -3,6 +3,7 @@ import { IconCalendar } from '@tabler/icons-react';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 import { Calendar } from '../components/ui/calendar';
+import { isCurrentOrFutureDate } from './manualGuestBookingValidation';
 
 /** DayPicker uses browser-local calendar dates, not UTC instants. */
 function civilDate(value: string) {
@@ -21,7 +22,8 @@ export function BookingDatePicker({ value, today, disabled, open, onOpenChange, 
   const selected = civilDate(value);
   function close() { onOpenChange(false); requestAnimationFrame(() => trigger.current?.focus()); }
   return <div><label htmlFor={`${id}-input`}>Appointment date (YYYY-MM-DD)</label>
-    <Input id={`${id}-input`} value={value} inputMode="numeric" placeholder="YYYY-MM-DD" disabled={disabled} onChange={event => onChange(event.target.value)} aria-invalid={Boolean(value && !selected)} />
+    <Input id={`${id}-input`} value={value} maxLength={10} placeholder="YYYY-MM-DD" disabled={disabled} onChange={event => onChange(event.target.value)} aria-invalid={Boolean(value && !isCurrentOrFutureDate(value, today))} aria-describedby={value && !isCurrentOrFutureDate(value, today) ? `${id}-error` : undefined} />
+    {value && !isCurrentOrFutureDate(value, today) ? <p id={`${id}-error`}>Enter today or a future date in YYYY-MM-DD format.</p> : null}
     <Button ref={trigger} type="button" variant="outline" disabled={disabled} aria-label="Choose appointment date" aria-expanded={open} aria-controls={id} onClick={() => onOpenChange(!open)}>
       <IconCalendar aria-hidden="true" data-icon="inline-start" /> Choose date
     </Button>
