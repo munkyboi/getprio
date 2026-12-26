@@ -1285,6 +1285,172 @@ async function listVendorBookingRescheduleSlots({ tenant, bookingId, date }) {
   return result.slots.map(({ executionMode: _executionMode, items: _items, ...slot }) => slot);
 }
 
+function snapshotVendorGuestLegacyItems(plan) {
+  return snapshotBookingBundleItems(plan).map((item, index) => ({
+    ...item,
+    priceAmountCents: Number(plan.items[index].locationService.priceAmountCents ?? plan.items[index].service.priceAmountCents ?? 0) * item.bookingQuantity
+  }));
+}
+
+function vendorGuestLegacyQuote(plan) {
+  const lines = snapshotVendorGuestLegacyItems(plan).map(item => ({
+    serviceSlug: item.serviceSlug, bookingQuantity: item.bookingQuantity,
+    amountCents: item.priceAmountCents, currency: item.currency,
+    scheduledStartAt: item.scheduledStartAt, scheduledEndAt: item.scheduledEndAt
+  }));
+  const totalCents = lines.reduce((sum, line) => sum + line.amountCents, 0);
+  if (lines.some(line => !Number.isSafeInteger(line.amountCents) || line.amountCents < 0)
+    || !Number.isSafeInteger(totalCents) || new Set(lines.map(line => line.currency)).size !== 1) {
+    throw Object.assign(new Error('The booking price is unavailable. Review your choices.'), { statusCode: 409, code: 'BOOKING_PRICE_UNAVAILABLE' });
+  }
+  return { contractVersion: 1, executionMode: plan.executionMode, totalCents, lines };
+}
+
+async function quoteVendorGuestBooking({ tenant, location, body }) {
+  const serviceSlug = vendorServiceRepository.normalizeServiceSlug(body.serviceSlug);
+  const scheduledStartAt = normalizeDateTime(body.scheduledStartAt);
+  if (!serviceSlug || !scheduledStartAt || scheduledStartAt.getTime() <= Date.now()) {
+    throw Object.assign(new Error('Choose a service and a future appointment time.'), { statusCode: 400 });
+  }
+  const items = normalizeBookingBundleItems(body, serviceSlug);
+  if (items[0]?.serviceSlug !== serviceSlug) {
+    throw Object.assign(new Error('The selected service must be the first item in the booking bundle.'), { statusCode: 400 });
+  }
+  const scope = { tenantId: String(tenant._id), locationId: String(location._id) };
+  await require('./resourceBookingPriceAdmission').assertLegacyAllowed(db.pool, scope, items.map(item => item.serviceSlug));
+  const v4 = require('./bookingSelectionServiceV4');
+  if (v4.enabled()) {
+    const readiness = await v4.readiness(db.pool, scope);
+    if (items.some(item => readiness.rows?.some(row => row.slug === item.serviceSlug))) {
+      throw Object.assign(new Error('Choose resources and duration in the resource booking form for this service.'), { statusCode: 409, code: 'BOOKING_RESOURCE_SELECTION_REQUIRED' });
+    }
+  }
+  const plan = await loadComposedBookingPlan({ tenant, location, items, executionMode: body.executionMode });
+  if (plan.items.some(item => item.service.manualPaymentRequired)) {
+    throw Object.assign(new Error('This service requires verified payment before it can be confirmed.'), { statusCode: 409, code: 'BOOKING_PAYMENT_VERIFICATION_REQUIRED' });
+  }
+  return vendorGuestLegacyQuote(materializeComposedPlanAt({ plan, scheduledStartAt }));
+}
+
+async function assertVendorGuestReadiness({ client, scope, items, isV4, v4 }) {
+  if (isV4) return v4.assertReady(client, scope);
+  await require('./resourceBookingPriceAdmission').assertLegacyAllowed(client, scope, items.map(item => item.serviceSlug));
+  if (v4.enabled()) {
+    const readiness = await v4.readiness(client, scope);
+    if (items.some(item => readiness.rows?.some(row => row.slug === item.serviceSlug))) {
+      throw Object.assign(new Error('Choose resources and duration in the resource booking form for this service.'), { statusCode: 409, code: 'BOOKING_RESOURCE_SELECTION_REQUIRED' });
+    }
+  }
+}
+
+function assertVendorGuestReviewedQuote(v4, quote, reviewedQuote) {
+  if (!reviewedQuote || v4.commandHash('quote', quote) !== v4.commandHash('quote', reviewedQuote)) {
+    throw Object.assign(new Error('The service price changed. Review the booking again.'), { statusCode: 409, code: 'BOOKING_PRICE_CHANGED' });
+  }
+}
+
+async function prepareVendorGuestPlan({ client, scope, tenant, location, items, isV4, body, executionMode, scheduledStartAt, v4 }) {
+  await assertVendorGuestReadiness({ client, scope, items, isV4, v4 });
+  const selection = isV4 ? await v4.capturePlan(client, scope, body) : null;
+  const quote = isV4 ? await v4.quote(client, scope, body) : null;
+  const composed = await loadComposedBookingPlan({ tenant, location, items, executionMode, client, resourceSelectionV4: isV4 });
+  if (selection?.paymentRequired || composed.items.some(item => item.service.manualPaymentRequired)) {
+    throw Object.assign(new Error('This service requires verified payment before it can be confirmed.'), { statusCode: 409, code: 'BOOKING_PAYMENT_VERIFICATION_REQUIRED' });
+  }
+  if (isV4) assertVendorGuestReviewedQuote(v4, quote, body.reviewedQuote);
+  const plan = materializeComposedPlanAt({ plan: selection ? applySelectionDurations(composed, selection) : composed, scheduledStartAt });
+  if (!isV4) assertVendorGuestReviewedQuote(v4, vendorGuestLegacyQuote(plan), body.reviewedQuote);
+  if (!isV4) {
+    const availability = await vendorAvailabilityRepository.listAvailabilityByLocation(tenant._id, location._id, { client });
+    const decision = await evaluateComposedPlanAvailability({ tenant, location, availability, plan, client });
+    if (!decision.available) throw Object.assign(new Error(decision.message || 'This slot is no longer available.'), { statusCode: 409 });
+  }
+  return { selection, quote, plan };
+}
+
+async function createVendorGuestBooking({ tenant, location, user, body, operationKey }) {
+  const v4 = require('./bookingSelectionServiceV4');
+  const isV4 = body.selectionContractVersion === 4;
+  if (isV4) v4.assertEnabled();
+  else if (body.selectionContractVersion !== undefined || body.serviceSelections !== undefined) {
+    throw Object.assign(new Error('Choose a supported booking selection version.'), { statusCode: 400 });
+  }
+  const serviceSlug = vendorServiceRepository.normalizeServiceSlug(body.serviceSlug);
+  const scheduledStartAt = normalizeDateTime(body.scheduledStartAt);
+  const customerName = String(body.customerName || '').trim();
+  const notes = String(body.notes || '').trim();
+  if (String(body.customerEmail || '').trim()) {
+    throw Object.assign(new Error('Guest email is not supported for phone bookings.'), { statusCode: 400 });
+  }
+  if (!serviceSlug || !customerName || !scheduledStartAt) {
+    throw Object.assign(new Error('Service, customer name and appointment time are required.'), { statusCode: 400 });
+  }
+  assertPublicTextFieldsAllowed({ 'Customer name': customerName, 'Booking notes': notes });
+  const items = normalizeBookingBundleItems(body, serviceSlug);
+  if (items[0]?.serviceSlug !== serviceSlug) {
+    throw Object.assign(new Error('The selected service must be the first item in the booking bundle.'), { statusCode: 400 });
+  }
+  const executionMode = normalizeExecutionMode(body.executionMode);
+  const scope = { tenantId: String(tenant._id), locationId: String(location._id) };
+  const hash = v4.commandHash('vendor-guest-create', { ...body, requestKey: undefined });
+  let lockedTenant;
+  let lockedLocation;
+  const booking = await resourceLedger.withScopeTransaction({
+    pool: db.pool, ...scope, actorUserId: String(user._id),
+    authorize: async (client, currentScope) => {
+      const result = await client.query(`SELECT u.roles,m.role FROM users u
+        JOIN tenant_memberships m ON m.user_id=u.id AND m.tenant_id=$2 AND m.is_active=TRUE
+        WHERE u.id=$1 AND u.deletion_requested_at IS NULL AND u.platform_access_suspended_at IS NULL`,
+      [currentScope.actorUserId, currentScope.tenantId]);
+      const actor = result.rows[0];
+      if (!actor) return false;
+      const currentUser = { roles: actor.roles, tenantMemberships: [{ tenantId: currentScope.tenantId, role: actor.role, isActive: true }] };
+      if (!permissions.userHasPermission(currentUser, 'tenant.booking.manage', { tenantId: currentScope.tenantId })) return false;
+      lockedTenant = await tenantRepository.findTenantBySlug(tenant.slug, { activeOnly: true, client });
+      lockedLocation = await storeLocationRepository.findLocationByTenantAndSlug(currentScope.tenantId, location.slug, { client });
+      return Boolean(lockedTenant && String(lockedTenant._id) === currentScope.tenantId && lockedLocation?.isActive
+        && String(lockedLocation._id) === currentScope.locationId && String(lockedLocation.tenantId) === currentScope.tenantId);
+    }
+  }, async (client, ledger) => {
+    const replay = await v4.readReceipt(client, scope, String(user._id), operationKey, hash);
+    if (replay) return { ...replay.booking, _manualReplay: true };
+    if (scheduledStartAt.getTime() <= Date.now()) {
+      throw Object.assign(new Error('scheduledStartAt must be a future date and time.'), { statusCode: 400 });
+    }
+    await maintenance.assertNewIntake({ client });
+    await entitlementAdmissionService.admit({ tenantId: tenant._id, featureKey: 'booking', client, lockPolicy: true });
+    const { selection, quote, plan } = await prepareVendorGuestPlan({ client, scope, tenant: lockedTenant,
+      location: lockedLocation, items, isV4, body, executionMode, scheduledStartAt, v4 });
+    const created = await bookingRepository.createBooking({
+      tenantId: tenant._id, locationId: location._id, serviceId: plan.items[0].service._id,
+      customerUserId: null, customerName, customerEmail: null,
+      customerPhone: normalizePhilippineMobileNumber(body.customerPhone), bookingQuantity: plan.items[0].bookingQuantity,
+      executionMode, scheduledStartAt: scheduledStartAt.toISOString(), scheduledEndAt: plan.scheduledEndAt.toISOString(),
+      notes, notifyByEmail: false, notifyBySms: false, contactVerifiedAt: null, contactVerificationChannel: null,
+      bundleItems: isV4 ? applyQuotedBundlePrices(snapshotBookingBundleItems(plan), quote) : snapshotVendorGuestLegacyItems(plan)
+    }, { client });
+    await allowanceService.consumeAllowance({ tenantId: tenant._id, resourceKey: 'serviceBookings', units: 1,
+      operationKey: `service-booking:${created._id}:created`, subjectType: 'service_booking', subjectId: created._id,
+      actorUserId: user._id, reason: 'Service Booking created' }, { client });
+    if (isV4) {
+      selection.priceQuote = quote;
+      await v4.persist(client, created, selection, String(user._id));
+      created.selectionContractVersion = 4;
+      created.selectionRevision = '1';
+      created.serviceManualPaymentRequired = false;
+      await v4.confirm(client, created);
+    } else await bookingResourceReservationService.reserveCreatedBooking({ client, ledger, booking: created });
+    const confirmed = await bookingRepository.updateBooking(created._id, { status: 'confirmed' }, { client, requireUnarrived: true });
+    await bookingResourceReservationService.assertBookingReservationCurrent({ client, booking: confirmed });
+    await advanceBookingScope(client, confirmed);
+    await v4.writeReceipt(client, scope, String(user._id), operationKey, hash, { booking: confirmed });
+    return confirmed;
+  });
+  if (booking._manualReplay) { delete booking._manualReplay; return booking; }
+  await publishBookingSnapshot(lockedTenant, lockedLocation);
+  return booking;
+}
+
 async function createCustomerBooking({ user, body }) {
   // A stored paid booking-alert checkout may predate maintenance. A supplied
   // ID alone grants nothing: verify its OTP binding and paid state below and
@@ -2276,6 +2442,8 @@ module.exports = {
   checkInVendorBooking,
   checkInCustomerBooking,
   createCustomerBooking,
+  createVendorGuestBooking,
+  quoteVendorGuestBooking,
   createCustomerPaymentProofAccess,
   createCustomerPaymentProofUpload,
   uploadCustomerPaymentProofDirect,
