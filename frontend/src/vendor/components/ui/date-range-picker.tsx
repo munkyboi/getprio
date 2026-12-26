@@ -6,8 +6,6 @@ import { Calendar } from "./calendar";
 import {
   Popover,
   PopoverContent,
-  PopoverDescription,
-  PopoverHeader,
   PopoverTitle,
   PopoverTrigger,
 } from "./popover";
@@ -66,10 +64,7 @@ export function DateRangePicker({
         <span>{rangeLabel(value)}</span>
       </PopoverTrigger>
       <PopoverContent align="end" className="date-range-popover">
-        <PopoverHeader>
-          <PopoverTitle>Booking date</PopoverTitle>
-          <PopoverDescription>Select a start and end date.</PopoverDescription>
-        </PopoverHeader>
+        <PopoverTitle className="vendor-visually-hidden">Booking date</PopoverTitle>
         <Calendar
           mode="range"
           required={false}
