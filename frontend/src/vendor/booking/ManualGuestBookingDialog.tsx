@@ -70,7 +70,6 @@ export function ManualGuestBookingDialog({ token, tenantSlug, locationSlug, loca
   const [quote, setQuote] = useState<bookingApi.VendorGuestQuote | null>(null);
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
-  const [attempted, setAttempted] = useState(false);
   const [retryPayload, setRetryPayload] = useState<bookingApi.VendorGuestInput | null>(null);
   const [requestKey] = useState(() => crypto.randomUUID());
   const version = useRef(0);
@@ -102,7 +101,7 @@ export function ManualGuestBookingDialog({ token, tenantSlug, locationSlug, loca
   const reportError = (reason: unknown, fallback: string) => { setError(reason instanceof Error ? reason.message : fallback); setErrorCode(reason instanceof ApiError ? reason.code || '' : ''); };
   const close = () => {
     if (busy) return;
-    if ((name || phone || selected.length || resourceSelections.length || date) && !window.confirm(attempted ? 'The appointment may have been created. Check bookings before starting another. Close this form?' : 'Discard this appointment?')) return;
+    if ((name || phone || selected.length || resourceSelections.length || date) && !window.confirm(retryPayload ? 'The appointment may have been created. Check bookings before starting another. Close this form?' : 'Discard this appointment?')) return;
     onClose();
   };
   async function findSlots() {
@@ -120,7 +119,7 @@ export function ManualGuestBookingDialog({ token, tenantSlug, locationSlug, loca
   async function submit() {
     if (submitting.current || (!retryPayload && (!quote || !name.trim()))) return;
     const payload = retryPayload || { ...body(), scheduledStartAt: slot, customerName: name.trim(), customerPhone: phone.trim(), reviewedQuote: quote!, requestKey };
-    submitting.current = true; setBusy(true); setError(''); setErrorCode(''); setAttempted(true);
+    submitting.current = true; setBusy(true); setError(''); setErrorCode('');
     try { await bookingApi.createGuestBooking(token, tenantSlug, payload); onCreated(); }
     catch (reason) {
       if (retryPayload || !(reason instanceof ApiError) || reason.status >= 500 || reason.code === 'IDEMPOTENCY_CONFLICT') setRetryPayload(payload);
@@ -134,7 +133,7 @@ export function ManualGuestBookingDialog({ token, tenantSlug, locationSlug, loca
     footer={<><Button type="button" variant="outline" onClick={close} disabled={busy}>Cancel</Button><Button type="button" onClick={() => void submit()} disabled={busy || (!retryPayload && (!quote || !name.trim()))}>{busy ? 'Working…' : retryPayload ? 'Retry appointment' : 'Create appointment'}</Button></>}>
     <div className="manual-guest-fields">
       {loading ? <p role="status">Loading services…</p> : null}
-      {error ? <p className="manual-guest-error" role="alert">{error}{attempted ? ' If the connection failed, retry before starting another appointment.' : ''}</p> : null}
+      {error ? <p className="manual-guest-error" role="alert">{error}{retryPayload ? ' Retry before starting another appointment.' : ''}</p> : null}
       {retryPayload ? <p role="status">The result is uncertain. Retry the same appointment or check bookings before starting another.</p> : null}
       {errorCode === 'BOOKING_CATALOG_CHANGED' && !retryPayload ? <Button type="button" variant="outline" onClick={() => { invalidate(); setResourceSelections([]); setSelected([]); setCatalog(null); setLoadVersion(value => value + 1); }}>Refresh services and choose again</Button> : null}
       {!loading && !catalog ? <Button type="button" variant="outline" onClick={() => setLoadVersion(value => value + 1)}>Retry loading services</Button> : null}
