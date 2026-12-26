@@ -7904,7 +7904,6 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
               </p>
             </div>
             <div className="request-card-actions">
-              {renderManualBookingButton()}
               <OperationButton onClick={reloadBookings} variant="outline">Refresh bookings</OperationButton>
             </div>
           </div>
@@ -7953,6 +7952,8 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
                 </div>
               </div>
             </div>
+
+              {canAdminBookings && token && selectedLocation ? <div className="request-card-actions">{renderManualBookingButton()}</div> : null}
 
               <OperationQueryState
                 loading={bookingListQuery.isPending}
