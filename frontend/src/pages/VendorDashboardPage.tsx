@@ -10076,6 +10076,7 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
                     detailCheckInState?.isWindowOpen ? (
                       <OperationButton
                         leftSection={<IconCalendarCheck size={18} />}
+                        data-booking-tone="success"
                         disabled={
                           Boolean(busyAction) ||
                           bookingCheckInBlocked ||
@@ -10093,6 +10094,7 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
                     {detailActions?.canReschedule ? (
                       <OperationButton
                         leftSection={<IconCalendar size={18} />}
+                        data-booking-tone="info"
                         disabled={
                           Boolean(busyAction) || detailPaymentGateActive
                         }
@@ -10106,6 +10108,7 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
                     {renderBookingNoShowAction(detailBooking, true)}
                     {detailActions?.canConfirm ? (
                         <OperationButton
+                          data-booking-tone="success"
                           disabled={
                             detailPaymentGateActive ||
                             busyAction ===
@@ -10127,6 +10130,7 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
                     ) : null}
                     {detailActions?.canCancel ? (
                         <OperationButton
+                          data-booking-tone="destructive"
                           disabled={Boolean(busyAction)}
                           onClick={() =>
                             openConfirmAction({
@@ -10171,7 +10175,7 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
             ) : bookingDetailError ? (
               <OperationAlert color="red">{bookingDetailError}<OperationButton variant="outline" onClick={() => setBookingDetailRetry((value) => value + 1)}>Retry booking details</OperationButton></OperationAlert>
             ) : detailBooking ? (
-              <div className="ops-stack">
+              <div className="ops-stack booking-detail-colors">
                 <div className="ops-row ops-between">
                   <div className="ops-stack">
                     <p>{detailBooking.customerName}</p>
@@ -10363,6 +10367,7 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
                           <div className="ops-stack">
                             <div className="ops-row">
                               <OperationButton
+                                data-booking-tone="success"
                                 loading={
                                   busyAction ===
                                   `booking-payment-verify:${detailBooking.id}`
@@ -10391,6 +10396,7 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
                               />
                             </form>
                             <OperationButton
+                              data-booking-tone="destructive"
                               disabled={!paymentRejectionReason.trim()}
                               loading={
                                 busyAction ===
