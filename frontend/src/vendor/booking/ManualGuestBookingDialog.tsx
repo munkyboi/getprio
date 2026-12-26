@@ -8,17 +8,19 @@ import { ApiError } from '../../api/client';
 import { TaskDialog } from '../TaskDialog';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
-import { completeSelection, isAmbiguousSubmissionStatus } from './manualGuestBookingValidation';
+import { completeSelection, isAmbiguousSubmissionStatus, isCurrentOrFutureDate, isFutureSlot } from './manualGuestBookingValidation';
+import { dateInTimeZone } from './bookingCalendarDates';
+import { BookingCustomerPicker } from './BookingCustomerPicker';
 import './manualGuestBooking.css';
 
-interface Props { token: string; tenantSlug: string; locationSlug: string; locationId: string; locationName: string; timezone: string; onClose: () => void; onCreated: () => void; }
+interface Props { token: string; tenantSlug: string; locationSlug: string; locationId: string; locationName: string; timezone: string; onClose: () => void; onCreated: (booking: import('@shared').VendorBookingSummary) => void; }
 function ResourceChoices(model: BookingSelectionPresentationModel) {
   const { catalog, value, disabled, executionMode } = model;
   return <div className="manual-guest-resources">{catalog.services.map(service => {
     const root = value.find(item => item.serviceId === service.id);
     return <fieldset key={service.id} disabled={disabled}>
       <legend><label><input type="checkbox" checked={Boolean(root)} disabled={disabled || !service.resourceReady} onChange={event => model.toggleService(service, event.target.checked)} /> {service.name}</label></legend>
-      {!service.resourceReady ? <p>{service.manualPaymentRequired ? 'Advance payment required.' : 'This service needs resource setup.'}</p> : null}
+      {!service.resourceReady ? <p>This service needs resource setup.</p> : null}
       {root && service.assignment === 'named' ? service.resources.filter(member => member.enabled).map(member => {
         const checked = root.resources.some(item => item.resourceMemberId === member.id);
         const occupied = !checked && model.isMemberOccupied(service.id, member.id);
@@ -63,13 +65,22 @@ export function ManualGuestBookingDialog({ token, tenantSlug, locationSlug, loca
   const [selected, setSelected] = useState<string[]>([]);
   const [quantities, setQuantities] = useState<Record<string, number>>({});
   const [resourceSelections, setResourceSelections] = useState<BookingServiceSelectionV4[]>([]);
-  const [date, setDate] = useState('');
+  const today = () => dateInTimeZone(new Date(), timezone);
+  const [date, setDate] = useState(today);
+  const defaultDate = useRef(date);
+  const dateEdited = useRef(false);
+  useEffect(() => {
+    if (!dateEdited.current) { const current = today(); defaultDate.current = current; setDate(current); }
+  }, [timezone]);
   const [slots, setSlots] = useState<BookingSlotSummary[]>([]);
   const [slotsSearched, setSlotsSearched] = useState(false);
   const [slot, setSlot] = useState('');
   const [quote, setQuote] = useState<bookingApi.VendorGuestQuote | null>(null);
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
+  const [email, setEmail] = useState('');
+  const [notifyByEmail, setNotifyByEmail] = useState(false);
+  const [customer, setCustomer] = useState<bookingApi.VendorCustomerMatch | null>(null);
   const [retryPayload, setRetryPayload] = useState<bookingApi.VendorGuestInput | null>(null);
   const [requestKey] = useState(() => crypto.randomUUID());
   const version = useRef(0);
@@ -87,7 +98,7 @@ export function ManualGuestBookingDialog({ token, tenantSlug, locationSlug, loca
     return () => { active = false; version.current++; };
   }, [token, tenantSlug, locationSlug, loadVersion]);
   const legacyServices = useMemo(() => services.filter(service => service.isActive && assignments.some(assignment => assignment.locationId === locationId && assignment.serviceId === service.id && assignment.isActive) && !catalog?.resourceServiceIds?.includes(service.id)), [services, assignments, locationId, catalog]);
-  const selectableCatalog = useMemo(() => catalog ? { ...catalog, services: catalog.services.map(service => service.manualPaymentRequired ? { ...service, resourceReady: false } : service) } : null, [catalog]);
+  const selectableCatalog = catalog;
   const selectedServices = mode === 'resource' ? resourceSelections.map(root => catalog?.services.find(service => service.id === root.serviceId)?.slug || '').filter(Boolean) : selected;
   const ready = mode === 'resource' ? Boolean(selectableCatalog && completeSelection(selectableCatalog, resourceSelections, Boolean(findBookingNamedMemberConflict(selectableCatalog, resourceSelections, executionMode)))) : selected.length > 0 && selected.every(slug => {
     const service = legacyServices.find(item => item.slug === slug); const quantity = quantities[slug] ?? 1;
@@ -101,26 +112,29 @@ export function ManualGuestBookingDialog({ token, tenantSlug, locationSlug, loca
   const reportError = (reason: unknown, fallback: string) => { setError(reason instanceof Error ? reason.message : fallback); setErrorCode(reason instanceof ApiError ? reason.code || '' : ''); };
   const close = () => {
     if (busy) return;
-    if ((name || phone || selected.length || resourceSelections.length || date) && !window.confirm(retryPayload ? 'The appointment may have been created. Check bookings before starting another. Close this form?' : 'Discard this appointment?')) return;
+    if ((name || phone || email || selected.length || resourceSelections.length || (dateEdited.current && date !== defaultDate.current)) && !window.confirm(retryPayload ? 'The appointment may have been created. Check bookings before starting another. Close this form?' : 'Discard this appointment?')) return;
     onClose();
   };
   async function findSlots() {
+    if (!isCurrentOrFutureDate(date, today())) { invalidate(); setError('Choose today or a future date at this location.'); return; }
     const current = ++version.current; setBusy(true); setError(''); setErrorCode(''); setSlots([]); setSlotsSearched(false); setSlot(''); setQuote(null);
-    try { const result = await bookingApi.getGuestSlots(token, tenantSlug, { ...body(), date }, mode === 'resource'); if (current === version.current) { setSlots(result.slots); setSlotsSearched(true); } }
+    try { const result = await bookingApi.getGuestSlots(token, tenantSlug, { ...body(), date }, mode === 'resource'); if (current === version.current) { setSlots(result.slots.filter(item => isFutureSlot(String(item.startAt)))); setSlotsSearched(true); } }
     catch (reason) { if (current === version.current) reportError(reason, 'Unable to find available times.'); }
     finally { if (current === version.current) setBusy(false); }
   }
   async function review() {
+    if (!isCurrentOrFutureDate(date, today()) || !isFutureSlot(slot)) { invalidate(); setError('The selected time has passed. Find available times again.'); return; }
     const current = ++version.current; setBusy(true); setError(''); setErrorCode(''); setQuote(null);
-    try { const result = await bookingApi.getGuestQuote(token, tenantSlug, { ...body(), scheduledStartAt: slot }, mode === 'resource'); if (current === version.current) setQuote(result); }
+    try { const result = await bookingApi.getGuestQuote(token, tenantSlug, { ...body(), scheduledStartAt: slot }, mode === 'resource'); if (current === version.current) { if (!isCurrentOrFutureDate(date, today()) || !isFutureSlot(slot)) { invalidate(); setBusy(false); setError('The selected time has passed. Find available times again.'); } else setQuote(result); } }
     catch (reason) { if (current === version.current) reportError(reason, 'Unable to review the price.'); }
     finally { if (current === version.current) setBusy(false); }
   }
   async function submit() {
     if (submitting.current || (!retryPayload && (!quote || !name.trim()))) return;
-    const payload = retryPayload || { ...body(), scheduledStartAt: slot, customerName: name.trim(), customerPhone: phone.trim(), reviewedQuote: quote!, requestKey };
+    if (!retryPayload && (!isCurrentOrFutureDate(date, today()) || !isFutureSlot(slot))) { invalidate(); setError('The selected time has passed. Find available times again.'); return; }
+    const payload = retryPayload || { ...body(), scheduledStartAt: slot, customerName: name.trim(), ...(customer ? { customerRecord: { source: customer.source, id: customer.id } } : { customerPhone: phone.trim(), customerEmail: email.trim() }), notifyByEmail: Boolean((customer ? customer.email : email.trim()) && notifyByEmail), reviewedQuote: quote!, requestKey };
     submitting.current = true; setBusy(true); setError(''); setErrorCode('');
-    try { await bookingApi.createGuestBooking(token, tenantSlug, payload); onCreated(); }
+    try { const result = await bookingApi.createGuestBooking(token, tenantSlug, payload); onCreated(result.booking); }
     catch (reason) {
       if (retryPayload || isAmbiguousSubmissionStatus(reason instanceof ApiError ? reason.status : null, reason instanceof ApiError ? reason.code : undefined)) setRetryPayload(payload);
       else { setRetryPayload(null); if (reason instanceof ApiError && reason.code === 'BOOKING_PRICE_CHANGED') setQuote(null); }
@@ -129,7 +143,7 @@ export function ManualGuestBookingDialog({ token, tenantSlug, locationSlug, loca
     finally { submitting.current = false; setBusy(false); }
   }
   const formatTime = (value: string | Date) => new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit', timeZone: timezone, timeZoneName: 'short' }).format(new Date(value));
-  return <TaskDialog opened onClose={close} busy={busy} headingEyebrow="BOOKINGS" title="Add phone appointment" description={`Create a confirmed, unpaid booking at ${locationName}.`} className="manual-guest-dialog"
+  return <TaskDialog opened onClose={close} busy={busy} headingEyebrow="BOOKINGS" title="Create new booking" description={`Create a booking at ${locationName}. Bookings requiring advance payment stay pending until payment is verified.`} className="manual-guest-dialog"
     footer={<><Button type="button" variant="outline" onClick={close} disabled={busy}>Cancel</Button><Button type="button" onClick={() => void submit()} disabled={busy || (!retryPayload && (!quote || !name.trim()))}>{busy ? 'Working…' : retryPayload ? 'Retry appointment' : 'Create appointment'}</Button></>}>
     <div className="manual-guest-fields">
       {loading ? <p role="status">Loading services…</p> : null}
@@ -141,15 +155,16 @@ export function ManualGuestBookingDialog({ token, tenantSlug, locationSlug, loca
         {catalog.enabled && catalog.services.length && legacyServices.length ? <fieldset disabled={locked}><legend>Service type</legend><label><input type="radio" name="manual-service-type" checked={mode === 'resource'} onChange={() => { invalidate(); setMode('resource'); }} /> Resource services</label><label><input type="radio" name="manual-service-type" checked={mode === 'legacy'} onChange={() => { invalidate(); setMode('legacy'); }} /> Other services</label></fieldset> : null}
         <fieldset disabled={locked}><legend>How should services run?</legend><label><input type="radio" name="manual-execution-mode" checked={executionMode === 'parallel'} onChange={() => { invalidate(); setExecutionMode('parallel'); }} /> In parallel</label><label><input type="radio" name="manual-execution-mode" checked={executionMode === 'sequential'} onChange={() => { invalidate(); setExecutionMode('sequential'); }} /> Back-to-back</label></fieldset>
         {mode === 'resource' && resourceSelections.length > 0 && !ready ? <p role="status">Complete each selected resource and extra, including valid quantities and duration counts.</p> : null}
-        {mode === 'resource' && selectableCatalog ? <><p>Choose services and resources. Reservations are checked when the appointment is created. Services requiring advance payment cannot be confirmed here.</p><BookingSelectionEditorV4 catalog={selectableCatalog} value={resourceSelections} executionMode={executionMode} disabled={locked} renderPresentation={model => <ResourceChoices {...model} />} onChange={value => { invalidate(); setResourceSelections(value); }} /></> : <fieldset><legend>Services</legend>{legacyServices.length ? legacyServices.map(service => <div key={service.id}><label><input type="checkbox" checked={selected.includes(service.slug)} disabled={locked || service.manualPaymentRequired} onChange={event => { const checked = event.target.checked; invalidate(); if (checked) setQuantities(current => ({ ...current, [service.slug]: current[service.slug] ?? service.bookingQuantityMin ?? 1 })); setSelected(current => checked ? [...current, service.slug] : current.filter(slug => slug !== service.slug)); }} /> {service.name}{service.manualPaymentRequired ? ' — advance payment required' : ''}</label>{selected.includes(service.slug) && service.allowBookingQuantity ? <label>{service.bookingQuantityLabel || 'Quantity'}<Input type="number" min={service.bookingQuantityMin || 1} max={service.bookingQuantityMax || 24} value={quantities[service.slug] ?? 1} disabled={locked} onChange={event => { invalidate(); setQuantities(current => ({ ...current, [service.slug]: Number(event.target.value) })); }} /></label> : null}</div>) : <p>No other services are available at this location.</p>}</fieldset>}
-        <label>Appointment date<Input type="date" value={date} onChange={event => { invalidate(); setDate(event.target.value); }} disabled={locked} /></label>
-        <Button type="button" variant="outline" disabled={locked || !ready || !date} onClick={() => void findSlots()}>Find available times</Button>
+        {mode === 'resource' && selectableCatalog ? <><p>Choose services and resources. Reservations are checked when the booking is created. Services requiring advance payment remain pending until verified.</p><BookingSelectionEditorV4 catalog={selectableCatalog} value={resourceSelections} executionMode={executionMode} disabled={locked} renderPresentation={model => <ResourceChoices {...model} />} onChange={value => { invalidate(); setResourceSelections(value); }} /></> : <fieldset><legend>Services</legend>{legacyServices.length ? legacyServices.map(service => <div key={service.id}><label><input type="checkbox" checked={selected.includes(service.slug)} disabled={locked} onChange={event => { const checked = event.target.checked; invalidate(); if (checked) setQuantities(current => ({ ...current, [service.slug]: current[service.slug] ?? service.bookingQuantityMin ?? 1 })); setSelected(current => checked ? [...current, service.slug] : current.filter(slug => slug !== service.slug)); }} /> {service.name}{service.manualPaymentRequired ? ' — advance payment required; booking stays pending' : ''}</label>{selected.includes(service.slug) && service.allowBookingQuantity ? <label>{service.bookingQuantityLabel || 'Quantity'}<Input type="number" min={service.bookingQuantityMin || 1} max={service.bookingQuantityMax || 24} value={quantities[service.slug] ?? 1} disabled={locked} onChange={event => { invalidate(); setQuantities(current => ({ ...current, [service.slug]: Number(event.target.value) })); }} /></label> : null}</div>) : <p>No other services are available at this location.</p>}</fieldset>}
+        <label>Appointment date<Input type="date" min={today()} value={date} onChange={event => { dateEdited.current = true; invalidate(); setDate(event.target.value); }} disabled={locked} /></label>
+        <Button type="button" variant="outline" disabled={locked || !ready || !isCurrentOrFutureDate(date, today())} onClick={() => void findSlots()}>Find available times</Button>
         {slotsSearched && !slots.some(item => item.isAvailable) ? <p role="status">No available times for this date and selection.</p> : null}
-        {slots.length ? <label>Available time<select value={slot} disabled={locked} onChange={event => { setSlot(event.target.value); setQuote(null); setError(''); setErrorCode(''); }}><option value="">Choose a time</option>{slots.filter(item => item.isAvailable).map(item => <option key={String(item.startAt)} value={String(item.startAt)}>{formatTime(item.startAt)}</option>)}</select></label> : null}
-        <label>Customer name<Input value={name} maxLength={200} onChange={event => setName(event.target.value)} disabled={locked} required /></label>
-        <label>Phone number <span>(optional)</span><Input type="tel" autoComplete="tel" value={phone} maxLength={30} onChange={event => setPhone(event.target.value)} disabled={locked} /></label>
+        {slots.length ? <label>Available time<select value={slot} disabled={locked} onChange={event => { setSlot(event.target.value); setQuote(null); setError(''); setErrorCode(''); }}><option value="">Choose a time</option>{slots.filter(item => item.isAvailable && isFutureSlot(String(item.startAt))).map(item => <option key={String(item.startAt)} value={String(item.startAt)}>{formatTime(item.startAt)}</option>)}</select></label> : null}
+        <BookingCustomerPicker token={token} tenantSlug={tenantSlug} name={name} selected={customer} disabled={locked} onName={setName} onSelect={setCustomer} />
+        {customer ? <p>{customer.email || 'No email'} · {customer.phone || 'No phone number'}</p> : <><label>Phone number <span>(optional)</span><Input type="tel" autoComplete="tel" value={phone} maxLength={30} onChange={event => setPhone(event.target.value)} disabled={locked} /></label><label>Email address <span>(optional)</span><Input type="email" autoComplete="email" value={email} maxLength={254} onChange={event => setEmail(event.target.value)} disabled={locked} /></label>{email.trim() ? <p>A one-time invitation to sign up will be sent if this email is not registered.</p> : null}</>}
+        {(customer ? customer.email : email.trim()) ? <label><input type="checkbox" checked={notifyByEmail} disabled={locked} onChange={event => setNotifyByEmail(event.target.checked)} /> Send booking email</label> : null}
         <Button type="button" variant="outline" disabled={locked || !slot || !name.trim()} onClick={() => void review()}>Review price</Button>
-        {quote ? <div className="manual-guest-review" role="status"><strong>Appointment to confirm · unpaid</strong><p>{selectedServices.map(slug => services.find(service => service.slug === slug)?.name || slug).join(', ')}</p><p>{date} · {formatTime(slot)}</p><p>{new Intl.NumberFormat(undefined, { style: 'currency', currency: quote.contractVersion === 4 ? quote.currency : quote.lines[0]?.currency || 'PHP' }).format(quote.totalCents / 100)}</p><p>Guest contact details are not verified. No notification is sent automatically.</p></div> : null}
+        {quote ? <div className="manual-guest-review" role="status"><strong>{quote.paymentRequired ? 'Pending until payment is verified' : 'Booking to confirm · unpaid'}</strong><p>{selectedServices.map(slug => services.find(service => service.slug === slug)?.name || slug).join(', ')}</p><p>{date} · {formatTime(slot)}</p><p>{new Intl.NumberFormat(undefined, { style: 'currency', currency: quote.contractVersion === 4 ? quote.currency : quote.lines[0]?.currency || 'PHP' }).format(quote.totalCents / 100)}</p><p>Contact details are not verified. Booking email is sent only if selected.</p></div> : null}
       </> : null}
     </div>
   </TaskDialog>;
