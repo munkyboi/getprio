@@ -98,3 +98,13 @@ test('agenda remains selectable when a DST-transition week is rendered as agenda
     if (oldCss) require.extensions['.css'] = oldCss; else delete require.extensions['.css'];
   }
 });
+
+test('calendar status tones match booking badges and keep an explicit label', () => {
+  const { bookingCalendarStatus } = require('../src/vendor/booking/bookingCalendarStatus.ts');
+  for (const [status, tone] of [['confirmed','success'], ['pending','warning'], ['disputed','warning'], ['rescheduled','info'], ['canceled','destructive'], ['missed','destructive'], ['unfulfilled','destructive'], ['completed','secondary'], ['reviewed','secondary'], ['future-status','secondary']]) {
+    assert.deepEqual(bookingCalendarStatus({ status }), { tone, label: status });
+  }
+  assert.deepEqual(bookingCalendarStatus({ status: 'pending', expiredAt: '2026-01-01' }), { tone: 'destructive', label: 'expired' });
+  assert.deepEqual(bookingCalendarStatus({ status: 'canceled', noShowAt: '2026-01-01' }), { tone: 'destructive', label: 'no-show' });
+  assert.deepEqual(bookingCalendarStatus({ status: '' }), { tone: 'secondary', label: 'unknown' });
+});

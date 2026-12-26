@@ -9,3 +9,18 @@
 .booking-calendar-scroll-hint { display: none; }
 @media (max-width: 48rem) { .booking-calendar-surface .rbc-calendar { min-width: 560px; } }
 @media (max-width: 48rem) { .booking-calendar-scroll-hint { display: block; } }
+/* Date drill-down controls keep the calendar grid; only their native border is removed. */
+.booking-calendar-surface .rbc-date-cell > button.rbc-button-link,
+.booking-calendar-surface .rbc-time-header .rbc-header > button.rbc-button-link { border: 0; }
+.booking-calendar-surface .rbc-date-cell > button.rbc-button-link:focus-visible,
+.booking-calendar-surface .rbc-time-header .rbc-header > button.rbc-button-link:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+
+.booking-calendar-surface .booking-event-success { --booking-event-bg: var(--status-success-background); --booking-event-fg: var(--status-success-foreground); }
+.booking-calendar-surface .booking-event-warning { --booking-event-bg: var(--status-warning-background); --booking-event-fg: var(--status-warning-foreground); }
+.booking-calendar-surface .booking-event-info { --booking-event-bg: var(--status-info-background); --booking-event-fg: var(--status-info-foreground); }
+.booking-calendar-surface .booking-event-destructive { --booking-event-bg: #fee2e2; --booking-event-fg: #7f1d1d; }
+.vendor-workspace[data-vendor-theme="dark"] .booking-calendar-surface .booking-event-destructive { --booking-event-bg: #450a0a; --booking-event-fg: #fecaca; }
+.booking-calendar-surface .booking-event-secondary { --booking-event-bg: var(--secondary); --booking-event-fg: var(--foreground); }
+.booking-calendar-surface .rbc-event[class*="booking-event-"] { --event-bg: var(--booking-event-bg); --event-color: var(--booking-event-fg); --event-border: var(--booking-event-fg); }
+.booking-calendar-surface .rbc-event[class*="booking-event-"]:hover { --event-bg: var(--booking-event-bg); }
+.booking-calendar-surface .booking-calendar-event-button[class*="booking-event-"] { background: var(--booking-event-bg); color: var(--booking-event-fg); border: 1px solid var(--booking-event-fg); border-radius: 4px; padding: 4px 6px; }

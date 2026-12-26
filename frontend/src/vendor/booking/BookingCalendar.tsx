@@ -11,6 +11,7 @@ import ShadcnBigCalendar from "../components/shadcn-big-calendar/shadcn-big-cale
 import { loadBookingCalendarPages } from "./bookingCalendarData";
 import { dateInTimeZone, intersectCalendarRange } from "./bookingCalendarDates";
 import { bookingLocalizer, dayHasOffsetChange, formatOffsetTime, rangeFor, weekHasOffsetChange } from "./bookingCalendarLocalizer";
+import { bookingCalendarStatus } from "./bookingCalendarStatus";
 import "./bookingCalendar.css";
 
 type Props = {
@@ -58,7 +59,7 @@ export function BookingCalendar({ token, tenantSlug, locationSlug, timeZone, sea
     queryFn: ({ signal }) => loadBookingCalendarPages(page => withQueueReadCooldown(() => getBookings(token, tenantSlug, locationSlug, page, search, status, range!, { pageSize: 100, signal, overlapDates: true }))),
   });
   const events = useMemo<BookingEvent[]>(() => (query.data || []).map(booking => ({
-    title: `${booking.customerName || "Customer"} · ${booking.serviceName} · ${booking.expiredAt ? "expired" : booking.status}`,
+    title: `${booking.customerName || "Customer"} · ${booking.serviceName} · ${bookingCalendarStatus(booking).label}`,
     start: new Date(booking.scheduledStartAt), end: new Date(booking.scheduledEndAt), booking,
   })), [query.data]);
   const changeView = (next: View) => { setView(next); onCalendarStateChange?.(next, dateInTimeZone(date, timeZone)); };
@@ -81,8 +82,8 @@ export function BookingCalendar({ token, tenantSlug, locationSlug, timeZone, sea
             role: "button", tabIndex: 0, "aria-label": `View ${event.title}`,
             onKeyDown: e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onOpen(event.booking.id); } },
           }) : null; },
-          agenda: { event: ({ event }) => <button type="button" className="booking-calendar-event-button" onClick={e => { e.stopPropagation(); onOpen(event.booking.id); }} aria-label={`View ${event.title}`}>{event.title}</button> },
-        }} eventPropGetter={() => ({ className: "event-variant-primary" })} popup showMultiDayTimes />
+          agenda: { event: ({ event }) => <button type="button" className={`booking-calendar-event-button booking-event-${bookingCalendarStatus(event.booking).tone}`} onClick={e => { e.stopPropagation(); onOpen(event.booking.id); }} aria-label={`View ${event.title}`}>{event.title}</button> },
+        }} eventPropGetter={event => ({ className: `booking-event-${bookingCalendarStatus(event.booking).tone}` })} popup showMultiDayTimes />
     </div>
     {range && query.isSuccess && !events.length ? <p role="status">No bookings in this date range.</p> : null}
   </section>;
