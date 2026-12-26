@@ -7868,6 +7868,22 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
     );
   }
 
+  function renderManualBookingButton() {
+    return canAdminBookings && token && selectedLocation
+      ? <OperationButton onClick={() => setManualBookingOpen(true)}>Add phone appointment</OperationButton>
+      : null;
+  }
+
+  function renderManualBookingDialog() {
+    if (!manualBookingOpen || !token || !selectedLocation) return null;
+    return <ManualGuestBookingDialog
+      key={`${selectedTenantSlug}:${selectedLocationSlug}`} token={token} tenantSlug={selectedTenantSlug}
+      locationSlug={selectedLocationSlug} locationId={selectedLocation.id} locationName={selectedLocation.name}
+      timezone={selectedLocation.timezone || platformDefaultTimezone} onClose={() => setManualBookingOpen(false)}
+      onCreated={() => { setManualBookingOpen(false); showSuccessNotification('Appointment created', 'The guest appointment is confirmed and unpaid.'); void reloadBookings(); void queryClient.invalidateQueries({ queryKey: ['vendor-booking-calendar', token, selectedTenantSlug, selectedLocationSlug] }); }}
+    />;
+  }
+
   function renderBookingsPage() {
     const pendingBookings = vendorBookings.filter(
       (booking) => booking.status === "pending",
@@ -7888,7 +7904,7 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
               </p>
             </div>
             <div className="request-card-actions">
-              {canAdminBookings && token && selectedLocation ? <OperationButton onClick={() => setManualBookingOpen(true)}>Add phone appointment</OperationButton> : null}
+              {renderManualBookingButton()}
               <OperationButton onClick={reloadBookings} variant="outline">Refresh bookings</OperationButton>
             </div>
           </div>
@@ -8225,12 +8241,7 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
               ))}
           </div>
         </section>
-        {manualBookingOpen && token && selectedLocation ? <ManualGuestBookingDialog
-          key={`${selectedTenantSlug}:${selectedLocationSlug}`} token={token} tenantSlug={selectedTenantSlug}
-          locationSlug={selectedLocationSlug} locationId={selectedLocation.id} locationName={selectedLocation.name}
-          timezone={selectedLocation.timezone || platformDefaultTimezone} onClose={() => setManualBookingOpen(false)}
-          onCreated={() => { setManualBookingOpen(false); showSuccessNotification('Appointment created', 'The guest appointment is confirmed and unpaid.'); void reloadBookings(); void queryClient.invalidateQueries({ queryKey: ['vendor-booking-calendar', token, selectedTenantSlug, selectedLocationSlug] }); }}
-        /> : null}
+        {renderManualBookingDialog()}
       </OperationScope>
     );
   }

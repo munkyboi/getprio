@@ -1332,6 +1332,42 @@ async function quoteVendorGuestBooking({ tenant, location, body }) {
   return vendorGuestLegacyQuote(materializeComposedPlanAt({ plan, scheduledStartAt }));
 }
 
+async function assertVendorGuestReadiness({ client, scope, items, isV4, v4 }) {
+  if (isV4) return v4.assertReady(client, scope);
+  await require('./resourceBookingPriceAdmission').assertLegacyAllowed(client, scope, items.map(item => item.serviceSlug));
+  if (v4.enabled()) {
+    const readiness = await v4.readiness(client, scope);
+    if (items.some(item => readiness.rows?.some(row => row.slug === item.serviceSlug))) {
+      throw Object.assign(new Error('Choose resources and duration in the resource booking form for this service.'), { statusCode: 409, code: 'BOOKING_RESOURCE_SELECTION_REQUIRED' });
+    }
+  }
+}
+
+function assertVendorGuestReviewedQuote(v4, quote, reviewedQuote) {
+  if (!reviewedQuote || v4.commandHash('quote', quote) !== v4.commandHash('quote', reviewedQuote)) {
+    throw Object.assign(new Error('The service price changed. Review the booking again.'), { statusCode: 409, code: 'BOOKING_PRICE_CHANGED' });
+  }
+}
+
+async function prepareVendorGuestPlan({ client, scope, tenant, location, items, isV4, body, executionMode, scheduledStartAt, v4 }) {
+  await assertVendorGuestReadiness({ client, scope, items, isV4, v4 });
+  const selection = isV4 ? await v4.capturePlan(client, scope, body) : null;
+  const quote = isV4 ? await v4.quote(client, scope, body) : null;
+  const composed = await loadComposedBookingPlan({ tenant, location, items, executionMode, client, resourceSelectionV4: isV4 });
+  if (selection?.paymentRequired || composed.items.some(item => item.service.manualPaymentRequired)) {
+    throw Object.assign(new Error('This service requires verified payment before it can be confirmed.'), { statusCode: 409, code: 'BOOKING_PAYMENT_VERIFICATION_REQUIRED' });
+  }
+  if (isV4) assertVendorGuestReviewedQuote(v4, quote, body.reviewedQuote);
+  const plan = materializeComposedPlanAt({ plan: selection ? applySelectionDurations(composed, selection) : composed, scheduledStartAt });
+  if (!isV4) assertVendorGuestReviewedQuote(v4, vendorGuestLegacyQuote(plan), body.reviewedQuote);
+  if (!isV4) {
+    const availability = await vendorAvailabilityRepository.listAvailabilityByLocation(tenant._id, location._id, { client });
+    const decision = await evaluateComposedPlanAvailability({ tenant, location, availability, plan, client });
+    if (!decision.available) throw Object.assign(new Error(decision.message || 'This slot is no longer available.'), { statusCode: 409 });
+  }
+  return { selection, quote, plan };
+}
+
 async function createVendorGuestBooking({ tenant, location, user, body, operationKey }) {
   const v4 = require('./bookingSelectionServiceV4');
   const isV4 = body.selectionContractVersion === 4;
@@ -1383,34 +1419,8 @@ async function createVendorGuestBooking({ tenant, location, user, body, operatio
     }
     await maintenance.assertNewIntake({ client });
     await entitlementAdmissionService.admit({ tenantId: tenant._id, featureKey: 'booking', client, lockPolicy: true });
-    if (isV4) await v4.assertReady(client, scope);
-    else {
-      await require('./resourceBookingPriceAdmission').assertLegacyAllowed(client, scope, items.map(item => item.serviceSlug));
-      if (v4.enabled()) {
-        const readiness = await v4.readiness(client, scope);
-        if (items.some(item => readiness.rows?.some(row => row.slug === item.serviceSlug))) {
-          throw Object.assign(new Error('Choose resources and duration in the resource booking form for this service.'), { statusCode: 409, code: 'BOOKING_RESOURCE_SELECTION_REQUIRED' });
-        }
-      }
-    }
-    const selection = isV4 ? await v4.capturePlan(client, scope, body) : null;
-    const quote = isV4 ? await v4.quote(client, scope, body) : null;
-    const composed = await loadComposedBookingPlan({ tenant: lockedTenant, location: lockedLocation, items, executionMode, client, resourceSelectionV4: isV4 });
-    if (selection?.paymentRequired || composed.items.some(item => item.service.manualPaymentRequired)) {
-      throw Object.assign(new Error('This service requires verified payment before it can be confirmed.'), { statusCode: 409, code: 'BOOKING_PAYMENT_VERIFICATION_REQUIRED' });
-    }
-    if (isV4 && (!body.reviewedQuote || v4.commandHash('quote', quote) !== v4.commandHash('quote', body.reviewedQuote))) {
-      throw Object.assign(new Error('The service price changed. Review the booking again.'), { statusCode: 409, code: 'BOOKING_PRICE_CHANGED' });
-    }
-    const plan = materializeComposedPlanAt({ plan: selection ? applySelectionDurations(composed, selection) : composed, scheduledStartAt });
-    if (!isV4 && (!body.reviewedQuote || v4.commandHash('quote', vendorGuestLegacyQuote(plan)) !== v4.commandHash('quote', body.reviewedQuote))) {
-      throw Object.assign(new Error('The service price changed. Review the booking again.'), { statusCode: 409, code: 'BOOKING_PRICE_CHANGED' });
-    }
-    if (!isV4) {
-      const availability = await vendorAvailabilityRepository.listAvailabilityByLocation(tenant._id, location._id, { client });
-      const decision = await evaluateComposedPlanAvailability({ tenant: lockedTenant, location: lockedLocation, availability, plan, client });
-      if (!decision.available) throw Object.assign(new Error(decision.message || 'This slot is no longer available.'), { statusCode: 409 });
-    }
+    const { selection, quote, plan } = await prepareVendorGuestPlan({ client, scope, tenant: lockedTenant,
+      location: lockedLocation, items, isV4, body, executionMode, scheduledStartAt, v4 });
     const created = await bookingRepository.createBooking({
       tenantId: tenant._id, locationId: location._id, serviceId: plan.items[0].service._id,
       customerUserId: null, customerName, customerEmail: null,
