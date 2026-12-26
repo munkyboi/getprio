@@ -4049,7 +4049,7 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
     const state = getBookingCheckInState(booking, bookingCheckInNow);
     const paymentBlocked = booking.serviceManualPaymentRequired && booking.paymentStatus !== "paid" && !booking.paymentVerifiedAt;
     if (!canOperateBookingQueue || !state.isAwaitingCheckIn || !state.isLate || booking.noShowAt || booking.expiredAt) return null;
-    return <OperationButton variant="outline" disabled={Boolean(busyAction) || bookingCheckInBlocked || paymentBlocked} onClick={() => openConfirmAction({
+    return <OperationButton data-booking-tone="warning" variant="outline" disabled={Boolean(busyAction) || bookingCheckInBlocked || paymentBlocked} onClick={() => openConfirmAction({
       title: "Check in late customer?",
       description: "The check-in window has passed. Confirm the customer is present before checking them in.",
       confirmLabel: "Check in late customer",
@@ -4073,6 +4073,7 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
     return (
       <OperationButton
         leftSection={<IconAlertTriangle size={16} />}
+        data-booking-tone="destructive"
         disabled={Boolean(busyAction)}
         loading={busyAction === `booking-no-show:${booking.id}`}
         onClick={() => void handleMarkBookingNoShow(booking)}
@@ -7983,6 +7984,7 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
                           const rescheduleAction = (disabled: boolean) => (
                             <OperationAction
                               label="Reschedule booking"
+                              data-booking-tone="info"
                               color="orange"
                               disabled={disabled}
                               onClick={() => openRescheduleDialog(booking)}
@@ -7993,6 +7995,7 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
                           const cancelAction = (
                             <OperationAction
                               label="Cancel booking"
+                              data-booking-tone="destructive"
                               color="red"
                               onClick={() =>
                                 openConfirmAction({
@@ -8013,11 +8016,11 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
                           const actionButtons = (() => {
                             if (booking.checkedInAt || booking.linkedTicket) return <p className="ops-muted">Manage from the live queue.</p>;
                             return <div className="ops-row">
-                              {actionAvailability.canReviewPayment ? <OperationAction label="Review payment" color="blue" onClick={() => openBookingDetail(booking.id)}><IconClipboardList size={16} /></OperationAction> : null}
-                              {actionAvailability.canConfirm ? <OperationAction label="Confirm booking" color="teal" onClick={() => handleUpdateBookingStatus(booking, "confirmed")}><IconCheck size={16} /></OperationAction> : null}
+                              {actionAvailability.canReviewPayment ? <OperationAction label="Review payment" data-booking-tone="warning" color="blue" onClick={() => openBookingDetail(booking.id)}><IconClipboardList size={16} /></OperationAction> : null}
+                              {actionAvailability.canConfirm ? <OperationAction label="Confirm booking" data-booking-tone="success" color="teal" onClick={() => handleUpdateBookingStatus(booking, "confirmed")}><IconCheck size={16} /></OperationAction> : null}
                               {actionAvailability.canReschedule ? rescheduleAction(Boolean(busyAction)) : null}
                               {actionAvailability.canCancel ? cancelAction : null}
-                              {canAdminBookings && checkInState.isEligibleStatus && checkInState.isLate && !booking.expiredAt && !booking.noShowAt ? <OperationAction label="Mark no-show" color="red" disabled={Boolean(busyAction)} onClick={() => handleMarkBookingNoShow(booking)}><IconAlertTriangle size={16} /></OperationAction> : null}
+                              {canAdminBookings && checkInState.isEligibleStatus && checkInState.isLate && !booking.expiredAt && !booking.noShowAt ? <OperationAction label="Mark no-show" data-booking-tone="destructive" color="red" disabled={Boolean(busyAction)} onClick={() => handleMarkBookingNoShow(booking)}><IconAlertTriangle size={16} /></OperationAction> : null}
                             </div>;
                           })();
                           return (
@@ -8080,6 +8083,7 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
                                           : "Check in customer"
                                       }
                                       color="teal"
+                                      data-booking-tone="success"
                                       size={44}
                                       loading={
                                         busyAction ===

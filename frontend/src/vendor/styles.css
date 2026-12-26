@@ -944,6 +944,15 @@
  .request-toolbar-actions { width:100%; margin-left:0; }
  .request-toolbar-actions > * { width:100%; }
 }
+/* Semantic colors for booking table tags and available actions. */
+.booking-request-data-table :is([data-slot="badge"][data-variant="success"], button[data-booking-tone="success"]) { --booking-tone-bg:var(--status-success-background); --booking-tone-fg:var(--status-success-foreground); }
+.booking-request-data-table :is([data-slot="badge"][data-variant="warning"], button[data-booking-tone="warning"]) { --booking-tone-bg:var(--status-warning-background); --booking-tone-fg:var(--status-warning-foreground); }
+.booking-request-data-table :is([data-slot="badge"][data-variant="info"], button[data-booking-tone="info"]) { --booking-tone-bg:var(--status-info-background); --booking-tone-fg:var(--status-info-foreground); }
+.booking-request-data-table :is([data-slot="badge"][data-variant="destructive"], button[data-booking-tone="destructive"]) { --booking-tone-bg:#fee2e2; --booking-tone-fg:#7f1d1d; }
+.vendor-workspace[data-vendor-theme="dark"] .booking-request-data-table :is([data-slot="badge"][data-variant="destructive"], button[data-booking-tone="destructive"]) { --booking-tone-bg:#450a0a; --booking-tone-fg:#fecaca; }
+.booking-request-data-table [data-slot="badge"][data-variant]:is([data-variant="success"],[data-variant="warning"],[data-variant="info"],[data-variant="destructive"]),
+.booking-request-data-table button[data-booking-tone]:not(:disabled) { background:var(--booking-tone-bg); color:var(--booking-tone-fg); border-color:var(--booking-tone-fg); }
+.booking-request-data-table button[data-booking-tone]:not(:disabled):hover { background:color-mix(in srgb,var(--booking-tone-bg) 85%,var(--booking-tone-fg)); }
 .booking-request-data-table .booking-summary-counts { margin-left:10px; color:var(--muted-foreground); white-space:nowrap; }
 .booking-table-toolbar .request-filter-controls > [data-slot="field"] { flex:0 0 152px; width:152px; gap:0; }
 .booking-table-toolbar .request-filter-controls > [data-slot="field"] > [data-slot="field-label"] { position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip:rect(0,0,0,0); white-space:nowrap; border:0; }
