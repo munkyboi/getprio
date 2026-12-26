@@ -120,6 +120,7 @@ function buildBookingService({
   listBookingsForCheckInReminder,
   markBookingCheckInReminderSent,
   updateBooking = async () => null,
+  consumeAllowance,
   getVerifiedBookingPayload = async () => ({
     otpId: "booking-otp-1",
     contactVerifiedAt: "2026-07-06T00:30:00.000Z",
@@ -248,6 +249,7 @@ function buildBookingService({
     "./entitlementAdmissionService": {
       admit: async () => ({ allowed: true, enforced: false })
     },
+    ...(consumeAllowance ? { "./allowanceService": { consumeAllowance } } : {}),
     "./paymentProofStorageService": {
       assertUploadMetadata: () => {},
       assertObjectKeyBelongsToBooking: (_booking, objectKey) => objectKey,
@@ -2760,4 +2762,151 @@ test("composed plans validate every new item but retain frozen existing quantiti
   const frozen = await bookingService.createComposedBookingPlan({...request,existingBooking:{serviceId:"service-1",scheduledStartAt:"2026-07-06T01:00:00.000Z",scheduledEndAt:"2026-07-06T02:00:00.000Z"}});
   assert.equal(frozen.items[0].bookingQuantity,1);
   assert.equal(frozen.items[0].durationMinutes,60);
+});
+
+test('vendor guest creation confirms once, remains unpaid and never claims contact verification', async (t) => {
+  const v4 = require('../src/services/bookingSelectionServiceV4');
+  const reservation = require('../src/services/bookingResourceReservationService');
+  const admission = require('../src/services/resourceBookingPriceAdmission');
+  let receipt = null;
+  let receiptHash;
+  let createdData;
+  let creates = 0;
+  let allowances = 0;
+  let snapshots = 0;
+  t.mock.method(v4, 'enabled', () => false);
+  t.mock.method(v4, 'readReceipt', async (_client, _scope, _actor, _key, hash) => {
+    if (receipt && hash !== receiptHash) throw Object.assign(new Error('Request key already used.'), { statusCode: 409, code: 'IDEMPOTENCY_CONFLICT' });
+    return receipt;
+  });
+  t.mock.method(v4, 'writeReceipt', async (_client, _scope, _actor, _key, hash, result) => { receipt = result; receiptHash = hash; });
+  t.mock.method(admission, 'assertLegacyAllowed', async () => {});
+  t.mock.method(reservation, 'reserveCreatedBooking', async () => {});
+  t.mock.method(reservation, 'assertBookingReservationCurrent', async () => {});
+  const bookingService = buildBookingService({
+    availability: { blocks: [{ _id: 'all', serviceId: null, weekday: 1, startsAt: '09:00', endsAt: '12:00', capacity: 2, isActive: true }], exceptions: [] },
+    createBooking: async (data) => { creates++; createdData = data; return { ...data, _id: 'booking-1', reference: 'BKG-TEST', status: 'pending', paymentStatus: 'unpaid' }; },
+    updateBooking: async (_id, data) => ({ ...createdData, _id: 'booking-1', reference: 'BKG-TEST', status: data.status, paymentStatus: 'unpaid' }),
+    consumeAllowance: async () => { allowances++; },
+    publishSnapshot: async () => { snapshots++; }
+  });
+  const input = { tenant, location, user: { _id: 'user-1' }, operationKey: 'phone-1', body: {
+    serviceSlug: 'consultation', scheduledStartAt: '2026-07-06T01:00:00.000Z', customerName: 'Guest', customerPhone: '09171234567'
+  } };
+  const booking = await bookingService.createVendorGuestBooking(input);
+  const replay = await bookingService.createVendorGuestBooking(input);
+  await assert.rejects(bookingService.createVendorGuestBooking({ ...input, body: { ...input.body, customerName: 'Different guest' } }),
+    { statusCode: 409, code: 'IDEMPOTENCY_CONFLICT' });
+  assert.equal(booking.status, 'confirmed');
+  assert.equal(booking.paymentStatus, 'unpaid');
+  assert.equal(replay._id, booking._id);
+  assert.equal(creates, 1);
+  assert.equal(allowances, 1);
+  assert.equal(snapshots, 1);
+  assert.equal(createdData.customerUserId, null);
+  assert.equal(createdData.customerEmail, null);
+  assert.equal(createdData.contactVerifiedAt, null);
+  assert.equal(createdData.contactVerificationChannel, null);
+  assert.equal(createdData.notifyByEmail, false);
+  assert.equal(createdData.notifyBySms, false);
+});
+
+test('vendor guest creation rejects a location from a different tenant under the transaction lock', async () => {
+  let created = false;
+  const bookingService = buildBookingService({
+    locationOverride: { tenantId: 'another-tenant' },
+    createBooking: async () => { created = true; }
+  });
+  await assert.rejects(bookingService.createVendorGuestBooking({
+    tenant, location, user: { _id: 'user-1' }, operationKey: 'phone-denied',
+    body: { serviceSlug: 'consultation', scheduledStartAt: '2026-07-06T01:00:00.000Z', customerName: 'Guest' }
+  }), { statusCode: 403 });
+  assert.equal(created, false);
+});
+
+test('vendor guest creation rejects a V4 service requiring verified advance payment', async (t) => {
+  const v4 = require('../src/services/bookingSelectionServiceV4');
+  t.mock.method(v4, 'assertEnabled', () => {});
+  t.mock.method(v4, 'assertReady', async () => {});
+  t.mock.method(v4, 'readReceipt', async () => null);
+  t.mock.method(v4, 'capturePlan', async () => ({ paymentRequired: true }));
+  t.mock.method(v4, 'quote', async () => ({}));
+  let created = false;
+  const bookingService = buildBookingService({ createBooking: async () => { created = true; } });
+  await assert.rejects(bookingService.createVendorGuestBooking({
+    tenant, location, user: { _id: 'user-1' }, operationKey: 'phone-payment',
+    body: { selectionContractVersion: 4, serviceSlug: 'consultation', scheduledStartAt: '2026-07-06T01:00:00.000Z', customerName: 'Guest' }
+  }), { statusCode: 409, code: 'BOOKING_PAYMENT_VERIFICATION_REQUIRED' });
+  assert.equal(created, false);
+});
+
+test('vendor guest creation denies staff without booking management permission', async () => {
+  let created = false;
+  const bookingService = buildBookingService({
+    scopedTransaction: async (options, callback) => {
+      const client = { query: async () => ({ rows: [{ role: 'staff', roles: [] }] }) };
+      if (!await options.authorize(client, options)) throw Object.assign(new Error('Not authorized'), { statusCode: 403 });
+      return callback(client, {});
+    },
+    createBooking: async () => { created = true; }
+  });
+  await assert.rejects(bookingService.createVendorGuestBooking({
+    tenant, location, user: { _id: 'user-1' }, operationKey: 'phone-forbidden',
+    body: { serviceSlug: 'consultation', scheduledStartAt: '2026-07-06T01:00:00.000Z', customerName: 'Guest' }
+  }), { statusCode: 403 });
+  assert.equal(created, false);
+});
+
+test('vendor guest creation does not silently discard an email address', async () => {
+  const bookingService = buildBookingService({});
+  await assert.rejects(bookingService.createVendorGuestBooking({
+    tenant, location, user: { _id: 'user-1' }, operationKey: 'phone-email',
+    body: { serviceSlug: 'consultation', scheduledStartAt: '2026-07-06T01:00:00.000Z', customerName: 'Guest', customerEmail: 'guest@example.com' }
+  }), { statusCode: 400, message: 'Guest email is not supported for phone bookings.' });
+});
+
+test('vendor guest creation rejects a changed V4 quote before creating a booking', async (t) => {
+  const v4 = require('../src/services/bookingSelectionServiceV4');
+  t.mock.method(v4, 'assertEnabled', () => {});
+  t.mock.method(v4, 'assertReady', async () => {});
+  t.mock.method(v4, 'readReceipt', async () => null);
+  t.mock.method(v4, 'capturePlan', async () => ({ paymentRequired: false }));
+  t.mock.method(v4, 'quote', async () => ({ totalCents: 200 }));
+  let created = false;
+  const bookingService = buildBookingService({ createBooking: async () => { created = true; } });
+  await assert.rejects(bookingService.createVendorGuestBooking({
+    tenant, location, user: { _id: 'user-1' }, operationKey: 'phone-quote',
+    body: { selectionContractVersion: 4, serviceSlug: 'consultation', scheduledStartAt: '2026-07-06T01:00:00.000Z', customerName: 'Guest', reviewedQuote: { totalCents: 100 } }
+  }), { statusCode: 409, code: 'BOOKING_PRICE_CHANGED' });
+  assert.equal(created, false);
+});
+
+test('vendor V4 guest creation persists, reserves and confirms in one scoped transaction', async (t) => {
+  const v4 = require('../src/services/bookingSelectionServiceV4');
+  const reservation = require('../src/services/bookingResourceReservationService');
+  const events = [];
+  const quote = { totalCents: 100, lines: [{ serviceId: 'service-1', amountCents: 100 }] };
+  t.mock.method(v4, 'assertEnabled', () => {});
+  t.mock.method(v4, 'assertReady', async () => {});
+  t.mock.method(v4, 'readReceipt', async () => null);
+  t.mock.method(v4, 'writeReceipt', async () => { events.push('receipt'); });
+  t.mock.method(v4, 'capturePlan', async () => ({ paymentRequired: false, executionMode: 'parallel', captured: {
+    serviceSelections: [{ serviceId: 'service-1', serviceSelectionId: 'root' }],
+    items: [{ serviceSelectionId: 'root', selectionKind: 'resource', durationMinutes: 60 }]
+  } }));
+  t.mock.method(v4, 'quote', async () => quote);
+  t.mock.method(v4, 'persist', async () => { events.push('persist'); });
+  t.mock.method(v4, 'confirm', async () => { events.push('reserve'); });
+  t.mock.method(reservation, 'assertBookingReservationCurrent', async ({ booking }) => { assert.equal(booking.status, 'confirmed'); events.push('verify'); });
+  let createdData;
+  const bookingService = buildBookingService({
+    createBooking: async (data) => { createdData = data; events.push('create'); return { ...data, _id: 'booking-1', status: 'pending', paymentStatus: 'unpaid' }; },
+    updateBooking: async (_id, data) => { events.push('confirm'); return { ...createdData, _id: 'booking-1', selectionContractVersion: 4, status: data.status, paymentStatus: 'unpaid' }; },
+    consumeAllowance: async () => { events.push('allowance'); }
+  });
+  const result = await bookingService.createVendorGuestBooking({ tenant, location, user: { _id: 'user-1' }, operationKey: 'phone-v4', body: {
+    selectionContractVersion: 4, serviceSlug: 'consultation', scheduledStartAt: '2026-07-06T01:00:00.000Z', customerName: 'Guest', reviewedQuote: quote
+  } });
+  assert.equal(result.status, 'confirmed');
+  assert.deepEqual(events, ['create', 'allowance', 'persist', 'reserve', 'confirm', 'verify', 'receipt']);
 });

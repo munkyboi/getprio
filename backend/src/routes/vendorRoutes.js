@@ -737,6 +737,57 @@ router.patch("/tenant/:tenantSlug/services/:serviceSlug", asyncHandler((req, res
 
 router.delete("/tenant/:tenantSlug/services/:serviceSlug", asyncHandler((req, res) => handleDeleteService({ req, res, getAuthorizedTenant, assertTenantPermission, serviceDeactivationService })));
 
+async function vendorBookingResourceScope(req, locationSlug) {
+  const tenant = await getAuthorizedTenant(req.user, req.params.tenantSlug);
+  assertTenantPermission(req.user, tenant._id, 'tenant.booking.manage');
+  const slug = normalizeRequestText(locationSlug);
+  if (!slug) throw Object.assign(new Error('Choose a location.'), { statusCode: 400 });
+  const location = await getLocationForTenant(tenant, slug);
+  if (!location?.isActive) throw Object.assign(new Error('Location not found.'), { statusCode: 404 });
+  return { tenantId: String(tenant._id), locationId: String(location._id) };
+}
+
+router.get('/tenant/:tenantSlug/bookings/resource-catalog', asyncHandler(async (req, res) => {
+  const v4 = require('../services/bookingSelectionServiceV4');
+  const scope = await vendorBookingResourceScope(req, req.query.locationSlug);
+  res.setHeader('Cache-Control', 'no-store');
+  if (!v4.enabled()) return res.json({ contractVersion: 4, enabled: false, services: [] });
+  return res.json(await v4.catalog(require('../config/db').pool, scope));
+}));
+
+router.post('/tenant/:tenantSlug/bookings/resource-slots', asyncHandler(async (req, res) => {
+  const v4 = require('../services/bookingSelectionServiceV4');
+  v4.assertEnabled();
+  const scope = await vendorBookingResourceScope(req, req.body.locationSlug);
+  res.setHeader('Cache-Control', 'no-store');
+  res.json(await v4.slots(require('../config/db').pool, scope, req.body));
+}));
+
+router.post('/tenant/:tenantSlug/bookings/resource-quote', asyncHandler(async (req, res) => {
+  const v4 = require('../services/bookingSelectionServiceV4');
+  v4.assertEnabled();
+  const scope = await vendorBookingResourceScope(req, req.body.locationSlug);
+  res.setHeader('Cache-Control', 'no-store');
+  res.json(await v4.quote(require('../config/db').pool, scope, req.body));
+}));
+
+router.post(
+  "/tenant/:tenantSlug/bookings",
+  asyncHandler(async (req, res) => {
+    const tenant = await getAuthorizedTenant(req.user, req.params.tenantSlug);
+    assertTenantPermission(req.user, tenant._id, 'tenant.booking.manage');
+    const locationSlug = normalizeRequestText(req.body.locationSlug);
+    if (!locationSlug) throw Object.assign(new Error('Choose a location.'), { statusCode: 400 });
+    const location = await getLocationForTenant(tenant, locationSlug);
+    if (!location?.isActive) throw Object.assign(new Error('Location not found.'), { statusCode: 404 });
+    const booking = await bookingService.createVendorGuestBooking({
+      tenant, location, user: req.user, body: req.body,
+      operationKey: req.get('Idempotency-Key') || req.body.requestKey
+    });
+    res.status(201).json({ booking: formatVendorBooking(booking) });
+  })
+);
+
 router.get(
   "/tenant/:tenantSlug/bookings",
   asyncHandler((req, res) =>
