@@ -1,3 +1,4 @@
+require('tsx/cjs');
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -9,11 +10,13 @@ const source = fs.readFileSync(path.join(__dirname, "../src/pages/VendorDashboar
 const start = source.indexOf("function getBookingStatusBadgeVariant(");
 const end = source.indexOf("function isCheckedInBookingTicket(", start);
 assert.ok(start > 0 && end > start, "booking action and badge helpers exist");
-const helpers = `${source.slice(start, end)}\nmodule.exports = { getBookingStatusBadgeVariant, getBookingPaymentBadgeVariant, canRescheduleVendorBookingDetail };`;
+const helpers = `${source.slice(start, end)}\nmodule.exports = { getBookingStatusBadgeVariant, getBookingPaymentBadgeVariant };`;
 const compiled = esbuild.transformSync(helpers, { loader: "ts", format: "cjs" }).code;
 const context = { module: { exports: {} } };
 vm.runInNewContext(compiled, context);
-const { getBookingStatusBadgeVariant, getBookingPaymentBadgeVariant, canRescheduleVendorBookingDetail } = context.module.exports;
+const { getBookingStatusBadgeVariant, getBookingPaymentBadgeVariant } = context.module.exports;
+const { bookingActionAvailability } = require("../src/vendor/booking/bookingActionAvailability.ts");
+const canRescheduleVendorBookingDetail = (booking, canAdmin) => bookingActionAvailability(booking, canAdmin).canReschedule;
 
 function booking(overrides = {}) {
   return {
@@ -37,7 +40,7 @@ test("authorized confirmed and rescheduled details offer reschedule before arriv
     assert.equal(canRescheduleVendorBookingDetail(booking(stale), true), false, JSON.stringify(stale));
   }
   const detail = source.slice(source.indexOf("function renderBookingDetailPage()"), source.indexOf("Back to bookings", source.indexOf("function renderBookingDetailPage()")));
-  assert.match(detail, /canRescheduleVendorBookingDetail\(detailBooking, canAdminBookings\)/);
+  assert.match(detail, /detailActions\?\.canReschedule/);
   assert.equal((detail.match(/>\s*Reschedule\s*</g) || []).length, 1, "detail has one reschedule action");
   assert.match(detail, /Boolean\(busyAction\) \|\| detailPaymentGateActive/);
   assert.match(detail, /onClick=\{\(\) => openRescheduleDialog\(detailBooking\)\}/);

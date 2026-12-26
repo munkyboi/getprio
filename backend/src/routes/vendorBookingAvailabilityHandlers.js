@@ -177,6 +177,7 @@ async function handleListBookings({ req, res, getAuthorizedTenant, assertTenantP
     hideCompleted: !status && req.query.hideCompleted === "true",
     scheduledDateFrom: scheduledDateFrom || null,
     scheduledDateTo: scheduledDateTo || null,
+    overlapDates: req.query.overlapDates === "true",
     search: search || null
   });
   res.json({ bookings: bookings.map((booking) => canManageBookings ? formatVendorBooking(booking) : projectOperationalBooking(formatVendorBooking(booking))), pagination: formatPaginationMetadata(totalItems, page, pageSize) });

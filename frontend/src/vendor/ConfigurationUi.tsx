@@ -266,6 +266,7 @@ export function ConfigurationSelect({
         >
           <ComboboxInput
             id={id}
+            disabled={disabled || busy}
             placeholder={placeholder || "Search and select"}
             aria-invalid={Boolean(error)}
             aria-describedby={description || error ? `${id}-help` : undefined}

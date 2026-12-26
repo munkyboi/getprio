@@ -6,7 +6,16 @@ const {renderToStaticMarkup}=require('react-dom/server');
 const {QueryClient,QueryClientProvider,QueryObserver}=require('@tanstack/react-query');
 global.React=React;
 const {getVendorReportsSummary,locationLocalDate,reportRange,shiftReportDate}=require('../src/api/vendorReports.ts');
-const {VendorReportsSummary,VendorReportsError,requestVendorReportRange}=require('../src/vendor/VendorReportsSummary.tsx');
+const {VendorReportsSummary,VendorReportsError,requestVendorReportRange,recentReportDays}=require('../src/vendor/VendorReportsSummary.tsx');
+
+test('recent report presets use the location date when selected, including after midnight',()=>{
+ const before=new Date('2026-11-30T15:59:59Z');
+ const after=new Date('2026-11-30T16:00:00Z');
+ assert.deepEqual(recentReportDays(7,'Asia/Manila',before),{from:'2026-11-24',through:'2026-11-30'});
+ assert.deepEqual(recentReportDays(7,'Asia/Manila',after),{from:'2026-11-25',through:'2026-12-01'});
+ assert.deepEqual(recentReportDays(30,'Asia/Manila',after),{from:'2026-11-02',through:'2026-12-01'});
+ assert.deepEqual(recentReportDays(7,'America/New_York',after),{from:'2026-11-24',through:'2026-11-30'});
+});
 
 test('submitting an already applied range refreshes once and a different range fetches through its new query key',async()=>{
  const applied={from:'2026-11-24',to:'2026-12-01'};

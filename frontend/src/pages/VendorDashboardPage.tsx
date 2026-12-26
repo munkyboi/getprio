@@ -1,3 +1,5 @@
+import "../vendor/historyClientsLayout.css";
+import { bookingActionAvailability } from "../vendor/booking/bookingActionAvailability";
 import {WorkflowQueuePanel} from "../vendor/WorkflowQueuePanel";
 import {QueueTypeSettings} from "../vendor/QueueTypeSettings";
 import {getQueueType,saveQueueType} from "../api/queueTypes";
@@ -13,6 +15,7 @@ import { publicQueueSnapshotFingerprint, queueStreamScope, useQueueStreamHealthy
 import { QueueServicePolicyEditor, policyReviewLocation, policyReviewTargetFromNavigation, scopedPolicyReviewTarget, withoutPolicyReviewTarget, type PolicyReviewTarget } from '../vendor/QueueServicePolicyEditor';
 import { NamedQueuePanel } from "../vendor/NamedQueuePanel";
 import { ButtonGroup, ButtonGroupSeparator } from "../vendor/components/ui/button-group";
+import { ToggleGroup, ToggleGroupItem } from "../vendor/components/ui/toggle-group";
 import { DateExceptionsGrid } from "../vendor/DateExceptionsGrid";
 import { WeeklyAvailabilityGrid } from "../vendor/WeeklyAvailabilityGrid";
 import { serviceEditorPath, resolveServiceEditor } from "../vendor/serviceEditorRoute";
@@ -77,6 +80,7 @@ import { Separator as QueueSeparator } from "../vendor/components/ui/separator";
 import { DateRangePicker } from "../vendor/components/ui/date-range-picker";
 import { Input as QueueInput } from "../vendor/components/ui/input";
 import { TaskDialog, QueueConfirmation } from "../vendor/TaskDialog";
+import { ManualGuestBookingDialog } from "../vendor/booking/ManualGuestBookingDialog";
 import { WalkInDialog } from "../vendor/WalkInDialog";
 import { QueueRecoveryTable } from "../vendor/QueueRecoveryTable";
 import { QueueCounterPicker, QueueViewPicker, QueueCopyField, QueueEmptyState, LiveQueueIntake, LiveQueueSummary, CounterTickets } from "../vendor/LiveQueueWidgets";
@@ -136,7 +140,8 @@ import {
 } from "@tabler/icons-react";
 import { VendorToastProvider, VendorToastViewport, useVendorNotifications } from "../vendor/VendorToasts";
 import { Navigate, NavLink, useLocation, useNavigate, useParams } from "react-router-dom";
-import { readBookingListRoute, writeBookingListRoute } from "../vendor/booking/bookingListRoute";
+import { readBookingListRoute, replaceBookingListRouteInHistory, writeBookingListRoute } from "../vendor/booking/bookingListRoute";
+import { BookingCalendar } from "../vendor/booking/BookingCalendar";
 import type {
   BillingOverviewResponse,
   CreateWalkInTicketRequest,
@@ -1638,12 +1643,6 @@ function getBookingPaymentBadgeVariant(booking: VendorBookingSummary) {
   return "secondary" as const;
 }
 
-function canRescheduleVendorBookingDetail(booking: VendorBookingSummary, canAdminBookings: boolean) {
-  return canAdminBookings &&
-    (booking.status === "pending" || booking.status === "confirmed" || booking.status === "rescheduled") &&
-    !booking.checkedInAt && !booking.linkedTicket && !booking.noShowAt && !booking.expiredAt;
-}
-
 function isCheckedInBookingTicket(ticket: {
   servicePriorityBand?: string;
   linkedBookingReference?: string | null;
@@ -1962,7 +1961,7 @@ function useVendorCatalogQueries({
 }
 
 function useVendorActivityQueries({
-  token, selectedTenantSlug, selectedLocationSlug, locationQuery, canLoadProtectedDashboard, currentSection, hasActiveSubscription, effectiveEntitlements, canOperateBookingQueue, bookingPage, bookingSearch, bookingStatusFilter, hideNonActiveBookings, bookingDateRange,
+  token, selectedTenantSlug, selectedLocationSlug, locationQuery, canLoadProtectedDashboard, currentSection, hasActiveSubscription, effectiveEntitlements, canOperateBookingQueue, bookingPage, bookingSearch, bookingStatusFilter, hideNonActiveBookings, bookingDateRange, bookingView,
 }: {
   token: string | null;
   selectedTenantSlug: string;
@@ -1978,6 +1977,7 @@ function useVendorActivityQueries({
   bookingStatusFilter: BookingStatusFilter;
   hideNonActiveBookings: boolean;
   bookingDateRange: [Date | null, Date | null];
+  bookingView: "table" | "calendar";
 }) {
   const historyQuery = useQuery({
     queryKey: ["vendor-dashboard-history", token, selectedTenantSlug, selectedLocationSlug, currentSection, hasActiveSubscription],
@@ -2045,6 +2045,7 @@ function useVendorActivityQueries({
       selectedTenantSlug &&
       selectedLocationSlug &&
       currentSection === "bookings" &&
+      bookingView === "table" &&
       hasActiveSubscription &&
       canOperateBookingQueue &&
       canAccessVendorSection("bookings", effectiveEntitlements)
@@ -2322,6 +2323,7 @@ function VendorDashboardContent() {
   const [history, setHistory] = useState<VendorHistoryResponse | null>(null);
   const [clients, setClients] = useState<VendorClientsResponse | null>(null);
   const [vendorBookings, setVendorBookings] = useState<VendorBookingSummary[]>([]);
+  const [manualBookingOpen, setManualBookingOpen] = useState(false);
   const knownBookingIdsRef = useRef<Set<string> | null>(null);
   const [bookingAlertIds, setBookingAlertIds] = useState<string[]>([]);
   const knownBookingAlertIdsRef = useRef<Set<string> | null>(null);
@@ -2352,6 +2354,9 @@ function VendorDashboardContent() {
   const [bookingDetailBooking, setBookingDetailBooking] = useState<VendorBookingSummary | null>(null);
   const [bookingDetailError, setBookingDetailError] = useState("");
   const [paymentRejectionReason, setPaymentRejectionReason] = useState("");
+  function replaceBookingViewRoute(view: "table" | "calendar", calendarView: "month" | "week" | "day" | "agenda", calendarDate: string | null) {
+    replaceBookingListRouteInHistory(window.location, window.history, { search: bookingSearch, status: bookingStatusFilter, hideNonActive: hideNonActiveBookings, from: bookingDateRange[0], to: bookingDateRange[1], page: bookingPage, view, calendarView, calendarDate });
+  }
   function openBookingDetail(bookingId: string) {
     setError("");
     setPaymentRejectionReason("");
@@ -2362,6 +2367,9 @@ function VendorDashboardContent() {
       from: bookingDateRange[0],
       to: bookingDateRange[1],
       page: bookingPage,
+      view: bookingView,
+      calendarView: bookingCalendarView,
+      calendarDate: bookingCalendarDate,
     });
     if (currentSection === "bookings" && !bookingDetailOpen) {
       window.history.replaceState(window.history.state, "", `${location.pathname}${search}${location.hash}`);
@@ -2428,6 +2436,9 @@ function VendorDashboardContent() {
   const [hideNonActiveBookings, setHideNonActiveBookings] = useState(initialBookingListRoute.hideNonActive);
   const [bookingDateRange, setBookingDateRange] = useState<[Date | null, Date | null]>([initialBookingListRoute.from, initialBookingListRoute.to]);
   const [bookingPage, setBookingPage] = useState(initialBookingListRoute.page);
+  const [bookingView, setBookingView] = useState<"table" | "calendar">(initialBookingListRoute.view || "table");
+  const [bookingCalendarView, setBookingCalendarView] = useState<"month" | "week" | "day" | "agenda">(initialBookingListRoute.calendarView || "month");
+  const [bookingCalendarDate, setBookingCalendarDate] = useState<string | null>(initialBookingListRoute.calendarDate || null);
   const [bookingPagination, setBookingPagination] = useState<PaginationMetadata | null>(null);
 
   const [rescheduleDialogOpen, setRescheduleDialogOpen] = useState(false);
@@ -2530,7 +2541,7 @@ function VendorDashboardContent() {
     token, selectedTenantSlug, selectedLocationSlug, locationQuery, isOwner, isAdmin, canLoadProtectedDashboard, effectiveEntitlements, walkInDialogOpen, resourceQueueEnabled, currentSection, bookingSettingsAllowed, serviceDialogOpen, routeServiceSlug,
   });
   const { historyQuery, clientsQuery, bookingListQuery, bookingAlertsQuery } = useVendorActivityQueries({
-    token, selectedTenantSlug, selectedLocationSlug, locationQuery, canLoadProtectedDashboard, currentSection, hasActiveSubscription, effectiveEntitlements, canOperateBookingQueue, bookingPage, bookingSearch, bookingStatusFilter, hideNonActiveBookings, bookingDateRange,
+    token, selectedTenantSlug, selectedLocationSlug, locationQuery, canLoadProtectedDashboard, currentSection, hasActiveSubscription, effectiveEntitlements, canOperateBookingQueue, bookingPage, bookingSearch, bookingStatusFilter, hideNonActiveBookings, bookingDateRange, bookingView,
   });
   useEffect(() => {
     if (!bookingDetailOpen || !bookingDetailModalId || !token || !selectedTenantSlug) {
@@ -3004,6 +3015,9 @@ function VendorDashboardContent() {
         canOperateBookingQueue &&
         canAccessVendorSection("bookings", effectiveEntitlements)
       ) {
+        if (bookingView === "calendar") {
+          void queryClient.invalidateQueries({ queryKey: ["vendor-booking-calendar", token, selectedTenantSlug, selectedLocationSlug], refetchType: "none" });
+        }
         void queryClient.invalidateQueries({
           queryKey: [
             "vendor-dashboard-bookings",
@@ -3044,6 +3058,7 @@ function VendorDashboardContent() {
     currentSection,
     effectiveEntitlements,
     bookingDateRange,
+    bookingView,
     bookingPage,
     bookingSearch,
     bookingStatusFilter,
@@ -3832,6 +3847,7 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
   }
 
   async function reloadBookings() {
+    await queryClient.invalidateQueries({ queryKey: ["vendor-booking-calendar", token, selectedTenantSlug, selectedLocationSlug] });
     await queryClient.invalidateQueries({
       queryKey: [
         "vendor-dashboard-bookings",
@@ -3929,6 +3945,7 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
       setVendorBookings((current) =>
         current.map((item) => (item.id === response.booking.id ? response.booking : item))
       );
+      void queryClient.invalidateQueries({ queryKey: ["vendor-booking-calendar", token, selectedTenantSlug, selectedLocationSlug] });
       clearBookingAlert(response.booking.id);
       showSuccessNotification(
         status === "confirmed" ? "Booking confirmed" : "Booking canceled",
@@ -4049,6 +4066,18 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
     }
   }
 
+  function renderLateBookingCheckIn(booking: VendorBookingSummary) {
+    const state = getBookingCheckInState(booking, bookingCheckInNow);
+    const paymentBlocked = booking.serviceManualPaymentRequired && booking.paymentStatus !== "paid" && !booking.paymentVerifiedAt;
+    if (!canOperateBookingQueue || !state.isAwaitingCheckIn || !state.isLate || booking.noShowAt || booking.expiredAt) return null;
+    return <OperationButton data-booking-tone="warning" variant="outline" disabled={Boolean(busyAction) || bookingCheckInBlocked || paymentBlocked} onClick={() => openConfirmAction({
+      title: "Check in late customer?",
+      description: "The check-in window has passed. Confirm the customer is present before checking them in.",
+      confirmLabel: "Check in late customer",
+      onConfirm: async () => { await handleCheckInBooking(booking, true); },
+    })}>Check in late</OperationButton>;
+  }
+
   function renderBookingNoShowAction(
     booking: VendorBookingSummary,
     includeAdmin = false,
@@ -4065,6 +4094,7 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
     return (
       <OperationButton
         leftSection={<IconAlertTriangle size={16} />}
+        data-booking-tone="destructive"
         disabled={Boolean(busyAction)}
         loading={busyAction === `booking-no-show:${booking.id}`}
         onClick={() => void handleMarkBookingNoShow(booking)}
@@ -7866,6 +7896,22 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
     );
   }
 
+  function renderManualBookingButton() {
+    return canAdminBookings && token && selectedLocation
+      ? <OperationButton onClick={() => setManualBookingOpen(true)}>Add phone appointment</OperationButton>
+      : null;
+  }
+
+  function renderManualBookingDialog() {
+    if (!manualBookingOpen || !token || !selectedLocation) return null;
+    return <ManualGuestBookingDialog
+      key={`${selectedTenantSlug}:${selectedLocationSlug}`} token={token} tenantSlug={selectedTenantSlug}
+      locationSlug={selectedLocationSlug} locationId={selectedLocation.id} locationName={selectedLocation.name}
+      timezone={selectedLocation.timezone || platformDefaultTimezone} onClose={() => setManualBookingOpen(false)}
+      onCreated={() => { setManualBookingOpen(false); showSuccessNotification('Appointment created', 'The guest appointment is confirmed and unpaid.'); void reloadBookings(); void queryClient.invalidateQueries({ queryKey: ['vendor-booking-calendar', token, selectedTenantSlug, selectedLocationSlug] }); }}
+    />;
+  }
+
   function renderBookingsPage() {
     const pendingBookings = vendorBookings.filter(
       (booking) => booking.status === "pending",
@@ -7882,10 +7928,14 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
               <h2 className="ops-heading">{canAdminBookings ? "Incoming booking requests" : "Booking check-in queue"}</h2>
               <p className="ops-muted">
                 Review scheduled services for {selectedLocation?.name || selectedLocationSlug}.
-                <span className="booking-summary-counts">{pendingBookings} pending · {actionableBookings} active</span>
+                {bookingView === "table" ? <span className="booking-summary-counts">{pendingBookings} pending · {actionableBookings} active</span> : null}
               </p>
             </div>
             <div className="request-card-actions">
+              <ToggleGroup variant="workspace" spacing={1} value={[bookingView]} onValueChange={values => { if (values[0] === "table" || values[0] === "calendar") { setBookingView(values[0]); replaceBookingViewRoute(values[0], bookingCalendarView, bookingCalendarDate); } }} aria-label="Booking display">
+                <ToggleGroupItem value="table">Table</ToggleGroupItem>
+                <ToggleGroupItem value="calendar">Calendar</ToggleGroupItem>
+              </ToggleGroup>
               <OperationButton onClick={reloadBookings} variant="outline">Refresh bookings</OperationButton>
             </div>
           </div>
@@ -7935,7 +7985,10 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
               </div>
             </div>
 
-              <OperationQueryState
+              {canAdminBookings && token && selectedLocation ? <div className="request-card-actions">{renderManualBookingButton()}</div> : null}
+
+              {bookingView === "calendar" && token && selectedTenantSlug && selectedLocationSlug ? <BookingCalendar key={`${selectedTenantSlug}:${selectedLocationSlug}`} token={token} tenantSlug={selectedTenantSlug} locationSlug={selectedLocationSlug} timeZone={selectedLocation?.timezone || platformDefaultTimezone} search={bookingSearch} status={bookingStatusFilter} filterFrom={bookingDateRange[0] ? formatDateInputValue(bookingDateRange[0]) : null} filterTo={bookingDateRange[1] ? formatDateInputValue(bookingDateRange[1]) : null} initialView={bookingCalendarView} initialDate={bookingCalendarDate || undefined} onCalendarStateChange={(view, date) => { if (view === "month" || view === "week" || view === "day" || view === "agenda") { setBookingCalendarView(view); setBookingCalendarDate(date); replaceBookingViewRoute("calendar", view, date); } }} onOpen={openBookingDetail} /> : null}
+              {bookingView === "table" ? <><OperationQueryState
                 loading={bookingListQuery.isPending}
                 error={bookingListQuery.error}
                 onRetry={() => void bookingListQuery.refetch()}
@@ -7964,10 +8017,6 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
                       </QueueTableHeader>
                       <QueueTableBody role="rowgroup">
                         {filteredBookings.map((booking) => {
-                          const paymentReviewPending =
-                            booking.paymentStatus === "pending";
-                          const paymentVerified =
-                            booking.paymentStatus === "paid";
                           const manualPaymentRequired = Boolean(
                             booking.serviceManualPaymentRequired,
                           );
@@ -7976,13 +8025,10 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
                             bookingCheckInNow,
                           );
                           const hasExpired = Boolean(booking.expiredAt);
-                          const canReviewBookingPayment =
-                            canAdminBookings &&
-                            paymentReviewPending &&
-                            Boolean(booking.paymentProof);
                           const rescheduleAction = (disabled: boolean) => (
                             <OperationAction
                               label="Reschedule booking"
+                              data-booking-tone="info"
                               color="orange"
                               disabled={disabled}
                               onClick={() => openRescheduleDialog(booking)}
@@ -7993,6 +8039,7 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
                           const cancelAction = (
                             <OperationAction
                               label="Cancel booking"
+                              data-booking-tone="destructive"
                               color="red"
                               onClick={() =>
                                 openConfirmAction({
@@ -8009,101 +8056,16 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
                               <IconX size={16} />
                             </OperationAction>
                           );
+                          const actionAvailability = bookingActionAvailability(booking, canAdminBookings);
                           const actionButtons = (() => {
-                            if (booking.checkedInAt || booking.linkedTicket) {
-                              return <p className="ops-muted">Manage from the live queue.</p>;
-                            }
-                            if (canReviewBookingPayment) {
-                              return (
-                                <div className="ops-row">
-                                  <OperationAction
-                                    label="Review payment"
-                                    color="blue"
-                                    onClick={() => {
-                                      openBookingDetail(booking.id);
-                                    }}
-                                  >
-                                    <IconClipboardList size={16} />
-                                  </OperationAction>
-                                  {rescheduleAction(
-                                    Boolean(busyAction) ||
-                                      (checkInState.isEligibleStatus &&
-                                        checkInState.isLate &&
-                                        manualPaymentRequired &&
-                                        !paymentVerified &&
-                                        !booking.paymentVerifiedAt),
-                                  )}
-                                  {cancelAction}
-                                </div>
-                              );
-                            }
-                            if (
-                              canAdminBookings &&
-                              checkInState.isEligibleStatus &&
-                              checkInState.isLate
-                            ) {
-                              return (
-                                <div className="ops-row">
-                                  {rescheduleAction(
-                                    Boolean(busyAction) ||
-                                      (manualPaymentRequired &&
-                                        !paymentVerified &&
-                                        !booking.paymentVerifiedAt),
-                                  )}
-                                  <OperationAction
-                                    label="Mark no-show"
-                                    color="red"
-                                    disabled={busyAction === `booking-no-show:${booking.id}`}
-                                    onClick={() => handleMarkBookingNoShow(booking)}
-                                  >
-                                    <IconAlertTriangle size={16} />
-                                  </OperationAction>
-                                </div>
-                              );
-                            }
-                            if (
-                              canAdminBookings &&
-                              booking.status === "pending" &&
-                              (paymentVerified || !manualPaymentRequired)
-                            ) {
-                              return (
-                                <div className="ops-row">
-                                  <OperationAction
-                                    label="Confirm booking"
-                                    color="teal"
-                                    onClick={() => handleUpdateBookingStatus(booking, "confirmed")}
-                                  >
-                                    <IconCheck size={16} />
-                                  </OperationAction>
-                                  {rescheduleAction(false)}
-                                  {cancelAction}
-                                </div>
-                              );
-                            }
-                            if (canAdminBookings && paymentReviewPending && !booking.paymentProof) {
-                              return <p className="ops-muted">Waiting for customer payment proof.</p>;
-                            }
-                            if (canAdminBookings && paymentVerified) {
-                              return (
-                                <div className="ops-row">
-                                  {rescheduleAction(false)}
-                                  {cancelAction}
-                                </div>
-                              );
-                            }
-                            if (
-                              canAdminBookings &&
-                              booking.status === "confirmed" &&
-                              checkInState.isTooEarly
-                            ) {
-                              return (
-                                <div className="ops-row">
-                                  {rescheduleAction(false)}
-                                  {cancelAction}
-                                </div>
-                              );
-                            }
-                            return null;
+                            if (booking.checkedInAt || booking.linkedTicket) return <p className="ops-muted">Manage from the live queue.</p>;
+                            return <div className="ops-row">
+                              {actionAvailability.canReviewPayment ? <OperationAction label="Review payment" data-booking-tone="warning" color="blue" onClick={() => openBookingDetail(booking.id)}><IconClipboardList size={16} /></OperationAction> : null}
+                              {actionAvailability.canConfirm ? <OperationAction label="Confirm booking" data-booking-tone="success" color="teal" onClick={() => handleUpdateBookingStatus(booking, "confirmed")}><IconCheck size={16} /></OperationAction> : null}
+                              {actionAvailability.canReschedule ? rescheduleAction(Boolean(busyAction)) : null}
+                              {actionAvailability.canCancel ? cancelAction : null}
+                              {canAdminBookings && checkInState.isEligibleStatus && checkInState.isLate && !booking.expiredAt && !booking.noShowAt ? <OperationAction label="Mark no-show" data-booking-tone="destructive" color="red" disabled={Boolean(busyAction)} onClick={() => handleMarkBookingNoShow(booking)}><IconAlertTriangle size={16} /></OperationAction> : null}
+                            </div>;
                           })();
                           return (
                             <BookingTableRow
@@ -8165,6 +8127,7 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
                                           : "Check in customer"
                                       }
                                       color="teal"
+                                      data-booking-tone="success"
                                       size={44}
                                       loading={
                                         busyAction ===
@@ -8181,6 +8144,7 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
                                       <IconCalendarCheck size={18} />
                                     </OperationAction>
                                   ) : null}
+                                  {renderLateBookingCheckIn(booking)}
                                   {renderBookingNoShowAction(booking)}
                                   {actionButtons}
                                 </div>
@@ -8219,9 +8183,10 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
                   title="No booking requests"
                   text="Incoming service booking requests for this location will appear here."
                 />
-              ))}
+              ))}</> : null}
           </div>
         </section>
+        {renderManualBookingDialog()}
       </OperationScope>
     );
   }
@@ -8485,7 +8450,7 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
     return (
       <OperationScope busy={Boolean(busyAction)}>
         <OperationPanel>
-          <div className="ops-stack">
+          <div className="ops-stack history-clients-layout">
             <div className="ops-row ops-between">
               <div>
                 <p className="vendor-eyebrow">Clients</p>
@@ -8634,7 +8599,7 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
     return (
       <OperationScope busy={Boolean(busyAction)}>
         <OperationPanel>
-          <div className="ops-stack">
+          <div className="ops-stack history-clients-layout">
             <div className="ops-row ops-between">
               <div>
                 <p className="vendor-eyebrow">History</p>
@@ -10108,6 +10073,7 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
     const detailPaymentVerified = Boolean(detailBooking?.paymentStatus === "paid" || detailBooking?.paymentVerifiedAt);
     const detailManualPaymentRequired = Boolean(detailBooking?.serviceManualPaymentRequired);
     const detailPaymentGateActive = Boolean(detailBooking && detailManualPaymentRequired && !detailPaymentVerified);
+    const detailActions = detailBooking ? bookingActionAvailability(detailBooking, canAdminBookings) : null;
     const detailBookingExpired = Boolean(detailBooking?.expiredAt);
     const detailCheckInState = detailBooking ? getBookingCheckInState(detailBooking, bookingCheckInNow) : null;
     const detailBookingBundleItems = detailBooking?.bundleItems || [];
@@ -10155,6 +10121,7 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
                     detailCheckInState?.isWindowOpen ? (
                       <OperationButton
                         leftSection={<IconCalendarCheck size={18} />}
+                        data-booking-tone="success"
                         disabled={
                           Boolean(busyAction) ||
                           bookingCheckInBlocked ||
@@ -10169,9 +10136,10 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
                         Check in customer
                       </OperationButton>
                     ) : null}
-                    {canRescheduleVendorBookingDetail(detailBooking, canAdminBookings) ? (
+                    {detailActions?.canReschedule ? (
                       <OperationButton
                         leftSection={<IconCalendar size={18} />}
+                        data-booking-tone="info"
                         disabled={
                           Boolean(busyAction) || detailPaymentGateActive
                         }
@@ -10181,10 +10149,11 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
                         Reschedule
                       </OperationButton>
                     ) : null}
+                    {renderLateBookingCheckIn(detailBooking)}
                     {renderBookingNoShowAction(detailBooking, true)}
-                    {canAdminBookings && detailBooking.status === "pending" ? (
-                      <>
+                    {detailActions?.canConfirm ? (
                         <OperationButton
+                          data-booking-tone="success"
                           disabled={
                             detailPaymentGateActive ||
                             busyAction ===
@@ -10203,12 +10172,11 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
                         >
                           Confirm
                         </OperationButton>
+                    ) : null}
+                    {detailActions?.canCancel ? (
                         <OperationButton
-                          disabled={
-                            detailPaymentGateActive ||
-                            busyAction ===
-                              `booking-status:${detailBooking.id}:canceled`
-                          }
+                          data-booking-tone="destructive"
+                          disabled={Boolean(busyAction)}
                           onClick={() =>
                             openConfirmAction({
                               title: "Cancel booking?",
@@ -10231,7 +10199,6 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
                         >
                           Cancel
                         </OperationButton>
-                      </>
                     ) : null}
                   </div>
                 </div>
@@ -10253,7 +10220,7 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
             ) : bookingDetailError ? (
               <OperationAlert color="red">{bookingDetailError}<OperationButton variant="outline" onClick={() => setBookingDetailRetry((value) => value + 1)}>Retry booking details</OperationButton></OperationAlert>
             ) : detailBooking ? (
-              <div className="ops-stack">
+              <div className="ops-stack booking-detail-colors">
                 <div className="ops-row ops-between">
                   <div className="ops-stack">
                     <p>{detailBooking.customerName}</p>
@@ -10287,8 +10254,8 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
 
                 {detailPaymentGateActive ? (
                   <OperationAlert color="orange">
-                    Confirm, cancel, and reschedule actions unlock after manual
-                    payment has been verified.
+                    Confirm and reschedule actions unlock after manual payment has
+                    been verified.
                   </OperationAlert>
                 ) : null}
 
@@ -10445,6 +10412,7 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
                           <div className="ops-stack">
                             <div className="ops-row">
                               <OperationButton
+                                data-booking-tone="success"
                                 loading={
                                   busyAction ===
                                   `booking-payment-verify:${detailBooking.id}`
@@ -10473,6 +10441,7 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
                               />
                             </form>
                             <OperationButton
+                              data-booking-tone="destructive"
                               disabled={!paymentRejectionReason.trim()}
                               loading={
                                 busyAction ===

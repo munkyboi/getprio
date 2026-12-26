@@ -799,7 +799,7 @@ export function NamedQueuePlanDialog({
                           const selectedCount = group.items.filter(item => Boolean(selectedResourceCard(item))).length;
                           return <section className="request-service-group v:min-w-0 v:rounded-lg v:border v:border-border v:overflow-hidden" key={group.key}>
                             <button type="button" className="request-service-heading v:w-full v:min-h-12 v:flex v:items-center v:justify-between v:gap-4 v:px-4 v:py-3 v:text-left v:focus-visible:outline-2 v:focus-visible:outline-offset-[-3px]" aria-expanded={opened} onClick={() => setExpandedServices(current=>opened ? current.filter(key=>key!==group.key) : [...current,group.key])}>
-                              <span><strong>{group.name}</strong><span className="ops-muted">{selectedCount ? `${selectedCount} selected` : "Choose resources"}</span></span><span aria-hidden="true">{opened ? "−" : "+"}</span>
+                              <span className="v:flex v:min-w-0 v:flex-col v:gap-0.5 v:break-words"><strong>{group.name}</strong>{" "}<span className="ops-muted">{selectedCount ? `${selectedCount} selected` : "Choose resources"}</span></span><span aria-hidden="true">{opened ? "−" : "+"}</span>
                             </button>
                             {opened ? <div className="request-service-resources v:grid v:gap-2 v:p-3">{group.items.map((item) => {
                           const service = v4Options.services.find((choice) => choice.id === item.serviceId);
