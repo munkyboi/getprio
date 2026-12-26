@@ -8,7 +8,7 @@ import { ApiError } from '../../api/client';
 import { TaskDialog } from '../TaskDialog';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
-import { completeSelection } from './manualGuestBookingValidation';
+import { completeSelection, isAmbiguousSubmissionStatus } from './manualGuestBookingValidation';
 import './manualGuestBooking.css';
 
 interface Props { token: string; tenantSlug: string; locationSlug: string; locationId: string; locationName: string; timezone: string; onClose: () => void; onCreated: () => void; }
@@ -122,8 +122,8 @@ export function ManualGuestBookingDialog({ token, tenantSlug, locationSlug, loca
     submitting.current = true; setBusy(true); setError(''); setErrorCode('');
     try { await bookingApi.createGuestBooking(token, tenantSlug, payload); onCreated(); }
     catch (reason) {
-      if (retryPayload || !(reason instanceof ApiError) || reason.status >= 500 || reason.code === 'IDEMPOTENCY_CONFLICT') setRetryPayload(payload);
-      else { setRetryPayload(null); if (reason.code === 'BOOKING_PRICE_CHANGED') setQuote(null); }
+      if (retryPayload || isAmbiguousSubmissionStatus(reason instanceof ApiError ? reason.status : null, reason instanceof ApiError ? reason.code : undefined)) setRetryPayload(payload);
+      else { setRetryPayload(null); if (reason instanceof ApiError && reason.code === 'BOOKING_PRICE_CHANGED') setQuote(null); }
       reportError(reason, 'Unable to create the appointment.');
     }
     finally { submitting.current = false; setBusy(false); }

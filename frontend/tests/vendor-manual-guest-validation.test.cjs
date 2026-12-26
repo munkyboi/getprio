@@ -6,7 +6,7 @@ const ts = require('typescript');
 const source = fs.readFileSync(path.join(__dirname, '../src/vendor/booking/manualGuestBookingValidation.ts'), 'utf8');
 const output = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
 const loaded = { exports: {} }; new Function('module', 'exports', output)(loaded, loaded.exports);
-const { completeSelection } = loaded.exports;
+const { completeSelection, isAmbiguousSubmissionStatus } = loaded.exports;
 const duration = { minCount: 1, maxCount: 5, stepCount: 2 };
 const service = { id: 's', resourceReady: true, assignment: 'named', quantityMax: 1, duration, resources: [{ id: 'one', enabled: true }], extras: [{ serviceId: 'e', required: false }] };
 const extra = { id: 'e', resourceReady: true, assignment: 'named', quantityMax: 2, duration, resources: [{ id: 'two', enabled: true }] };
@@ -21,4 +21,10 @@ test('guest resource selection rejects incomplete optional named extras and inva
   missing[0].resources[0].durationCount = 2;
   assert.equal(completeSelection(catalog, missing, false), false);
   assert.equal(completeSelection(catalog, root(), true), false);
+});
+test('timeouts and uncertain errors keep the exact original request for retry', () => {
+  for (const status of [null, 408, 500, 503]) assert.equal(isAmbiguousSubmissionStatus(status), true);
+  assert.equal(isAmbiguousSubmissionStatus(409, 'IDEMPOTENCY_CONFLICT'), true);
+  assert.equal(isAmbiguousSubmissionStatus(400), false);
+  assert.equal(isAmbiguousSubmissionStatus(409, 'BOOKING_PRICE_CHANGED'), false);
 });

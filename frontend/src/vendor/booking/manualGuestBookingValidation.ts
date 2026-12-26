@@ -1,5 +1,9 @@
 import type { BookingCatalogV4, BookingServiceSelectionV4 } from '@shared/bookingSelectionV4';
 
+export function isAmbiguousSubmissionStatus(status: number | null, code?: string): boolean {
+  return status === null || status === 408 || status >= 500 || code === 'IDEMPOTENCY_CONFLICT';
+}
+
 export function completeSelection(catalog: BookingCatalogV4, selections: BookingServiceSelectionV4[], hasConflict: boolean) {
   if (!selections.length || hasConflict) return false;
   const validCount = (value: number, min: number, max: number, step = 1) => Number.isInteger(value) && value >= min && value <= max && (value - min) % step === 0;
