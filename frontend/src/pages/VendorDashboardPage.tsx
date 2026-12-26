@@ -10410,7 +10410,7 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
                           <p className="ops-muted">No proof submitted</p>
                         )}
                         {!detailBooking.customerUserId && detailBooking.status === "pending" && detailBooking.serviceManualPaymentRequired && detailBooking.paymentStatus === "pending" && !detailBooking.paymentProof ? (
-                          <GuestPaymentProofForm key={detailBooking.id} token={token} tenantSlug={selectedTenantSlug} booking={detailBooking} onUploaded={(booking) => { setBookingDetailBooking(booking); setVendorBookings(current => current.map(item => item.id === booking.id ? booking : item)); void reloadBookings(); showSuccessNotification("Payment proof attached", "Review and verify the payment to confirm the booking."); }} />
+                          <GuestPaymentProofForm key={detailBooking.id} token={token} tenantSlug={selectedTenantSlug} booking={detailBooking} onUploaded={(booking) => { setBookingDetailBooking(current => current?.id === booking.id ? booking : current); setVendorBookings(current => current.map(item => item.id === booking.id ? booking : item)); void reloadBookings(); showSuccessNotification("Payment proof attached", "Review and verify the payment to confirm the booking."); }} />
                         ) : null}
                         {detailPaymentReviewable ? (
                           <div className="ops-stack">
