@@ -19,6 +19,7 @@ const vendorServiceRepository = require("../repositories/vendorServices");
 const locationServiceRepository = require("../repositories/locationServices");
 const vendorAvailabilityRepository = require("../repositories/vendorAvailability");
 const bookingRepository = require("../repositories/bookings");
+const vendorBookingCustomers = require("../repositories/vendorBookingCustomers");
 
 const platformRepository = require("../repositories/platform");
 const ratingRepository = require("../repositories/ratings");
@@ -766,9 +767,9 @@ router.post('/tenant/:tenantSlug/bookings/resource-slots', asyncHandler(async (r
 router.post('/tenant/:tenantSlug/bookings/resource-quote', asyncHandler(async (req, res) => {
   const v4 = require('../services/bookingSelectionServiceV4');
   v4.assertEnabled();
-  const { scope } = await vendorBookingResourceScope(req, req.body.locationSlug);
+  const { scope, location } = await vendorBookingResourceScope(req, req.body.locationSlug);
   res.setHeader('Cache-Control', 'no-store');
-  res.json(await v4.quote(require('../config/db').pool, scope, req.body));
+  res.json(await bookingService.quoteVendorGuestResourceBooking({ scope, location, body: req.body }));
 }));
 
 router.post('/tenant/:tenantSlug/bookings/legacy-quote', asyncHandler(async (req, res) => {
@@ -786,6 +787,16 @@ router.post('/tenant/:tenantSlug/bookings/legacy-slots', asyncHandler(async (req
   res.setHeader('Cache-Control', 'no-store');
   res.json(await bookingService.evaluateComposedBookingSlots({ tenantSlug: tenant.slug, locationSlug: location.slug,
     date: req.body.date, items, executionMode: req.body.executionMode, requirePublicVendor: false }));
+}));
+
+router.post('/tenant/:tenantSlug/bookings/customer-search', asyncHandler(async (req, res) => {
+  const tenant = await getAuthorizedTenant(req.user, req.params.tenantSlug);
+  assertTenantPermission(req.user, tenant._id, 'tenant.booking.manage');
+  const query = typeof req.body?.query === 'string' ? req.body.query.trim() : '';
+  res.setHeader('Cache-Control', 'no-store');
+  if (query.length > 100) throw Object.assign(new Error('Search using up to 100 characters.'), { statusCode: 400 });
+  const records = query.length >= 2 ? await vendorBookingCustomers.search(tenant._id, query) : [];
+  res.json({ customers: records.map(({ userId, ...contact }) => ({ ...contact, registered: Boolean(userId) })) });
 }));
 
 router.post(
@@ -918,6 +929,34 @@ router.get(
       })
     );
   })
+);
+
+router.post(
+  "/tenant/:tenantSlug/bookings/:bookingId/payment-proof",
+  express.raw({ type: ["image/jpeg", "image/png", "image/webp"], limit: "8mb" }),
+  asyncHandler((req, res) =>
+    handleBookingMutation({
+      req,
+      res,
+      getAuthorizedTenant,
+      assertTenantPermission,
+      getLocationForTenant,
+      bookingService,
+      publishSnapshot,
+      permission: "tenant.booking.manage",
+      action: ({ tenant }) => bookingService.attachVendorGuestPaymentProof({
+        tenant,
+        user: req.user,
+        bookingId: req.params.bookingId,
+        body: {
+          fileName: normalizeRequestText(req.query.fileName) || "payment-proof",
+          contentType: normalizeRequestText(req.get("Content-Type")),
+          paymentReference: normalizeRequestText(req.get("X-Booking-Payment-Reference"))
+        },
+        fileBuffer: req.body
+      })
+    })
+  )
 );
 
 router.patch(

@@ -158,6 +158,11 @@ function mapBooking(row) {
     return null;
   }
 
+  // A booking awaiting manual payment keeps that requirement if the
+  // service's current settings later change.
+  const recordedManualPayment = row.booking_payment_source !== "group_funded"
+    && (row.payment_status === "pending" || Boolean(row.payment_proof_object_key));
+
   return {
     _id: String(row.id),
     reference: row.reference,
@@ -178,7 +183,9 @@ function mapBooking(row) {
     serviceName: row.service_name || "",
     serviceSlug: row.service_slug || "",
     serviceImageUrl: row.service_image_url || "",
-    serviceManualPaymentRequired: Number(row.selection_contract_version)===4 ? row.selection_payment_required===true : Boolean(row.service_manual_payment_required),
+    serviceManualPaymentRequired: Number(row.selection_contract_version) === 4
+      ? row.selection_payment_required === true
+      : recordedManualPayment || Boolean(row.service_manual_payment_required),
     servicePriceAmountCents: Number(row.service_price_amount_cents || 0),
     serviceCurrency: row.service_currency || "PHP",
     servicePriceDisplay: row.service_price_display || "",
