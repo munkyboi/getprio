@@ -10202,7 +10202,7 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
                 {detailPaymentGateActive ? (
                   <OperationAlert color="orange">
                     Confirm and reschedule actions unlock after manual payment has
-                    been verified. You can still cancel this booking.
+                    been verified.
                   </OperationAlert>
                 ) : null}
 
