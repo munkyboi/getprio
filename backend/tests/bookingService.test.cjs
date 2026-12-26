@@ -2775,6 +2775,7 @@ test('vendor guest creation confirms once, remains unpaid and never claims conta
   let allowances = 0;
   let snapshots = 0;
   const serviceOverride = { priceAmountCents: 100 };
+  const locationServiceOverride = { priceAmountCents: 125 };
   t.mock.method(v4, 'enabled', () => false);
   t.mock.method(v4, 'readReceipt', async (_client, _scope, _actor, _key, hash) => {
     if (receipt && hash !== receiptHash) throw Object.assign(new Error('Request key already used.'), { statusCode: 409, code: 'IDEMPOTENCY_CONFLICT' });
@@ -2786,6 +2787,7 @@ test('vendor guest creation confirms once, remains unpaid and never claims conta
   t.mock.method(reservation, 'assertBookingReservationCurrent', async () => {});
   const bookingService = buildBookingService({
     serviceOverride,
+    locationServiceOverride,
     availability: { blocks: [{ _id: 'all', serviceId: null, weekday: 1, startsAt: '09:00', endsAt: '12:00', capacity: 2, isActive: true }], exceptions: [] },
     createBooking: async (data) => { creates++; createdData = data; return { ...data, _id: 'booking-1', reference: 'BKG-TEST', status: 'pending', paymentStatus: 'unpaid' }; },
     updateBooking: async (_id, data) => ({ ...createdData, _id: 'booking-1', reference: 'BKG-TEST', status: data.status, paymentStatus: 'unpaid' }),
@@ -2796,9 +2798,10 @@ test('vendor guest creation confirms once, remains unpaid and never claims conta
     serviceSlug: 'consultation', scheduledStartAt: '2026-07-06T01:00:00.000Z', customerName: 'Guest', customerPhone: '09171234567'
   } };
   input.body.reviewedQuote = await bookingService.quoteVendorGuestBooking({ tenant, location, body: input.body });
-  serviceOverride.priceAmountCents = 200;
+  assert.equal(input.body.reviewedQuote.totalCents, 125);
+  locationServiceOverride.priceAmountCents = 200;
   await assert.rejects(bookingService.createVendorGuestBooking(input), { statusCode: 409, code: 'BOOKING_PRICE_CHANGED' });
-  serviceOverride.priceAmountCents = 100;
+  locationServiceOverride.priceAmountCents = 125;
   await assert.rejects(bookingService.createVendorGuestBooking({ ...input, body: { ...input.body,
     reviewedQuote: { ...input.body.reviewedQuote, totalCents: input.body.reviewedQuote.totalCents + 1 } } }),
   { statusCode: 409, code: 'BOOKING_PRICE_CHANGED' });
@@ -2815,6 +2818,7 @@ test('vendor guest creation confirms once, remains unpaid and never claims conta
   assert.equal(snapshots, 1);
   assert.equal(createdData.customerUserId, null);
   assert.equal(createdData.customerEmail, null);
+  assert.equal(createdData.bundleItems[0].priceAmountCents, 125);
   assert.equal(createdData.contactVerifiedAt, null);
   assert.equal(createdData.contactVerificationChannel, null);
   assert.equal(createdData.notifyByEmail, false);

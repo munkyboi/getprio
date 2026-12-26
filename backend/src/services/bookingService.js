@@ -1285,8 +1285,15 @@ async function listVendorBookingRescheduleSlots({ tenant, bookingId, date }) {
   return result.slots.map(({ executionMode: _executionMode, items: _items, ...slot }) => slot);
 }
 
+function snapshotVendorGuestLegacyItems(plan) {
+  return snapshotBookingBundleItems(plan).map((item, index) => ({
+    ...item,
+    priceAmountCents: Number(plan.items[index].locationService.priceAmountCents ?? plan.items[index].service.priceAmountCents ?? 0) * item.bookingQuantity
+  }));
+}
+
 function vendorGuestLegacyQuote(plan) {
-  const lines = snapshotBookingBundleItems(plan).map(item => ({
+  const lines = snapshotVendorGuestLegacyItems(plan).map(item => ({
     serviceSlug: item.serviceSlug, bookingQuantity: item.bookingQuantity,
     amountCents: item.priceAmountCents, currency: item.currency,
     scheduledStartAt: item.scheduledStartAt, scheduledEndAt: item.scheduledEndAt
@@ -1410,7 +1417,7 @@ async function createVendorGuestBooking({ tenant, location, user, body, operatio
       customerPhone: normalizePhilippineMobileNumber(body.customerPhone), bookingQuantity: plan.items[0].bookingQuantity,
       executionMode, scheduledStartAt: scheduledStartAt.toISOString(), scheduledEndAt: plan.scheduledEndAt.toISOString(),
       notes, notifyByEmail: false, notifyBySms: false, contactVerifiedAt: null, contactVerificationChannel: null,
-      bundleItems: applyQuotedBundlePrices(snapshotBookingBundleItems(plan), quote)
+      bundleItems: isV4 ? applyQuotedBundlePrices(snapshotBookingBundleItems(plan), quote) : snapshotVendorGuestLegacyItems(plan)
     }, { client });
     await allowanceService.consumeAllowance({ tenantId: tenant._id, resourceKey: 'serviceBookings', units: 1,
       operationKey: `service-booking:${created._id}:created`, subjectType: 'service_booking', subjectId: created._id,
