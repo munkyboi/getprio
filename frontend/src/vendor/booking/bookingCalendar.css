@@ -1,6 +1,10 @@
 .booking-calendar { padding: 16px; min-width: 0; --muted: var(--secondary); --secondary-foreground: var(--foreground); --input: var(--border); --popover: var(--card); --popover-foreground: var(--foreground); --radius: var(--radius-md); }
 .booking-calendar-toolbar, .booking-calendar-navigation { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .booking-calendar-toolbar { justify-content: space-between; padding: 8px; }
+.booking-calendar-view-switcher { max-width: 100%; padding: 4px; border-radius: var(--radius); background: var(--secondary); }
+.booking-calendar-view-switcher button { min-height: 44px; border: 1px solid transparent; border-radius: calc(var(--radius) - 2px); }
+.booking-calendar-view-switcher button[aria-pressed="true"] { background: var(--background); color: var(--foreground); box-shadow: 0 1px 2px rgb(0 0 0 / .12); }
+.booking-calendar-view-switcher button:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
 .booking-calendar-surface { min-width: 0; overflow-x: auto; }
 .booking-calendar-surface .rbc-calendar { min-width: 640px; min-height: 600px; }
 .booking-calendar-surface .rbc-event:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }

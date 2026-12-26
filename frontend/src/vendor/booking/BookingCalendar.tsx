@@ -30,7 +30,7 @@ function CalendarToolbar({ label, onNavigate, onView, view }: ToolbarProps<Booki
       <Button type="button" variant="outline" aria-label="Next date range" onClick={() => onNavigate("NEXT")}>Next</Button>
     </div>
     <strong aria-live="polite">{label}</strong>
-    <ToggleGroup value={[view]} onValueChange={values => { const next = values[0] as View | undefined; if (next) onView(next); }} aria-label="Calendar view">
+    <ToggleGroup className="booking-calendar-view-switcher" variant="workspace" spacing={1} value={[view]} onValueChange={values => { const next = values[0] as View | undefined; if (next) onView(next); }} aria-label="Calendar view">
       <ToggleGroupItem value="month">Month</ToggleGroupItem><ToggleGroupItem value="week">Week</ToggleGroupItem><ToggleGroupItem value="day">Day</ToggleGroupItem><ToggleGroupItem value="agenda">Agenda</ToggleGroupItem>
     </ToggleGroup>
   </div>;
