@@ -1,0 +1,52 @@
+.booking-calendar { padding: 16px; min-width: 0; --muted: var(--secondary); --secondary-foreground: var(--foreground); --input: var(--border); --popover: var(--card); --popover-foreground: var(--foreground); --radius: var(--radius-md); }
+.booking-calendar-toolbar, .booking-calendar-navigation { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.booking-calendar-toolbar { justify-content: space-between; padding: 8px; }
+.booking-calendar-view-switcher { max-width: 100%; padding: 4px; border-radius: var(--radius); background: var(--secondary); }
+.booking-calendar-view-switcher button { min-height: 44px; border: 1px solid transparent; border-radius: calc(var(--radius) - 2px); }
+.booking-calendar-view-switcher button[aria-pressed="true"] { background: var(--background); color: var(--foreground); box-shadow: 0 1px 2px rgb(0 0 0 / .12); }
+.booking-calendar-view-switcher button:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+.booking-calendar-surface { min-width: 0; overflow-x: auto; }
+.booking-calendar-surface .rbc-calendar { min-width: 640px; min-height: 600px; }
+.booking-calendar-surface .rbc-event:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.booking-calendar-event-button { display: block; width: 100%; min-height: 44px; padding: 0; border: 0; background: transparent; color: inherit; text-align: left; overflow-wrap: anywhere; cursor: pointer; }
+.booking-calendar-event-button:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.booking-calendar-scroll-hint { display: none; }
+@media (max-width: 48rem) { .booking-calendar-surface .rbc-calendar { min-width: 560px; } }
+@media (max-width: 48rem) { .booking-calendar-scroll-hint { display: block; } }
+/* Date drill-down controls keep the calendar grid; only their native border is removed. */
+.booking-calendar-surface .rbc-date-cell > button.rbc-button-link,
+.booking-calendar-surface .rbc-time-header .rbc-header > button.rbc-button-link { border: 0; }
+.booking-calendar-surface .rbc-date-cell > button.rbc-button-link:focus-visible,
+.booking-calendar-surface .rbc-time-header .rbc-header > button.rbc-button-link:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+
+.booking-calendar-surface .booking-event-success { --booking-event-bg: var(--status-success-background); --booking-event-fg: var(--status-success-foreground); }
+.booking-calendar-surface .booking-event-warning { --booking-event-bg: var(--status-warning-background); --booking-event-fg: var(--status-warning-foreground); }
+.booking-calendar-surface .booking-event-info { --booking-event-bg: var(--status-info-background); --booking-event-fg: var(--status-info-foreground); }
+.booking-calendar-surface .booking-event-destructive { --booking-event-bg: #fee2e2; --booking-event-fg: #7f1d1d; }
+.vendor-workspace[data-vendor-theme="dark"] .booking-calendar-surface .booking-event-destructive { --booking-event-bg: #450a0a; --booking-event-fg: #fecaca; }
+.booking-calendar-surface .booking-event-secondary { --booking-event-bg: var(--secondary); --booking-event-fg: var(--foreground); }
+.booking-calendar-surface .rbc-event[class*="booking-event-"] { --event-bg: var(--booking-event-bg); --event-color: var(--booking-event-fg); --event-border: var(--booking-event-fg); }
+.booking-calendar-surface .rbc-event[class*="booking-event-"]:hover { --event-bg: var(--booking-event-bg); }
+.booking-calendar-surface .booking-calendar-event-button[class*="booking-event-"] { background: var(--booking-event-bg); color: var(--booking-event-fg); border: 1px solid var(--booking-event-fg); border-radius: 4px; padding: 4px 6px; }
+/* The overflow popup is portaled to BODY, so its own calendar event refs copy the workspace theme onto it. */
+.rbc-overlay[data-booking-calendar-popup] { --popover: var(--card); --popover-foreground: var(--foreground); max-width: calc(100vw - 16px); max-height: min(70vh, 32rem); overflow: auto; }
+.rbc-overlay[data-booking-calendar-popup] .booking-event-success { --event-bg: var(--status-success-background); --event-color: var(--status-success-foreground); --event-border: var(--status-success-foreground); }
+.rbc-overlay[data-booking-calendar-popup] .booking-event-warning { --event-bg: var(--status-warning-background); --event-color: var(--status-warning-foreground); --event-border: var(--status-warning-foreground); }
+.rbc-overlay[data-booking-calendar-popup] .booking-event-info { --event-bg: var(--status-info-background); --event-color: var(--status-info-foreground); --event-border: var(--status-info-foreground); }
+.rbc-overlay[data-booking-calendar-popup] .booking-event-destructive { --event-bg: #fee2e2; --event-color: #7f1d1d; --event-border: #7f1d1d; }
+.rbc-overlay[data-booking-calendar-popup][data-booking-theme="dark"] .booking-event-destructive { --event-bg: #450a0a; --event-color: #fecaca; --event-border: #fecaca; }
+.rbc-overlay[data-booking-calendar-popup] .booking-event-secondary { --event-bg: var(--secondary); --event-color: var(--foreground); --event-border: var(--foreground); }
+.rbc-overlay[data-booking-calendar-popup] .rbc-event:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+@media (max-width: 48rem) { .rbc-overlay[data-booking-calendar-popup] { min-width: 0 !important; } }
+/* Agenda is nested inside a responsive request table; keep its own columns readable. */
+.booking-calendar-surface .rbc-agenda-view .rbc-agenda-date-cell,
+.booking-calendar-surface .rbc-agenda-view .rbc-agenda-time-cell { width: 1%; white-space: nowrap; overflow-wrap: normal; }
+@media (max-width: 48rem) {
+  .booking-calendar-surface .rbc-agenda-view table.rbc-agenda-table { display: table; width: 100%; }
+  .booking-calendar-surface .rbc-agenda-view .rbc-agenda-table thead { display: table-header-group; position: static; width: auto; height: auto; overflow: visible; clip-path: none; }
+  .booking-calendar-surface .rbc-agenda-view .rbc-agenda-table tbody { display: table-row-group; width: auto; }
+  .booking-calendar-surface .rbc-agenda-view .rbc-agenda-table tr { display: table-row; width: auto; padding-block: 0; }
+  .booking-calendar-surface .rbc-agenda-view .rbc-agenda-table td { display: table-cell; width: auto; }
+  .booking-calendar-surface .rbc-agenda-view .rbc-agenda-table .rbc-agenda-date-cell,
+  .booking-calendar-surface .rbc-agenda-view .rbc-agenda-table .rbc-agenda-time-cell { width: 1%; }
+}

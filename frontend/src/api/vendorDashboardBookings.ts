@@ -17,7 +17,8 @@ export function getBookings(
   page: number,
   search: string,
   status: string,
-  dateRange: [string | null, string | null]
+  dateRange: [string | null, string | null],
+  options: { pageSize?: number; signal?: AbortSignal; overlapDates?: boolean } = {}
 ) {
   const statusQuery = status !== "all" ? `&status=${encodeURIComponent(status)}` : "";
   const [dateFrom, dateTo] = dateRange;
@@ -29,8 +30,8 @@ export function getBookings(
     .join("&");
   const searchQuery = search.trim() ? `&search=${encodeURIComponent(search.trim())}` : "";
   return apiRequest<VendorBookingsResponse>(
-    `/vendor/tenant/${tenantSlug}/bookings?page=${page}&pageSize=10&location=${encodeURIComponent(locationSlug)}${statusQuery}${dateQuery ? `&${dateQuery}` : ""}${searchQuery}`,
-    { token }
+    `/vendor/tenant/${tenantSlug}/bookings?page=${page}&pageSize=${options.pageSize ?? 10}&location=${encodeURIComponent(locationSlug)}${statusQuery}${dateQuery ? `&${dateQuery}` : ""}${searchQuery}${options.overlapDates ? "&overlapDates=true" : ""}`,
+    { token, signal: options.signal }
   );
 }
 

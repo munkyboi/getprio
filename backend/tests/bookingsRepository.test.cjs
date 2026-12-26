@@ -722,3 +722,20 @@ test("vendor status filters apply equally to count and paginated rows", async ()
     assert.deepEqual(calls[1].params.slice(-2), [10, 10]);
   }
 });
+
+test("vendor booking overlap filtering is opt-in, location-local and applied to count and rows", async () => {
+  const calls = [];
+  const repository = requireWithMocks("../src/repositories/bookings.js", {
+    "../config/db": { pool: { query: async (query, params) => {
+      calls.push({ query: String(query), params });
+      return { rows: /SELECT COUNT/.test(query) ? [{ count: 0 }] : [] };
+    } } }
+  });
+  await repository.listBookingsForTenant(7, { locationId: 9, page: 1, pageSize: 100, scheduledDateFrom: "2026-03-08", scheduledDateTo: "2026-03-08", overlapDates: true });
+  assert.equal(calls.length, 2);
+  for (const call of calls) {
+    assert.match(call.query, /scheduled_start_at AT TIME ZONE store_locations\.timezone\) < \(\$4::date \+ INTERVAL '1 day'\)/);
+    assert.match(call.query, /scheduled_end_at AT TIME ZONE store_locations\.timezone\) > \$3::date/);
+    assert.deepEqual(call.params.slice(0, 4), [7, 9, "2026-03-08", "2026-03-08"]);
+  }
+});
