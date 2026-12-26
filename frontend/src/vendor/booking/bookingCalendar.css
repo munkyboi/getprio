@@ -38,3 +38,15 @@
 .rbc-overlay[data-booking-calendar-popup] .booking-event-secondary { --event-bg: var(--secondary); --event-color: var(--foreground); --event-border: var(--foreground); }
 .rbc-overlay[data-booking-calendar-popup] .rbc-event:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 @media (max-width: 48rem) { .rbc-overlay[data-booking-calendar-popup] { min-width: 0 !important; } }
+/* Agenda is nested inside a responsive request table; keep its own columns readable. */
+.booking-calendar-surface .rbc-agenda-view .rbc-agenda-date-cell,
+.booking-calendar-surface .rbc-agenda-view .rbc-agenda-time-cell { width: 1%; white-space: nowrap; overflow-wrap: normal; }
+@media (max-width: 48rem) {
+  .booking-calendar-surface .rbc-agenda-view table.rbc-agenda-table { display: table; width: 100%; }
+  .booking-calendar-surface .rbc-agenda-view .rbc-agenda-table thead { display: table-header-group; position: static; width: auto; height: auto; overflow: visible; clip-path: none; }
+  .booking-calendar-surface .rbc-agenda-view .rbc-agenda-table tbody { display: table-row-group; width: auto; }
+  .booking-calendar-surface .rbc-agenda-view .rbc-agenda-table tr { display: table-row; width: auto; padding-block: 0; }
+  .booking-calendar-surface .rbc-agenda-view .rbc-agenda-table td { display: table-cell; width: auto; }
+  .booking-calendar-surface .rbc-agenda-view .rbc-agenda-table .rbc-agenda-date-cell,
+  .booking-calendar-surface .rbc-agenda-view .rbc-agenda-table .rbc-agenda-time-cell { width: 1%; }
+}
