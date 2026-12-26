@@ -1,10 +1,8 @@
-import { useRef, useState } from 'react';
-import { VendorPortal } from '../portal';
+import { useId, useRef, useState } from 'react';
 import { format } from 'date-fns';
 import { IconCalendar } from '@tabler/icons-react';
 import { Button } from '../components/ui/button';
 import { Calendar } from '../components/ui/calendar';
-import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from '../components/ui/popover';
 
 /** DayPicker uses browser-local calendar dates, not UTC instants. */
 function civilDate(value: string) {
@@ -16,17 +14,17 @@ function dateValue(value: Date) {
 }
 export function BookingDatePicker({ value, today, disabled, onChange }: { value: string; today: string; disabled: boolean; onChange: (value: string) => void }) {
   const [open, setOpen] = useState(false);
-  const portalRef = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const id = useId();
   const minimum = civilDate(today);
   const selected = value ? civilDate(value) : undefined;
-  return <VendorPortal.Provider value={portalRef}><div ref={portalRef}><span id="booking-appointment-date-label">Appointment date</span>
-    <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger render={<Button type="button" variant="outline" disabled={disabled} />} aria-labelledby="booking-appointment-date-label booking-appointment-date-value" className="date-range-trigger">
-        <IconCalendar aria-hidden="true" data-icon="inline-start" /><span id="booking-appointment-date-value">{selected ? format(selected, 'PPP') : 'Choose date'}</span>
-      </PopoverTrigger>
-      <PopoverContent align="start" className="date-range-popover" initialFocus={false}><PopoverTitle className="vendor-visually-hidden">Choose appointment date</PopoverTitle>
-        <Calendar autoFocus mode="single" selected={selected} today={minimum} disabled={{ before: minimum }} defaultMonth={selected || minimum} onSelect={day => { if (day) { onChange(dateValue(day)); setOpen(false); } }} />
-      </PopoverContent>
-    </Popover>
-  </div></VendorPortal.Provider>;
+  function close() { setOpen(false); trigger.current?.focus(); }
+  return <div><span id={`${id}-label`}>Appointment date</span>
+    <Button ref={trigger} type="button" variant="outline" disabled={disabled} aria-labelledby={`${id}-label ${id}-value`} aria-expanded={open} aria-controls={id} className="date-range-trigger" onClick={() => setOpen(current => !current)}>
+      <IconCalendar aria-hidden="true" data-icon="inline-start" /><span id={`${id}-value`}>{selected ? format(selected, 'PPP') : 'Choose date'}</span>
+    </Button>
+    {open ? <div id={id} role="region" aria-label="Choose appointment date" onKeyDown={event => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(); } }}>
+      <Calendar autoFocus mode="single" selected={selected} today={minimum} disabled={{ before: minimum }} defaultMonth={selected || minimum} onSelect={day => { if (day) { onChange(dateValue(day)); close(); } }} />
+    </div> : null}
+  </div>;
 }
