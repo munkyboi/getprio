@@ -108,3 +108,24 @@ test('calendar status tones match booking badges and keep an explicit label', ()
   assert.deepEqual(bookingCalendarStatus({ status: 'canceled', noShowAt: '2026-01-01' }), { tone: 'destructive', label: 'no-show' });
   assert.deepEqual(bookingCalendarStatus({ status: '' }), { tone: 'secondary', label: 'unknown' });
 });
+
+test('overflow focus target keeps its weekday when other controls are added or removed', () => {
+  const oldCss = require.extensions['.css'];
+  const originalStyle = global.getComputedStyle;
+  require.extensions['.css'] = () => {};
+  try {
+    const { showMoreColumn } = require('../src/vendor/booking/BookingCalendar.tsx');
+    const row = { getBoundingClientRect: () => ({ left: 10, width: 700 }) };
+    const button = left => ({ getBoundingClientRect: () => ({ left, width: 40 }) });
+    global.getComputedStyle = () => ({ direction: 'ltr' });
+    const targetColumn = showMoreColumn(row, button(425));
+    assert.equal(targetColumn, 4);
+    assert.equal([button(25), button(425), button(625)].find(item => showMoreColumn(row, item) === targetColumn).getBoundingClientRect().left, 425);
+    assert.equal([button(25), button(625)].find(item => showMoreColumn(row, item) === targetColumn), undefined);
+    global.getComputedStyle = () => ({ direction: 'rtl' });
+    assert.equal(showMoreColumn(row, button(425)), 2);
+  } finally {
+    global.getComputedStyle = originalStyle;
+    if (oldCss) require.extensions['.css'] = oldCss; else delete require.extensions['.css'];
+  }
+});

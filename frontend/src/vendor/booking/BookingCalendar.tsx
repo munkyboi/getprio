@@ -22,6 +22,15 @@ type Props = {
 };
 type BookingEvent = { title: string; start: Date; end: Date; booking: VendorBookingSummary };
 
+export function showMoreColumn(row: Element, button: Element): number | null {
+  const rowBox = row.getBoundingClientRect(), buttonBox = button.getBoundingClientRect();
+  if (!rowBox.width || !buttonBox.width) return null;
+  const position = (buttonBox.left + buttonBox.width / 2 - rowBox.left) / rowBox.width;
+  if (position < 0 || position >= 1) return null;
+  const column = Math.floor(position * 7);
+  return getComputedStyle(row).direction === "rtl" ? 6 - column : column;
+}
+
 function CalendarToolbar({ label, onNavigate, onView, view }: ToolbarProps<BookingEvent>) {
   return <div className="booking-calendar-toolbar">
     <div className="booking-calendar-navigation">
@@ -43,7 +52,7 @@ export function BookingCalendar({ token, tenantSlug, locationSlug, timeZone, sea
   const calendarRef = useRef<HTMLElement>(null);
   const surfaceRef = useRef<HTMLDivElement>(null);
   const popupRef = useRef<HTMLElement | null>(null);
-  const popupTriggerIndex = useRef<number | null>(null);
+  const popupOrigin = useRef<{ week: number; column: number } | null>(null);
   const restorePopupFocus = useRef(false);
   const syncPopupTheme = useCallback(() => {
     const calendar = calendarRef.current, popup = popupRef.current;
@@ -68,8 +77,10 @@ export function BookingCalendar({ token, tenantSlug, locationSlug, timeZone, sea
     let secondFrame = 0;
     const firstFrame = requestAnimationFrame(() => {
       secondFrame = requestAnimationFrame(() => {
-        const controls = surfaceRef.current?.querySelectorAll<HTMLButtonElement>(".rbc-show-more");
-        const trigger = popupTriggerIndex.current === null ? null : controls?.[popupTriggerIndex.current];
+        const origin = popupOrigin.current;
+        const row = origin && surfaceRef.current?.querySelectorAll(".rbc-month-row")[origin.week];
+        const trigger = row && Array.from(row.querySelectorAll<HTMLButtonElement>(".rbc-show-more"))
+          .find(button => showMoreColumn(row, button) === origin?.column);
         (trigger || surfaceRef.current)?.focus();
       });
     });
@@ -110,7 +121,10 @@ export function BookingCalendar({ token, tenantSlug, locationSlug, timeZone, sea
     <p className="booking-calendar-scroll-hint ops-muted">Scroll horizontally to see the full calendar.</p>
     <div ref={surfaceRef} className="booking-calendar-surface" role="region" aria-label="Calendar schedule" tabIndex={0} aria-busy={query.isFetching} onClickCapture={event => {
       const trigger = event.target instanceof Element ? event.target.closest<HTMLButtonElement>(".rbc-show-more") : null;
-      if (trigger && surfaceRef.current?.contains(trigger)) popupTriggerIndex.current = Array.from(surfaceRef.current.querySelectorAll(".rbc-show-more")).indexOf(trigger);
+      const row = trigger?.closest(".rbc-month-row");
+      const week = row && surfaceRef.current ? Array.from(surfaceRef.current.querySelectorAll(".rbc-month-row")).indexOf(row) : -1;
+      const column = row && trigger ? showMoreColumn(row, trigger) : null;
+      if (trigger) popupOrigin.current = week >= 0 && column !== null ? { week, column } : null;
     }}>
       <ShadcnBigCalendar<BookingEvent> key={calendarGeneration} localizer={localizer} events={range && query.isSuccess ? events : []} date={renderedDate} view={transitionWeek ? Views.AGENDA : view} views={[Views.MONTH, Views.WEEK, Views.DAY, Views.AGENDA]} length={transitionWeek ? 6 : 30} formats={formats}
         onNavigate={(next, _view, action) => { const actual = transitionWeek && (action === "PREV" || action === "NEXT") ? moment(date).tz(timeZone).add(action === "PREV" ? -1 : 1, "week").toDate() : next; setDate(actual); onCalendarStateChange?.(view, dateInTimeZone(actual, timeZone)); }}
