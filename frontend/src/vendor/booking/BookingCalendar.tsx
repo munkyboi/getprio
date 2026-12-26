@@ -39,8 +39,12 @@ function CalendarToolbar({ label, onNavigate, onView, view }: ToolbarProps<Booki
 export function BookingCalendar({ token, tenantSlug, locationSlug, timeZone, search, status, filterFrom, filterTo, onOpen, initialView, initialDate, onCalendarStateChange }: Props) {
   const [view, setView] = useState<View>(initialView || Views.MONTH);
   const [date, setDate] = useState(() => initialDate ? moment.tz(`${initialDate} 12:00`, "YYYY-MM-DD HH:mm", timeZone).toDate() : new Date());
+  const [calendarGeneration, setCalendarGeneration] = useState(0);
   const calendarRef = useRef<HTMLElement>(null);
+  const surfaceRef = useRef<HTMLDivElement>(null);
   const popupRef = useRef<HTMLElement | null>(null);
+  const popupTriggerIndex = useRef<number | null>(null);
+  const restorePopupFocus = useRef(false);
   const syncPopupTheme = useCallback(() => {
     const calendar = calendarRef.current, popup = popupRef.current;
     if (!calendar || !popup?.isConnected) return;
@@ -58,6 +62,19 @@ export function BookingCalendar({ token, tenantSlug, locationSlug, timeZone, sea
     observer.observe(workspace, { attributes: true, attributeFilter: ["data-vendor-theme"] });
     return () => { observer.disconnect(); popupRef.current = null; };
   }, [syncPopupTheme]);
+  useEffect(() => {
+    if (!restorePopupFocus.current) return;
+    restorePopupFocus.current = false;
+    let secondFrame = 0;
+    const firstFrame = requestAnimationFrame(() => {
+      secondFrame = requestAnimationFrame(() => {
+        const controls = surfaceRef.current?.querySelectorAll<HTMLButtonElement>(".rbc-show-more");
+        const trigger = popupTriggerIndex.current === null ? null : controls?.[popupTriggerIndex.current];
+        (trigger || surfaceRef.current)?.focus();
+      });
+    });
+    return () => { cancelAnimationFrame(firstFrame); cancelAnimationFrame(secondFrame); };
+  }, [calendarGeneration]);
   const localizer = useMemo(() => bookingLocalizer(timeZone), [timeZone]);
   // A shared week gutter cannot align 23/25-hour and 24-hour days accurately.
   // Use the template's agenda presentation for that one transition week.
@@ -91,8 +108,11 @@ export function BookingCalendar({ token, tenantSlug, locationSlug, timeZone, sea
     {range && query.isPending ? <p role="status">Loading bookings…</p> : null}
     {range && query.isError ? <div role="alert"><p>Could not load all bookings for this calendar. Try again.</p><Button type="button" variant="outline" onClick={() => void query.refetch()}>Retry calendar</Button></div> : null}
     <p className="booking-calendar-scroll-hint ops-muted">Scroll horizontally to see the full calendar.</p>
-    <div className="booking-calendar-surface" role="region" aria-label="Calendar schedule" tabIndex={0} aria-busy={query.isFetching}>
-      <ShadcnBigCalendar<BookingEvent> localizer={localizer} events={range && query.isSuccess ? events : []} date={renderedDate} view={transitionWeek ? Views.AGENDA : view} views={[Views.MONTH, Views.WEEK, Views.DAY, Views.AGENDA]} length={transitionWeek ? 6 : 30} formats={formats}
+    <div ref={surfaceRef} className="booking-calendar-surface" role="region" aria-label="Calendar schedule" tabIndex={0} aria-busy={query.isFetching} onClickCapture={event => {
+      const trigger = event.target instanceof Element ? event.target.closest<HTMLButtonElement>(".rbc-show-more") : null;
+      if (trigger && surfaceRef.current?.contains(trigger)) popupTriggerIndex.current = Array.from(surfaceRef.current.querySelectorAll(".rbc-show-more")).indexOf(trigger);
+    }}>
+      <ShadcnBigCalendar<BookingEvent> key={calendarGeneration} localizer={localizer} events={range && query.isSuccess ? events : []} date={renderedDate} view={transitionWeek ? Views.AGENDA : view} views={[Views.MONTH, Views.WEEK, Views.DAY, Views.AGENDA]} length={transitionWeek ? 6 : 30} formats={formats}
         onNavigate={(next, _view, action) => { const actual = transitionWeek && (action === "PREV" || action === "NEXT") ? moment(date).tz(timeZone).add(action === "PREV" ? -1 : 1, "week").toDate() : next; setDate(actual); onCalendarStateChange?.(view, dateInTimeZone(actual, timeZone)); }}
         onView={changeView}
         onSelectEvent={event => onOpen(event.booking.id)}
@@ -104,7 +124,11 @@ export function BookingCalendar({ token, tenantSlug, locationSlug, timeZone, sea
               if (popup) { popupRef.current = popup; syncPopupTheme(); }
               else if (!node) queueMicrotask(() => { if (popupRef.current && !popupRef.current.isConnected) popupRef.current = null; });
             },
-            onKeyDown: e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onOpen(event.booking.id); } },
+            onKeyDown: e => {
+              if (e.key === "Escape" && e.currentTarget.closest(".rbc-overlay[data-booking-calendar-popup]")) {
+                e.preventDefault(); e.stopPropagation(); restorePopupFocus.current = true; setCalendarGeneration(value => value + 1);
+              } else if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onOpen(event.booking.id); }
+            },
           }) : null; },
           agenda: { event: ({ event }) => <button type="button" className={`booking-calendar-event-button booking-event-${bookingCalendarStatus(event.booking).tone}`} onClick={e => { e.stopPropagation(); onOpen(event.booking.id); }} aria-label={`View ${event.title}`}>{event.title}</button> },
         }} eventPropGetter={event => ({ className: `booking-event-${bookingCalendarStatus(event.booking).tone}` })} popup showMultiDayTimes />
