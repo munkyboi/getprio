@@ -28,3 +28,13 @@
 .booking-calendar-surface .rbc-event[class*="booking-event-"] { --event-bg: var(--booking-event-bg); --event-color: var(--booking-event-fg); --event-border: var(--booking-event-fg); }
 .booking-calendar-surface .rbc-event[class*="booking-event-"]:hover { --event-bg: var(--booking-event-bg); }
 .booking-calendar-surface .booking-calendar-event-button[class*="booking-event-"] { background: var(--booking-event-bg); color: var(--booking-event-fg); border: 1px solid var(--booking-event-fg); border-radius: 4px; padding: 4px 6px; }
+/* The overflow popup is portaled to BODY, so its own calendar event refs copy the workspace theme onto it. */
+.rbc-overlay[data-booking-calendar-popup] { --popover: var(--card); --popover-foreground: var(--foreground); max-width: calc(100vw - 16px); max-height: min(70vh, 32rem); overflow: auto; }
+.rbc-overlay[data-booking-calendar-popup] .booking-event-success { --event-bg: var(--status-success-background); --event-color: var(--status-success-foreground); --event-border: var(--status-success-foreground); }
+.rbc-overlay[data-booking-calendar-popup] .booking-event-warning { --event-bg: var(--status-warning-background); --event-color: var(--status-warning-foreground); --event-border: var(--status-warning-foreground); }
+.rbc-overlay[data-booking-calendar-popup] .booking-event-info { --event-bg: var(--status-info-background); --event-color: var(--status-info-foreground); --event-border: var(--status-info-foreground); }
+.rbc-overlay[data-booking-calendar-popup] .booking-event-destructive { --event-bg: #fee2e2; --event-color: #7f1d1d; --event-border: #7f1d1d; }
+.rbc-overlay[data-booking-calendar-popup][data-booking-theme="dark"] .booking-event-destructive { --event-bg: #450a0a; --event-color: #fecaca; --event-border: #fecaca; }
+.rbc-overlay[data-booking-calendar-popup] .booking-event-secondary { --event-bg: var(--secondary); --event-color: var(--foreground); --event-border: var(--foreground); }
+.rbc-overlay[data-booking-calendar-popup] .rbc-event:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+@media (max-width: 48rem) { .rbc-overlay[data-booking-calendar-popup] { min-width: 0 !important; } }
