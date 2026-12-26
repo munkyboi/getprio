@@ -744,12 +744,12 @@ async function vendorBookingResourceScope(req, locationSlug) {
   if (!slug) throw Object.assign(new Error('Choose a location.'), { statusCode: 400 });
   const location = await getLocationForTenant(tenant, slug);
   if (!location?.isActive) throw Object.assign(new Error('Location not found.'), { statusCode: 404 });
-  return { tenantId: String(tenant._id), locationId: String(location._id) };
+  return { tenant, location, scope: { tenantId: String(tenant._id), locationId: String(location._id) } };
 }
 
 router.get('/tenant/:tenantSlug/bookings/resource-catalog', asyncHandler(async (req, res) => {
   const v4 = require('../services/bookingSelectionServiceV4');
-  const scope = await vendorBookingResourceScope(req, req.query.locationSlug);
+  const { scope } = await vendorBookingResourceScope(req, req.query.locationSlug);
   res.setHeader('Cache-Control', 'no-store');
   if (!v4.enabled()) return res.json({ contractVersion: 4, enabled: false, services: [] });
   return res.json(await v4.catalog(require('../config/db').pool, scope));
@@ -758,7 +758,7 @@ router.get('/tenant/:tenantSlug/bookings/resource-catalog', asyncHandler(async (
 router.post('/tenant/:tenantSlug/bookings/resource-slots', asyncHandler(async (req, res) => {
   const v4 = require('../services/bookingSelectionServiceV4');
   v4.assertEnabled();
-  const scope = await vendorBookingResourceScope(req, req.body.locationSlug);
+  const { scope } = await vendorBookingResourceScope(req, req.body.locationSlug);
   res.setHeader('Cache-Control', 'no-store');
   res.json(await v4.slots(require('../config/db').pool, scope, req.body));
 }));
@@ -766,9 +766,26 @@ router.post('/tenant/:tenantSlug/bookings/resource-slots', asyncHandler(async (r
 router.post('/tenant/:tenantSlug/bookings/resource-quote', asyncHandler(async (req, res) => {
   const v4 = require('../services/bookingSelectionServiceV4');
   v4.assertEnabled();
-  const scope = await vendorBookingResourceScope(req, req.body.locationSlug);
+  const { scope } = await vendorBookingResourceScope(req, req.body.locationSlug);
   res.setHeader('Cache-Control', 'no-store');
   res.json(await v4.quote(require('../config/db').pool, scope, req.body));
+}));
+
+router.post('/tenant/:tenantSlug/bookings/legacy-quote', asyncHandler(async (req, res) => {
+  const { tenant, location } = await vendorBookingResourceScope(req, req.body.locationSlug);
+  res.setHeader('Cache-Control', 'no-store');
+  res.json(await bookingService.quoteVendorGuestBooking({ tenant, location, body: req.body }));
+}));
+
+router.post('/tenant/:tenantSlug/bookings/legacy-slots', asyncHandler(async (req, res) => {
+  const { tenant, location } = await vendorBookingResourceScope(req, req.body.locationSlug);
+  const serviceSlug = normalizeRequestText(req.body.serviceSlug);
+  if (!serviceSlug) throw Object.assign(new Error('Choose a service.'), { statusCode: 400 });
+  const items = Array.isArray(req.body.bundleItems) && req.body.bundleItems.length
+    ? req.body.bundleItems : [{ serviceSlug, bookingQuantity: req.body.bookingQuantity }];
+  res.setHeader('Cache-Control', 'no-store');
+  res.json(await bookingService.evaluateComposedBookingSlots({ tenantSlug: tenant.slug, locationSlug: location.slug,
+    date: req.body.date, items, executionMode: req.body.executionMode, requirePublicVendor: false }));
 }));
 
 router.post(

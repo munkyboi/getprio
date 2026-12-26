@@ -1285,6 +1285,46 @@ async function listVendorBookingRescheduleSlots({ tenant, bookingId, date }) {
   return result.slots.map(({ executionMode: _executionMode, items: _items, ...slot }) => slot);
 }
 
+function vendorGuestLegacyQuote(plan) {
+  const lines = snapshotBookingBundleItems(plan).map(item => ({
+    serviceSlug: item.serviceSlug, bookingQuantity: item.bookingQuantity,
+    amountCents: item.priceAmountCents, currency: item.currency,
+    scheduledStartAt: item.scheduledStartAt, scheduledEndAt: item.scheduledEndAt
+  }));
+  const totalCents = lines.reduce((sum, line) => sum + line.amountCents, 0);
+  if (lines.some(line => !Number.isSafeInteger(line.amountCents) || line.amountCents < 0)
+    || !Number.isSafeInteger(totalCents) || new Set(lines.map(line => line.currency)).size !== 1) {
+    throw Object.assign(new Error('The booking price is unavailable. Review your choices.'), { statusCode: 409, code: 'BOOKING_PRICE_UNAVAILABLE' });
+  }
+  return { contractVersion: 1, executionMode: plan.executionMode, totalCents, lines };
+}
+
+async function quoteVendorGuestBooking({ tenant, location, body }) {
+  const serviceSlug = vendorServiceRepository.normalizeServiceSlug(body.serviceSlug);
+  const scheduledStartAt = normalizeDateTime(body.scheduledStartAt);
+  if (!serviceSlug || !scheduledStartAt || scheduledStartAt.getTime() <= Date.now()) {
+    throw Object.assign(new Error('Choose a service and a future appointment time.'), { statusCode: 400 });
+  }
+  const items = normalizeBookingBundleItems(body, serviceSlug);
+  if (items[0]?.serviceSlug !== serviceSlug) {
+    throw Object.assign(new Error('The selected service must be the first item in the booking bundle.'), { statusCode: 400 });
+  }
+  const scope = { tenantId: String(tenant._id), locationId: String(location._id) };
+  await require('./resourceBookingPriceAdmission').assertLegacyAllowed(db.pool, scope, items.map(item => item.serviceSlug));
+  const v4 = require('./bookingSelectionServiceV4');
+  if (v4.enabled()) {
+    const readiness = await v4.readiness(db.pool, scope);
+    if (items.some(item => readiness.rows?.some(row => row.slug === item.serviceSlug))) {
+      throw Object.assign(new Error('Choose resources and duration in the resource booking form for this service.'), { statusCode: 409, code: 'BOOKING_RESOURCE_SELECTION_REQUIRED' });
+    }
+  }
+  const plan = await loadComposedBookingPlan({ tenant, location, items, executionMode: body.executionMode });
+  if (plan.items.some(item => item.service.manualPaymentRequired)) {
+    throw Object.assign(new Error('This service requires verified payment before it can be confirmed.'), { statusCode: 409, code: 'BOOKING_PAYMENT_VERIFICATION_REQUIRED' });
+  }
+  return vendorGuestLegacyQuote(materializeComposedPlanAt({ plan, scheduledStartAt }));
+}
+
 async function createVendorGuestBooking({ tenant, location, user, body, operationKey }) {
   const v4 = require('./bookingSelectionServiceV4');
   const isV4 = body.selectionContractVersion === 4;
@@ -1356,6 +1396,9 @@ async function createVendorGuestBooking({ tenant, location, user, body, operatio
       throw Object.assign(new Error('The service price changed. Review the booking again.'), { statusCode: 409, code: 'BOOKING_PRICE_CHANGED' });
     }
     const plan = materializeComposedPlanAt({ plan: selection ? applySelectionDurations(composed, selection) : composed, scheduledStartAt });
+    if (!isV4 && (!body.reviewedQuote || v4.commandHash('quote', vendorGuestLegacyQuote(plan)) !== v4.commandHash('quote', body.reviewedQuote))) {
+      throw Object.assign(new Error('The service price changed. Review the booking again.'), { statusCode: 409, code: 'BOOKING_PRICE_CHANGED' });
+    }
     if (!isV4) {
       const availability = await vendorAvailabilityRepository.listAvailabilityByLocation(tenant._id, location._id, { client });
       const decision = await evaluateComposedPlanAvailability({ tenant: lockedTenant, location: lockedLocation, availability, plan, client });
@@ -2383,6 +2426,7 @@ module.exports = {
   checkInCustomerBooking,
   createCustomerBooking,
   createVendorGuestBooking,
+  quoteVendorGuestBooking,
   createCustomerPaymentProofAccess,
   createCustomerPaymentProofUpload,
   uploadCustomerPaymentProofDirect,

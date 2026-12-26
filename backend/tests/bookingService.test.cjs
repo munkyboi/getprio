@@ -2774,6 +2774,7 @@ test('vendor guest creation confirms once, remains unpaid and never claims conta
   let creates = 0;
   let allowances = 0;
   let snapshots = 0;
+  const serviceOverride = { priceAmountCents: 100 };
   t.mock.method(v4, 'enabled', () => false);
   t.mock.method(v4, 'readReceipt', async (_client, _scope, _actor, _key, hash) => {
     if (receipt && hash !== receiptHash) throw Object.assign(new Error('Request key already used.'), { statusCode: 409, code: 'IDEMPOTENCY_CONFLICT' });
@@ -2784,6 +2785,7 @@ test('vendor guest creation confirms once, remains unpaid and never claims conta
   t.mock.method(reservation, 'reserveCreatedBooking', async () => {});
   t.mock.method(reservation, 'assertBookingReservationCurrent', async () => {});
   const bookingService = buildBookingService({
+    serviceOverride,
     availability: { blocks: [{ _id: 'all', serviceId: null, weekday: 1, startsAt: '09:00', endsAt: '12:00', capacity: 2, isActive: true }], exceptions: [] },
     createBooking: async (data) => { creates++; createdData = data; return { ...data, _id: 'booking-1', reference: 'BKG-TEST', status: 'pending', paymentStatus: 'unpaid' }; },
     updateBooking: async (_id, data) => ({ ...createdData, _id: 'booking-1', reference: 'BKG-TEST', status: data.status, paymentStatus: 'unpaid' }),
@@ -2793,6 +2795,14 @@ test('vendor guest creation confirms once, remains unpaid and never claims conta
   const input = { tenant, location, user: { _id: 'user-1' }, operationKey: 'phone-1', body: {
     serviceSlug: 'consultation', scheduledStartAt: '2026-07-06T01:00:00.000Z', customerName: 'Guest', customerPhone: '09171234567'
   } };
+  input.body.reviewedQuote = await bookingService.quoteVendorGuestBooking({ tenant, location, body: input.body });
+  serviceOverride.priceAmountCents = 200;
+  await assert.rejects(bookingService.createVendorGuestBooking(input), { statusCode: 409, code: 'BOOKING_PRICE_CHANGED' });
+  serviceOverride.priceAmountCents = 100;
+  await assert.rejects(bookingService.createVendorGuestBooking({ ...input, body: { ...input.body,
+    reviewedQuote: { ...input.body.reviewedQuote, totalCents: input.body.reviewedQuote.totalCents + 1 } } }),
+  { statusCode: 409, code: 'BOOKING_PRICE_CHANGED' });
+  assert.equal(creates, 0);
   const booking = await bookingService.createVendorGuestBooking(input);
   const replay = await bookingService.createVendorGuestBooking(input);
   await assert.rejects(bookingService.createVendorGuestBooking({ ...input, body: { ...input.body, customerName: 'Different guest' } }),
