@@ -10201,8 +10201,8 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
 
                 {detailPaymentGateActive ? (
                   <OperationAlert color="orange">
-                    Confirm, cancel, and reschedule actions unlock after manual
-                    payment has been verified.
+                    Confirm and reschedule actions unlock after manual payment has
+                    been verified. You can still cancel this booking.
                   </OperationAlert>
                 ) : null}
 
