@@ -33,6 +33,11 @@ function localDayLabel(date: string) {
 
 type ReportRange = { from: string; to: string };
 
+export function recentReportDays(days: number, timezone: string, now = new Date()) {
+  const through = locationLocalDate(now, timezone);
+  return { from: shiftReportDate(through, 1 - days), through };
+}
+
 export function requestVendorReportRange(
   next: ReportRange,
   applied: ReportRange,
@@ -92,10 +97,10 @@ export function VendorReportsSummary({ token, tenantSlug, locationSlug, location
   }
 
   function selectRecent(days: number) {
-    const start = shiftReportDate(today, 1 - days);
-    setFrom(start);
-    setThrough(today);
-    showRange(reportRange(start, today));
+    const range = recentReportDays(days, timezone);
+    setFrom(range.from);
+    setThrough(range.through);
+    showRange(reportRange(range.from, range.through));
   }
 
   return <section className="reports-history" aria-labelledby="reports-history-title">
