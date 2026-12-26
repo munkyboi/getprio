@@ -158,9 +158,9 @@ function mapBooking(row) {
     return null;
   }
 
-  // A vendor-created accountless booking awaiting payment keeps that
-  // requirement even if the catalog later changes.
-  const guestAdvancePayment = !row.customer_user_id
+  // A booking awaiting manual payment keeps that requirement if the
+  // service's current settings later change.
+  const recordedManualPayment = row.booking_payment_source !== "group_funded"
     && (row.payment_status === "pending" || Boolean(row.payment_proof_object_key));
 
   return {
@@ -185,7 +185,7 @@ function mapBooking(row) {
     serviceImageUrl: row.service_image_url || "",
     serviceManualPaymentRequired: Number(row.selection_contract_version) === 4
       ? row.selection_payment_required === true
-      : guestAdvancePayment || Boolean(row.service_manual_payment_required),
+      : recordedManualPayment || Boolean(row.service_manual_payment_required),
     servicePriceAmountCents: Number(row.service_price_amount_cents || 0),
     serviceCurrency: row.service_currency || "PHP",
     servicePriceDisplay: row.service_price_display || "",

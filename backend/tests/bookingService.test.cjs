@@ -122,6 +122,8 @@ function buildBookingService({
   }),
   findBookingById = async () => null,
   findBookingByIdForUpdate = findBookingById,
+  findVendorBookingCustomer = async () => null,
+  enqueueVendorBookingEmail = async () => {},
   listBookingsForCheckInReminder,
   markBookingCheckInReminderSent,
   updateBooking = async () => null,
@@ -197,6 +199,11 @@ function buildBookingService({
       ...(markBookingCheckInReminderSent ? { markBookingCheckInReminderSent } : {}),
       updateBooking
     },
+    "../repositories/vendorBookingCustomers": {
+      find: findVendorBookingCustomer,
+      hasCurrentVerifiedEmail: async () => true
+    },
+    "./vendorBookingEmailService": { enqueue: enqueueVendorBookingEmail },
     "../repositories/groupFundedBookings": {
       countOverlappingActiveCapacityHolds
     },
@@ -2983,12 +2990,58 @@ test('vendor guest creation denies staff without booking management permission',
   assert.equal(created, false);
 });
 
-test('vendor guest creation does not silently discard an email address', async () => {
+test('vendor guest creation rejects malformed emails and opt-in without a destination', async () => {
   const bookingService = buildBookingService({});
-  await assert.rejects(bookingService.createVendorGuestBooking({
+  const input = {
     tenant, location, user: { _id: 'user-1' }, operationKey: 'phone-email',
-    body: { serviceSlug: 'consultation', scheduledStartAt: '2026-07-06T01:00:00.000Z', customerName: 'Guest', customerEmail: 'guest@example.com' }
-  }), { statusCode: 400, message: 'Guest email is not supported for phone bookings.' });
+    body: { serviceSlug: 'consultation', scheduledStartAt: '2026-07-06T01:00:00.000Z', customerName: 'Guest' }
+  };
+  await assert.rejects(bookingService.createVendorGuestBooking({ ...input, body: { ...input.body, customerEmail: 'invalid' } }),
+    { statusCode: 400, message: 'Enter a valid customer email address.' });
+  await assert.rejects(bookingService.createVendorGuestBooking({ ...input, body: { ...input.body, notifyByEmail: true } }),
+    { statusCode: 400, message: 'Enter a customer email address to send booking updates.' });
+});
+
+test('manual booking links only a revalidated tenant contact and keeps guest email separate from opt-in', async (t) => {
+  const v4 = require('../src/services/bookingSelectionServiceV4');
+  const reservation = require('../src/services/bookingResourceReservationService');
+  const admission = require('../src/services/resourceBookingPriceAdmission');
+  t.mock.method(v4, 'enabled', () => false);
+  t.mock.method(v4, 'readReceipt', async () => null);
+  t.mock.method(v4, 'writeReceipt', async () => {});
+  t.mock.method(admission, 'assertLegacyAllowed', async () => {});
+  t.mock.method(reservation, 'reserveCreatedBooking', async () => {});
+  t.mock.method(reservation, 'assertBookingReservationCurrent', async () => {});
+  const emailQueue = [];
+  let createdData;
+  const bookingService = buildBookingService({
+    availability: { blocks: [{ _id: 'all', serviceId: null, weekday: 1, startsAt: '09:00', endsAt: '12:00', capacity: 2, isActive: true }], exceptions: [] },
+    findVendorBookingCustomer: async (tenantId, { source, id }) =>
+      tenantId === tenant._id && source === 'ticket' && id === '42'
+        ? { name: 'Tenant customer', email: 'owner@example.com', userId: '123' } : null,
+    createBooking: async data => {
+      createdData = data;
+      return { ...data, _id: 'booking-1', status: 'pending', paymentStatus: 'unpaid' };
+    },
+    updateBooking: async (_id, data) => ({ ...createdData, ...data, _id: 'booking-1', paymentStatus: 'unpaid' }),
+    enqueueVendorBookingEmail: async booking => { emailQueue.push(booking); }
+  });
+  const body = { serviceSlug: 'consultation', scheduledStartAt: '2026-07-06T01:00:00.000Z', customerName: 'Guest', customerEmail: ' Guest@Example.COM ' };
+  body.reviewedQuote = await bookingService.quoteVendorGuestBooking({ tenant, location, body });
+  const input = { tenant, location, user: { _id: 'user-1' }, operationKey: 'phone-customer-pick', body };
+  const guest = await bookingService.createVendorGuestBooking(input);
+  assert.equal(guest.customerEmail, 'guest@example.com');
+  assert.equal(guest.customerUserId, null);
+  assert.equal(guest.notifyByEmail, false);
+  await assert.rejects(bookingService.createVendorGuestBooking({ ...input, body: { ...body, customerRecord: { source: 'booking', id: '43' } } }), { statusCode: 404 });
+  const linked = await bookingService.createVendorGuestBooking({
+    ...input, body: { ...body, notifyByEmail: true, customerRecord: { source: 'ticket', id: '42' } }
+  });
+  assert.equal(linked.customerUserId, '123');
+  assert.equal(linked.customerName, 'Tenant customer');
+  assert.equal(linked.customerEmail, 'owner@example.com');
+  assert.equal(linked.notifyByEmail, true);
+  assert.deepEqual(emailQueue, [guest, linked]);
 });
 
 test('vendor guest creation rejects a changed V4 quote before creating a booking', async (t) => {

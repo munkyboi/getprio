@@ -2,6 +2,7 @@ const queueTypes = require("./queueTypeService");
 const maintenance = require('./platformMaintenanceService');
 const ticketServicePlanService = require("./ticketServicePlanService");
 const bookingRepository = require("../repositories/bookings");
+const vendorBookingCustomers = require("../repositories/vendorBookingCustomers");
 const db = require("../config/db");
 const resourceLedger = require("../repositories/resourceLedger");
 const bookingResourceReservationService = require("./bookingResourceReservationService");
@@ -16,11 +17,13 @@ const bookingOtpService = require("./bookingOtpService");
 const bookingSmsAlertPaymentService = require("./bookingSmsAlertPaymentService");
 const notificationService = require("./notificationService");
 const { bookingEmail } = require("./bookingEmailTemplates");
+const vendorBookingEmail = require("./vendorBookingEmailService");
 const paymentProofStorageService = require("./paymentProofStorageService");
 const pushNotificationService = require("./pushNotificationService");
 
 const { assertPublicTextFieldsAllowed } = require("./contentModeration");
 const { normalizePhilippineMobileNumber } = require("../utils/phone");
+const { isValidContactEmail } = require("../utils/email");
 const entitlementAdmissionService = require("./entitlementAdmissionService");
 const allowanceService = require("./allowanceService");
 
@@ -1375,6 +1378,35 @@ async function prepareVendorGuestPlan({ client, scope, tenant, location, items, 
   return { selection, quote, plan, paymentRequired };
 }
 
+async function resolveVendorBookingCustomer(client, tenantId, body) {
+  let contact = { name: body.customerName, email: body.customerEmail, phone: body.customerPhone, userId: null };
+  if (body.customerRecord != null) {
+    const { source, id } = body.customerRecord;
+    if (!["booking", "ticket"].includes(source) || typeof id !== "string" || !/^[1-9]\d{0,18}$/u.test(id)
+      || BigInt(id) > 9223372036854775807n) {
+      throw Object.assign(new Error("Choose a valid customer record."), { statusCode: 400 });
+    }
+    contact = await vendorBookingCustomers.find(tenantId, { source, id }, client);
+    if (!contact) throw Object.assign(new Error("That customer record is unavailable for this business."), { statusCode: 404 });
+  }
+  const customerName = String(contact.name || "").trim();
+  const customerEmail = String(contact.email || "").trim().toLowerCase();
+  if (!customerName || customerName.length > 200) {
+    throw Object.assign(new Error("Enter a customer name of up to 200 characters."), { statusCode: 400 });
+  }
+  if (customerEmail && (customerEmail.length > 254 || !isValidContactEmail(customerEmail))) {
+    throw Object.assign(new Error("Enter a valid customer email address."), { statusCode: 400 });
+  }
+  if (body.notifyByEmail === true && !customerEmail) {
+    throw Object.assign(new Error("Enter a customer email address to send booking updates."), { statusCode: 400 });
+  }
+  return {
+    customerName, customerEmail: customerEmail || null,
+    customerPhone: normalizePhilippineMobileNumber(contact.phone),
+    customerUserId: contact.userId, notifyByEmail: body.notifyByEmail === true
+  };
+}
+
 async function createVendorGuestBooking({ tenant, location, user, body, operationKey }) {
   const v4 = require('./bookingSelectionServiceV4');
   const isV4 = body.selectionContractVersion === 4;
@@ -1384,15 +1416,10 @@ async function createVendorGuestBooking({ tenant, location, user, body, operatio
   }
   const serviceSlug = vendorServiceRepository.normalizeServiceSlug(body.serviceSlug);
   const scheduledStartAt = normalizeDateTime(body.scheduledStartAt);
-  const customerName = String(body.customerName || '').trim();
   const notes = String(body.notes || '').trim();
-  if (String(body.customerEmail || '').trim()) {
-    throw Object.assign(new Error('Guest email is not supported for phone bookings.'), { statusCode: 400 });
+  if (!serviceSlug || !scheduledStartAt) {
+    throw Object.assign(new Error('Service and appointment time are required.'), { statusCode: 400 });
   }
-  if (!serviceSlug || !customerName || !scheduledStartAt) {
-    throw Object.assign(new Error('Service, customer name and appointment time are required.'), { statusCode: 400 });
-  }
-  assertPublicTextFieldsAllowed({ 'Customer name': customerName, 'Booking notes': notes });
   const items = normalizeBookingBundleItems(body, serviceSlug);
   if (items[0]?.serviceSlug !== serviceSlug) {
     throw Object.assign(new Error('The selected service must be the first item in the booking bundle.'), { statusCode: 400 });
@@ -1424,16 +1451,17 @@ async function createVendorGuestBooking({ tenant, location, user, body, operatio
     if (scheduledStartAt.getTime() <= Date.now()) {
       throw Object.assign(new Error('scheduledStartAt must be a future date and time.'), { statusCode: 400 });
     }
+    const customer = await resolveVendorBookingCustomer(client, tenant._id, body);
+    assertPublicTextFieldsAllowed({ 'Customer name': customer.customerName, 'Booking notes': notes });
     await maintenance.assertNewIntake({ client });
     await entitlementAdmissionService.admit({ tenantId: tenant._id, featureKey: 'booking', client, lockPolicy: true });
     const { selection, quote, plan, paymentRequired } = await prepareVendorGuestPlan({ client, scope, tenant: lockedTenant,
       location: lockedLocation, items, isV4, body, executionMode, scheduledStartAt, v4 });
     const created = await bookingRepository.createBooking({
       tenantId: tenant._id, locationId: location._id, serviceId: plan.items[0].service._id,
-      customerUserId: null, customerName, customerEmail: null,
-      customerPhone: normalizePhilippineMobileNumber(body.customerPhone), bookingQuantity: plan.items[0].bookingQuantity,
+      ...customer, bookingQuantity: plan.items[0].bookingQuantity,
       executionMode, scheduledStartAt: scheduledStartAt.toISOString(), scheduledEndAt: plan.scheduledEndAt.toISOString(),
-      notes, notifyByEmail: false, notifyBySms: false, contactVerifiedAt: null, contactVerificationChannel: null,
+      notes, notifyBySms: false, contactVerifiedAt: null, contactVerificationChannel: null,
       ...(paymentRequired ? { pendingExpiresAt: getPendingBookingExpiration() } : {}),
       bundleItems: isV4 ? applyQuotedBundlePrices(snapshotBookingBundleItems(plan), quote) : snapshotVendorGuestLegacyItems(plan)
     }, { client });
@@ -1453,6 +1481,7 @@ async function createVendorGuestBooking({ tenant, location, user, body, operatio
       { client, requireUnarrived: true });
     await bookingResourceReservationService.assertBookingReservationCurrent({ client, booking: saved });
     await advanceBookingScope(client, saved);
+    if (saved.customerEmail) await vendorBookingEmail.enqueue(saved, { client });
     await v4.writeReceipt(client, scope, String(user._id), operationKey, hash, { booking: saved });
     return saved;
   });
@@ -1930,9 +1959,10 @@ function assertPendingBookingNotExpired(booking) {
   }
 }
 
-function guestAdvancePaymentUnverified(booking) {
-  return !booking.customerUserId && booking.serviceManualPaymentRequired
-    && !(booking.paymentStatus === "paid" && booking.paymentVerifiedAt);
+async function canSendVendorBookingUpdate(booking) {
+  if (!booking.customerEmail || booking.notifyByEmail === false) return false;
+  return !booking.customerUserId || Boolean(booking.contactVerifiedAt)
+    || vendorBookingCustomers.hasCurrentVerifiedEmail(booking.customerUserId, booking.customerEmail);
 }
 
 async function advanceBookingScope(client, booking) {
@@ -1955,7 +1985,7 @@ async function updateVendorBookingStatus({ tenant, bookingId, status, user, oper
     if(status==='canceled'&&booking.selectionContractVersion===4&&booking.queueTicketId)booking=await v4.detachUnstartedForStaffResolution(client,ledger,booking,'staff_cancelled_booking');
     assertCustomerBookingCancellable(booking);
     if (status === "confirmed") assertPendingBookingNotExpired(booking);
-    if (status === "confirmed" && (booking.paymentStatus === "pending" || guestAdvancePaymentUnverified(booking))) {
+    if (status === "confirmed" && booking.paymentStatus === "pending") {
       const error = new Error("Payment evidence must be verified before this booking can be confirmed.");
       error.statusCode = 409;
       throw error;
@@ -2081,7 +2111,7 @@ async function rejectVendorBookingPayment({ tenant, bookingId, user, reason }) {
   });
 
   const message = `${updated.tenantName}: Payment evidence for booking ${updated.reference} was rejected. ${paymentRejectionReason}`;
-  if (updated.customerEmail) {
+  if (await canSendVendorBookingUpdate(updated)) {
     await notificationService.sendEmail({
       to: updated.customerEmail,
       ...bookingEmail(updated, { subject: `${updated.tenantName}: booking payment rejected`, message }),
@@ -2170,7 +2200,7 @@ function assertCustomerBookingCancellable(booking) {
 
 async function notifyCustomerBookingCancellation(updated) {
   const message = `${updated.tenantName}: Your booking request ${updated.reference} was cancelled.`;
-  if (updated.customerEmail) {
+  if (await canSendVendorBookingUpdate(updated)) {
     await notificationService.sendEmail({
       to: updated.customerEmail,
       ...bookingEmail(updated, { subject: `${updated.tenantName}: booking cancelled`, message }),
@@ -2210,8 +2240,8 @@ async function rescheduleVendorBooking({ tenant, bookingId, user, scheduledStart
     throw error;
   }
   const updated = await withVendorBookingTransaction({ tenant, bookingId, user, validateUnarrived:false }, async ({ client, ledger, booking }) => {
-    if (booking.status === "pending" && guestAdvancePaymentUnverified(booking)) {
-      throw Object.assign(new Error("Verify the advance payment before rescheduling this guest booking."), { statusCode: 409 });
+    if (booking.status === "pending" && booking.paymentStatus === "pending" && !booking.contactVerifiedAt) {
+      throw Object.assign(new Error("Verify the advance payment before rescheduling this booking."), { statusCode: 409 });
     }
     if(booking.selectionContractVersion===4){
       const v4=require('./bookingSelectionServiceV4'),scope={tenantId:booking.tenantId,locationId:booking.locationId},hash=v4.commandHash('reschedule',{bookingId,scheduledStartAt:scheduledStartAt.toISOString()});
@@ -2448,7 +2478,7 @@ async function markVendorBookingNoShow({ tenant, location, bookingId, user }) {
   });
 
   const message = `${updated.tenantName}: Your booking request ${updated.reference} was cancelled as a no-show.`;
-  if (updated.customerEmail) {
+  if (await canSendVendorBookingUpdate(updated)) {
     await notificationService.sendEmail({
       to: updated.customerEmail,
       ...bookingEmail(updated, { subject: `${updated.tenantName}: booking no-show`, message }),

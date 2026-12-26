@@ -19,6 +19,7 @@ const vendorServiceRepository = require("../repositories/vendorServices");
 const locationServiceRepository = require("../repositories/locationServices");
 const vendorAvailabilityRepository = require("../repositories/vendorAvailability");
 const bookingRepository = require("../repositories/bookings");
+const vendorBookingCustomers = require("../repositories/vendorBookingCustomers");
 
 const platformRepository = require("../repositories/platform");
 const ratingRepository = require("../repositories/ratings");
@@ -786,6 +787,16 @@ router.post('/tenant/:tenantSlug/bookings/legacy-slots', asyncHandler(async (req
   res.setHeader('Cache-Control', 'no-store');
   res.json(await bookingService.evaluateComposedBookingSlots({ tenantSlug: tenant.slug, locationSlug: location.slug,
     date: req.body.date, items, executionMode: req.body.executionMode, requirePublicVendor: false }));
+}));
+
+router.post('/tenant/:tenantSlug/bookings/customer-search', asyncHandler(async (req, res) => {
+  const tenant = await getAuthorizedTenant(req.user, req.params.tenantSlug);
+  assertTenantPermission(req.user, tenant._id, 'tenant.booking.manage');
+  const query = typeof req.body?.query === 'string' ? req.body.query.trim() : '';
+  res.setHeader('Cache-Control', 'no-store');
+  if (query.length > 100) throw Object.assign(new Error('Search using up to 100 characters.'), { statusCode: 400 });
+  const records = query.length >= 2 ? await vendorBookingCustomers.search(tenant._id, query) : [];
+  res.json({ customers: records.map(({ userId, ...contact }) => ({ ...contact, registered: Boolean(userId) })) });
 }));
 
 router.post(
