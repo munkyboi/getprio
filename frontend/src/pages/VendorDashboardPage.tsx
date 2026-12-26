@@ -77,6 +77,7 @@ import { Separator as QueueSeparator } from "../vendor/components/ui/separator";
 import { DateRangePicker } from "../vendor/components/ui/date-range-picker";
 import { Input as QueueInput } from "../vendor/components/ui/input";
 import { TaskDialog, QueueConfirmation } from "../vendor/TaskDialog";
+import { ManualGuestBookingDialog } from "../vendor/booking/ManualGuestBookingDialog";
 import { WalkInDialog } from "../vendor/WalkInDialog";
 import { QueueRecoveryTable } from "../vendor/QueueRecoveryTable";
 import { QueueCounterPicker, QueueViewPicker, QueueCopyField, QueueEmptyState, LiveQueueIntake, LiveQueueSummary, CounterTickets } from "../vendor/LiveQueueWidgets";
@@ -2322,6 +2323,7 @@ function VendorDashboardContent() {
   const [history, setHistory] = useState<VendorHistoryResponse | null>(null);
   const [clients, setClients] = useState<VendorClientsResponse | null>(null);
   const [vendorBookings, setVendorBookings] = useState<VendorBookingSummary[]>([]);
+  const [manualBookingOpen, setManualBookingOpen] = useState(false);
   const knownBookingIdsRef = useRef<Set<string> | null>(null);
   const [bookingAlertIds, setBookingAlertIds] = useState<string[]>([]);
   const knownBookingAlertIdsRef = useRef<Set<string> | null>(null);
@@ -7866,6 +7868,22 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
     );
   }
 
+  function renderManualBookingButton() {
+    return canAdminBookings && token && selectedLocation
+      ? <OperationButton onClick={() => setManualBookingOpen(true)}>Add phone appointment</OperationButton>
+      : null;
+  }
+
+  function renderManualBookingDialog() {
+    if (!manualBookingOpen || !token || !selectedLocation) return null;
+    return <ManualGuestBookingDialog
+      key={`${selectedTenantSlug}:${selectedLocationSlug}`} token={token} tenantSlug={selectedTenantSlug}
+      locationSlug={selectedLocationSlug} locationId={selectedLocation.id} locationName={selectedLocation.name}
+      timezone={selectedLocation.timezone || platformDefaultTimezone} onClose={() => setManualBookingOpen(false)}
+      onCreated={() => { setManualBookingOpen(false); showSuccessNotification('Appointment created', 'The guest appointment is confirmed and unpaid.'); void reloadBookings(); void queryClient.invalidateQueries({ queryKey: ['vendor-booking-calendar', token, selectedTenantSlug, selectedLocationSlug] }); }}
+    />;
+  }
+
   function renderBookingsPage() {
     const pendingBookings = vendorBookings.filter(
       (booking) => booking.status === "pending",
@@ -7886,6 +7904,7 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
               </p>
             </div>
             <div className="request-card-actions">
+              {renderManualBookingButton()}
               <OperationButton onClick={reloadBookings} variant="outline">Refresh bookings</OperationButton>
             </div>
           </div>
@@ -8222,6 +8241,7 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
               ))}
           </div>
         </section>
+        {renderManualBookingDialog()}
       </OperationScope>
     );
   }

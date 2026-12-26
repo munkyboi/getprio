@@ -119,3 +119,34 @@ export function rejectBookingPayment(
     { method: "PATCH", token, body }
   );
 }
+
+export interface VendorGuestLegacyQuote {
+  contractVersion: 1;
+  executionMode: 'parallel' | 'sequential';
+  totalCents: number;
+  lines: Array<{ serviceSlug: string; bookingQuantity: number; amountCents: number; currency: string; scheduledStartAt: string; scheduledEndAt: string }>;
+}
+export type VendorGuestQuote = VendorGuestLegacyQuote | import('@shared/bookingSelectionV4').BookingResourcePriceQuoteV4;
+export type VendorGuestInput = {
+  locationSlug: string; serviceSlug: string; executionMode: 'parallel' | 'sequential';
+  bundleItems: Array<{ serviceSlug: string; bookingQuantity: number }>;
+  selectionContractVersion?: 4; catalogVersion?: string;
+  serviceSelections?: import('@shared/bookingSelectionV4').BookingServiceSelectionV4[];
+  scheduledStartAt?: string; date?: string; customerName?: string; customerPhone?: string;
+  reviewedQuote?: VendorGuestQuote; requestKey?: string;
+};
+const guestPath = (tenantSlug: string, suffix = '') => `/vendor/tenant/${encodeURIComponent(tenantSlug)}/bookings${suffix}`;
+export function getGuestResourceCatalog(token: string, tenantSlug: string, locationSlug: string) {
+  return apiRequest<import('@shared/bookingSelectionV4').BookingCatalogV4>(guestPath(tenantSlug, `/resource-catalog?locationSlug=${encodeURIComponent(locationSlug)}`), { token });
+}
+export function getGuestSlots(token: string, tenantSlug: string, body: VendorGuestInput, resourceMode: boolean) {
+  return apiRequest<BookingSlotsResponse, VendorGuestInput>(guestPath(tenantSlug, resourceMode ? '/resource-slots' : '/legacy-slots'), { token, method: 'POST', body });
+}
+export function getGuestQuote(token: string, tenantSlug: string, body: VendorGuestInput, resourceMode: boolean) {
+  return apiRequest<VendorGuestQuote, VendorGuestInput>(guestPath(tenantSlug, resourceMode ? '/resource-quote' : '/legacy-quote'), { token, method: 'POST', body });
+}
+export function createGuestBooking(token: string, tenantSlug: string, body: VendorGuestInput) {
+  return apiRequest<VendorBookingResponse, VendorGuestInput>(guestPath(tenantSlug), {
+    token, method: 'POST', body, headers: { 'Idempotency-Key': body.requestKey || '' }
+  });
+}

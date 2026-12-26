@@ -1,0 +1,13 @@
+.manual-guest-fields { display: grid; gap: 1rem; min-width: 0; }
+.manual-guest-fields > label, .manual-guest-fields fieldset { display: grid; gap: .5rem; min-width: 0; }
+.manual-guest-fields fieldset { border: 1px solid var(--border); border-radius: .6rem; padding: .75rem; }
+.manual-guest-fields fieldset label { min-height: 2.75rem; display: flex; align-items: center; gap: .5rem; }
+.manual-guest-fields select { min-height: 2.75rem; width: 100%; color: inherit; background: transparent; border: 1px solid var(--border); border-radius: .5rem; padding: .5rem; }
+.manual-guest-resources, .manual-guest-resource { display: grid; gap: .75rem; min-width: 0; }
+.manual-guest-resource { border: 1px solid var(--border); border-radius: .5rem; padding: .75rem; }
+.manual-guest-resource > label, .manual-guest-resource > div > label { display: grid; gap: .4rem; }
+.manual-guest-review { border: 1px solid var(--border); border-radius: .6rem; padding: 1rem; }
+.manual-guest-review p { margin: .5rem 0 0; }
+.manual-guest-error { color: var(--destructive); }
+.manual-guest-fields label:has(input[type="checkbox"]), .manual-guest-fields label:has(input[type="radio"]) { display: flex; align-items: center; gap: .5rem; }
+.manual-guest-fields input[type="checkbox"], .manual-guest-fields input[type="radio"] { width: 1.25rem; height: 1.25rem; flex: none; }
