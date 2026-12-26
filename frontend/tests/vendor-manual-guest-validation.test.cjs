@@ -1,0 +1,24 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const ts = require('typescript');
+const source = fs.readFileSync(path.join(__dirname, '../src/vendor/booking/manualGuestBookingValidation.ts'), 'utf8');
+const output = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
+const loaded = { exports: {} }; new Function('module', 'exports', output)(loaded, loaded.exports);
+const { completeSelection } = loaded.exports;
+const duration = { minCount: 1, maxCount: 5, stepCount: 2 };
+const service = { id: 's', resourceReady: true, assignment: 'named', quantityMax: 1, duration, resources: [{ id: 'one', enabled: true }], extras: [{ serviceId: 'e', required: false }] };
+const extra = { id: 'e', resourceReady: true, assignment: 'named', quantityMax: 2, duration, resources: [{ id: 'two', enabled: true }] };
+const catalog = { services: [service, extra] };
+const root = () => [{ serviceId: 's', resources: [{ resourceMemberId: 'one', quantity: 1, durationCount: 1, extras: [] }] }];
+test('guest resource selection rejects incomplete optional named extras and invalid duration counts', () => {
+  assert.equal(completeSelection(catalog, root(), false), true);
+  const missing = root(); missing[0].resources[0].extras.push({ serviceId: 'e', quantity: 1, durationCount: 1, resourceMemberIds: [] });
+  assert.equal(completeSelection(catalog, missing, false), false);
+  missing[0].resources[0].extras[0].resourceMemberIds = ['two'];
+  assert.equal(completeSelection(catalog, missing, false), true);
+  missing[0].resources[0].durationCount = 2;
+  assert.equal(completeSelection(catalog, missing, false), false);
+  assert.equal(completeSelection(catalog, root(), true), false);
+});
