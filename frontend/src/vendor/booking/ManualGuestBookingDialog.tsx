@@ -71,7 +71,7 @@ export function ManualGuestBookingDialog({ token, tenantSlug, locationSlug, loca
   const defaultDate = useRef(date);
   const dateEdited = useRef(false);
   useEffect(() => {
-    if (!dateEdited.current) { const current = today(); defaultDate.current = current; setDate(current); }
+    if (!dateEdited.current) { const current = dateInTimeZone(new Date(), timezone); defaultDate.current = current; setDate(current); }
   }, [timezone]);
   const [slots, setSlots] = useState<BookingSlotSummary[]>([]);
   const [slotsSearched, setSlotsSearched] = useState(false);
