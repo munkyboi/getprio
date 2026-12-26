@@ -150,7 +150,7 @@ export function ManualGuestBookingDialog({ token, tenantSlug, locationSlug, loca
         <label>Customer name<Input value={name} maxLength={200} onChange={event => setName(event.target.value)} disabled={locked} required /></label>
         <label>Phone number <span>(optional)</span><Input type="tel" autoComplete="tel" value={phone} maxLength={30} onChange={event => setPhone(event.target.value)} disabled={locked} /></label>
         <Button type="button" variant="outline" disabled={locked || !slot || !name.trim()} onClick={() => void review()}>Review price</Button>
-        {quote ? <div className="manual-guest-review" role="status"><strong>Confirmed appointment · unpaid</strong><p>{selectedServices.map(slug => services.find(service => service.slug === slug)?.name || slug).join(', ')}</p><p>{date} · {formatTime(slot)}</p><p>{new Intl.NumberFormat(undefined, { style: 'currency', currency: quote.contractVersion === 4 ? quote.currency : quote.lines[0]?.currency || 'PHP' }).format(quote.totalCents / 100)}</p><p>Guest contact details are not verified. No notification is sent automatically.</p></div> : null}
+        {quote ? <div className="manual-guest-review" role="status"><strong>Appointment to confirm · unpaid</strong><p>{selectedServices.map(slug => services.find(service => service.slug === slug)?.name || slug).join(', ')}</p><p>{date} · {formatTime(slot)}</p><p>{new Intl.NumberFormat(undefined, { style: 'currency', currency: quote.contractVersion === 4 ? quote.currency : quote.lines[0]?.currency || 'PHP' }).format(quote.totalCents / 100)}</p><p>Guest contact details are not verified. No notification is sent automatically.</p></div> : null}
       </> : null}
     </div>
   </TaskDialog>;
