@@ -1,3 +1,4 @@
+import "../vendor/historyClientsLayout.css";
 import {WorkflowQueuePanel} from "../vendor/WorkflowQueuePanel";
 import {QueueTypeSettings} from "../vendor/QueueTypeSettings";
 import {getQueueType,saveQueueType} from "../api/queueTypes";
@@ -8485,7 +8486,7 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
     return (
       <OperationScope busy={Boolean(busyAction)}>
         <OperationPanel>
-          <div className="ops-stack">
+          <div className="ops-stack history-clients-layout">
             <div className="ops-row ops-between">
               <div>
                 <p className="vendor-eyebrow">Clients</p>
@@ -8634,7 +8635,7 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
     return (
       <OperationScope busy={Boolean(busyAction)}>
         <OperationPanel>
-          <div className="ops-stack">
+          <div className="ops-stack history-clients-layout">
             <div className="ops-row ops-between">
               <div>
                 <p className="vendor-eyebrow">History</p>

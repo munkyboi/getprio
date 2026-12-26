@@ -1,0 +1,6 @@
+/* Vendor omits preflight: contain full-width controls and empty states. */
+.history-clients-layout [data-slot="field"] [data-slot="input"],
+.history-clients-layout [data-slot="field"] [data-slot="select-trigger"],
+.history-clients-layout [data-slot="empty"] {
+  box-sizing: border-box;
+}
