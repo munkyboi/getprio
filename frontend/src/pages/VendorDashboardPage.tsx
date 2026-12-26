@@ -7905,7 +7905,7 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
               </p>
             </div>
             <div className="request-card-actions">
-              <ToggleGroup value={[bookingView]} onValueChange={values => { if (values[0] === "table" || values[0] === "calendar") { setBookingView(values[0]); replaceBookingViewRoute(values[0], bookingCalendarView, bookingCalendarDate); } }} aria-label="Booking display">
+              <ToggleGroup variant="workspace" spacing={1} value={[bookingView]} onValueChange={values => { if (values[0] === "table" || values[0] === "calendar") { setBookingView(values[0]); replaceBookingViewRoute(values[0], bookingCalendarView, bookingCalendarDate); } }} aria-label="Booking display">
                 <ToggleGroupItem value="table">Table</ToggleGroupItem>
                 <ToggleGroupItem value="calendar">Calendar</ToggleGroupItem>
               </ToggleGroup>
