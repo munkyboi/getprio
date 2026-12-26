@@ -18,7 +18,7 @@ export function BookingCustomerPicker({ token, tenantSlug, name, selected, disab
   }, [name, selected, token, tenantSlug]);
   const keys = matches.map(item => `${item.source}:${item.id}`);
   return <div><label htmlFor={id}>Customer name</label>
-    <Combobox items={keys} value={selected ? `${selected.source}:${selected.id}` : null} inputValue={name} disabled={disabled} itemToStringLabel={(key: string) => matches.find(item => `${item.source}:${item.id}` === key)?.name || selected?.name || key}
+    <Combobox items={keys} filter={null} value={selected ? `${selected.source}:${selected.id}` : null} inputValue={name} disabled={disabled} itemToStringLabel={(key: string) => matches.find(item => `${item.source}:${item.id}` === key)?.name || selected?.name || key}
       onInputValueChange={(value, details) => { if (details.reason === 'input-change') { onSelect(null); onName(value); } }}
       onValueChange={key => { const match = matches.find(item => `${item.source}:${item.id}` === key); if (match) { onSelect(match); onName(match.name); } else if (!key) onSelect(null); }}>
       <ComboboxInput id={id} disabled={disabled} placeholder="Search customers or enter a guest name" />
