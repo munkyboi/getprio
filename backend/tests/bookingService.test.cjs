@@ -115,6 +115,11 @@ function buildBookingService({
   expirePendingBookings = async () => [],
   listPendingBookingExpiryScopes = async () => [],
   createBooking = async () => ({ _id: "booking-1", reference: "BKG-TEST", customerEmail: "customer@example.com", notifyBySms: false }),
+  uploadPaymentProof = async ({ booking, body, fileBuffer }) => ({
+    bookingId: booking._id,
+    proof: body,
+    fileBufferLength: fileBuffer.length
+  }),
   findBookingById = async () => null,
   findBookingByIdForUpdate = findBookingById,
   listBookingsForCheckInReminder,
@@ -257,11 +262,7 @@ function buildBookingService({
         bookingId: booking._id,
         proof: body
       }),
-      uploadBinary: async ({ booking, body, fileBuffer }) => ({
-        bookingId: booking._id,
-        proof: body,
-        fileBufferLength: fileBuffer.length
-      }),
+      uploadBinary: uploadPaymentProof,
       createViewAccess: async ({ booking }) => ({
         bookingId: booking._id,
         objectKey: `payment-proofs/tenants/${booking.tenantId}/bookings/${booking._id}/proof.png`
@@ -2838,20 +2839,131 @@ test('vendor guest creation rejects a location from a different tenant under the
   assert.equal(created, false);
 });
 
-test('vendor guest creation rejects a V4 service requiring verified advance payment', async (t) => {
+test('legacy guest booking with an advance-payment service bundle stays pending', async (t) => {
   const v4 = require('../src/services/bookingSelectionServiceV4');
+  const reservations = require('../src/services/bookingResourceReservationService');
+  const admission = require('../src/services/resourceBookingPriceAdmission');
+  const paymentLocation = {
+    ...location, paymentQrActive: true, paymentMethodLabel: 'GCash',
+    paymentAccountDisplayName: 'Demo', paymentQrImageUrl: '/qr.png'
+  };
+  t.mock.method(v4, 'enabled', () => false);
+  t.mock.method(v4, 'readReceipt', async () => null);
+  t.mock.method(v4, 'writeReceipt', async () => {});
+  t.mock.method(admission, 'assertLegacyAllowed', async () => {});
+  t.mock.method(reservations, 'reserveCreatedBooking', async () => {});
+  t.mock.method(reservations, 'assertBookingReservationCurrent', async () => {});
+  let saved;
+  const bookingService = buildBookingService({
+    locationOverride: paymentLocation,
+    serviceOverride: { manualPaymentRequired: true },
+    servicesBySlug: { massage: { ...service, _id: 'service-2', slug: 'massage', manualPaymentRequired: true } },
+    availability: { blocks: [{ _id: 'all', serviceId: null, weekday: 1, startsAt: '09:00', endsAt: '12:00', capacity: 2, isActive: true }], exceptions: [] },
+    createBooking: async data => { saved = { ...data, _id: 'booking-1', status: 'pending' }; return saved; },
+    updateBooking: async (_id, data) => (saved = { ...saved, ...data })
+  });
+  const body = {
+    serviceSlug: 'consultation', scheduledStartAt: '2026-07-06T01:00:00.000Z',
+    customerName: 'Guest', bundleItems: [{ serviceSlug: 'consultation' }, { serviceSlug: 'massage' }]
+  };
+  const reviewedQuote = await bookingService.quoteVendorGuestBooking({ tenant, location: paymentLocation, body });
+  assert.equal(reviewedQuote.paymentRequired, true);
+  assert.equal(reviewedQuote.lines.length, 2);
+  const booking = await bookingService.createVendorGuestBooking({
+    tenant, location: paymentLocation, user: { _id: 'user-1' }, operationKey: 'guest-with-deposit',
+    body: { ...body, reviewedQuote }
+  });
+  assert.equal(booking.status, 'pending');
+  assert.equal(booking.paymentStatus, 'pending');
+});
+
+test('vendor guest creation persists advance-payment V4 selections pending without confirming', async (t) => {
+  const v4 = require('../src/services/bookingSelectionServiceV4');
+  const reservations = require('../src/services/bookingResourceReservationService');
+  const price = { contractVersion: 4, totalCents: 200, lines: [{ serviceId: 'service-1', amountCents: 200 }] };
+  const paymentLocation = {
+    ...location, paymentQrActive: true, paymentMethodLabel: 'GCash',
+    paymentAccountDisplayName: 'Demo', paymentQrImageUrl: '/qr.png'
+  };
   t.mock.method(v4, 'assertEnabled', () => {});
   t.mock.method(v4, 'assertReady', async () => {});
   t.mock.method(v4, 'readReceipt', async () => null);
-  t.mock.method(v4, 'capturePlan', async () => ({ paymentRequired: true }));
-  t.mock.method(v4, 'quote', async () => ({}));
-  let created = false;
-  const bookingService = buildBookingService({ createBooking: async () => { created = true; } });
-  await assert.rejects(bookingService.createVendorGuestBooking({
-    tenant, location, user: { _id: 'user-1' }, operationKey: 'phone-payment',
-    body: { selectionContractVersion: 4, serviceSlug: 'consultation', scheduledStartAt: '2026-07-06T01:00:00.000Z', customerName: 'Guest' }
-  }), { statusCode: 409, code: 'BOOKING_PAYMENT_VERIFICATION_REQUIRED' });
-  assert.equal(created, false);
+  t.mock.method(v4, 'capturePlan', async () => ({
+    paymentRequired: true,
+    captured: {
+      serviceSelections: [{ serviceId: 'service-1', serviceSelectionId: 'root' }],
+      items: [{ serviceSelectionId: 'root', selectionKind: 'resource', durationMinutes: 60 }]
+    }
+  }));
+  t.mock.method(v4, 'quote', async () => price);
+  t.mock.method(v4, 'persist', async (_client, _booking, selection) => assert.equal(selection.paymentRequired, true));
+  t.mock.method(v4, 'confirm', async () => assert.fail('Unpaid booking was confirmed.'));
+  t.mock.method(v4, 'writeReceipt', async (_client, _scope, _actor, _key, _hash, result) => assert.equal(result.booking.status, 'pending'));
+  t.mock.method(reservations, 'assertBookingReservationCurrent', async () => {});
+  let pending;
+  const bookingService = buildBookingService({
+    locationOverride: paymentLocation,
+    createBooking: async data => { pending = { ...data, _id: 'booking-1', status: 'pending' }; return pending; },
+    updateBooking: async (_id, data) => ({ ...pending, ...data })
+  });
+  const body = { selectionContractVersion: 4, serviceSlug: 'consultation', scheduledStartAt: '2026-07-06T01:00:00.000Z', customerName: 'Guest' };
+  const scope = { tenantId: tenant._id, locationId: location._id };
+  await assert.rejects(bookingService.quoteVendorGuestResourceBooking({ scope, location, body }), { statusCode: 409 });
+  const reviewedQuote = await bookingService.quoteVendorGuestResourceBooking({ scope, location: paymentLocation, body });
+  assert.deepEqual(reviewedQuote, { ...price, paymentRequired: true });
+  const booking = await bookingService.createVendorGuestBooking({
+    tenant, location: paymentLocation, user: { _id: 'user-1' }, operationKey: 'phone-payment',
+    body: { ...body, reviewedQuote }
+  });
+  assert.equal(booking.status, 'pending');
+  assert.equal(booking.paymentStatus, 'pending');
+  assert.equal(booking.pendingExpiresAt, '2026-07-05T00:15:00.000Z');
+});
+
+test('vendor guest proof attachment preserves pending status and uses server upload metadata', async (t) => {
+  const reservations = require('../src/services/bookingResourceReservationService');
+  t.mock.method(reservations, 'assertBookingReservationCurrent', async () => {});
+  const objectKey = 'payment-proofs/tenants/tenant-1/bookings/booking-1/proof.png';
+  let current = {
+    _id: 'booking-1', tenantId: tenant._id, locationId: location._id, status: 'pending',
+    customerUserId: null, serviceManualPaymentRequired: true, paymentStatus: 'pending',
+    pendingExpiresAt: '2026-07-05T00:15:00.000Z'
+  };
+  let uploads = 0;
+  const bookingService = buildBookingService({
+    findBookingById: async () => current,
+    updateBooking: async (_id, data) => (current = { ...current, ...data }),
+    uploadPaymentProof: async ({ vendorGuest, fileBuffer }) => {
+      uploads++;
+      assert.equal(vendorGuest, true);
+      return { proof: { objectKey, fileName: 'stored.png', sizeBytes: fileBuffer.length, contentType: 'image/png' } };
+    }
+  });
+  const scope = { tenant, user: { _id: 'user-1' }, bookingId: current._id };
+  const input = {
+    ...scope, body: { paymentReference: '  verified-by-bank-123  ', objectKey: 'client-supplied' },
+    fileBuffer: Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])
+  };
+  await assert.rejects(bookingService.updateVendorBookingStatus({ ...scope, status: 'confirmed' }), { statusCode: 409 });
+  await assert.rejects(bookingService.rescheduleVendorBooking({ ...scope, scheduledStartAt: '2026-07-06T01:00:00.000Z' }), { statusCode: 409 });
+  current.customerUserId = 'customer-1';
+  await assert.rejects(bookingService.attachVendorGuestPaymentProof(input), { statusCode: 409 });
+  current.customerUserId = null;
+  current.pendingExpiresAt = '2026-07-04T00:15:00.000Z';
+  await assert.rejects(bookingService.attachVendorGuestPaymentProof(input), { statusCode: 409 });
+  current.pendingExpiresAt = '2026-07-05T00:15:00.000Z';
+  const attached = await bookingService.attachVendorGuestPaymentProof(input);
+  assert.equal(attached.paymentProofObjectKey, objectKey);
+  assert.equal(attached.paymentReference, 'verified-by-bank-123');
+  assert.equal(attached.paymentStatus, 'pending');
+  assert.equal(attached.status, 'pending');
+  await assert.rejects(bookingService.attachVendorGuestPaymentProof(input), { statusCode: 409 });
+  assert.equal(uploads, 1);
+  const verified = await bookingService.verifyVendorBookingPayment(scope);
+  assert.equal(verified.paymentStatus, 'paid');
+  assert.equal(verified.status, 'pending');
+  const confirmed = await bookingService.updateVendorBookingStatus({ ...scope, status: 'confirmed' });
+  assert.equal(confirmed.status, 'confirmed');
 });
 
 test('vendor guest creation denies staff without booking management permission', async () => {

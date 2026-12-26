@@ -766,9 +766,9 @@ router.post('/tenant/:tenantSlug/bookings/resource-slots', asyncHandler(async (r
 router.post('/tenant/:tenantSlug/bookings/resource-quote', asyncHandler(async (req, res) => {
   const v4 = require('../services/bookingSelectionServiceV4');
   v4.assertEnabled();
-  const { scope } = await vendorBookingResourceScope(req, req.body.locationSlug);
+  const { scope, location } = await vendorBookingResourceScope(req, req.body.locationSlug);
   res.setHeader('Cache-Control', 'no-store');
-  res.json(await v4.quote(require('../config/db').pool, scope, req.body));
+  res.json(await bookingService.quoteVendorGuestResourceBooking({ scope, location, body: req.body }));
 }));
 
 router.post('/tenant/:tenantSlug/bookings/legacy-quote', asyncHandler(async (req, res) => {
@@ -918,6 +918,34 @@ router.get(
       })
     );
   })
+);
+
+router.post(
+  "/tenant/:tenantSlug/bookings/:bookingId/payment-proof",
+  express.raw({ type: ["image/jpeg", "image/png", "image/webp"], limit: "8mb" }),
+  asyncHandler((req, res) =>
+    handleBookingMutation({
+      req,
+      res,
+      getAuthorizedTenant,
+      assertTenantPermission,
+      getLocationForTenant,
+      bookingService,
+      publishSnapshot,
+      permission: "tenant.booking.manage",
+      action: ({ tenant }) => bookingService.attachVendorGuestPaymentProof({
+        tenant,
+        user: req.user,
+        bookingId: req.params.bookingId,
+        body: {
+          fileName: normalizeRequestText(req.query.fileName) || "payment-proof",
+          contentType: normalizeRequestText(req.get("Content-Type")),
+          paymentReference: normalizeRequestText(req.get("X-Booking-Payment-Reference"))
+        },
+        fileBuffer: req.body
+      })
+    })
+  )
 );
 
 router.patch(

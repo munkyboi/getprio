@@ -580,6 +580,7 @@ function defaultStorage() {
   return instance;
 }
 module.exports = {
+  matchesSignature,
   localImageStorageEnabled,
   localVendorMediaStorageConfiguration,
   localCustomerProofReadConfiguration,

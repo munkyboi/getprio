@@ -1303,7 +1303,8 @@ function vendorGuestLegacyQuote(plan) {
     || !Number.isSafeInteger(totalCents) || new Set(lines.map(line => line.currency)).size !== 1) {
     throw Object.assign(new Error('The booking price is unavailable. Review your choices.'), { statusCode: 409, code: 'BOOKING_PRICE_UNAVAILABLE' });
   }
-  return { contractVersion: 1, executionMode: plan.executionMode, totalCents, lines };
+  const paymentRequired = plan.items.some(item => item.service.manualPaymentRequired);
+  return { contractVersion: 1, executionMode: plan.executionMode, totalCents, lines, ...(paymentRequired ? { paymentRequired } : {}) };
 }
 
 async function quoteVendorGuestBooking({ tenant, location, body }) {
@@ -1326,10 +1327,17 @@ async function quoteVendorGuestBooking({ tenant, location, body }) {
     }
   }
   const plan = await loadComposedBookingPlan({ tenant, location, items, executionMode: body.executionMode });
-  if (plan.items.some(item => item.service.manualPaymentRequired)) {
-    throw Object.assign(new Error('This service requires verified payment before it can be confirmed.'), { statusCode: 409, code: 'BOOKING_PAYMENT_VERIFICATION_REQUIRED' });
-  }
-  return vendorGuestLegacyQuote(materializeComposedPlanAt({ plan, scheduledStartAt }));
+  const quote = vendorGuestLegacyQuote(materializeComposedPlanAt({ plan, scheduledStartAt }));
+  assertManualPaymentDestinationAvailable({ service: { manualPaymentRequired: quote.paymentRequired }, location });
+  return quote;
+}
+
+async function quoteVendorGuestResourceBooking({ scope, location, body }) {
+  const v4 = require('./bookingSelectionServiceV4');
+  const selection = await v4.capturePlan(db.pool, scope, body);
+  assertManualPaymentDestinationAvailable({ service: { manualPaymentRequired: selection.paymentRequired }, location });
+  const quote = await v4.quote(db.pool, scope, body);
+  return selection.paymentRequired ? { ...quote, paymentRequired: true } : quote;
 }
 
 async function assertVendorGuestReadiness({ client, scope, items, isV4, v4 }) {
@@ -1354,10 +1362,9 @@ async function prepareVendorGuestPlan({ client, scope, tenant, location, items, 
   const selection = isV4 ? await v4.capturePlan(client, scope, body) : null;
   const quote = isV4 ? await v4.quote(client, scope, body) : null;
   const composed = await loadComposedBookingPlan({ tenant, location, items, executionMode, client, resourceSelectionV4: isV4 });
-  if (selection?.paymentRequired || composed.items.some(item => item.service.manualPaymentRequired)) {
-    throw Object.assign(new Error('This service requires verified payment before it can be confirmed.'), { statusCode: 409, code: 'BOOKING_PAYMENT_VERIFICATION_REQUIRED' });
-  }
-  if (isV4) assertVendorGuestReviewedQuote(v4, quote, body.reviewedQuote);
+  const paymentRequired = isV4 ? selection.paymentRequired : composed.items.some(item => item.service.manualPaymentRequired);
+  assertManualPaymentDestinationAvailable({ service: { manualPaymentRequired: paymentRequired }, location });
+  if (isV4) assertVendorGuestReviewedQuote(v4, paymentRequired ? { ...quote, paymentRequired } : quote, body.reviewedQuote);
   const plan = materializeComposedPlanAt({ plan: selection ? applySelectionDurations(composed, selection) : composed, scheduledStartAt });
   if (!isV4) assertVendorGuestReviewedQuote(v4, vendorGuestLegacyQuote(plan), body.reviewedQuote);
   if (!isV4) {
@@ -1365,7 +1372,7 @@ async function prepareVendorGuestPlan({ client, scope, tenant, location, items, 
     const decision = await evaluateComposedPlanAvailability({ tenant, location, availability, plan, client });
     if (!decision.available) throw Object.assign(new Error(decision.message || 'This slot is no longer available.'), { statusCode: 409 });
   }
-  return { selection, quote, plan };
+  return { selection, quote, plan, paymentRequired };
 }
 
 async function createVendorGuestBooking({ tenant, location, user, body, operationKey }) {
@@ -1419,7 +1426,7 @@ async function createVendorGuestBooking({ tenant, location, user, body, operatio
     }
     await maintenance.assertNewIntake({ client });
     await entitlementAdmissionService.admit({ tenantId: tenant._id, featureKey: 'booking', client, lockPolicy: true });
-    const { selection, quote, plan } = await prepareVendorGuestPlan({ client, scope, tenant: lockedTenant,
+    const { selection, quote, plan, paymentRequired } = await prepareVendorGuestPlan({ client, scope, tenant: lockedTenant,
       location: lockedLocation, items, isV4, body, executionMode, scheduledStartAt, v4 });
     const created = await bookingRepository.createBooking({
       tenantId: tenant._id, locationId: location._id, serviceId: plan.items[0].service._id,
@@ -1427,6 +1434,7 @@ async function createVendorGuestBooking({ tenant, location, user, body, operatio
       customerPhone: normalizePhilippineMobileNumber(body.customerPhone), bookingQuantity: plan.items[0].bookingQuantity,
       executionMode, scheduledStartAt: scheduledStartAt.toISOString(), scheduledEndAt: plan.scheduledEndAt.toISOString(),
       notes, notifyByEmail: false, notifyBySms: false, contactVerifiedAt: null, contactVerificationChannel: null,
+      ...(paymentRequired ? { pendingExpiresAt: getPendingBookingExpiration() } : {}),
       bundleItems: isV4 ? applyQuotedBundlePrices(snapshotBookingBundleItems(plan), quote) : snapshotVendorGuestLegacyItems(plan)
     }, { client });
     await allowanceService.consumeAllowance({ tenantId: tenant._id, resourceKey: 'serviceBookings', units: 1,
@@ -1437,14 +1445,16 @@ async function createVendorGuestBooking({ tenant, location, user, body, operatio
       await v4.persist(client, created, selection, String(user._id));
       created.selectionContractVersion = 4;
       created.selectionRevision = '1';
-      created.serviceManualPaymentRequired = false;
-      await v4.confirm(client, created);
+      created.serviceManualPaymentRequired = paymentRequired;
+      if (!paymentRequired) await v4.confirm(client, created);
     } else await bookingResourceReservationService.reserveCreatedBooking({ client, ledger, booking: created });
-    const confirmed = await bookingRepository.updateBooking(created._id, { status: 'confirmed' }, { client, requireUnarrived: true });
-    await bookingResourceReservationService.assertBookingReservationCurrent({ client, booking: confirmed });
-    await advanceBookingScope(client, confirmed);
-    await v4.writeReceipt(client, scope, String(user._id), operationKey, hash, { booking: confirmed });
-    return confirmed;
+    const saved = await bookingRepository.updateBooking(created._id,
+      paymentRequired ? { paymentStatus: 'pending' } : { status: 'confirmed' },
+      { client, requireUnarrived: true });
+    await bookingResourceReservationService.assertBookingReservationCurrent({ client, booking: saved });
+    await advanceBookingScope(client, saved);
+    await v4.writeReceipt(client, scope, String(user._id), operationKey, hash, { booking: saved });
+    return saved;
   });
   if (booking._manualReplay) { delete booking._manualReplay; return booking; }
   await publishBookingSnapshot(lockedTenant, lockedLocation);
@@ -1790,6 +1800,33 @@ async function uploadCustomerPaymentProofDirect({ user, bookingId, body, fileBuf
   });
 }
 
+async function attachVendorGuestPaymentProof({ tenant, user, bookingId, body, fileBuffer }) {
+  const paymentReference = String(body.paymentReference || "").trim();
+  if (!paymentReference || paymentReference.length > 200) {
+    throw Object.assign(new Error("Enter a payment reference of up to 200 characters."), { statusCode: 400 });
+  }
+  return withVendorBookingTransaction({ tenant, user, bookingId }, async ({ client, booking }) => {
+    if (booking.customerUserId || booking.status !== "pending" || booking.paymentStatus !== "pending") {
+      throw Object.assign(new Error("Only guest bookings awaiting advance payment can receive proof here."), { statusCode: 409 });
+    }
+    assertBookingCanAcceptPaymentProof(booking);
+    assertPendingBookingNotExpired(booking);
+    await bookingResourceReservationService.assertBookingReservationCurrent({ client, booking });
+    const { proof } = await paymentProofStorageService.uploadBinary({ booking, body, fileBuffer, vendorGuest: true });
+    assertPendingBookingNotExpired(booking);
+    const updated = await bookingRepository.updateBooking(booking._id, {
+      paymentReference,
+      paymentProofObjectKey: paymentProofStorageService.assertObjectKeyBelongsToBooking(booking, proof.objectKey),
+      paymentProofFileName: proof.fileName,
+      paymentProofContentType: proof.contentType,
+      paymentProofSizeBytes: proof.sizeBytes,
+      paymentProofUploadedAt: new Date().toISOString()
+    }, { client, requireUnarrived: true });
+    await advanceBookingScope(client, updated);
+    return updated;
+  });
+}
+
 async function submitCustomerPaymentProof({ user, bookingId, body }) {
   const paymentReference = String(body.paymentReference || "").trim();
   if (!paymentReference) {
@@ -1893,6 +1930,11 @@ function assertPendingBookingNotExpired(booking) {
   }
 }
 
+function guestAdvancePaymentUnverified(booking) {
+  return !booking.customerUserId && booking.serviceManualPaymentRequired
+    && !(booking.paymentStatus === "paid" && booking.paymentVerifiedAt);
+}
+
 async function advanceBookingScope(client, booking) {
   await client.query(`UPDATE resource_ledger_scopes SET revision=revision+1
     WHERE tenant_id=$1 AND location_id=$2`, [booking.tenantId, booking.locationId]);
@@ -1913,7 +1955,7 @@ async function updateVendorBookingStatus({ tenant, bookingId, status, user, oper
     if(status==='canceled'&&booking.selectionContractVersion===4&&booking.queueTicketId)booking=await v4.detachUnstartedForStaffResolution(client,ledger,booking,'staff_cancelled_booking');
     assertCustomerBookingCancellable(booking);
     if (status === "confirmed") assertPendingBookingNotExpired(booking);
-    if (status === "confirmed" && booking.paymentStatus === "pending") {
+    if (status === "confirmed" && (booking.paymentStatus === "pending" || guestAdvancePaymentUnverified(booking))) {
       const error = new Error("Payment evidence must be verified before this booking can be confirmed.");
       error.statusCode = 409;
       throw error;
@@ -2168,6 +2210,9 @@ async function rescheduleVendorBooking({ tenant, bookingId, user, scheduledStart
     throw error;
   }
   const updated = await withVendorBookingTransaction({ tenant, bookingId, user, validateUnarrived:false }, async ({ client, ledger, booking }) => {
+    if (booking.status === "pending" && guestAdvancePaymentUnverified(booking)) {
+      throw Object.assign(new Error("Verify the advance payment before rescheduling this guest booking."), { statusCode: 409 });
+    }
     if(booking.selectionContractVersion===4){
       const v4=require('./bookingSelectionServiceV4'),scope={tenantId:booking.tenantId,locationId:booking.locationId},hash=v4.commandHash('reschedule',{bookingId,scheduledStartAt:scheduledStartAt.toISOString()});
       const replay=await v4.readReceipt(client,scope,String(user._id),operationKey,hash);if(replay)return replay.booking;
@@ -2444,10 +2489,12 @@ module.exports = {
   createCustomerBooking,
   createVendorGuestBooking,
   quoteVendorGuestBooking,
+  quoteVendorGuestResourceBooking,
   createCustomerPaymentProofAccess,
   createCustomerPaymentProofUpload,
   uploadCustomerPaymentProofDirect,
   createVendorPaymentProofAccess,
+  attachVendorGuestPaymentProof,
   expirePendingBookingsForCustomer,
   expirePendingBookingsForTenant,
   expirePendingBookingsForLocation,
