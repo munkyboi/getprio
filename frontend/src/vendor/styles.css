@@ -331,6 +331,7 @@
   .booking-scroll-area .ops-data-table td:nth-child(6) { max-width: none; width: 1%; }
   .booking-scroll-area .ops-status-chips [data-slot=badge] { white-space: nowrap; }
   .booking-scroll-area .ops-data-table td:nth-child(6) .ops-row { flex-wrap: nowrap; }
+  .booking-scroll-area .ops-data-table td[data-label="Actions"] > .ops-row { width: max-content; }
 }
 
 @media (max-width: 48em) {
