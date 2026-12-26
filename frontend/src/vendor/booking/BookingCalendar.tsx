@@ -52,8 +52,10 @@ export function BookingCalendar({ token, tenantSlug, locationSlug, timeZone, sea
   const calendarRef = useRef<HTMLElement>(null);
   const surfaceRef = useRef<HTMLDivElement>(null);
   const popupRef = useRef<HTMLElement | null>(null);
+  const popupTriggerRef = useRef<HTMLButtonElement | null>(null);
   const popupOrigin = useRef<{ week: number; column: number } | null>(null);
   const restorePopupFocus = useRef(false);
+  const dismissPopup = () => { restorePopupFocus.current = true; setCalendarGeneration(value => value + 1); };
   const syncPopupTheme = useCallback(() => {
     const calendar = calendarRef.current, popup = popupRef.current;
     if (!calendar || !popup?.isConnected) return;
@@ -119,12 +121,16 @@ export function BookingCalendar({ token, tenantSlug, locationSlug, timeZone, sea
     {range && query.isPending ? <p role="status">Loading bookings…</p> : null}
     {range && query.isError ? <div role="alert"><p>Could not load all bookings for this calendar. Try again.</p><Button type="button" variant="outline" onClick={() => void query.refetch()}>Retry calendar</Button></div> : null}
     <p className="booking-calendar-scroll-hint ops-muted">Scroll horizontally to see the full calendar.</p>
-    <div ref={surfaceRef} className="booking-calendar-surface" role="region" aria-label="Calendar schedule" tabIndex={0} aria-busy={query.isFetching} onClickCapture={event => {
+    <div ref={surfaceRef} className="booking-calendar-surface" role="region" aria-label="Calendar schedule" tabIndex={0} aria-busy={query.isFetching} onKeyDownCapture={event => {
+      if (event.key === "Escape" && event.target === popupTriggerRef.current && popupRef.current?.isConnected) {
+        event.preventDefault(); event.stopPropagation(); dismissPopup();
+      }
+    }} onClickCapture={event => {
       const trigger = event.target instanceof Element ? event.target.closest<HTMLButtonElement>(".rbc-show-more") : null;
       const row = trigger?.closest(".rbc-month-row");
       const week = row && surfaceRef.current ? Array.from(surfaceRef.current.querySelectorAll(".rbc-month-row")).indexOf(row) : -1;
       const column = row && trigger ? showMoreColumn(row, trigger) : null;
-      if (trigger) popupOrigin.current = week >= 0 && column !== null ? { week, column } : null;
+      if (trigger) { popupTriggerRef.current = trigger; popupOrigin.current = week >= 0 && column !== null ? { week, column } : null; }
     }}>
       <ShadcnBigCalendar<BookingEvent> key={calendarGeneration} localizer={localizer} events={range && query.isSuccess ? events : []} date={renderedDate} view={transitionWeek ? Views.AGENDA : view} views={[Views.MONTH, Views.WEEK, Views.DAY, Views.AGENDA]} length={transitionWeek ? 6 : 30} formats={formats}
         onNavigate={(next, _view, action) => { const actual = transitionWeek && (action === "PREV" || action === "NEXT") ? moment(date).tz(timeZone).add(action === "PREV" ? -1 : 1, "week").toDate() : next; setDate(actual); onCalendarStateChange?.(view, dateInTimeZone(actual, timeZone)); }}
@@ -140,7 +146,7 @@ export function BookingCalendar({ token, tenantSlug, locationSlug, timeZone, sea
             },
             onKeyDown: e => {
               if (e.key === "Escape" && e.currentTarget.closest(".rbc-overlay[data-booking-calendar-popup]")) {
-                e.preventDefault(); e.stopPropagation(); restorePopupFocus.current = true; setCalendarGeneration(value => value + 1);
+                e.preventDefault(); e.stopPropagation(); dismissPopup();
               } else if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onOpen(event.booking.id); }
             },
           }) : null; },
