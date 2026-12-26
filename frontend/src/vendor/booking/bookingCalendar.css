@@ -50,3 +50,7 @@
   .booking-calendar-surface .rbc-agenda-view .rbc-agenda-table .rbc-agenda-date-cell,
   .booking-calendar-surface .rbc-agenda-view .rbc-agenda-table .rbc-agenda-time-cell { width: 1%; }
 }
+/* React Big Calendar measures a dummy month row before deciding how many events fit. */
+.booking-calendar-surface .rbc-month-row:not([role]) .rbc-row-content > .rbc-row:last-child { min-height: 44px; }
+.booking-calendar-surface .rbc-month-row .rbc-show-more { min-height: 44px; border: 0; }
+.booking-calendar-surface .rbc-month-row .rbc-show-more:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
