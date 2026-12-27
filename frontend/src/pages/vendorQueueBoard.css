@@ -44,6 +44,7 @@
   grid-template-columns: minmax(0, 1fr);
   min-width: 0;
   max-width: 100%;
+  padding: 4px 0;
 }
 .vendor-queue-board .public-board-tv-clock-details time {
   font-size: clamp(24px, 2.5vw, 36px);
@@ -69,11 +70,11 @@
   box-shadow: none;
 }
 .vendor-queue-board .public-board-tv-header {
-  padding: 12px 0 24px;
+  padding: 8px 0 12px;
   border-bottom: 1px solid var(--public-board-border);
 }
 .vendor-queue-board .public-board-tv-main {
-  grid-template-columns: minmax(0, 42%) minmax(0, 1fr);
+  grid-template-columns: minmax(320px, 34%) minmax(0, 1fr);
   gap: 0;
 }
 .vendor-queue-board .public-board-tv-left {
@@ -177,9 +178,9 @@
   border-radius: 0;
 }
 
-.vendor-queue-board .public-board-tv-logo.withImage {
-  width: 86px;
-  height: 86px;
+.vendor-queue-board .public-board-tv-logo {
+  width: 64px;
+  height: 64px;
   max-width: 100%;
 }
 .vendor-queue-board :is(.public-board-tv-next-card strong, .public-board-tv-ticket-card strong) {
