@@ -197,13 +197,21 @@ function formatManualPaymentDestination(booking) {
     return null;
   }
 
+  // Manual Vendor bookings enter pending payment before a receipt exists.
+  const awaitingPayment = booking.paymentStatus === "unpaid"
+    || (booking.status === "pending" && booking.paymentStatus === "pending");
+  const pendingWindowExpired = booking.status === "pending" && booking.pendingExpiresAt
+    && new Date(booking.pendingExpiresAt).getTime() <= Date.now();
   if (
-    booking.paymentStatus !== "unpaid" ||
+    !awaitingPayment ||
     booking.paymentProofObjectKey ||
     booking.paymentVerifiedAt ||
     booking.paymentRejectedAt ||
     booking.expiredAt ||
-    booking.status === "canceled"
+    pendingWindowExpired ||
+    booking.checkedInAt ||
+    booking.queueTicketId ||
+    !["pending", "confirmed", "rescheduled"].includes(booking.status)
   ) {
     return null;
   }

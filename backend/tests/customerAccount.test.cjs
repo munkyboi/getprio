@@ -1071,10 +1071,42 @@ test("customer booking detail exposes submitted contacts only to its owner", asy
     assert.equal(body.booking.customerName, 'Customer One');
     assert.equal(body.booking.customerEmail, 'customer@example.com');
     assert.equal(body.booking.customerPhone, '09171234567');
+    // Registered customer selected in a Vendor manual booking.
+    booking.paymentStatus = "pending";
+    booking.contactVerifiedAt = null;
+    booking.contactVerificationChannel = null;
+    booking.pendingExpiresAt = new Date(Date.now() + 900_000).toISOString();
+    const getPaymentDestination = async () => {
+      const res = await fetch(`${baseUrl}/bookings/booking-1`, { headers: { Authorization: "Bearer token" } });
+      assert.equal(res.status, 200);
+      return (await res.json()).booking.manualPaymentDestination;
+    };
+    assert.deepEqual(await getPaymentDestination(), body.booking.manualPaymentDestination);
+    for (const [field, value] of [
+      ["paymentStatus", "paid"],
+      ["paymentVerifiedAt", booking.createdAt],
+      ["paymentRejectedAt", booking.createdAt],
+      ["expiredAt", booking.createdAt],
+      ["pendingExpiresAt", new Date(Date.now() - 1_000).toISOString()],
+      ["status", "canceled"],
+      ["status", "completed"],
+      ["status", "confirmed"],
+      ["checkedInAt", booking.createdAt],
+      ["queueTicketId", "ticket-1"],
+      ["bookingPaymentSource", "group_funded"],
+      ["locationPaymentQrActive", false]
+    ]) {
+      const previous = booking[field];
+      booking[field] = value;
+      assert.equal(await getPaymentDestination(), null, field);
+      booking[field] = previous;
+    }
     booking.paymentProofObjectKey = 'private-proof-object-key';
     const withProof = await fetch(`${baseUrl}/bookings/booking-1`, { headers: { Authorization: 'Bearer token' } });
     assert.equal(withProof.status, 200);
-    assert.doesNotMatch(await withProof.text(), /private-proof-object-key|paymentProofObjectKey/);
+    const proofBody = await withProof.json();
+    assert.equal(proofBody.booking.manualPaymentDestination, null);
+    assert.doesNotMatch(JSON.stringify(proofBody), /private-proof-object-key|paymentProofObjectKey/);
     const foreign = await fetch(`${baseUrl}/bookings/booking-1`, { headers: { Authorization: 'Bearer foreign' } });
     assert.equal(foreign.status, 404);
     assert.doesNotMatch(await foreign.text(), /Customer One|customer@example.com|09171234567|private-proof-object-key/);
@@ -1236,6 +1268,7 @@ test("V4 resource booking detail uses the persisted fixed service-line amount", 
     assert.equal(destination.amountPendingConfirmation, false);
 
     booking.resourceSelection.services[0].durationCount = 1;
+    booking.paymentStatus = "pending";
     response = await fetch(`${baseUrl}/bookings/${booking._id}`, { headers: { Authorization: "Bearer token" } });
     destination = (await response.json()).booking.manualPaymentDestination;
     assert.equal(destination.amountCents, 45000);
