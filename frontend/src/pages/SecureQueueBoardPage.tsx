@@ -68,12 +68,13 @@ export default function SecureQueueBoardPage() {
             try {
               request = await apiRequest<Pairing>(`${base}/pairing`, { method: "POST", body: {} });
             } catch (cause) {
+              if (!active) return;
               if (!(cause instanceof ApiError) || cause.status !== 403 || cause.code !== "CSRF_VALIDATION_FAILED") throw cause;
               await apiRequest("/auth/csrf");
               if (!active) return;
               request = await apiRequest<Pairing>(`${base}/pairing`, { method: "POST", body: {} });
             }
-            if (active) { setPairing(request); setError(""); requestedPairing = true; pairingExpiresAt = new Date(request.expiresAt).getTime(); }
+            if (active) { setPairing(request); setError(""); pairingExpiresAt = new Date(request.expiresAt).getTime(); }
           }
         }
       } catch (cause) {
