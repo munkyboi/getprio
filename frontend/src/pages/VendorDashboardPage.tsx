@@ -10199,7 +10199,7 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
                           }
                           variant="destructive"
                         >
-                          Cancel
+                          Cancel booking
                         </OperationButton>
                     ) : null}
                   </div>
