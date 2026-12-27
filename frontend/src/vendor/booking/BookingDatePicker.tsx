@@ -18,6 +18,7 @@ function dateValue(value: Date) {
 }
 export function BookingDatePicker({ value, today, disabled, open, onOpenChange, onChange }: { value: string; today: string; disabled: boolean; open: boolean; onOpenChange: (open: boolean) => void; onChange: (value: string) => void }) {
   const trigger = useRef<HTMLButtonElement>(null);
+  const popup = useRef<HTMLDivElement>(null);
   const id = useId();
   const minimum = civilDate(today)!;
   const selected = civilDate(value);
@@ -29,9 +30,9 @@ export function BookingDatePicker({ value, today, disabled, open, onOpenChange, 
         <PopoverTrigger render={<Button ref={trigger} type="button" variant="ghost" size="icon" disabled={disabled} aria-label="Choose appointment date" />}>
           <IconCalendar aria-hidden="true" />
         </PopoverTrigger>
-        <PopoverContent align="end" className="manual-guest-date-popover" finalFocus={trigger}>
+        <PopoverContent ref={popup} align="end" className="manual-guest-date-popover" initialFocus={() => popup.current?.querySelector<HTMLButtonElement>('button[data-selected-single="true"]:not(:disabled), button[data-day]:not(:disabled)') || true} finalFocus={trigger}>
           <PopoverTitle className="vendor-visually-hidden">Choose appointment date</PopoverTitle>
-          <Calendar autoFocus mode="single" selected={selected} today={minimum} disabled={{ before: minimum }} defaultMonth={selected || minimum} onSelect={day => { if (day) { onChange(dateValue(day)); close(); } }} />
+          <Calendar mode="single" selected={selected} today={minimum} disabled={{ before: minimum }} defaultMonth={selected || minimum} onSelect={day => { if (day) { onChange(dateValue(day)); close(); } }} />
         </PopoverContent>
       </Popover>
     </div>
