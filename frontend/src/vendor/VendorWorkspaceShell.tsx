@@ -55,7 +55,6 @@ export function VendorWorkspaceShell(props: Props) {
   function navigation(compact = false) {
     return <div className="vendor-navigation-body">
       {!compact && <div className="vendor-business-context">
-        <p className="vendor-eyebrow">Business context</p>
         <div className="vendor-context">{props.context}</div>
       </div>}
       {!compact && <p className="vendor-eyebrow vendor-nav-label">{workspaceLabel}</p>}
@@ -82,13 +81,14 @@ export function VendorWorkspaceShell(props: Props) {
     if (form && !target?.closest("[data-vendor-draft-ignore]")) props.onEdit?.(form);
   }}>
     <aside className="vendor-sidebar">
-      <NavLink className="vendor-brand" aria-label="GetPrio Vendor dashboard" to="/dashboard" onClick={guardNavigation}>
+      <div className="vendor-sidebar-heading"><NavLink className="vendor-brand" aria-label="GetPrio Vendor dashboard" to="/dashboard" onClick={guardNavigation}>
         <img src={theme === "dark" ? "/logo-dark.svg" : "/logo.svg"} alt="" aria-hidden="true" />
         <span><strong>GetPrio</strong><small>Vendor dashboard</small></span>
       </NavLink>
       <Button className="vendor-sidebar-toggle" variant="ghost" size="icon" aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"} aria-expanded={!collapsed} onClick={toggleCollapsed}>
         {collapsed ? <IconLayoutSidebarLeftExpand /> : <IconLayoutSidebarLeftCollapse />}
       </Button>
+      </div>
       {navigation(collapsed)}
     </aside>
     <div className="vendor-workspace-main">

@@ -140,7 +140,7 @@ import {
   ,IconFilter
   ,IconPlayerPause
 } from "@tabler/icons-react";
-import { VendorToastProvider, VendorToastViewport, useVendorNotifications } from "../vendor/VendorToasts";
+import { VendorToastProvider, VendorToastViewport, useVendorNotifications, useOptionalVendorNotifications } from "../vendor/VendorToasts";
 import { Navigate, NavLink, useLocation, useNavigate, useParams } from "react-router-dom";
 import { readBookingListRoute, replaceBookingListRouteInHistory, writeBookingListRoute } from "../vendor/booking/bookingListRoute";
 import { BookingCalendar } from "../vendor/booking/BookingCalendar";
@@ -907,7 +907,7 @@ function renderVendorDashboardMainContent({ requiresMfaEnrollment, currentSectio
 
 function VendorDashboardContextPicker({ requiresMfaEnrollment, ContextPicker, activeTenants, selectedTenantSlug, selectedLocationSlug, locationOptions, disabled, onLocationChange }: Readonly<{ requiresMfaEnrollment: boolean; ContextPicker: typeof QueueCounterPicker; activeTenants: Array<{ slug: string; name: string }>; selectedTenantSlug: string; selectedLocationSlug: string; locationOptions: Array<{ value: string; label: string }>; disabled: boolean; onLocationChange: (value: string | null) => void }>) {
   if (requiresMfaEnrollment) return <QueueBadge variant="warning">MFA setup required</QueueBadge>;
-  return <><div><span>Business</span><p>{activeTenants.find((tenant) => tenant.slug === selectedTenantSlug)?.name || "Your business"}</p></div><ContextPicker data={locationOptions} label="Location" value={selectedLocationSlug} disabled={disabled} onChange={onLocationChange} /></>;
+  return <><div><p>{activeTenants.find((tenant) => tenant.slug === selectedTenantSlug)?.name || "Your business"}</p></div><ContextPicker data={locationOptions} label="Location" value={selectedLocationSlug} disabled={disabled} onChange={onLocationChange} /></>;
 }
 
 function VendorDashboardLocationConfirmation({ opened, draft, setDraft, setAction, action, canLeaveFeature }: { opened: boolean; draft: typeof emptyLocationForm; setDraft: (draft: typeof emptyLocationForm) => void; setAction: (action: (() => void) | null) => void; action: (() => void) | null; canLeaveFeature: (discardApproved?: boolean) => boolean }) {
@@ -1698,7 +1698,8 @@ function mergeTheme(theme?: Partial<PublicBoardThemeSettings>): PublicBoardTheme
 }
 
 export default function VendorDashboardPage() {
-  return <VendorToastProvider><VendorDashboardContent /></VendorToastProvider>;
+  const existing = useOptionalVendorNotifications();
+  return existing ? <VendorDashboardContent /> : <VendorToastProvider><VendorDashboardContent /></VendorToastProvider>;
 }
 
 function useVendorAccessQueries({
@@ -10028,20 +10029,13 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
     ];
     return (
       <>
-        {overlayAlerts.length && !bookingDetailOpen && !rescheduleDialogOpen && !rescheduleBlockModalOpen && !locationDialogOpen && !counterDialogOpen && !resourceConfigurationDialogOpen && !serviceDialogOpen && !availabilityBlockDialogOpen && !availabilityExceptionDialogOpen && !staffDialogOpen && !confirmAction ? (
-          <OperationalAlerts alerts={overlayAlerts} onDismiss={(alert) => {
-            if (alert.kind === "queue") clearQueueAlert(alert.id);
-            else clearBookingAlert(alert.id);
-          }} onOpen={(alert) => {
-            if (alert.kind === "queue") {
-              clearQueueAlert(alert.id);
-              navigate("/dashboard/queue");
-              return;
-            }
-            openBookingDetail(alert.id);
-            clearBookingAlert(alert.id);
-          }} />
-        ) : null}
+        <OperationalAlerts scope={selectedTenantSlug && selectedLocationSlug ? `${selectedTenantSlug}:${selectedLocationSlug}` : ""} alerts={snapshot?.tenant.slug === selectedTenantSlug && snapshot?.location?.slug === selectedLocationSlug ? overlayAlerts : []} onDismiss={(alert) => {
+          if (alert.kind === "queue") clearQueueAlert(alert.id);
+          else clearBookingAlert(alert.id);
+        }} onOpen={(alert) => {
+          if (alert.kind === "queue") navigate("/dashboard/queue");
+          else openBookingDetail(alert.id);
+        }} />
 
 
         <QueueConfirmation

@@ -12,6 +12,7 @@ import QueueAutoClosePrototype from "../pages/prototypes/QueueAutoClosePrototype
 import SecureQueueBoardPage from "../pages/SecureQueueBoardPage";
 import { VendorMaintenance, VendorNotFound } from "../vendor/VendorStatusPages";
 import MaintenanceBoundary from "../components/MaintenanceBoundary";
+import { VendorToastProvider } from "../vendor/VendorToasts";
 function WorkspaceShell({ children }: { children: ReactNode }) {
   const guard = useRef<(() => boolean) | null>(null);
   return <VendorNavigationGuard.Provider value={guard}><div className="vendor-app-frame" onClickCapture={event => {
@@ -73,7 +74,8 @@ function VendorEntryRoute() {
 
 
 export default function VendorApp() {
-  return <MaintenanceBoundary renderPresentation={model => <VendorMaintenance {...model} />}><Routes>
+  const { user } = useAuth();
+  return <VendorToastProvider key={user?.id || "anonymous"}><MaintenanceBoundary renderPresentation={model => <VendorMaintenance {...model} />}><Routes>
     <Route path="/" element={<VendorEntryRoute />} />
     <Route path="/login" element={<LoginPage />} />
     <Route path="/register" element={<RegisterVendorPage />} />
@@ -86,5 +88,5 @@ export default function VendorApp() {
     <Route path="/dashboard/:section" element={<WorkspaceShell><VendorDashboardRoute /></WorkspaceShell>} />
     <Route path="/queue-board/:boardId" element={<SecureQueueBoardPage />} />
     <Route path="*" element={<VendorNotFound />} />
-  </Routes></MaintenanceBoundary>;
+  </Routes></MaintenanceBoundary></VendorToastProvider>;
 }
