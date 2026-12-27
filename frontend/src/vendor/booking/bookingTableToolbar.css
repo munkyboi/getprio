@@ -21,3 +21,6 @@
 .booking-advanced-surface .booking-advanced-toolbar { border:0; padding:0; }
 #booking-visible-columns { display:grid; gap:.5rem; }
 #booking-visible-columns label { display:flex; align-items:center; gap:.5rem; min-height:2.75rem; }
+.booking-advanced-search { padding:3px; }
+.booking-advanced-search input { box-sizing:border-box; min-width:0; width:100%; }
+.booking-advanced-surface .booking-sort-button { min-height:44px; padding-inline:.5rem; font:inherit; color:inherit; text-transform:inherit; }
