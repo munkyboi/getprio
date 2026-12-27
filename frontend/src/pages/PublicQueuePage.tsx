@@ -9,6 +9,7 @@ import { buildJoinUrl, buildJoinedQueuePathWithTicket } from "../queuePaths";
 import { getErrorMessage } from "../utils/errors";
 import { resolveVendorProfileMedia } from "../utils/vendorTheme";
 import StyledQRCode from "../components/StyledQRCode";
+import "./vendorQueueBoard.css";
 import {
   getLocationStatusSummary,
   getQueueStateSummary,
@@ -192,6 +193,11 @@ export default function PublicQueuePage({ initialSnapshot }: { initialSnapshot?:
   const [error, setError] = useState("");
   const [paymentSyncing, setPaymentSyncing] = useState(false);
   const [clockNow, setClockNow] = useState(() => new Date());
+  const [boardTheme] = useState<"light" | "dark">(() => {
+    if (typeof window === "undefined") return "light";
+    try { const saved = window.localStorage.getItem("getprio.vendor.theme"); if (saved === "light" || saved === "dark") return saved; } catch { /* Use system preference. */ }
+    return window.matchMedia?.("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+  });
   const lookupCode = searchParams.get("ticket") || "";
   const paymentId = searchParams.get("payment");
   const paymentStatus = searchParams.get("payment_status");
@@ -225,7 +231,7 @@ export default function PublicQueuePage({ initialSnapshot }: { initialSnapshot?:
   useQueueSnapshot({ locationSlug, lookupCode, setError, setSnapshot, tenantSlug });
 
   return (
-    <BoardShell className="public-board-tv-shell" style={pageStyle}>
+    <BoardShell className={`public-board-tv-shell${initialSnapshot ? " vendor-queue-board" : ""}`} data-vendor-theme={initialSnapshot ? boardTheme : undefined} style={initialSnapshot ? undefined : pageStyle}>
       <main className="public-board-tv-frame">
         <section className="public-board-tv-screen">
           <header className="public-board-tv-header">

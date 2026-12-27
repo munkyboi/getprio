@@ -1,0 +1,25 @@
+/* The private Vendor board uses neutral Vendor surfaces; business media is limited to its logo. */
+.public-board-tv-shell.vendor-queue-board {
+  --public-board-bg: oklch(1 0 0);
+  --public-board-card: oklch(.985 0 0);
+  --public-board-border: oklch(.88 0 0);
+  --public-board-ink: oklch(.145 0 0);
+  --public-board-body: oklch(.205 0 0);
+  --public-board-muted: oklch(.45 0 0);
+  --public-board-primary: oklch(.205 0 0);
+  --public-board-primary-ink: oklch(.985 0 0);
+  --board-secondary: oklch(.95 0 0);
+  margin:0; min-height:100dvh; background:var(--public-board-bg); color-scheme:light;
+}
+.public-board-tv-shell.vendor-queue-board[data-vendor-theme=dark] {
+  --public-board-bg:oklch(.145 0 0); --public-board-card:oklch(.205 0 0);
+  --public-board-border:oklch(.4 0 0); --public-board-ink:oklch(.985 0 0);
+  --public-board-body:oklch(.922 0 0); --public-board-muted:oklch(.75 0 0);
+  --public-board-primary:oklch(.922 0 0); --public-board-primary-ink:oklch(.145 0 0);
+  --board-secondary:oklch(.269 0 0); color-scheme:dark;
+}
+.vendor-queue-board :is(.public-board-tv-header,.public-board-tv-current,.public-board-tv-qr,.public-board-tv-stats,.public-board-tv-queue) { box-shadow:none; }
+.vendor-queue-board .public-board-tv-logo:not(.withImage) { background:var(--public-board-primary); box-shadow:none; }
+.vendor-queue-board :is(.public-board-tv-clock,.public-board-tv-calendar,.public-board-tv-current-inner,.public-board-tv-stats div,.public-board-tv-alerts p,.public-board-tv-next-card:nth-child(n + 2),.public-board-tv-empty-next,.public-board-tv-ticket-card) { background:var(--board-secondary); box-shadow:none; border-color:var(--public-board-border); }
+.vendor-queue-board .public-board-tv-ticket-card > div { background:var(--public-board-card); }
+.vendor-queue-board .public-board-tv-qr-code { background:#fff; box-shadow:none; }
