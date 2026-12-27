@@ -21,12 +21,14 @@ export function BookingDatePicker({ value, today, disabled, open, onOpenChange, 
   const minimum = civilDate(today)!;
   const selected = civilDate(value);
   function close() { onOpenChange(false); requestAnimationFrame(() => trigger.current?.focus()); }
-  return <div><label htmlFor={`${id}-input`}>Appointment date (YYYY-MM-DD)</label>
-    <Input id={`${id}-input`} value={value} maxLength={10} placeholder="YYYY-MM-DD" disabled={disabled} onChange={event => onChange(event.target.value)} aria-invalid={Boolean(value && !isCurrentOrFutureDate(value, today))} aria-describedby={value && !isCurrentOrFutureDate(value, today) ? `${id}-error` : undefined} />
+  return <div className="manual-guest-field"><label htmlFor={`${id}-input`}>Appointment date (YYYY-MM-DD)</label>
+    <div className="manual-guest-date-control">
+      <Input id={`${id}-input`} value={value} maxLength={10} placeholder="YYYY-MM-DD" disabled={disabled} onChange={event => onChange(event.target.value)} aria-invalid={Boolean(value && !isCurrentOrFutureDate(value, today))} aria-describedby={value && !isCurrentOrFutureDate(value, today) ? `${id}-error` : undefined} />
+      <Button ref={trigger} type="button" variant="ghost" size="icon" disabled={disabled} aria-label="Choose appointment date" aria-expanded={open} aria-controls={id} onClick={() => onOpenChange(!open)}>
+        <IconCalendar aria-hidden="true" />
+      </Button>
+    </div>
     {value && !isCurrentOrFutureDate(value, today) ? <p id={`${id}-error`}>Enter today or a future date in YYYY-MM-DD format.</p> : null}
-    <Button ref={trigger} type="button" variant="outline" disabled={disabled} aria-label="Choose appointment date" aria-expanded={open} aria-controls={id} onClick={() => onOpenChange(!open)}>
-      <IconCalendar aria-hidden="true" data-icon="inline-start" /> Choose date
-    </Button>
     {open ? <div id={id} role="region" aria-label="Choose appointment date" onKeyDown={event => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(); } }}>
       <Calendar mode="single" selected={selected} today={minimum} disabled={{ before: minimum }} defaultMonth={selected || minimum} onSelect={day => { if (day) { onChange(dateValue(day)); close(); } }} />
     </div> : null}

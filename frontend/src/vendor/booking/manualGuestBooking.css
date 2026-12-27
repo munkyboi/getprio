@@ -11,3 +11,10 @@
 .manual-guest-error { color: var(--destructive); }
 .manual-guest-fields label:has(input[type="checkbox"]), .manual-guest-fields label:has(input[type="radio"]) { display: flex; align-items: center; gap: .5rem; }
 .manual-guest-fields input[type="checkbox"], .manual-guest-fields input[type="radio"] { width: 1.25rem; height: 1.25rem; flex: none; }
+.manual-guest-field { display:grid; gap:.5rem; min-width:0; }
+.manual-guest-fields input:not([type="checkbox"]):not([type="radio"]) { box-sizing:border-box; max-width:100%; }
+.manual-guest-customer-control { box-sizing:border-box; width:100%; min-width:0; height:2.75rem; }
+.manual-guest-customer-control [data-slot="input-group-control"] { min-width:0; min-height:0; height:100%; }
+.manual-guest-date-control { position:relative; min-width:0; }
+.manual-guest-date-control > input { width:100%; padding-inline-end:3rem; }
+.manual-guest-date-control > button { position:absolute; inset-block-start:0; inset-inline-end:0; width:2.75rem; height:2.75rem; min-height:2.75rem; }
