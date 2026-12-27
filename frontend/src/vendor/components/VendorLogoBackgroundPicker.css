@@ -12,6 +12,7 @@
 .vendor-logo-color-popover .react-colorful {
   width: 100%;
   height: calc(7rem + 92px + 1rem);
+  flex: none;
   gap: 0.5rem;
 }
 
