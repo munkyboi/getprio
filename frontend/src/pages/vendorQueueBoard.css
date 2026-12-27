@@ -176,3 +176,17 @@
   background: transparent;
   border-radius: 0;
 }
+
+.vendor-queue-board .public-board-tv-logo.withImage {
+  width: 86px;
+  height: 86px;
+  max-width: 100%;
+}
+.vendor-queue-board :is(.public-board-tv-next-card strong, .public-board-tv-ticket-card strong) {
+  overflow: visible;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  text-overflow: clip;
+  font-size: clamp(20px, 2vw, 32px);
+  line-height: 1.1;
+}
