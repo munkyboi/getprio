@@ -14,7 +14,7 @@ const statuses = ['pending','confirmed','rescheduled','completed','canceled','di
 const payments = ['unpaid','pending','paid','failed','refunded'];
 const choices = [...statuses.map(v => `status:${v}`), ...payments.map(v => `payment:${v}`), 'checked-in:yes', 'checked-in:no', 'receipt:yes', 'receipt:no'];
 export function BookingTableToolbar({ search, setSearch, filters, setFilters, dates, setDates, columns, setColumns, count, createAction }: { search: string; setSearch: (value: string) => void; filters: BookingTableFilters; setFilters: (value: BookingTableFilters) => void; dates: [Date | null, Date | null]; setDates: (value: [Date | null, Date | null]) => void; columns: BookingColumn[]; setColumns: (value: BookingColumn[]) => void; count: number | null; createAction?: ReactNode }) {
-  const [showFilters, setShowFilters] = useState(() => typeof window !== "undefined" && window.matchMedia("(min-width: 48.0625em)").matches);
+  const [showFilters, setShowFilters] = useState(false);
   const [showColumns, setShowColumns] = useState(false);
   const [columnSearch, setColumnSearch] = useState("");
   const [activeSuggestion, setActiveSuggestion] = useState(-1);
