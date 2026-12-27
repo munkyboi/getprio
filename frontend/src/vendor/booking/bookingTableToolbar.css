@@ -42,3 +42,4 @@
   .booking-advanced-surface .booking-scroll-area .ops-data-table td[data-label="Actions"] { max-width:none; width:1%; }
   .booking-advanced-surface .booking-scroll-area .ops-data-table td[data-label="Actions"] > .ops-row { width:max-content; flex-wrap:nowrap; }
 }
+.booking-advanced-surface .booking-sort-inactive { opacity:.55; width:1em; height:1em; }
