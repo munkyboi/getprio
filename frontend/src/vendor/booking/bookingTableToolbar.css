@@ -24,3 +24,21 @@
 .booking-advanced-search { padding:3px; }
 .booking-advanced-search input { box-sizing:border-box; min-width:0; width:100%; }
 .booking-advanced-surface .booking-sort-button { min-height:44px; padding-inline:.5rem; font:inherit; color:inherit; text-transform:inherit; }
+/* At desktop widths the filter sidebar narrows the table container; keep the
+   booking table scrollable rather than switching it to the mobile card layout. */
+@media (min-width:62em) {
+  .booking-advanced-surface .ops-table { container-name: booking-advanced-table; }
+  .booking-advanced-surface .booking-scroll-area .ops-data-table { width:max-content; min-width:100%; table-layout:auto; }
+  .booking-advanced-surface .booking-scroll-area .ops-data-table th,
+  .booking-advanced-surface .booking-scroll-area .ops-data-table td { overflow-wrap:normal; }
+  .booking-advanced-surface .booking-scroll-area .ops-data-table th,
+  .booking-advanced-surface .booking-scroll-area .ops-data-table td[data-label="ID"],
+  .booking-advanced-surface .booking-scroll-area .ops-data-table td[data-label="Reference"],
+  .booking-advanced-surface .booking-scroll-area .ops-data-table td[data-label="Schedule"],
+  .booking-advanced-surface .booking-scroll-area .ops-data-table td[data-label="Checked in"],
+  .booking-advanced-surface .booking-scroll-area .ops-data-table td[data-label="Receipt on file"] { white-space:nowrap; }
+  .booking-advanced-surface .booking-scroll-area .ops-data-table td[data-label="Customer Name"] { min-width:190px; max-width:260px; overflow-wrap:anywhere; }
+  .booking-advanced-surface .booking-scroll-area .ops-data-table td[data-label="Status and Payment"] { min-width:210px; }
+  .booking-advanced-surface .booking-scroll-area .ops-data-table td[data-label="Actions"] { max-width:none; width:1%; }
+  .booking-advanced-surface .booking-scroll-area .ops-data-table td[data-label="Actions"] > .ops-row { width:max-content; flex-wrap:nowrap; }
+}
