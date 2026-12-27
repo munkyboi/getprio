@@ -18,6 +18,8 @@ test('booking filter route round trips validated state without changing unrelate
   const value = { ...defaultBookingTableFilters, statuses: ['confirmed','expired'], checkedIn: false, hasReceipt: true, sort: 'customer', direction: 'desc' };
   const result = writeBookingTableFilters('?location=main', value);
   assert.equal(new URLSearchParams(result).get('location'), 'main');
+  assert.equal(new URLSearchParams(result).get('bookingTableState'), '1');
+  assert.equal(new URLSearchParams(writeBookingTableFilters('?bookingStatus=pending', defaultBookingTableFilters)).get('bookingTableState'), '1');
   assert.deepEqual(readBookingTableFilters(result), { ...value, paymentStatuses: [] });
   assert.deepEqual(readBookingTableFilters('?bookingStatuses=bogus,pending&bookingCheckedIn=other').statuses, ['pending']);
 });
