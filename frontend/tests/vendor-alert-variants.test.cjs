@@ -30,8 +30,8 @@ test('vendor toasts remain scrollable and below modal dialogs',()=>{
  assert.match(css,/vendor-toast-viewport \{[^}]*bottom: max\(16px, env\(safe-area-inset-bottom\)\)/);
  assert.match(css,/vendor-toast-viewport \{[^}]*right: max\(16px, env\(safe-area-inset-right\)\)/);
  assert.match(css,/vendor-toast \{ pointer-events: auto;/);
- assert.match(css,/vendor-toast-viewport \{[^}]*display:flex; flex-direction:column-reverse;[^}]*overflow-y:auto/);
- assert.match(css,/vendor-toast-viewport \.vendor-toast \{ position:relative; inset:auto; height:auto; transform:none;/);
+ assert.match(css,/vendor-toast-viewport\[data-expanded\] \{[^}]*display:flex; flex-direction:column-reverse;[^}]*overflow-y:auto/);
+ assert.match(css,/vendor-toast-viewport\[data-expanded\] \.vendor-toast \{ position:relative; inset:auto; height:auto; transform:none;/);
  const toast=fs.readFileSync(require('node:path').join(__dirname,'../src/vendor/components/ui/toast.tsx'),'utf8');
  assert.match(toast,/data-expanded/);
  assert.match(toast,/data-behind/);
