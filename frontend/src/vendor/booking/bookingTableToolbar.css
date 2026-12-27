@@ -73,3 +73,7 @@
 .booking-advanced-search input:focus-visible { outline:2px solid var(--ring); outline-offset:1px; box-shadow:none; }
 /* Override the workspace-wide focus outline for this compact search field. */
 .vendor-workspace .booking-advanced-search input:focus-visible { outline:2px solid var(--ring) !important; outline-offset:1px !important; box-shadow:none !important; }
+.booking-advanced-top { display:flex; align-items:center; gap:.75rem; min-width:0; }
+.booking-advanced-top .booking-advanced-search { flex:1 1 auto; min-width:0; }
+.booking-advanced-top > button { flex:0 0 auto; }
+@media (max-width:36em) { .booking-advanced-top { flex-direction:column; align-items:stretch; } .booking-advanced-top > button { align-self:flex-end; } }
