@@ -19,3 +19,5 @@
 }
 .booking-advanced-surface { border:1px solid var(--border); border-radius:.75rem; padding:.75rem; }
 .booking-advanced-surface .booking-advanced-toolbar { border:0; padding:0; }
+#booking-visible-columns { display:grid; gap:.5rem; }
+#booking-visible-columns label { display:flex; align-items:center; gap:.5rem; min-height:2.75rem; }

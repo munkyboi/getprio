@@ -14,6 +14,7 @@ export function readBookingTableFilters(search: string): BookingTableFilters {
 }
 export function writeBookingTableFilters(search: string, value: BookingTableFilters): string {
   const p = new URLSearchParams(search);
+  p.set("bookingTableState", "1");
   const values: Record<string, string | undefined> = { bookingStatuses: value.statuses.join(',') || undefined, bookingPaymentStatuses: value.paymentStatuses.join(',') || undefined, bookingCheckedIn: value.checkedIn === undefined ? undefined : String(value.checkedIn), bookingReceipt: value.hasReceipt === undefined ? undefined : String(value.hasReceipt), bookingSort: value.sort === 'schedule' ? undefined : value.sort, bookingDirection: value.direction === 'asc' ? undefined : value.direction };
   Object.entries(values).forEach(([key,v]) => v === undefined ? p.delete(key) : p.set(key,v));
   const result = p.toString(); return result ? `?${result}` : '';
