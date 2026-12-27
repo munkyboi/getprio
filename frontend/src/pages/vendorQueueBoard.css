@@ -40,3 +40,12 @@
 }
 .vendor-queue-board .public-board-tv-ticket-card > div { background: var(--public-board-card); }
 .vendor-queue-board .public-board-tv-qr-code { background: #fff; box-shadow: none; }
+
+.vendor-queue-board .public-board-tv-clock {
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  max-width: 100%;
+}
+.vendor-queue-board .public-board-tv-clock-details time {
+  font-size: clamp(24px, 2.5vw, 36px);
+}

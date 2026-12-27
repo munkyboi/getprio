@@ -223,11 +223,11 @@ export default function PublicQueuePage({ initialSnapshot }: { initialSnapshot?:
   const pageStyle = publicBoardStyle(theme);
 
   useEffect(() => {
-    const intervalId = window.setInterval(() => setClockNow(new Date()), 30_000);
+    const intervalId = window.setInterval(() => setClockNow(new Date()), initialSnapshot ? 1_000 : 30_000);
     setClockNow(new Date());
 
     return () => window.clearInterval(intervalId);
-  }, []);
+  }, [initialSnapshot]);
 
   usePaymentSync({ locationSlug, navigate, paymentId, paymentStatus, setError, setPaymentSyncing, tenantSlug: tenantSlugValue });
   useQueueSnapshot({ locationSlug, lookupCode, setError, setSnapshot, tenantSlug });
@@ -250,16 +250,16 @@ export default function PublicQueuePage({ initialSnapshot }: { initialSnapshot?:
               <h1>{businessName}</h1>
             </div>
             <div
-              aria-label={`Current time ${clockLabel}. Location ${locationState.label}. Queue ${queueState.label}.`}
+              aria-label={`${initialSnapshot ? `Date ${calendarDate.day} ${calendarDate.month}. ` : ""}Current time ${clockLabel}. Location ${locationState.label}. Queue ${queueState.label}.`}
               className="public-board-tv-clock"
               role="group"
             >
-              <div className="public-board-tv-calendar">
+              {!initialSnapshot ? <div className="public-board-tv-calendar">
                 <span>{calendarDate.month}</span>
                 <strong>{calendarDate.day}</strong>
-              </div>
+              </div> : null}
               <div className="public-board-tv-clock-details">
-                <time>{clockLabel}</time>
+                <time dateTime={clockNow.toISOString()}>{initialSnapshot ? `${calendarDate.day} ${calendarDate.month} ${clockLabel}` : clockLabel}</time>
                 <div className="public-board-tv-clock-statuses">
                   <span>
                     Location <strong>{locationState.label}</strong>
