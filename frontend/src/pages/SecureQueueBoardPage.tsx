@@ -3,7 +3,7 @@ import { OperationAlert, OperationButton, OperationPanel } from "../vendor/Opera
 import { VendorAuthLayout } from "../vendor/VendorAuthLayout";
 import { useParams } from "react-router-dom";
 import type { QueueSnapshot } from "@shared";
-import { API_BASE_URL, apiRequest } from "../api/client";
+import { API_BASE_URL, ApiError, apiRequest } from "../api/client";
 import { getErrorMessage } from "../utils/errors";
 import { QUEUE_BOARD_POLL_INTERVAL, queueBoardPollingState } from "../utils/queueBoardPolling";
 import StyledQRCode from "../components/StyledQRCode";
@@ -63,7 +63,16 @@ export default function SecureQueueBoardPage() {
           setSnapshot(null);
           if (pollState === "final-check") setError("This access request has expired. Refresh the access request to try again.");
           if (!requestedPairing) {
-            const request = await apiRequest<Pairing>(`${base}/pairing`, { method: "POST", body: {} });
+            requestedPairing = true;
+            let request: Pairing;
+            try {
+              request = await apiRequest<Pairing>(`${base}/pairing`, { method: "POST", body: {} });
+            } catch (cause) {
+              if (!(cause instanceof ApiError) || cause.status !== 403 || cause.code !== "CSRF_VALIDATION_FAILED") throw cause;
+              await apiRequest("/auth/csrf");
+              if (!active) return;
+              request = await apiRequest<Pairing>(`${base}/pairing`, { method: "POST", body: {} });
+            }
             if (active) { setPairing(request); setError(""); requestedPairing = true; pairingExpiresAt = new Date(request.expiresAt).getTime(); }
           }
         }
