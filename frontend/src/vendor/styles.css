@@ -449,7 +449,7 @@
 @media (min-width: 48.0625em) { .vendor-login-layout { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } .vendor-login-guide { display: flex; flex-direction: column; gap: 16px; } }
 
 /* Transient feedback stays in the vendor root; Base UI owns stack geometry and timing. */
-.vendor-workspace .vendor-toast-viewport { z-index: 1400; top: auto; bottom: max(16px, env(safe-area-inset-bottom)); right: max(16px, env(safe-area-inset-right)); left: max(16px, env(safe-area-inset-left)); width: auto; max-width: none; max-height: calc(100dvh - 32px - env(safe-area-inset-top) - env(safe-area-inset-bottom)); padding: 4px; }
+.vendor-workspace .vendor-toast-viewport { z-index: 40; top: auto; bottom: max(16px, env(safe-area-inset-bottom)); right: max(16px, env(safe-area-inset-right)); left: max(16px, env(safe-area-inset-left)); width: auto; max-width: none; max-height: calc(100dvh - 32px - env(safe-area-inset-top) - env(safe-area-inset-bottom)); padding: 4px; }
 .vendor-workspace .vendor-toast-viewport::-webkit-scrollbar { display: none; }
 .vendor-workspace .vendor-toast { pointer-events: auto; }
 .vendor-workspace .vendor-toast-content { align-items: flex-start; overflow: visible; }
