@@ -44,7 +44,7 @@
 .manual-guest-members .manual-guest-resource { padding:8px 12px; border-radius:10px; background:var(--card); }
 .manual-guest-members .manual-guest-resource[data-selected="true"] { border-color:var(--foreground); background:var(--secondary); }
 .manual-guest-timing { display:flex; flex-direction:column; gap:10px; width:100%; }
-.manual-guest-timing [data-slot=toggle-group-item] { width:100%; min-height:76px; height:auto; padding:10px 12px; justify-content:flex-start; text-align:left; white-space:normal; border:1px solid var(--border); border-radius:12px; background:var(--card); }
-.manual-guest-timing [data-slot=toggle-group-item][aria-pressed=true] { border-color:var(--foreground); background:color-mix(in srgb,var(--foreground) 8%,var(--card)); }
+.manual-guest-timing [data-slot=toggle-group-item] { box-sizing:border-box; width:100%; min-height:88px; height:auto; padding:10px 12px; justify-content:flex-start; text-align:left; white-space:normal; border:1px solid var(--border); border-radius:12px; background:var(--card); }
+.manual-guest-timing [data-slot=toggle-group-item][aria-pressed=true] { border:2px solid var(--foreground); background:color-mix(in srgb,var(--foreground) 8%,var(--card)); }
 .manual-guest-timing strong, .manual-guest-timing small { display:block; }
 .manual-guest-timing small { margin-top:6px; color:var(--muted-foreground); font-size:14px; font-weight:400; }
