@@ -2387,6 +2387,7 @@ function VendorDashboardContent() {
     description: string;
     confirmLabel: string;
     confirmColor?: "red" | "orange" | "blue" | "dark";
+    bookingStyle?: "cancel" | "late";
     onConfirm: () => Promise<void>;
   }>(null);
   const [error, setError] = useState("");
@@ -4081,6 +4082,8 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
       title: "Check in late customer?",
       description: "The check-in window has passed. Confirm the customer is present before checking them in.",
       confirmLabel: "Check in late customer",
+      confirmColor: "orange",
+      bookingStyle: "late",
       onConfirm: async () => { await handleCheckInBooking(booking, true); },
     })}>Check in late</OperationButton>;
   }
@@ -8049,6 +8052,7 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
                                   description: "Are you sure you want to cancel this booking?",
                                   confirmLabel: "Cancel booking",
                                   confirmColor: "red",
+                                  bookingStyle: "cancel",
                                   onConfirm: async () => {
                                     await handleUpdateBookingStatus(booking, "canceled");
                                   },
@@ -10041,7 +10045,8 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
 
 
         <QueueConfirmation
-          cancelLabel={editingSettings ? "Keep editing" : "Cancel"}
+          cancelLabel={confirmAction?.bookingStyle === "cancel" ? "Keep booking" : editingSettings ? "Keep editing" : "Cancel"}
+          bookingStyle={confirmAction?.bookingStyle}
           eyebrow={editingSettings ? "" : undefined}
           opened={Boolean(confirmAction)}
           title={confirmAction?.title || ""}
@@ -10191,6 +10196,7 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
                                 "Are you sure you want to cancel this booking?",
                               confirmLabel: "Cancel booking",
                               confirmColor: "red",
+                              bookingStyle: "cancel",
                               onConfirm: async () => {
                                 const updated = await handleUpdateBookingStatus(
                                   detailBooking,

@@ -121,6 +121,7 @@ export function QueueConfirmation({
   onClose,
   eyebrow = "QUEUE ACTION",
   error,
+  bookingStyle,
 }: {
   opened: boolean;
   title: string;
@@ -133,7 +134,9 @@ export function QueueConfirmation({
   onClose: () => void;
   eyebrow?: string;
   error?: string;
+  bookingStyle?: "cancel" | "late";
 }) {
+  const dismissRef = useRef<HTMLButtonElement>(null);
   return (
     <TaskDialog
       opened={opened}
@@ -141,12 +144,16 @@ export function QueueConfirmation({
       busy={loading}
       eyebrow={eyebrow}
       title={title}
+      description={bookingStyle ? description : undefined}
+      className={bookingStyle ? "booking-confirmation-dialog" : undefined}
+      initialFocus={bookingStyle ? dismissRef : undefined}
       footer={
         <>
-          <Button variant="outline" disabled={loading} onClick={onClose}>
+          <Button ref={dismissRef} variant="outline" disabled={loading} onClick={onClose}>
             {cancelLabel}
           </Button>
           <Button
+            data-booking-confirmation={bookingStyle}
             variant={confirmColor === "red" ? "destructive" : "default"}
             disabled={loading}
             aria-busy={loading}
@@ -157,7 +164,7 @@ export function QueueConfirmation({
         </>
       }
     >
-      <p>{description}</p>
+      {!bookingStyle ? <p>{description}</p> : null}
       {error ? <p role="alert">{error}</p> : null}
     </TaskDialog>
   );
