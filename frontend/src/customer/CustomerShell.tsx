@@ -1,6 +1,6 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiRequest } from "../api/client";
-import { Fragment, useState, type ReactNode } from "react";
+import { Fragment, useRef, useState, type ReactNode } from "react";
 import { CustomerSiteFooter } from "./components/CustomerSiteFooter";
 import { CustomerDialog } from "./components/details/CustomerDialog";
 import {
@@ -19,6 +19,7 @@ import { Link, useLocation } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import "./customer-theme.css";
 import "./customer-notifications.css";
+import { hidePendingNotifications, removeReadNotification, readPreviewNotification, type UnreadPreview } from "./components/account/notificationPreviewState";
 import { notificationTarget } from "./components/account/inboxPresentation";
 import { appUrl } from "../surfaces/surfaceConfig";
 import { useCustomerTheme } from "./CustomerTheme";
@@ -39,16 +40,34 @@ function notificationIcon(kind?: string) {
   if (kind?.includes("queue") || kind?.includes("ticket")) return <IconTicket aria-hidden="true" />;
   return <IconBell aria-hidden="true" />;
 }
-export function NotificationPreview({ notification }: { notification: { title: string; body: string; kind?: string; targetUrl?: string | null } }) {
+export function NotificationPreview({ notification, onRead }: { notification: { title: string; body: string; kind?: string; targetUrl?: string | null }; onRead: () => void }) {
   const target = notificationTarget(notification.targetUrl);
   const content = <>{notificationIcon(notification.kind)}<span className="customer-notification-preview-copy"><strong>{notification.title}</strong><span>{notification.body}</span></span></>;
   return target ? (
-    <DropdownMenuItem render={<Link to={target.to} />} className="customer-notification-preview">{content}</DropdownMenuItem>
+    <DropdownMenuItem onClick={onRead} render={<Link to={target.to} />} className="customer-notification-preview">{content}</DropdownMenuItem>
   ) : (
-    <div className="customer-notification-preview customer-notification-preview-static">{content}</div>
+    <DropdownMenuItem onClick={onRead} className="customer-notification-preview customer-notification-preview-static">{content}</DropdownMenuItem>
   );
 }
+type PreviewNotification = { id: string; title: string; body: string; createdAt: string; readAt: string | null; kind: string; targetUrl?: string | null };
 function NotificationMenu({ userId, token }: Readonly<{ userId: string; token: string }>) {
+  const client = useQueryClient();
+  const pending = useRef(new Set<string>());
+  const [pendingIds, setPendingIds] = useState(new Set<string>());
+  const [readError, setReadError] = useState(false);
+  const previewKey = ["customer-inbox", userId, "unread-preview"] as const;
+  function markRead(id: string) {
+    void readPreviewNotification(id, pending.current, {
+      changed: () => setPendingIds(new Set(pending.current)),
+      post: () => {
+        setReadError(false);
+        return apiRequest(`/account/notifications/${encodeURIComponent(id)}/read`, { method: "POST", token });
+      },
+      commit: () => client.setQueryData<UnreadPreview<PreviewNotification>>(previewKey, data => removeReadNotification(data, id)),
+      refresh: () => client.invalidateQueries({ queryKey: ["customer-inbox", userId] }),
+      failed: () => setReadError(true),
+    });
+  }
   const inbox = useQuery({
     queryKey: ["customer-inbox", userId, "unread-preview"],
     queryFn: () =>
@@ -57,13 +76,14 @@ function NotificationMenu({ userId, token }: Readonly<{ userId: string; token: s
       }),
     enabled: !!token,
   });
+  const visible = hidePendingNotifications(inbox.data, pendingIds);
   return (
               <DropdownMenu>
                 <DropdownMenuTrigger aria-label="Notifications" openOnHover render={<Button variant="outline" size="icon" />}>
                   <IconBell />
-                  {typeof inbox.data?.unreadCount === "number" && inbox.data.unreadCount > 0 ? (
-                    <span className="customer-unread-count" aria-label={`${inbox.data.unreadCount} unread`}>
-                      {inbox.data.unreadCount > 99 ? "99+" : inbox.data.unreadCount}
+                  {typeof visible?.unreadCount === "number" && visible.unreadCount > 0 ? (
+                    <span className="customer-unread-count" aria-label={`${visible.unreadCount} unread`}>
+                      {visible.unreadCount > 99 ? "99+" : visible.unreadCount}
                     </span>
                   ) : null}
                 </DropdownMenuTrigger>
@@ -71,13 +91,14 @@ function NotificationMenu({ userId, token }: Readonly<{ userId: string; token: s
                   <DropdownMenuGroup>
                     {inbox.isLoading ? <p className="customer-notification-menu-state">Loading notifications…</p> : null}
                     {inbox.error ? <p className="customer-notification-menu-state">Notifications unavailable.</p> : null}
-                    {inbox.data?.notifications?.map((notification, index) => (
+                    {readError ? <p role="alert" className="customer-notification-menu-state">Could not mark notification as read. Please try again.</p> : null}
+                    {visible?.notifications?.map((notification, index) => (
                       <Fragment key={notification.id}>
                         {index > 0 ? <DropdownMenuSeparator /> : null}
-                        <NotificationPreview notification={notification} />
+                        <NotificationPreview notification={notification} onRead={() => markRead(notification.id)} />
                       </Fragment>
                     ))}
-                    {inbox.data && !inbox.data.notifications?.length ? <p className="customer-notification-menu-state">No unread notifications.</p> : null}
+                    {visible && !visible.notifications.length ? <p className="customer-notification-menu-state">No unread notifications.</p> : null}
                   </DropdownMenuGroup>
                   <DropdownMenuSeparator />
                   <DropdownMenuItem render={<Link to="/inbox" />} className="customer-notification-view-all">View all notifications</DropdownMenuItem>
@@ -159,7 +180,7 @@ export default function CustomerShell({ children }: { children: ReactNode }) {
           </Button>
           {user ? (
             <>
-              <NotificationMenu userId={user.id} token={token!} />
+              <NotificationMenu key={user.id} userId={user.id} token={token!} />
               <DropdownMenu>
                 <DropdownMenuTrigger
                   aria-label="Account menu"
