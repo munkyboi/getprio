@@ -8,6 +8,7 @@ import { ApiError } from '../../api/client';
 import { TaskDialog } from '../TaskDialog';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
+import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from '../components/ui/input-group';
 import { Card } from '../components/ui/card';
 import { IconArrowRight, IconCheck, IconColumns, IconPlus } from '@tabler/icons-react';
 import { Checkbox } from '../components/ui/checkbox';
@@ -27,10 +28,15 @@ function BookingChoice({ label, checked, disabled, onChange }: { label: string; 
 }
 function BookingNumberField({ label, value, min, max, step, disabled, onChange }: { label: string; value: number; min: number; max: number; step?: number; disabled?: boolean; onChange: (value: number) => void }) {
   const id = useId();
-  return <Field><FieldLabel htmlFor={id}>{label}</FieldLabel><Input id={id} type="number" value={value} min={min} max={max} step={step} disabled={disabled} onChange={event => onChange(Number(event.target.value))} /></Field>;
+  const increment = step ?? 1;
+  return <Field className="manual-guest-number"><FieldLabel htmlFor={id}>{label}</FieldLabel><InputGroup className="manual-guest-stepper">
+    <InputGroupAddon align="inline-start"><InputGroupButton type="button" aria-label={`Decrease ${label}`} disabled={disabled || value <= min} onClick={() => onChange(Math.max(min, value - increment))}>−</InputGroupButton></InputGroupAddon>
+    <InputGroupInput id={id} type="number" value={value} min={min} max={max} step={step} disabled={disabled} onChange={event => onChange(Number(event.target.value))} />
+    <InputGroupAddon align="inline-end"><InputGroupButton type="button" aria-label={`Increase ${label}`} disabled={disabled || value >= max} onClick={() => onChange(Math.min(max, value + increment))}>+</InputGroupButton></InputGroupAddon>
+  </InputGroup></Field>;
 }
 function ServiceThumbnail({ imageUrl }: { name: string; imageUrl?: string }) {
-  return <img className="manual-guest-service-image" src={imageUrl || '/logo.svg'} alt="" onError={event => { if (!event.currentTarget.src.endsWith('/logo.svg')) event.currentTarget.src = '/logo.svg'; }} aria-label={undefined} />;
+  return <img className="manual-guest-service-image" data-fallback={!imageUrl || imageUrl.endsWith('/logo.svg')} src={imageUrl || '/logo.svg'} alt="" onError={event => { if (!event.currentTarget.src.endsWith('/logo.svg')) { event.currentTarget.dataset.fallback = 'true'; event.currentTarget.src = '/logo.svg'; } }} />;
 }
 function ResourceChoices({ model, services }: { model: BookingSelectionPresentationModel; services: VendorServiceSummary[] }) {
   const { catalog, value, disabled, executionMode } = model;
