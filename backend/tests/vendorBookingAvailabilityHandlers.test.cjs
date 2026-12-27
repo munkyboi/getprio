@@ -479,3 +479,50 @@ test("vendor booking handler forwards opt-in overlap filtering without changing 
   assert.equal(results[1].overlapDates, true);
   assert.equal(results[1].locationId, 2);
 });
+
+test("vendor table validates and forwards advanced options without bypassing staff location scope", async () => {
+  let options;
+  let expiryScope;
+  let tenantId;
+  const query = {
+    location: "main", statuses: "pending, expired,pending", paymentStatuses: "unpaid,paid",
+    checkedIn: "false", hasReceipt: "true", sort: "customer", direction: "desc", hideNonActive: "true"
+  };
+  const request = {
+    req: { user: {}, params: { tenantSlug: "tenant" }, query },
+    res: { json() {} },
+    getAuthorizedTenant: async () => ({ _id: 1 }),
+    getLocationForTenant: async () => ({ _id: 2 }),
+    assertBookingReadAccess: async (_user, tenant, location) => {
+      assert.deepEqual([tenant._id, location._id], [1, 2]);
+      return false;
+    },
+    bookingService: { expirePendingBookingsForLocation: async (...ids) => { expiryScope = ids; } },
+    bookingRepository: { listBookingsForTenant: async (id, filters) => {
+      tenantId = id;
+      options = filters;
+      return { bookings: [], totalItems: 0 };
+    } },
+    formatPaginationMetadata: () => ({}),
+    parsePaginationParams: () => ({ page: 3, pageSize: 25 })
+  };
+  await handleListBookings(request);
+  assert.deepEqual(expiryScope, [1, 2]);
+  assert.equal(tenantId, 1);
+  assert.deepEqual(options, {
+    page: 3, pageSize: 25, locationId: 2, status: null, hideNonActive: false, hideCompleted: false,
+    scheduledDateFrom: null, scheduledDateTo: null, overlapDates: false, search: null,
+    statuses: ["pending", "expired"], paymentStatuses: ["unpaid", "paid"],
+    checkedIn: false, hasReceipt: true, sort: "customer", direction: "desc"
+  });
+  for (const [name, value] of [
+    ["statuses", "confirmed,unknown"], ["paymentStatuses", ["paid", "unpaid"]],
+    ["checkedIn", "0"], ["hasReceipt", "yes"], ["sort", "created_at"], ["direction", "DESC"]
+  ]) {
+    expiryScope = undefined;
+    await assert.rejects(handleListBookings({ ...request, req: { ...request.req, query: { ...query, [name]: value } } }), {
+      statusCode: 400, message: `Unsupported booking table option: ${name}.`
+    });
+    assert.equal(expiryScope, undefined);
+  }
+});

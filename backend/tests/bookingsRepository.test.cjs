@@ -739,3 +739,28 @@ test("vendor booking overlap filtering is opt-in, location-local and applied to 
     assert.deepEqual(call.params.slice(0, 4), [7, 9, "2026-03-08", "2026-03-08"]);
   }
 });
+
+test("advanced vendor booking filters bind parameters for count and rows before stable pagination", async () => {
+  const calls = [];
+  const repository = requireWithMocks("../src/repositories/bookings.js", {
+    "../config/db": { pool: { query: async (query, params) => {
+      calls.push({ query: String(query), params });
+      return { rows: /SELECT COUNT/.test(query) ? [{ count: 41 }] : [] };
+    } } }
+  });
+  const result = await repository.listBookingsForTenant(7, {
+    locationId: 9, page: 2, pageSize: 15, status: "completed", statuses: ["canceled", "expired"],
+    paymentStatuses: ["refunded", "paid"], checkedIn: false, hasReceipt: true,
+    search: "BKG", sort: "customer", direction: "desc"
+  });
+  assert.equal(result.totalItems, 41);
+  const filters = [7, 9, ["canceled"], ["refunded", "paid"], "%BKG%"];
+  assert.deepEqual(calls.map(call => call.params), [filters, [...filters, 15, 15]]);
+  for (const { query } of calls) {
+    assert.match(query, /bookings.tenant_id = \$1 AND bookings.location_id = \$2/);
+    assert.match(query, /\(bookings.expired_at IS NULL AND bookings.status = ANY\(\$3::text\[\]\)\) OR bookings.expired_at IS NOT NULL/);
+    assert.match(query, /bookings.payment_status = ANY\(\$4::text\[\]\) AND bookings.checked_in_at IS NULL AND NULLIF\(bookings.payment_proof_object_key, ''\) IS NOT NULL/);
+    assert.match(query, /bookings.reference ILIKE \$5/);
+  }
+  assert.match(calls[1].query, /ORDER BY\s+LOWER\(bookings.customer_name\) DESC,\s+bookings.created_at ASC,\s+bookings.id ASC\s+LIMIT \$6 OFFSET \$7/);
+});
