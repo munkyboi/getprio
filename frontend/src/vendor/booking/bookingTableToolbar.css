@@ -21,7 +21,9 @@
   .booking-advanced-surface:has(.booking-advanced-filters:not([hidden])) .booking-advanced-filters { grid-column:1; grid-row:1 / span 8; grid-template-columns:1fr; border:0; padding:0 .75rem 0 0; }
   .booking-advanced-surface:has(.booking-advanced-filters:not([hidden])) > :not(.booking-advanced-toolbar), .booking-advanced-surface:has(.booking-advanced-filters:not([hidden])) .booking-advanced-toolbar > :not(.booking-advanced-filters) { grid-column:2; min-width:0; }
 }
-.booking-columns-popover { box-sizing:border-box; width:min(18rem, calc(100vw - 2rem)); max-width:calc(100vw - 2rem); }
+.booking-columns-popover { box-sizing:border-box; width:min(18rem, calc(100vw - 2rem)); max-width:calc(100vw - 2rem); padding:12px; gap:10px; }
+.booking-columns-popover .booking-columns-title { margin:0; font-size:14px; line-height:1.4; font-weight:600; }
+.vendor-workspace .booking-columns-popover input:not([type="checkbox"]):focus-visible { outline:2px solid var(--ring) !important; outline-offset:1px !important; box-shadow:none !important; }
 #booking-visible-columns { display:grid; gap:0; min-width:0; }
 #booking-visible-columns input:not([type="checkbox"]) { box-sizing:border-box; width:100%; min-width:0; max-width:100%; margin-bottom:.375rem; }
 #booking-visible-columns label { display:flex; align-items:center; gap:.5rem; min-height:2rem; }
