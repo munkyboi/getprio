@@ -178,7 +178,8 @@
   border-radius: 0;
 }
 
-.vendor-queue-board .public-board-tv-logo {
+.vendor-queue-board .public-board-tv-logo,
+.vendor-queue-board .public-board-tv-logo.withImage {
   width: 64px;
   height: 64px;
   max-width: 100%;
