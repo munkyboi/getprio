@@ -146,7 +146,7 @@ export function ManualGuestBookingDialog({ token, tenantSlug, locationSlug, loca
     finally { submitting.current = false; setBusy(false); }
   }
   const formatTime = (value: string | Date) => new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit', timeZone: timezone, timeZoneName: 'short' }).format(new Date(value));
-  return <TaskDialog opened onClose={close} busy={busy} headingEyebrow="BOOKINGS" title="Create new booking" description={`Create a booking at ${locationName}. Bookings requiring advance payment stay pending until payment is verified.`} className="manual-guest-dialog"
+  return <TaskDialog opened onClose={close} busy={busy} title="Create new booking" description={`Create a booking at ${locationName}. Bookings requiring advance payment stay pending until payment is verified.`} className="manual-guest-dialog"
     footer={<><Button type="button" variant="outline" onClick={close} disabled={busy}>Cancel</Button><Button type="button" onClick={() => void submit()} disabled={busy || (!retryPayload && (!quote || !name.trim()))}>{busy ? 'Working…' : retryPayload ? 'Retry appointment' : 'Create appointment'}</Button></>}>
     <div className="manual-guest-fields">
       {loading ? <p role="status">Loading services…</p> : null}
