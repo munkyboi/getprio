@@ -9,6 +9,8 @@ import { buildJoinUrl, buildJoinedQueuePathWithTicket } from "../queuePaths";
 import { getErrorMessage } from "../utils/errors";
 import { resolveVendorProfileMedia } from "../utils/vendorTheme";
 import StyledQRCode from "../components/StyledQRCode";
+import "./vendorQueueBoard.css";
+import { readPreference } from "../vendor/workspace";
 import {
   getLocationStatusSummary,
   getQueueStateSummary,
@@ -187,11 +189,18 @@ export default function PublicQueuePage({ initialSnapshot }: { initialSnapshot?:
   const [searchParams] = useSearchParams();
   const [publicSnapshot, setSnapshot] = useState<QueueSnapshot | null>(null);
   const snapshot = initialSnapshot ?? publicSnapshot;
+  const isVendorBoard = Boolean(initialSnapshot);
   const BoardShell = initialSnapshot ? "div" : Box;
   const BoardLabel = initialSnapshot ? "p" : Text;
   const [error, setError] = useState("");
   const [paymentSyncing, setPaymentSyncing] = useState(false);
   const [clockNow, setClockNow] = useState(() => new Date());
+  const [boardTheme] = useState<"light" | "dark">(() => {
+    if (typeof window === "undefined") return "light";
+    const saved = readPreference("getprio.vendor.theme");
+    if (saved === "light" || saved === "dark") return saved;
+    return window.matchMedia?.("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+  });
   const lookupCode = searchParams.get("ticket") || "";
   const paymentId = searchParams.get("payment");
   const paymentStatus = searchParams.get("payment_status");
@@ -215,17 +224,17 @@ export default function PublicQueuePage({ initialSnapshot }: { initialSnapshot?:
   const pageStyle = publicBoardStyle(theme);
 
   useEffect(() => {
-    const intervalId = window.setInterval(() => setClockNow(new Date()), 30_000);
+    const intervalId = window.setInterval(() => setClockNow(new Date()), isVendorBoard ? 1_000 : 30_000);
     setClockNow(new Date());
 
     return () => window.clearInterval(intervalId);
-  }, []);
+  }, [isVendorBoard]);
 
   usePaymentSync({ locationSlug, navigate, paymentId, paymentStatus, setError, setPaymentSyncing, tenantSlug: tenantSlugValue });
   useQueueSnapshot({ locationSlug, lookupCode, setError, setSnapshot, tenantSlug });
 
   return (
-    <BoardShell className="public-board-tv-shell" style={pageStyle}>
+    <BoardShell className={`public-board-tv-shell${initialSnapshot ? " vendor-queue-board" : ""}`} data-vendor-theme={initialSnapshot ? boardTheme : undefined} style={initialSnapshot ? undefined : pageStyle}>
       <main className="public-board-tv-frame">
         <section className="public-board-tv-screen">
           <header className="public-board-tv-header">
@@ -242,16 +251,16 @@ export default function PublicQueuePage({ initialSnapshot }: { initialSnapshot?:
               <h1>{businessName}</h1>
             </div>
             <div
-              aria-label={`Current time ${clockLabel}. Location ${locationState.label}. Queue ${queueState.label}.`}
+              aria-label={`${initialSnapshot ? `Date ${calendarDate.day} ${calendarDate.month}. ` : ""}Current time ${clockLabel}. Location ${locationState.label}. Queue ${queueState.label}.`}
               className="public-board-tv-clock"
               role="group"
             >
-              <div className="public-board-tv-calendar">
+              {!initialSnapshot ? <div className="public-board-tv-calendar">
                 <span>{calendarDate.month}</span>
                 <strong>{calendarDate.day}</strong>
-              </div>
+              </div> : null}
               <div className="public-board-tv-clock-details">
-                <time>{clockLabel}</time>
+                <time dateTime={clockNow.toISOString()}>{initialSnapshot ? `${calendarDate.day} ${calendarDate.month} ${clockLabel}` : clockLabel}</time>
                 <div className="public-board-tv-clock-statuses">
                   <span>
                     Location <strong>{locationState.label}</strong>

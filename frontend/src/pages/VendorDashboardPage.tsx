@@ -25,7 +25,8 @@ import { ServiceCatalog } from "../vendor/ServiceCatalog";
 import { CountersGrid } from "../vendor/CountersGrid";
 import { IconArrowLeft } from "@tabler/icons-react";
 import { locationEditorPath, resolveLocationEditor } from "../vendor/locationEditorRoute";
-import { normalizeLogoBackgroundColor, logoColorParts, logoColorWithOpacity, logoColorWithRgb } from "../vendor/logoBackgroundColor";
+import { normalizeLogoBackgroundColor } from "../vendor/logoBackgroundColor";
+import { VendorLogoBackgroundPicker } from "../vendor/components/VendorLogoBackgroundPicker";
 import { validateLocationEditor } from "../vendor/locationEditorValidation";
 import { useLocationPageBackGuard } from "../vendor/useLocationPageBackGuard";
 import { TaskPage } from "../vendor/TaskPage";
@@ -9364,34 +9365,14 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
                           <ConfigurationInput name="defaultLogoUrl" label="Logo URL" disabled={profileDisabled} value={businessProfileTheme.logoUrl} onChange={(event) => setBusinessProfileThemeField("logoUrl", event.currentTarget.value)} />
                           <ConfigurationSelect name="defaultLogoFit" label="Logo fit" description="Contain shows the full logo; cover fills the frame." data={[{ value: "contain", label: "Contain" }, { value: "cover", label: "Cover" }]} disabled={profileDisabled} value={businessProfileTheme.logoFit} onChange={(value) => setBusinessProfileThemeField("logoFit", value === "cover" ? "cover" : "contain")} />
                         </div>
-                        <ConfigurationInput
-                          name="defaultLogoBackgroundColor"
-                          label="Logo background color"
-                          description="Use #RRGGBBAA, including opacity, or leave empty for the default background."
-                          error={normalizeLogoBackgroundColor(businessProfileTheme.logoBackgroundColor || "") === null ? "Enter a color in #RRGGBBAA format." : undefined}
-                          disabled={profileDisabled}
+                        <VendorLogoBackgroundPicker
+                          disabled={profileDisabled || settingsBusy}
                           value={businessProfileTheme.logoBackgroundColor || ""}
-                          onChange={(event) => { markSettingsForm(); setBusinessProfileThemeField("logoBackgroundColor", event.currentTarget.value); }}
-                          placeholder="#FFFFFFFF"
+                          onChange={(value) => {
+                            markSettingsForm();
+                            setBusinessProfileThemeField("logoBackgroundColor", value);
+                          }}
                         />
-                        <div className="profile-media-inline-fields">
-                          <ConfigurationInput
-                            label="Choose logo background color"
-                            type="color"
-                            disabled={profileDisabled}
-                            value={logoColorParts(businessProfileTheme.logoBackgroundColor || "").rgb}
-                            onChange={(event) => { markSettingsForm(); setBusinessProfileThemeField("logoBackgroundColor", logoColorWithRgb(businessProfileTheme.logoBackgroundColor || "", event.currentTarget.value)); }}
-                          />
-                          <ConfigurationNumber
-                            label="Logo background opacity (%)"
-                            min={0}
-                            max={100}
-                            disabled={profileDisabled}
-                            value={logoColorParts(businessProfileTheme.logoBackgroundColor || "").opacity}
-                            onChange={(value) => { if (value !== "" && Number.isFinite(value)) { markSettingsForm(); setBusinessProfileThemeField("logoBackgroundColor", logoColorWithOpacity(businessProfileTheme.logoBackgroundColor || "", value)); } }}
-                          />
-                        </div>
-                        <QueueButton type="button" variant="outline" disabled={profileDisabled || settingsBusy} onClick={() => { markSettingsForm(); setBusinessProfileThemeField("logoBackgroundColor", ""); }}>Use default background</QueueButton>
                       </FieldGroup>
                       {renderBusinessProfilePreview()}
                     </div>

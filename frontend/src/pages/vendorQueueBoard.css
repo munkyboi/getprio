@@ -1,0 +1,194 @@
+/* The private Vendor board uses neutral Vendor surfaces; business media is limited to its logo. */
+.public-board-tv-shell.vendor-queue-board {
+  --public-board-bg: oklch(1 0 0);
+  --public-board-card: oklch(.985 0 0);
+  --public-board-border: oklch(.88 0 0);
+  --public-board-ink: oklch(.145 0 0);
+  --public-board-body: oklch(.205 0 0);
+  --public-board-muted: oklch(.45 0 0);
+  --public-board-primary: oklch(.205 0 0);
+  --public-board-primary-ink: oklch(.985 0 0);
+  --board-secondary: oklch(.95 0 0);
+  margin: 0;
+  min-height: 100dvh;
+  background: var(--public-board-bg);
+  color-scheme: light;
+}
+.public-board-tv-shell.vendor-queue-board[data-vendor-theme=dark] {
+  --public-board-bg: oklch(.145 0 0);
+  --public-board-card: oklch(.205 0 0);
+  --public-board-border: oklch(.4 0 0);
+  --public-board-ink: oklch(.985 0 0);
+  --public-board-body: oklch(.922 0 0);
+  --public-board-muted: oklch(.75 0 0);
+  --public-board-primary: oklch(.922 0 0);
+  --public-board-primary-ink: oklch(.145 0 0);
+  --board-secondary: oklch(.269 0 0);
+  color-scheme: dark;
+}
+.vendor-queue-board .public-board-tv-logo:not(.withImage) {
+  background: var(--public-board-primary);
+  box-shadow: none;
+}
+.vendor-queue-board .public-board-tv-alerts p {
+  background: var(--board-secondary);
+  box-shadow: none;
+}
+.vendor-queue-board .public-board-tv-ticket-card > div { background: var(--public-board-card); }
+.vendor-queue-board .public-board-tv-qr-code {
+  background: #fff;
+  box-shadow: none;
+}
+
+.vendor-queue-board .public-board-tv-clock {
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  max-width: 100%;
+  padding: 4px 0;
+}
+.vendor-queue-board .public-board-tv-clock-details time {
+  font-size: clamp(24px, 2.5vw, 36px);
+}
+
+/* Flat board sections use dividers rather than separate card surfaces. */
+.vendor-queue-board .public-board-tv-frame {
+  width: 100%;
+  height: auto;
+  min-height: 100dvh;
+  padding: 24px 32px;
+}
+.vendor-queue-board .public-board-tv-screen {
+  height: auto;
+  min-height: calc(100dvh - 48px);
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: 0;
+}
+.vendor-queue-board :is(.public-board-tv-header, .public-board-tv-current, .public-board-tv-qr, .public-board-tv-stats, .public-board-tv-queue, .public-board-tv-clock) {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.vendor-queue-board .public-board-tv-header {
+  padding: 8px 0 12px;
+  border-bottom: 1px solid var(--public-board-border);
+}
+.vendor-queue-board .public-board-tv-main {
+  grid-template-columns: minmax(320px, 34%) minmax(0, 1fr);
+  gap: 0;
+}
+.vendor-queue-board .public-board-tv-left {
+  grid-template-rows: minmax(240px, 1fr) auto auto;
+  gap: 0;
+  border-right: 1px solid var(--public-board-border);
+}
+.vendor-queue-board .public-board-tv-current {
+  padding: 24px;
+  overflow: visible;
+}
+.vendor-queue-board .public-board-tv-current-inner { background:transparent; }
+.vendor-queue-board .public-board-tv-current strong {
+  font-size: clamp(64px, 9vw, 138px);
+  overflow-wrap: anywhere;
+}
+.vendor-queue-board .public-board-tv-qr {
+  grid-template-columns: 144px minmax(0, 1fr);
+  padding: 24px;
+  border-top: 1px solid var(--public-board-border);
+}
+.vendor-queue-board .public-board-tv-qr h2 { font-size:clamp(22px, 2vw, 31px); }
+.vendor-queue-board .public-board-tv-qr p { font-size:clamp(16px, 1.3vw, 20px); }
+.vendor-queue-board .public-board-tv-stats {
+  gap: 0;
+  padding: 0;
+  border-top: 1px solid var(--public-board-border);
+}
+.vendor-queue-board .public-board-tv-stats div {
+  padding: 24px;
+  background: transparent;
+  border-radius: 0;
+}
+.vendor-queue-board .public-board-tv-stats div + div { border-left:1px solid var(--public-board-border); }
+.vendor-queue-board .public-board-tv-queue {
+  grid-template-rows: auto auto 1fr;
+  padding: 24px;
+}
+.vendor-queue-board .public-board-tv-next-strip { gap:0; }
+.vendor-queue-board .public-board-tv-next-card {
+  min-height: 140px;
+  padding: 16px;
+  color: var(--public-board-ink);
+  background: transparent;
+  border-radius: 0;
+  box-shadow: none;
+}
+.vendor-queue-board .public-board-tv-next-card + .public-board-tv-next-card { border-left:1px solid var(--public-board-border); }
+.vendor-queue-board .public-board-tv-next-card > div {
+  background: var(--board-secondary);
+  color: var(--public-board-ink);
+}
+.vendor-queue-board .public-board-tv-next-card strong { font-size:clamp(28px, 3vw, 54px); }
+.vendor-queue-board .public-board-tv-ticket-grid {
+  grid-auto-rows: minmax(76px, auto);
+  gap: 0;
+}
+.vendor-queue-board .public-board-tv-ticket-card {
+  border: 0;
+  border-top: 1px solid var(--public-board-border);
+  border-radius: 0;
+  background: transparent;
+}
+.vendor-queue-board .public-board-tv-ticket-card > div { background:transparent; }
+@media (max-width:900px) {
+  .vendor-queue-board .public-board-tv-frame {
+    min-width: 0;
+    padding: 16px;
+  }
+  .vendor-queue-board .public-board-tv-screen { min-height:calc(100dvh - 32px); }
+  .vendor-queue-board .public-board-tv-header {
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 12px;
+  }
+  .vendor-queue-board .public-board-tv-clock {
+    grid-column: 1 / -1;
+    justify-self: stretch;
+  }
+  .vendor-queue-board .public-board-tv-main { grid-template-columns:minmax(0, 1fr); }
+  .vendor-queue-board .public-board-tv-left {
+    border-right: 0;
+    border-bottom: 1px solid var(--public-board-border);
+  }
+  .vendor-queue-board .public-board-tv-ticket-grid { grid-template-columns:repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width:480px) {
+  .vendor-queue-board .public-board-tv-qr { grid-template-columns:1fr; }
+  .vendor-queue-board .public-board-tv-next-strip { grid-template-columns:1fr; }
+  .vendor-queue-board .public-board-tv-next-card + .public-board-tv-next-card {
+    border-left: 0;
+    border-top: 1px solid var(--public-board-border);
+  }
+  .vendor-queue-board .public-board-tv-ticket-grid { grid-template-columns:1fr; }
+}
+
+.vendor-queue-board .public-board-tv-count {
+  min-width: 0;
+  padding: 0;
+  color: var(--public-board-ink);
+  background: transparent;
+  border-radius: 0;
+}
+
+.vendor-queue-board .public-board-tv-logo,
+.vendor-queue-board .public-board-tv-logo.withImage {
+  width: 64px;
+  height: 64px;
+  max-width: 100%;
+}
+.vendor-queue-board :is(.public-board-tv-next-card strong, .public-board-tv-ticket-card strong) {
+  overflow: visible;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  text-overflow: clip;
+  font-size: clamp(20px, 2vw, 32px);
+  line-height: 1.1;
+}

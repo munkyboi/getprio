@@ -1,0 +1,38 @@
+.vendor-logo-color-swatch {
+  display: grid;
+  flex: none;
+  width: 1.25rem;
+  height: 1.25rem;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: calc(var(--radius-md) / 2);
+  background: repeating-conic-gradient(var(--secondary) 0% 25%, var(--muted-foreground) 0% 50%) 0 0 / 0.5rem 0.5rem;
+}
+
+.vendor-logo-color-popover .react-colorful {
+  width: 100%;
+  height: calc(7rem + 92px + 1rem);
+  flex: none;
+  gap: 0.5rem;
+}
+
+.vendor-logo-color-popover :is(.react-colorful__saturation, .react-colorful__hue, .react-colorful__alpha) {
+  border: 1px solid var(--border);
+  border-radius: calc(var(--radius-md) / 2);
+}
+
+.vendor-logo-color-popover :is(.react-colorful__hue, .react-colorful__alpha) {
+  height: 46px;
+  flex: none;
+}
+
+.vendor-logo-color-popover .react-colorful__pointer {
+  width: 1rem;
+  height: 1rem;
+}
+
+.vendor-logo-color-popover {
+  max-height: min(var(--available-height), calc(100dvh - 16px));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
