@@ -67,3 +67,5 @@
 .booking-advanced-surface .booking-filter-tokens button:focus-visible { outline:2px solid var(--ring); outline-offset:2px; }
 .booking-request-data-table > .request-card-heading { border-bottom:1px solid var(--border); padding-bottom:18px; margin-bottom:18px; }
 .booking-advanced-search input:focus-visible { outline:2px solid var(--ring); outline-offset:1px; box-shadow:none; }
+/* Override the workspace-wide focus outline for this compact search field. */
+.vendor-workspace .booking-advanced-search input:focus-visible { outline:2px solid var(--ring) !important; outline-offset:1px !important; box-shadow:none !important; }
