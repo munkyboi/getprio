@@ -54,7 +54,8 @@
 .manual-guest-timing [data-slot=toggle-group-item] > svg { width:22px; height:22px; flex:none; }
 
 .manual-guest-service-image[data-fallback="true"] { box-sizing:border-box; object-fit:contain; padding:8px; background:var(--secondary); }
-.manual-guest-number { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px; }
+.manual-guest-number { display:flex; flex-wrap:nowrap; align-items:center; justify-content:space-between; gap:8px; }
+.manual-guest-number > [data-slot=field-label] { flex:1 1 auto; min-width:0; }
 .manual-guest-stepper { box-sizing:border-box; width:150px; max-width:100%; height:44px; min-height:44px; flex:none; border-radius:12px; background:var(--card); }
 .manual-guest-stepper [data-slot=input-group-addon] { padding:0; margin:0; }
 .manual-guest-stepper [data-slot=button] { width:44px; min-width:44px; height:42px; min-height:42px; padding:0; border:0; }

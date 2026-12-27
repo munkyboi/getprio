@@ -30,7 +30,7 @@ function BookingChoice({ label, checked, disabled, onChange }: { label: string; 
 function BookingNumberField({ label, value, min, max, step, disabled, onChange }: { label: string; value: number; min: number; max: number; step?: number; disabled?: boolean; onChange: (value: number) => void }) {
   const id = useId();
   const increment = step ?? 1;
-  return <Field className="manual-guest-number"><FieldLabel htmlFor={id}>{label}</FieldLabel><InputGroup className="manual-guest-stepper">
+  return <Field orientation="horizontal" className="manual-guest-number"><FieldLabel htmlFor={id}>{label}</FieldLabel><InputGroup className="manual-guest-stepper">
     <InputGroupAddon align="inline-start"><InputGroupButton type="button" aria-label={`Decrease ${label}`} disabled={disabled || value <= min} onClick={() => onChange(Math.max(min, value - increment))}>−</InputGroupButton></InputGroupAddon>
     <InputGroupInput id={id} type="number" value={value} min={min} max={max} step={step} disabled={disabled} onChange={event => onChange(Number(event.target.value))} />
     <InputGroupAddon align="inline-end"><InputGroupButton type="button" aria-label={`Increase ${label}`} disabled={disabled || value >= max} onClick={() => onChange(Math.min(max, value + increment))}>+</InputGroupButton></InputGroupAddon>
