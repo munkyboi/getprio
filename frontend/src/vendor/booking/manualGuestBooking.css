@@ -18,3 +18,7 @@
 .manual-guest-date-control { position:relative; min-width:0; }
 .manual-guest-date-control > input { width:100%; padding-inline-end:3rem; }
 .manual-guest-date-control > button { position:absolute; inset-block-start:0; inset-inline-end:0; width:2.75rem; height:2.75rem; min-height:2.75rem; }
+/* Keep the dialog description available to assistive technology while its
+   visible counterpart scrolls with the form. */
+.manual-guest-dialog .queue-dialog-guidance { position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
+.manual-guest-intro { color:var(--muted-foreground); }

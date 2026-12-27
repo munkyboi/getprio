@@ -146,9 +146,11 @@ export function ManualGuestBookingDialog({ token, tenantSlug, locationSlug, loca
     finally { submitting.current = false; setBusy(false); }
   }
   const formatTime = (value: string | Date) => new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit', timeZone: timezone, timeZoneName: 'short' }).format(new Date(value));
-  return <TaskDialog opened onClose={close} busy={busy} title="Create new booking" description={`Create a booking at ${locationName}. Bookings requiring advance payment stay pending until payment is verified.`} className="manual-guest-dialog"
+  const dialogDescription = `Create a booking at ${locationName}. Bookings requiring advance payment stay pending until payment is verified.`;
+  return <TaskDialog opened onClose={close} busy={busy} title="Create new booking" description={dialogDescription} className="manual-guest-dialog"
     footer={<><Button type="button" variant="outline" onClick={close} disabled={busy}>Cancel</Button><Button type="button" onClick={() => void submit()} disabled={busy || (!retryPayload && (!quote || !name.trim()))}>{busy ? 'Working…' : retryPayload ? 'Retry appointment' : 'Create appointment'}</Button></>}>
     <div className="manual-guest-fields">
+      <p className="manual-guest-intro" aria-hidden="true">{dialogDescription}</p>
       {loading ? <p role="status">Loading services…</p> : null}
       {error ? <p className="manual-guest-error" role="alert">{error}{retryPayload ? ' Retry before starting another appointment.' : ''}</p> : null}
       {retryPayload ? <p role="status">The result is uncertain. Retry the same appointment or check bookings before starting another.</p> : null}
