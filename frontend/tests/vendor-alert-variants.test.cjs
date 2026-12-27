@@ -24,14 +24,14 @@ test('semantic alert text exceeds normal-text contrast on actual mild surfaces i
   }
  }
 });
-test('vendor toasts retain Base UI stacked geometry above dialogs',()=>{
+test('vendor toasts remain scrollable and below modal dialogs',()=>{
  const css=fs.readFileSync(require('node:path').join(__dirname,'../src/vendor/styles.css'),'utf8');
- assert.match(css,/vendor-toast-viewport \{ z-index: 1400;/);
+ assert.match(css,/vendor-toast-viewport \{ z-index: 40;/);
  assert.match(css,/vendor-toast-viewport \{[^}]*bottom: max\(16px, env\(safe-area-inset-bottom\)\)/);
  assert.match(css,/vendor-toast-viewport \{[^}]*right: max\(16px, env\(safe-area-inset-right\)\)/);
  assert.match(css,/vendor-toast \{ pointer-events: auto;/);
- assert.doesNotMatch(css,/vendor-toast \{ position: relative; inset: auto; transform: none;/);
- assert.doesNotMatch(css,/vendor-toast-viewport \{[^}]*display: flex; flex-direction: column;/);
+ assert.match(css,/vendor-toast-viewport \{[^}]*display:flex; flex-direction:column-reverse;[^}]*overflow-y:auto/);
+ assert.match(css,/vendor-toast-viewport \.vendor-toast \{ position:relative; inset:auto; height:auto; transform:none;/);
  const toast=fs.readFileSync(require('node:path').join(__dirname,'../src/vendor/components/ui/toast.tsx'),'utf8');
  assert.match(toast,/data-expanded/);
  assert.match(toast,/data-behind/);

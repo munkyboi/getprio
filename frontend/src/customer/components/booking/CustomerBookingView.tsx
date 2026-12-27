@@ -21,6 +21,9 @@ import {
   CircleCheck as IconCircleCheck,
   LoaderCircle as IconLoaderCircle,
   ChevronDown as IconChevronDown,
+  CalendarClock as IconCalendarClock,
+  Mail as IconMail,
+  Phone as IconPhone,
   X as IconX,
 } from "lucide-react";
 import type { BookingRequestPresentationModel } from "../../../pages/BookingRequestPage";
@@ -110,7 +113,6 @@ export function getResourceQuoteRowAmountLabel(amountCents: number | null, curre
   return "Complete selections";
 }
 export function CustomerResourceSchedulingOptions({selectedServiceCount,executionMode,visitDurationMinutes,selectionIncomplete,locked,onChange}:Readonly<{selectedServiceCount:number;executionMode:"parallel"|"sequential";visitDurationMinutes:number;selectionIncomplete:boolean;locked:boolean;onChange:(value:"parallel"|"sequential")=>void}>) {
-  if (selectedServiceCount < 2) return null;
   return <Card className="booking-scheduling-panel booking-timing-options">
     <h2>How should these services be scheduled?</h2>
     <p>Choose whether selected services start together or one after another.</p>
@@ -118,8 +120,33 @@ export function CustomerResourceSchedulingOptions({selectedServiceCount,executio
       <ToggleGroupItem type="button" value="parallel" disabled={locked}><IconLayers /><span><strong>In parallel</strong><small>All selected services start at the chosen time. The visit lasts as long as the longest selection.</small></span>{executionMode === "parallel" ? <IconCircleCheck /> : <IconCircle />}</ToggleGroupItem>
       <ToggleGroupItem type="button" value="sequential" disabled={locked}><IconListOrdered /><span><strong>Back-to-back</strong><small>Services run in the order shown. Each starts when the previous one ends.</small></span>{executionMode === "sequential" ? <IconCircleCheck /> : <IconCircle />}</ToggleGroupItem>
     </ToggleGroup>
-    {!selectionIncomplete && visitDurationMinutes > 0 ? <p className="customer-booking-duration-summary">{visitDurationMinutes} minute{visitDurationMinutes === 1 ? "" : "s"} total · {executionMode === "parallel" ? "In parallel" : "Back-to-back"}</p> : null}
+    {selectedServiceCount > 1 && !selectionIncomplete && visitDurationMinutes > 0 ? <p className="customer-booking-duration-summary">{visitDurationMinutes} minute{visitDurationMinutes === 1 ? "" : "s"} total · {executionMode === "parallel" ? "In parallel" : "Back-to-back"}</p> : null}
   </Card>;
+}
+type AccountContact = BookingRequestPresentationModel["accountContact"];
+export function getBookingContactFields(contact: AccountContact) {
+  return { name: !contact?.name.trim(), email: !contact?.email.trim(), phone: !contact };
+}
+export function CustomerBookingAccountContact({ contact }: { contact: NonNullable<AccountContact> }) {
+  const name = contact.name.trim();
+  const email = contact.email.trim();
+  const phone = contact.phone.trim();
+  if (!name && !email && !phone) return null;
+  return <div className="customer-booking-account-contact" role="group" aria-label="Customer contact details">
+    <h3>Contact</h3>
+    {name ? <p className="customer-booking-account-name">{name}</p> : null}
+    {email ? <p><IconMail aria-hidden="true"/><span className="customer-sr-only">Email: </span><span>{email}</span></p> : null}
+    {phone ? <p><IconPhone aria-hidden="true"/><span className="customer-sr-only">Mobile: </span><span>{formatPhilippineMobileNumber(phone)}</span></p> : null}
+  </div>;
+}
+export function CustomerBookingSummaryServices({ rows }: {
+  rows: Array<{ key: string; name: string; detail: string }>;
+}) {
+  if (!rows.length) return null;
+  return <div className="customer-booking-summary-services">
+    <h3>Services</h3>
+    <ul role="list">{rows.map(row => <li key={row.key}><span>{row.name}</span><span>{row.detail}</span></li>)}</ul>
+  </div>;
 }
 export function CustomerBookingView({
   model: m,
@@ -147,6 +174,7 @@ export function CustomerBookingView({
   const total = getBookingSummaryTotalLabel(m.resourceMode,m.resourceMode?resourceQuoteTotal:amount(m.payableAmountCents),m.resourceQuoteStatus);
   const selectionSummary = getBookingSummarySelectionLabel(m.resourceMode,m.resourceSelectionCount,m.selectedBundleServices.length);
   const canContinue = !m.slotsError&&canContinueBooking({slotsLoading:m.slotsLoading,submitting:m.submitting,hasCatalog:Boolean(m.resourceCatalog),hasVendorServices:Boolean(m.vendor?.services.length),hasSelectedSlot:Boolean(selectedSlot),hasSelectedService:Boolean(m.resourceMode?m.resourceQuoteRows.length:m.selectedBundleServices.length),resourceQuoteReady:!m.resourceMode||resourceQuoteReady});
+  const contactFields = getBookingContactFields(m.accountContact);
   const back = m.backToVendorPath;
   return (
     <section className="customer-booking-page">
@@ -192,6 +220,15 @@ export function CustomerBookingView({
           </TabsList>
           <p>Choose a service with staff, rooms, or equipment, or browse other services.</p>
           </>
+        ) : null}
+        {m.resourceMode ? <CustomerResourceSchedulingOptions selectedServiceCount={m.resourceSelectedServiceCount} executionMode={m.resourceExecutionMode} visitDurationMinutes={m.resourceVisitDurationMinutes} selectionIncomplete={m.resourceSelectionIncomplete} locked={locked} onChange={m.changeResourceExecutionMode} /> : null}
+        {!m.resourceMode ? (
+          <Card className="booking-scheduling-panel booking-timing-options">
+            <h2>How should these services be scheduled?</h2>
+            <p>Choose how your services fit into your visit.</p>
+            <ToggleGroup className="customer-timing-toggle-group" value={[m.executionMode]} onValueChange={(values) => { if (values[0] === "parallel" || values[0] === "sequential") m.changeExecutionMode(values[0]); }}><ToggleGroupItem type="button" value="parallel" disabled={locked}><IconLayers /><span><strong>In parallel</strong><small>Services start at the same time. Your visit ends when the longest service finishes.</small></span>{m.executionMode === "parallel" ? <IconCircleCheck /> : <IconCircle />}</ToggleGroupItem>
+            <ToggleGroupItem type="button" value="sequential" disabled={locked}><IconListOrdered /><span><strong>Back-to-back</strong><small>Services run sequentially in the order listed. Each starts when the previous one ends.</small></span>{m.executionMode === "sequential" ? <IconCircleCheck /> : <IconCircle />}</ToggleGroupItem></ToggleGroup>
+          </Card>
         ) : null}
         <TabsContent value={m.resourceBooking ? "resources" : "services"}>
         <section className="customer-booking-services">
@@ -292,19 +329,10 @@ export function CustomerBookingView({
           </p>
         ) : null}
         {m.resourceCatalog && m.catalogError ? <Alert className="customer-booking-warning" role="status"><span>The service list could not be updated. Showing the last available details.</span> <Button type="button" variant="link" onClick={m.retryResourceCatalog}>Try again</Button></Alert> : null}
-        {m.resourceMode ? <CustomerResourceSchedulingOptions selectedServiceCount={m.resourceSelectedServiceCount} executionMode={m.resourceExecutionMode} visitDurationMinutes={m.resourceVisitDurationMinutes} selectionIncomplete={m.resourceSelectionIncomplete} locked={locked} onChange={m.changeResourceExecutionMode} /> : null}
         {m.resourceSelectionIncomplete ? <Alert className="customer-booking-warning" role="status">Finish selecting staff, rooms, or equipment for each service, including required add-ons, to see available times.</Alert> : null}
         {m.resourceSelectionError ? <Alert className="customer-booking-warning" role="alert">{m.resourceSelectionError}</Alert> : null}
         {m.resourceMode&&m.resourceQuoteStatus==="conflict" ? <Alert className="customer-booking-warning" role="alert">{m.resourceQuoteError}</Alert> : null}
         {m.resourceMode&&m.resourceQuoteStatus==="error" ? <Alert className="customer-booking-warning" role="alert"><span>{m.resourceQuoteError||"Could not calculate the current price."}</span> <Button type="button" variant="link" className="customer-booking-quote-retry" onClick={m.retryResourceQuote}>Try again</Button></Alert> : null}
-        {!m.resourceMode && m.selectedBundleServices.length > 1 ? (
-          <Card className="booking-scheduling-panel booking-timing-options">
-            <h2>How should these services be scheduled?</h2>
-            <p>Choose how your services fit into your visit.</p>
-            <ToggleGroup className="customer-timing-toggle-group" value={[m.executionMode]} onValueChange={(values) => { if (values[0] === "parallel" || values[0] === "sequential") m.changeExecutionMode(values[0]); }}><ToggleGroupItem type="button" value="parallel" disabled={locked}><IconLayers /><span><strong>In parallel</strong><small>Services start at the same time. Your visit ends when the longest service finishes.</small></span>{m.executionMode === "parallel" ? <IconCircleCheck /> : <IconCircle />}</ToggleGroupItem>
-            <ToggleGroupItem type="button" value="sequential" disabled={locked}><IconListOrdered /><span><strong>Back-to-back</strong><small>Services run sequentially in the order listed. Each starts when the previous one ends.</small></span>{m.executionMode === "sequential" ? <IconCircleCheck /> : <IconCircle />}</ToggleGroupItem></ToggleGroup>
-          </Card>
-        ) : null}
         {!m.resourceMode ? (
           <p>{m.bundleVisitDurationMinutes} minute visit{m.selectedBundleServices.length > 1 ? ` · ${m.executionMode === "parallel" ? "In parallel" : "Back-to-back"}` : ""}</p>
         ) : null}
@@ -335,7 +363,7 @@ export function CustomerBookingView({
           {shouldShowStandaloneSelectedTime(Boolean(selectedSlot),hasResourceSchedulePreview) ? <p className="booking-selected-time">{formatBookingScheduleTimeRange(selectedSlot!.startAt,selectedSlot!.endAt)}</p> : null}
         </section>
         {hasResourceSchedulePreview ? <CustomerResourceSchedulePreview mode={m.resourceExecutionMode} segments={m.resourceScheduleSegments}/> : null}
-        <Field className="customer-booking-field">
+        {contactFields.name ? <Field className="customer-booking-field">
           <FieldLabel htmlFor="booking-customer-name">Name</FieldLabel>
           <Input
             id="booking-customer-name"
@@ -345,8 +373,8 @@ export function CustomerBookingView({
             value={m.customerName}
             onChange={(event) => m.setCustomerName(event.target.value)}
           />
-        </Field>
-        <Field className="customer-booking-field">
+        </Field> : null}
+        {contactFields.email ? <Field className="customer-booking-field">
           <FieldLabel htmlFor="booking-customer-email">Email</FieldLabel>
           <Input
             id="booking-customer-email"
@@ -356,8 +384,8 @@ export function CustomerBookingView({
             value={m.customerEmail}
             onChange={(event) => m.setCustomerEmail(event.target.value)}
           />
-        </Field>
-        <Field className="customer-booking-field">
+        </Field> : null}
+        {contactFields.phone ? <Field className="customer-booking-field">
           <FieldLabel htmlFor="booking-customer-phone">Mobile number (optional)</FieldLabel>
           <Input
             id="booking-customer-phone"
@@ -372,7 +400,7 @@ export function CustomerBookingView({
               )
             }
           />
-        </Field>
+        </Field> : null}
         <Field className="customer-booking-field">
           <FieldLabel htmlFor="booking-notes">Notes (optional)</FieldLabel>
           <Textarea
@@ -391,14 +419,16 @@ export function CustomerBookingView({
             </span>
             <strong>{total}</strong>
           </CollapsibleTrigger><CollapsibleContent keepMounted>
-          <p>
-            {selectedSlot
+          {m.accountContact ? <CustomerBookingAccountContact contact={m.accountContact}/> : null}
+          <p className="customer-booking-summary-schedule">
+            <IconCalendarClock aria-hidden="true"/>
+            <span>{selectedSlot
               ? `${formatBookingScheduleDate(selectedSlot.startAt)} · ${formatBookingScheduleTimeRange(selectedSlot.startAt, selectedSlot.endAt)}`
-              : "Choose an available time"}
+              : "Choose an available time"}</span>
           </p>
-          {m.resourceMode
-            ? m.resourceQuoteRows.map(row=><p key={row.serviceId}>{row.serviceName} · {getResourceQuoteRowAmountLabel(row.amountCents,row.currency,m.resourceQuoteStatus)}</p>)
-            : m.selectedBundleServices.map(service=><p key={service.slug}>{service.name} · {m.getBundleItemQuantity(service)} {service.bookingQuantityLabel||"units"}</p>)}
+          <CustomerBookingSummaryServices rows={m.resourceMode
+            ? m.resourceQuoteRows.map(row => ({ key: row.serviceId, name: row.serviceName, detail: getResourceQuoteRowAmountLabel(row.amountCents, row.currency, m.resourceQuoteStatus) }))
+            : m.selectedBundleServices.map(service => ({ key: service.slug, name: service.name, detail: `${m.getBundleItemQuantity(service)} ${service.bookingQuantityLabel || "units"}` }))}/>
         </CollapsibleContent></Collapsible>
       </FieldGroup></form>
       <footer className="customer-booking-footer">

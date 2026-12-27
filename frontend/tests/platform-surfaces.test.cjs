@@ -53,6 +53,7 @@ function routeApp(file) {
   if(id==='./legacyEmailRedirect')return require(path.resolve(__dirname,'../src/surfaces/legacyEmailRedirect.ts'));
   if(id.endsWith('/AuthContext'))return {useAuth:()=>({user:null,loading:false})};
   if(id.endsWith('/VendorAuthLayout'))return {VendorAuthLayout:passthrough};
+  if(id.endsWith('/VendorToasts'))return {VendorToastProvider:passthrough};
   if(id.endsWith('/VendorStatusPages'))return {VendorMaintenance:passthrough,VendorNotFound:()=>React.createElement('p',null,'VendorNotFound')};
   if(id.endsWith('/workspace'))return {activeMemberships:()=>[],readPreference:()=>null,workspacePath:()=>'/dashboard/overview',preferenceKey:()=>''};
   if(id.endsWith('/navigationGuard'))return {VendorNavigationGuard:React.createContext(null)};

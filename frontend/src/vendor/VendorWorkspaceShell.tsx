@@ -6,7 +6,7 @@ import { Button } from "./components/ui/button";
 import { ToggleGroup, ToggleGroupItem } from "./components/ui/toggle-group";
 import { Drawer, DrawerClose, DrawerContent, DrawerHeader, DrawerTitle, DrawerDescription } from "./components/ui/drawer";
 import { VendorPageHeader } from "./VendorPageHeader";
-import { Separator } from "./components/ui/separator";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "./components/ui/dropdown-menu";
 import { workspacePath } from "./workspace";
 import { useVendorTheme } from "./useVendorTheme";
 import "./styles.css";
@@ -55,7 +55,6 @@ export function VendorWorkspaceShell(props: Props) {
   function navigation(compact = false) {
     return <div className="vendor-navigation-body">
       {!compact && <div className="vendor-business-context">
-        <p className="vendor-eyebrow">Business context</p>
         <div className="vendor-context">{props.context}</div>
       </div>}
       {!compact && <p className="vendor-eyebrow vendor-nav-label">{workspaceLabel}</p>}
@@ -65,15 +64,7 @@ export function VendorWorkspaceShell(props: Props) {
           <Icon aria-hidden="true" size={18} /><span className={compact ? "vendor-visually-hidden" : undefined}>{label}</span>
         </NavLink>)}
       </nav>
-      <div className="vendor-navigation-account">
-        <Separator />
-        {props.publicVendorUrl ? <NavLink className="vendor-public-link" title={compact ? "View public page" : undefined} to={props.publicVendorUrl} onClick={guardNavigation}><IconExternalLink aria-hidden="true" size={18} /><span className={compact ? "vendor-visually-hidden" : undefined}>View public page</span></NavLink> : null}
-        <NavLink className="vendor-account-link" title={compact ? "Account" : undefined} to={workspacePath("account", props.workspace, props.search, props.hash)} onClick={guardNavigation}>
-          <span className="vendor-avatar" aria-hidden="true">{initials}</span>
-          <span className={compact ? "vendor-visually-hidden" : undefined}><strong>{props.name}</strong><small>{props.role} · {props.plan}</small></span>
-        </NavLink>
-        <Button variant="ghost" title={compact ? "Log out" : undefined} onClick={props.onLogout}><IconLogout data-icon="inline-start" /><span className={compact ? "vendor-visually-hidden" : undefined}>Log out</span></Button>
-      </div>
+
     </div>;
   }
   return <VendorPortal.Provider value={root}><div ref={root} className="vendor-workspace" data-vendor-theme={theme} data-sidebar-collapsed={collapsed} onChangeCapture={(event) => {
@@ -82,13 +73,14 @@ export function VendorWorkspaceShell(props: Props) {
     if (form && !target?.closest("[data-vendor-draft-ignore]")) props.onEdit?.(form);
   }}>
     <aside className="vendor-sidebar">
-      <NavLink className="vendor-brand" aria-label="GetPrio Vendor dashboard" to="/dashboard" onClick={guardNavigation}>
+      <div className="vendor-sidebar-heading"><NavLink className="vendor-brand" aria-label="GetPrio Vendor dashboard" to="/dashboard" onClick={guardNavigation}>
         <img src={theme === "dark" ? "/logo-dark.svg" : "/logo.svg"} alt="" aria-hidden="true" />
         <span><strong>GetPrio</strong><small>Vendor dashboard</small></span>
       </NavLink>
       <Button className="vendor-sidebar-toggle" variant="ghost" size="icon" aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"} aria-expanded={!collapsed} onClick={toggleCollapsed}>
         {collapsed ? <IconLayoutSidebarLeftExpand /> : <IconLayoutSidebarLeftCollapse />}
       </Button>
+      </div>
       {navigation(collapsed)}
     </aside>
     <div className="vendor-workspace-main">
@@ -103,7 +95,14 @@ export function VendorWorkspaceShell(props: Props) {
           <Button variant="ghost" size="icon" aria-label={`Use ${theme === "light" ? "dark" : "light"} theme`} onClick={() => {
             const next = theme === "light" ? "dark" : "light"; setTheme(next);
           }}>{theme === "light" ? <IconMoon /> : <IconSun />}</Button>
-          <NavLink className="vendor-avatar vendor-header-account" aria-label={`Account for ${props.name}`} to={workspacePath("account", props.workspace, props.search, props.hash)} onClick={guardNavigation}>{initials}</NavLink>
+          <DropdownMenu><DropdownMenuTrigger render={<Button variant="ghost" className="vendor-avatar vendor-header-account" aria-label={`Account menu for ${props.name}`} />}>{initials}</DropdownMenuTrigger>
+            <DropdownMenuContent className="vendor-account-menu">
+              <div className="vendor-account-menu-heading"><strong>{props.name}</strong><small>{props.role} · {props.plan}</small></div>
+              <DropdownMenuItem render={<NavLink to={workspacePath("account", props.workspace, props.search, props.hash)} onClick={guardNavigation} />}>Account</DropdownMenuItem>
+              {props.publicVendorUrl ? <DropdownMenuItem render={<NavLink to={props.publicVendorUrl} onClick={guardNavigation} />}><IconExternalLink aria-hidden="true" size={18} />View public page</DropdownMenuItem> : null}
+              <DropdownMenuItem onClick={props.onLogout}><IconLogout aria-hidden="true" size={18} />Log out</DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
         </div>
       </header>
       <main className="vendor-feature-content">
