@@ -3,6 +3,7 @@ import { IconCalendar } from '@tabler/icons-react';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 import { Calendar } from '../components/ui/calendar';
+import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from '../components/ui/popover';
 import { isCurrentOrFutureDate } from './manualGuestBookingValidation';
 
 /** DayPicker uses browser-local calendar dates, not UTC instants. */
@@ -24,13 +25,16 @@ export function BookingDatePicker({ value, today, disabled, open, onOpenChange, 
   return <div className="manual-guest-field"><label htmlFor={`${id}-input`}>Appointment date (YYYY-MM-DD)</label>
     <div className="manual-guest-date-control">
       <Input id={`${id}-input`} value={value} maxLength={10} placeholder="YYYY-MM-DD" disabled={disabled} onChange={event => onChange(event.target.value)} aria-invalid={Boolean(value && !isCurrentOrFutureDate(value, today))} aria-describedby={value && !isCurrentOrFutureDate(value, today) ? `${id}-error` : undefined} />
-      <Button ref={trigger} type="button" variant="ghost" size="icon" disabled={disabled} aria-label="Choose appointment date" aria-expanded={open} aria-controls={id} onClick={() => onOpenChange(!open)}>
-        <IconCalendar aria-hidden="true" />
-      </Button>
+      <Popover open={open} onOpenChange={onOpenChange} modal="trap-focus">
+        <PopoverTrigger render={<Button ref={trigger} type="button" variant="ghost" size="icon" disabled={disabled} aria-label="Choose appointment date" />}>
+          <IconCalendar aria-hidden="true" />
+        </PopoverTrigger>
+        <PopoverContent align="end" className="manual-guest-date-popover" finalFocus={trigger}>
+          <PopoverTitle className="vendor-visually-hidden">Choose appointment date</PopoverTitle>
+          <Calendar autoFocus mode="single" selected={selected} today={minimum} disabled={{ before: minimum }} defaultMonth={selected || minimum} onSelect={day => { if (day) { onChange(dateValue(day)); close(); } }} />
+        </PopoverContent>
+      </Popover>
     </div>
     {value && !isCurrentOrFutureDate(value, today) ? <p id={`${id}-error`}>Enter today or a future date in YYYY-MM-DD format.</p> : null}
-    {open ? <div id={id} role="region" aria-label="Choose appointment date" onKeyDown={event => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(); } }}>
-      <Calendar mode="single" selected={selected} today={minimum} disabled={{ before: minimum }} defaultMonth={selected || minimum} onSelect={day => { if (day) { onChange(dateValue(day)); close(); } }} />
-    </div> : null}
   </div>;
 }

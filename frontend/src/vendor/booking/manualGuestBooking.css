@@ -25,3 +25,4 @@
 /* Focus follows the rounded customer group rather than its inner input. */
 .manual-guest-dialog .manual-guest-customer-control:focus-within { outline:2px solid var(--ring); outline-offset:2px; box-shadow:none; }
 .vendor-workspace .manual-guest-dialog .manual-guest-customer-control input:focus-visible { outline:none !important; box-shadow:none !important; }
+.manual-guest-date-popover { width:auto; max-width:calc(100vw - 2rem); }
