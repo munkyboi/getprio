@@ -42,7 +42,7 @@
 }
 .booking-advanced-surface .booking-sort-inactive { opacity:.55; width:1em; height:1em; }
 /* Booking-specific refinements preserve the outer card and row dividers. */
-.request-table-surface.booking-advanced-surface { border:0; border-radius:0; padding:0; }
+.request-table-surface.booking-advanced-surface { border:0; border-radius:0; padding:0; background:transparent; }
 .booking-advanced-surface .booking-sort-button { background:transparent; box-shadow:none; border:0; }
 .booking-schedule-stack { display:grid; gap:.125rem; }
 .booking-advanced-actions .booking-filters-trigger { border:0; background:transparent; box-shadow:none; }
@@ -55,5 +55,5 @@
 .booking-advanced-surface .booking-schedule-stack p { margin:0; }
 
 @media (min-width:62em) {
-  .booking-advanced-surface .ops-table { border:1px solid var(--border); border-radius:.5rem; overflow:hidden; }
+  .booking-advanced-surface .ops-table { border:1px solid var(--border); border-radius:.5rem; overflow:hidden; background:var(--request-surface, var(--card)); }
 }
