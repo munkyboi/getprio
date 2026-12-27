@@ -57,3 +57,8 @@
 @media (min-width:62em) {
   .booking-advanced-surface .ops-table { border:1px solid var(--border); border-radius:.5rem; overflow:hidden; background:var(--request-surface, var(--card)); }
 }
+/* Compact visual chips retain the full touch and keyboard target. */
+.booking-advanced-surface .booking-filter-tokens button { position:relative; min-height:44px; padding:0 .5rem; border:0; background:transparent; box-shadow:none; font-size:.75rem; }
+.booking-advanced-surface .booking-filter-tokens button::before { content:""; position:absolute; inset:8px 0; border:1px solid var(--border); border-radius:.375rem; pointer-events:none; }
+.booking-advanced-surface .booking-filter-tokens button:focus-visible { outline:2px solid var(--ring); outline-offset:2px; }
+.booking-request-data-table > .request-card-heading { border-bottom:1px solid var(--border); padding-bottom:18px; margin-bottom:18px; }
