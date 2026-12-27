@@ -18,7 +18,7 @@ export function getBookings(
   search: string,
   status: string,
   dateRange: [string | null, string | null],
-  options: { pageSize?: number; signal?: AbortSignal; overlapDates?: boolean } = {}
+  options: { pageSize?: number; signal?: AbortSignal; overlapDates?: boolean; sort?: "schedule" | "customer" | "reference"; direction?: "asc" | "desc"; statuses?: string[]; paymentStatuses?: string[]; checkedIn?: boolean; hasReceipt?: boolean } = {}
 ) {
   const statusQuery = status !== "all" ? `&status=${encodeURIComponent(status)}` : "";
   const [dateFrom, dateTo] = dateRange;
@@ -29,8 +29,16 @@ export function getBookings(
     .filter(Boolean)
     .join("&");
   const searchQuery = search.trim() ? `&search=${encodeURIComponent(search.trim())}` : "";
+  const filters = new URLSearchParams();
+  if (options.sort) filters.set("sort", options.sort);
+  if (options.direction) filters.set("direction", options.direction);
+  if (options.statuses?.length) filters.set("statuses", options.statuses.join(","));
+  if (options.paymentStatuses?.length) filters.set("paymentStatuses", options.paymentStatuses.join(","));
+  if (options.checkedIn !== undefined) filters.set("checkedIn", String(options.checkedIn));
+  if (options.hasReceipt !== undefined) filters.set("hasReceipt", String(options.hasReceipt));
+  const extra = filters.toString();
   return apiRequest<VendorBookingsResponse>(
-    `/vendor/tenant/${tenantSlug}/bookings?page=${page}&pageSize=${options.pageSize ?? 10}&location=${encodeURIComponent(locationSlug)}${statusQuery}${dateQuery ? `&${dateQuery}` : ""}${searchQuery}${options.overlapDates ? "&overlapDates=true" : ""}`,
+    `/vendor/tenant/${tenantSlug}/bookings?page=${page}&pageSize=${options.pageSize ?? 10}&location=${encodeURIComponent(locationSlug)}${statusQuery}${dateQuery ? `&${dateQuery}` : ""}${searchQuery}${options.overlapDates ? "&overlapDates=true" : ""}${extra ? `&${extra}` : ""}`,
     { token, signal: options.signal }
   );
 }

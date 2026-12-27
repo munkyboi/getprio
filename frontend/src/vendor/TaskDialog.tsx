@@ -2,7 +2,8 @@ import { TaskDialogBody } from "./TaskDialogBody";
 import { scrollTaskControlIntoView } from "./taskDialogFocus";
 import { cn } from "cn";
 import { Button } from "./components/ui/button";
-import { useCallback, useRef, type ReactNode, type RefObject } from "react";
+import { useCallback, useContext, useRef, type ReactNode, type RefObject } from "react";
+import { VendorPortal } from "./portal";
 import {
   Dialog,
   DialogContent,
@@ -24,6 +25,7 @@ type Props = {
   bodyOverlay?: ReactNode;
   className?: string;
   initialFocus?: RefObject<HTMLElement | null>;
+  localOverlayRoot?: boolean;
 };
 export function TaskDialog({
   opened,
@@ -37,8 +39,11 @@ export function TaskDialog({
   bodyOverlay,
   className,
   initialFocus,
+  localOverlayRoot = false,
 }: Props) {
   const stopFocusObserver = useRef<(() => void) | null>(null);
+  const localPortal = useRef<HTMLDivElement>(null);
+  const inheritedPortal = useContext(VendorPortal);
   const mainRef = useCallback((main: HTMLDivElement | null) => {
     stopFocusObserver.current?.();
     stopFocusObserver.current = null;
@@ -92,6 +97,7 @@ export function TaskDialog({
         showCloseButton={!busy}
         className={cn("queue-task-dialog", className)}
       >
+        <VendorPortal.Provider value={localOverlayRoot ? localPortal : inheritedPortal}>
         <DialogHeader className="queue-dialog-header">
           <DialogTitle>
             {headingEyebrow ? <span className="vendor-eyebrow">{headingEyebrow}</span> : null}
@@ -105,6 +111,8 @@ export function TaskDialog({
         </DialogDescription>
         {bodyOverlay !== undefined ? <TaskDialogBody overlay={bodyOverlay}>{main}</TaskDialogBody> : main}
         <div className="queue-dialog-footer">{footer}</div>
+        {localOverlayRoot ? <div ref={localPortal} /> : null}
+        </VendorPortal.Provider>
       </DialogContent>
     </Dialog>
   );
@@ -121,6 +129,7 @@ export function QueueConfirmation({
   onClose,
   eyebrow = "QUEUE ACTION",
   error,
+  bookingStyle,
 }: {
   opened: boolean;
   title: string;
@@ -133,7 +142,9 @@ export function QueueConfirmation({
   onClose: () => void;
   eyebrow?: string;
   error?: string;
+  bookingStyle?: "cancel" | "late";
 }) {
+  const dismissRef = useRef<HTMLButtonElement>(null);
   return (
     <TaskDialog
       opened={opened}
@@ -141,12 +152,16 @@ export function QueueConfirmation({
       busy={loading}
       eyebrow={eyebrow}
       title={title}
+      description={bookingStyle ? description : undefined}
+      className={bookingStyle ? "booking-confirmation-dialog" : undefined}
+      initialFocus={bookingStyle ? dismissRef : undefined}
       footer={
         <>
-          <Button variant="outline" disabled={loading} onClick={onClose}>
+          <Button ref={dismissRef} variant="outline" disabled={loading} onClick={onClose}>
             {cancelLabel}
           </Button>
           <Button
+            data-booking-confirmation={bookingStyle}
             variant={confirmColor === "red" ? "destructive" : "default"}
             disabled={loading}
             aria-busy={loading}
@@ -157,7 +172,7 @@ export function QueueConfirmation({
         </>
       }
     >
-      <p>{description}</p>
+      {!bookingStyle ? <p>{description}</p> : null}
       {error ? <p role="alert">{error}</p> : null}
     </TaskDialog>
   );

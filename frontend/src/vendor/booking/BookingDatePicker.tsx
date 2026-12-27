@@ -1,8 +1,9 @@
 import { useId, useRef } from 'react';
 import { IconCalendar } from '@tabler/icons-react';
-import { Button } from '../components/ui/button';
-import { Input } from '../components/ui/input';
+import { Field, FieldLabel } from '../components/ui/field';
+import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from '../components/ui/input-group';
 import { Calendar } from '../components/ui/calendar';
+import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from '../components/ui/popover';
 import { isCurrentOrFutureDate } from './manualGuestBookingValidation';
 
 /** DayPicker uses browser-local calendar dates, not UTC instants. */
@@ -17,18 +18,24 @@ function dateValue(value: Date) {
 }
 export function BookingDatePicker({ value, today, disabled, open, onOpenChange, onChange }: { value: string; today: string; disabled: boolean; open: boolean; onOpenChange: (open: boolean) => void; onChange: (value: string) => void }) {
   const trigger = useRef<HTMLButtonElement>(null);
+  const restoreFocus = useRef(false);
   const id = useId();
   const minimum = civilDate(today)!;
   const selected = civilDate(value);
-  function close() { onOpenChange(false); requestAnimationFrame(() => trigger.current?.focus()); }
-  return <div><label htmlFor={`${id}-input`}>Appointment date (YYYY-MM-DD)</label>
-    <Input id={`${id}-input`} value={value} maxLength={10} placeholder="YYYY-MM-DD" disabled={disabled} onChange={event => onChange(event.target.value)} aria-invalid={Boolean(value && !isCurrentOrFutureDate(value, today))} aria-describedby={value && !isCurrentOrFutureDate(value, today) ? `${id}-error` : undefined} />
+  function close() { restoreFocus.current = true; onOpenChange(false); }
+  return <Field className="manual-guest-field"><FieldLabel htmlFor={`${id}-input`}>Appointment date (YYYY-MM-DD)</FieldLabel>
+    <InputGroup className="manual-guest-date-control">
+      <InputGroupInput id={`${id}-input`} value={value} maxLength={10} placeholder="YYYY-MM-DD" disabled={disabled} onChange={event => onChange(event.target.value)} aria-invalid={Boolean(value && !isCurrentOrFutureDate(value, today))} aria-describedby={value && !isCurrentOrFutureDate(value, today) ? `${id}-error` : undefined} />
+      <InputGroupAddon align="inline-end"><Popover open={open} onOpenChange={(next, details) => { restoreFocus.current = !next && details.reason === 'escape-key'; onOpenChange(next); }} onOpenChangeComplete={next => { if (!next && restoreFocus.current) { restoreFocus.current = false; trigger.current?.focus(); } }}>
+        <PopoverTrigger render={<InputGroupButton ref={trigger} type="button" variant="ghost" size="icon-sm" className="manual-guest-date-trigger" disabled={disabled} aria-label="Choose appointment date" />}>
+          <IconCalendar aria-hidden="true" />
+        </PopoverTrigger>
+        <PopoverContent align="end" className="manual-guest-date-popover" initialFocus={() => document.querySelector<HTMLButtonElement>('.manual-guest-date-popover button[data-selected-single="true"]:not(:disabled), .manual-guest-date-popover button[data-day]:not(:disabled)') || true} finalFocus={trigger}>
+          <PopoverTitle className="vendor-visually-hidden">Choose appointment date</PopoverTitle>
+          <Calendar mode="single" selected={selected} today={minimum} disabled={{ before: minimum }} defaultMonth={selected || minimum} onSelect={day => { if (day) { onChange(dateValue(day)); close(); } }} />
+        </PopoverContent>
+      </Popover></InputGroupAddon>
+    </InputGroup>
     {value && !isCurrentOrFutureDate(value, today) ? <p id={`${id}-error`}>Enter today or a future date in YYYY-MM-DD format.</p> : null}
-    <Button ref={trigger} type="button" variant="outline" disabled={disabled} aria-label="Choose appointment date" aria-expanded={open} aria-controls={id} onClick={() => onOpenChange(!open)}>
-      <IconCalendar aria-hidden="true" data-icon="inline-start" /> Choose date
-    </Button>
-    {open ? <div id={id} role="region" aria-label="Choose appointment date" onKeyDown={event => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(); } }}>
-      <Calendar mode="single" selected={selected} today={minimum} disabled={{ before: minimum }} defaultMonth={selected || minimum} onSelect={day => { if (day) { onChange(dateValue(day)); close(); } }} />
-    </div> : null}
-  </div>;
+  </Field>;
 }

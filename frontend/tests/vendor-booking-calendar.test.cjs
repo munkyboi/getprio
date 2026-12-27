@@ -73,9 +73,11 @@ test('agenda remains selectable when a DST-transition week is rendered as agenda
     const selected = [], opened = [];
     const client = new QueryClient();
     renderToStaticMarkup(React.createElement(QueryClientProvider, { client }, React.createElement(BookingCalendar, {
-      token: 'synthetic', tenantSlug: 'test', locationSlug: 'test', timeZone: 'America/New_York', search: '', status: 'all', filterFrom: null, filterTo: null,
+      token: 'synthetic', tenantSlug: 'test', locationSlug: 'test', timeZone: 'America/New_York', search: '', status: 'all', filterFrom: '2030-01-01', filterTo: '2030-01-31',
       initialView: 'week', initialDate: '2026-03-08', onOpen: id => opened.push(id), onCalendarStateChange: (view, date) => selected.push([view, date]),
     })));
+    const calendarQuery = client.getQueryCache().getAll().find(query => query.queryKey[0] === 'vendor-booking-calendar');
+    assert.deepEqual(calendarQuery.queryKey.slice(-2), ['2026-03-08', '2026-03-14']);
     assert.equal(captured.view, 'agenda');
     assert.equal(captured.length, 6);
     assert.notEqual(captured.formats.agendaTimeFormat(new Date('2026-11-01T05:30:00Z')), captured.formats.agendaTimeFormat(new Date('2026-11-01T06:30:00Z')));

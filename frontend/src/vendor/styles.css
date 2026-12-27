@@ -1094,7 +1094,10 @@
 .vendor-workspace[data-vendor-theme=dark] { color-scheme: dark; }
 .vendor-workspace .vendor-sidebar { background: var(--sidebar); }
 .vendor-workspace .vendor-feature-content { color: var(--foreground); }
-.vendor-workspace :is(input:not([type=hidden]),select,textarea,[data-slot=select-trigger],[data-slot=button].v\:border-border) { border-color: var(--component-boundary); }
+/* Idle field boundaries use the same neutral role as grouped inputs. */
+.vendor-workspace :is(input:not([type=hidden], [type=checkbox], [type=radio], [type=range]), select, textarea, [data-slot=select-trigger]):not([aria-invalid=true], :focus-visible) { border-color: var(--border); }
+.vendor-workspace [data-slot=input-group]:not(:has([aria-invalid=true], :focus-visible)) { border-color: var(--border); }
+.vendor-workspace [data-slot=button].v\:border-border { border-color: var(--component-boundary); }
 .vendor-workspace :is(a,button,input,select,textarea,[tabindex]):focus-visible { outline: 3px solid var(--foreground) !important; outline-offset: 3px !important; }
 
 /* Tinted alerts keep their tone while small copy uses the accessible neutral role. */
@@ -1105,3 +1108,29 @@
 
 /* Destructive controls retain their tint and label; small copy uses neutral ink. */
 .vendor-workspace [data-slot=button].v\:text-destructive { color: var(--foreground); border-color: var(--component-boundary); }
+/* Explicit booking action hierarchy; other semantic actions and badges keep their own styles. */
+:is(.booking-request-data-table,.booking-detail-footer-actions) button[data-booking-emphasis="reschedule"]:not(:disabled) { color:#1d4ed8; border-color:#1d4ed8; background:transparent; box-shadow:none; }
+:is(.booking-request-data-table,.booking-detail-footer-actions) button[data-booking-emphasis="destructive"]:not(:disabled) { color:#b91c1c; border-color:transparent; background:transparent; box-shadow:none; }
+:is(.booking-request-data-table,.booking-detail-footer-actions) button[data-booking-emphasis="confirm"]:not(:disabled) { color:#fff; border-color:#166534; background:#166534; box-shadow:none; }
+:is(.booking-request-data-table,.booking-detail-footer-actions) button[data-booking-emphasis="late"]:not(:disabled) { color:#291800; border-color:#fbbf24; background:#fbbf24; box-shadow:none; }
+:is(.booking-request-data-table,.booking-detail-footer-actions) button[data-booking-emphasis="reschedule"]:not(:disabled):hover { background:color-mix(in srgb,#1d4ed8 12%,transparent); }
+:is(.booking-request-data-table,.booking-detail-footer-actions) button[data-booking-emphasis="destructive"]:not(:disabled):hover { background:color-mix(in srgb,#b91c1c 12%,transparent); }
+:is(.booking-request-data-table,.booking-detail-footer-actions) button[data-booking-emphasis="confirm"]:not(:disabled):hover { border-color:#15803d; background:#15803d; }
+:is(.booking-request-data-table,.booking-detail-footer-actions) button[data-booking-emphasis="late"]:not(:disabled):hover { border-color:#f59e0b; background:#f59e0b; }
+.vendor-workspace[data-vendor-theme="dark"] :is(.booking-request-data-table,.booking-detail-footer-actions) button[data-booking-emphasis="reschedule"]:not(:disabled) { color:#93c5fd; border-color:#93c5fd; }
+.vendor-workspace[data-vendor-theme="dark"] :is(.booking-request-data-table,.booking-detail-footer-actions) button[data-booking-emphasis="destructive"]:not(:disabled) { color:#fca5a5; }
+.vendor-workspace[data-vendor-theme="dark"] :is(.booking-request-data-table,.booking-detail-footer-actions) button[data-booking-emphasis="reschedule"]:not(:disabled):hover { background:color-mix(in srgb,#93c5fd 15%,transparent); }
+.vendor-workspace[data-vendor-theme="dark"] :is(.booking-request-data-table,.booking-detail-footer-actions) button[data-booking-emphasis="destructive"]:not(:disabled):hover { background:color-mix(in srgb,#fca5a5 15%,transparent); }
+/* Booking confirmations keep the safe action and consequence easy to scan. */
+.queue-task-dialog.booking-confirmation-dialog { width:min(440px,calc(100vw - 32px)); background:var(--card); }
+:is(.booking-confirmation-dialog,.manual-guest-dialog) .queue-dialog-header { padding:16px 64px 12px 24px; border:0; }
+:is(.booking-confirmation-dialog,.manual-guest-dialog) .queue-dialog-header [data-slot="dialog-title"] { margin:0; line-height:1; }
+:is(.booking-confirmation-dialog,.manual-guest-dialog) .queue-dialog-guidance { padding:16px 24px 20px; }
+.booking-confirmation-dialog .queue-dialog-main { padding:0 24px; }
+.booking-confirmation-dialog .queue-dialog-main:empty { display:none; }
+:is(.booking-confirmation-dialog,.manual-guest-dialog) .queue-dialog-footer { background:var(--card); border-top:1px solid var(--border); padding:16px 24px; }
+.booking-confirmation-dialog button[data-booking-confirmation="cancel"]:not(:disabled) { background:#b91c1c; border-color:#b91c1c; color:#fff; }
+.booking-confirmation-dialog button[data-booking-confirmation="cancel"]:not(:disabled):hover { background:#991b1b; border-color:#991b1b; }
+.booking-confirmation-dialog button[data-booking-confirmation="late"]:not(:disabled) { background:#fbbf24; border-color:#fbbf24; color:#291800; }
+.booking-confirmation-dialog button[data-booking-confirmation="late"]:not(:disabled):hover { background:#f59e0b; border-color:#f59e0b; }
+@media (max-width:48em) { .queue-task-dialog.booking-confirmation-dialog { width:100%; } :is(.booking-confirmation-dialog,.manual-guest-dialog) .queue-dialog-footer { padding-bottom:max(16px,env(safe-area-inset-bottom)); } }

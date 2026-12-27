@@ -11,3 +11,64 @@
 .manual-guest-error { color: var(--destructive); }
 .manual-guest-fields label:has(input[type="checkbox"]), .manual-guest-fields label:has(input[type="radio"]) { display: flex; align-items: center; gap: .5rem; }
 .manual-guest-fields input[type="checkbox"], .manual-guest-fields input[type="radio"] { width: 1.25rem; height: 1.25rem; flex: none; }
+.manual-guest-field { display:grid; gap:.5rem; min-width:0; }
+.manual-guest-fields input:not([type="checkbox"]):not([type="radio"]) { box-sizing:border-box; max-width:100%; }
+.manual-guest-customer-control { box-sizing:border-box; width:100%; min-width:0; height:2.75rem; }
+.manual-guest-customer-control [data-slot="input-group-control"] { min-width:0; min-height:0; height:100%; }
+.manual-guest-date-control { box-sizing:border-box; width:100%; min-width:0; height:2.75rem; }
+.manual-guest-date-control [data-slot="input-group-control"] { min-width:0; min-height:0; height:100%; }
+.manual-guest-date-control .manual-guest-date-trigger { min-width:2.75rem; min-height:2.75rem; }
+.manual-guest-select { width:100%; }
+/* Keep the dialog description available to assistive technology while its
+   visible counterpart scrolls with the form. */
+.queue-task-dialog.manual-guest-dialog .queue-dialog-guidance { position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
+.manual-guest-intro { color:var(--muted-foreground); }
+/* Focus follows the rounded customer group rather than its inner input. */
+.manual-guest-dialog .manual-guest-customer-control:focus-within { outline:2px solid var(--ring); outline-offset:2px; box-shadow:none; }
+.vendor-workspace .manual-guest-dialog .manual-guest-customer-control input:focus-visible { outline:none !important; box-shadow:none !important; }
+.manual-guest-date-popover { width:auto; max-width:calc(100vw - 2rem); }
+
+.manual-guest-service-card { display:grid; gap:.75rem; padding:12px 16px; border:1px solid var(--border); border-radius:12px; box-shadow:none; }
+.manual-guest-service-card[data-selected="true"] { border-color:var(--foreground); background:color-mix(in srgb,var(--foreground) 8%,var(--card)); }
+.manual-guest-service-heading { display:flex; align-items:center; gap:8px; min-width:0; }
+.manual-guest-service-heading p, .manual-guest-members > p { margin:.25rem 0 0; color:var(--muted-foreground); }
+.manual-guest-service-heading button { flex:none; }
+.manual-guest-members { display:grid; gap:.5rem; }
+.manual-guest-members > p { color:var(--foreground); }
+
+.manual-guest-service-image { width:56px; height:56px; flex:none; object-fit:cover; border-radius:10px; }
+.manual-guest-service-copy { flex:1; min-width:0; overflow-wrap:anywhere; }
+.manual-guest-service-copy strong { font-size:16px; line-height:1.35; }
+.manual-guest-service-heading p { font-size:14px; line-height:1.4; }
+.manual-guest-service-heading button { width:44px; height:44px; min-height:44px; border-radius:50%; padding:0; }
+.manual-guest-members .manual-guest-resource { padding:8px 12px; border-radius:10px; background:var(--card); }
+.manual-guest-members .manual-guest-resource[data-selected="true"] { border-color:var(--foreground); background:var(--secondary); }
+.manual-guest-timing { display:flex; flex-direction:column; gap:10px; width:100%; }
+.manual-guest-timing [data-slot=toggle-group-item] { box-sizing:border-box; width:100%; min-height:88px; height:auto; padding:10px 12px; justify-content:flex-start; text-align:left; white-space:normal; border:1px solid var(--border); border-radius:12px; background:var(--card); }
+.manual-guest-timing [data-slot=toggle-group-item][aria-pressed=true] { border:2px solid var(--foreground); background:color-mix(in srgb,var(--foreground) 8%,var(--card)); }
+.manual-guest-timing strong, .manual-guest-timing small { display:block; }
+.manual-guest-timing small { margin-top:6px; color:var(--muted-foreground); font-size:14px; font-weight:400; }
+
+.manual-guest-timing [data-slot=toggle-group-item] { gap:12px; }
+.manual-guest-timing [data-slot=toggle-group-item] > span { flex:1; min-width:0; }
+.manual-guest-timing [data-slot=toggle-group-item] > svg { width:22px; height:22px; flex:none; }
+
+.manual-guest-service-image[data-fallback="true"] { box-sizing:border-box; object-fit:contain; padding:8px; background:var(--secondary); }
+.manual-guest-number { display:flex; flex-wrap:nowrap; align-items:center; justify-content:space-between; gap:8px; }
+.manual-guest-number > [data-slot=field-label] { flex:1 1 auto; min-width:0; }
+.manual-guest-stepper { box-sizing:border-box; width:150px; max-width:100%; height:44px; min-height:44px; flex:none; border-radius:12px; background:var(--card); }
+.manual-guest-stepper [data-slot=input-group-addon] { padding:0; margin:0; }
+.manual-guest-stepper [data-slot=button] { width:44px; min-width:44px; height:42px; min-height:42px; padding:0; border:0; }
+.manual-guest-stepper [data-slot=input-group-control] { min-width:0; min-height:42px; height:42px; padding:0; text-align:center; font-size:14px; font-weight:700; appearance:textfield; }
+.manual-guest-stepper [data-slot=input-group-control]::-webkit-inner-spin-button, .manual-guest-stepper [data-slot=input-group-control]::-webkit-outer-spin-button { appearance:none; margin:0; }
+.manual-guest-stepper:focus-within { outline:2px solid var(--ring); outline-offset:2px; }
+.vendor-workspace .manual-guest-stepper [data-slot=input-group-control]:focus-visible { outline:none !important; box-shadow:none !important; }
+
+.manual-guest-time-options { box-sizing:border-box; width:var(--anchor-width); max-width:calc(100vw - 32px); max-height:min(240px, var(--available-height)); overflow-x:hidden; overflow-y:auto; }
+
+.manual-guest-time-options [data-slot=select-item] { box-sizing:border-box; min-width:0; }
+
+.manual-guest-service-type [data-slot=toggle-group-item] { box-shadow:none; }
+.vendor-workspace:not([data-vendor-theme=dark]) .manual-guest-service-type [data-slot=toggle-group-item][aria-pressed=true] { background:color-mix(in srgb,var(--foreground) 14%,var(--card)); box-shadow:none; }
+.vendor-workspace:not([data-vendor-theme=dark]) .manual-guest-service-type [data-slot=toggle-group-item]:not(:disabled):hover { background:color-mix(in srgb,var(--foreground) 10%,var(--card)); }
+.vendor-workspace:not([data-vendor-theme=dark]) .manual-guest-service-type [data-slot=toggle-group-item][aria-pressed=true]:not(:disabled):hover { background:color-mix(in srgb,var(--foreground) 18%,var(--card)); }

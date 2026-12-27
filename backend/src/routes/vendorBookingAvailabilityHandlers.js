@@ -146,6 +146,30 @@ function buildAvailabilitySummary(availability) {
   };
 }
 
+const BOOKING_STATUSES = new Set(["pending", "confirmed", "rescheduled", "completed", "canceled", "disputed", "reviewed", "expired", "missed"]);
+const TABLE_BOOKING_STATUSES = new Set([...BOOKING_STATUSES, "unfulfilled"]);
+const TABLE_PAYMENT_STATUSES = new Set(["unpaid", "pending", "paid", "failed", "refunded"]);
+
+function invalidTableOption(name) {
+  return Object.assign(new Error(`Unsupported booking table option: ${name}.`), { statusCode: 400 });
+}
+
+function readTableList(query, name, allowed) {
+  const raw = query[name];
+  if (raw == null || raw === "") return undefined;
+  if (typeof raw !== "string" || raw.length > 120) throw invalidTableOption(name);
+  const values = raw.split(",").map(value => value.trim());
+  if (values.some(value => !allowed.has(value))) throw invalidTableOption(name);
+  return [...new Set(values)];
+}
+
+function readTableFlag(query, name) {
+  const value = query[name];
+  if (value == null) return undefined;
+  if (value !== "true" && value !== "false") throw invalidTableOption(name);
+  return value === "true";
+}
+
 async function handleListBookings({ req, res, getAuthorizedTenant, assertTenantPermission, assertBookingReadAccess, getLocationForTenant, bookingService, bookingRepository, formatPaginationMetadata, parsePaginationParams }) {
   const tenant = await getAuthorizedTenant(req.user, req.params.tenantSlug);
   const { page, pageSize } = parsePaginationParams(req.query);
@@ -157,12 +181,19 @@ async function handleListBookings({ req, res, getAuthorizedTenant, assertTenantP
   const scheduledDateFrom = String(req.query.scheduledDateFrom || req.query.scheduledDate || "").trim();
   const scheduledDateTo = String(req.query.scheduledDateTo || req.query.scheduledDate || "").trim();
   const search = String(req.query.search || "").trim();
-  const allowedStatuses = new Set(["pending", "confirmed", "rescheduled", "completed", "canceled", "disputed", "reviewed", "expired", "missed"]);
-  if (status && !allowedStatuses.has(status)) {
+  if (status && !BOOKING_STATUSES.has(status)) {
     const error = new Error("Unsupported booking status filter.");
     error.statusCode = 400;
     throw error;
   }
+  const statuses = readTableList(req.query, "statuses", TABLE_BOOKING_STATUSES);
+  const paymentStatuses = readTableList(req.query, "paymentStatuses", TABLE_PAYMENT_STATUSES);
+  const checkedIn = readTableFlag(req.query, "checkedIn");
+  const hasReceipt = readTableFlag(req.query, "hasReceipt");
+  const { sort, direction } = req.query;
+  if (sort != null && !["schedule", "customer", "reference"].includes(sort)) throw invalidTableOption("sort");
+  if (direction != null && !["asc", "desc"].includes(direction)) throw invalidTableOption("direction");
+  const explicitlyFiltered = Boolean(status || statuses);
   if (canManageBookings) {
     await bookingService.expirePendingBookingsForTenant(tenant._id);
   } else {
@@ -173,12 +204,18 @@ async function handleListBookings({ req, res, getAuthorizedTenant, assertTenantP
     pageSize,
     locationId: location?._id,
     status: status || null,
-    hideNonActive: !status && req.query.hideNonActive === "true",
-    hideCompleted: !status && req.query.hideCompleted === "true",
+    hideNonActive: !explicitlyFiltered && req.query.hideNonActive === "true",
+    hideCompleted: !explicitlyFiltered && req.query.hideCompleted === "true",
     scheduledDateFrom: scheduledDateFrom || null,
     scheduledDateTo: scheduledDateTo || null,
     overlapDates: req.query.overlapDates === "true",
-    search: search || null
+    search: search || null,
+    ...(statuses ? { statuses } : {}),
+    ...(paymentStatuses ? { paymentStatuses } : {}),
+    ...(checkedIn != null ? { checkedIn } : {}),
+    ...(hasReceipt != null ? { hasReceipt } : {}),
+    ...(sort != null ? { sort } : {}),
+    ...(direction != null ? { direction } : {})
   });
   res.json({ bookings: bookings.map((booking) => canManageBookings ? formatVendorBooking(booking) : projectOperationalBooking(formatVendorBooking(booking))), pagination: formatPaginationMetadata(totalItems, page, pageSize) });
 }

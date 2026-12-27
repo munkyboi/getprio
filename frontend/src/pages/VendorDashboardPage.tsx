@@ -1,3 +1,5 @@
+import { BookingTableToolbar, defaultColumns, columnLabels, type BookingColumn } from "../vendor/booking/BookingTableToolbar";
+import { defaultBookingTableFilters, readBookingTableFilters, writeBookingTableFilters, type BookingTableFilters } from "../vendor/booking/bookingTableFilters";
 import "../vendor/historyClientsLayout.css";
 import { bookingActionAvailability } from "../vendor/booking/bookingActionAvailability";
 import {WorkflowQueuePanel} from "../vendor/WorkflowQueuePanel";
@@ -77,7 +79,6 @@ import {
   OperationQueryState,
 } from "../vendor/OperationsUi";
 import { Separator as QueueSeparator } from "../vendor/components/ui/separator";
-import { DateRangePicker } from "../vendor/components/ui/date-range-picker";
 import { Input as QueueInput } from "../vendor/components/ui/input";
 import { TaskDialog, QueueConfirmation } from "../vendor/TaskDialog";
 import { ManualGuestBookingDialog } from "../vendor/booking/ManualGuestBookingDialog";
@@ -110,6 +111,7 @@ import { useCallback, useContext, useEffect, useMemo, useRef, useState, type CSS
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Tooltip, TooltipTrigger, TooltipContent } from "../vendor/components/ui/tooltip";
 import {
+  IconArrowsSort,
   IconBellRinging,
   IconBuildingBank,
   IconChartBar,
@@ -1962,7 +1964,7 @@ function useVendorCatalogQueries({
 }
 
 function useVendorActivityQueries({
-  token, selectedTenantSlug, selectedLocationSlug, locationQuery, canLoadProtectedDashboard, currentSection, hasActiveSubscription, effectiveEntitlements, canOperateBookingQueue, bookingPage, bookingSearch, bookingStatusFilter, hideNonActiveBookings, bookingDateRange, bookingView,
+  token, selectedTenantSlug, selectedLocationSlug, locationQuery, canLoadProtectedDashboard, currentSection, hasActiveSubscription, effectiveEntitlements, canOperateBookingQueue, bookingPage, bookingSearch, bookingStatusFilter, hideNonActiveBookings, bookingDateRange, bookingView, bookingTableFilters,
 }: {
   token: string | null;
   selectedTenantSlug: string;
@@ -1979,6 +1981,7 @@ function useVendorActivityQueries({
   hideNonActiveBookings: boolean;
   bookingDateRange: [Date | null, Date | null];
   bookingView: "table" | "calendar";
+  bookingTableFilters: BookingTableFilters;
 }) {
   const historyQuery = useQuery({
     queryKey: ["vendor-dashboard-history", token, selectedTenantSlug, selectedLocationSlug, currentSection, hasActiveSubscription],
@@ -2028,17 +2031,17 @@ function useVendorActivityQueries({
       bookingSearch,
       bookingStatusFilter,
       hideNonActiveBookings,
-      bookingDateRange
+      bookingDateRange, bookingTableFilters
     ],
     queryFn: async () => {
       if (!token || !selectedTenantSlug || !selectedLocationSlug) {
         throw new Error("Missing dashboard context.");
       }
 
-      return withQueueReadCooldown(()=>vendorDashboardBookings.getBookings(token, selectedTenantSlug, selectedLocationSlug, bookingPage, bookingSearch, bookingStatusFilter, [
+      return withQueueReadCooldown(()=>vendorDashboardBookings.getBookings(token, selectedTenantSlug, selectedLocationSlug, bookingPage, bookingSearch, "all", [
         bookingDateRange[0] ? formatDateInputValue(bookingDateRange[0]) : null,
         bookingDateRange[1] ? formatDateInputValue(bookingDateRange[1]) : null
-      ]));
+      ], bookingTableFilters));
     },
     enabled: Boolean(
       canLoadProtectedDashboard &&
@@ -2361,7 +2364,7 @@ function VendorDashboardContent() {
   function openBookingDetail(bookingId: string) {
     setError("");
     setPaymentRejectionReason("");
-    const search = writeBookingListRoute(location.search, {
+    const search = writeBookingTableFilters(writeBookingListRoute(location.search, {
       search: bookingSearch,
       status: bookingStatusFilter,
       hideNonActive: hideNonActiveBookings,
@@ -2371,7 +2374,7 @@ function VendorDashboardContent() {
       view: bookingView,
       calendarView: bookingCalendarView,
       calendarDate: bookingCalendarDate,
-    });
+    }), bookingTableFilters);
     if (currentSection === "bookings" && !bookingDetailOpen) {
       window.history.replaceState(window.history.state, "", `${location.pathname}${search}${location.hash}`);
     }
@@ -2384,6 +2387,7 @@ function VendorDashboardContent() {
     description: string;
     confirmLabel: string;
     confirmColor?: "red" | "orange" | "blue" | "dark";
+    bookingStyle?: "cancel" | "late";
     onConfirm: () => Promise<void>;
   }>(null);
   const [error, setError] = useState("");
@@ -2432,6 +2436,21 @@ function VendorDashboardContent() {
   const [historySort, setHistorySort] = useState<HistorySort>("updatedDesc");
   const [historyPage, setHistoryPage] = useState(1);
   const initialBookingListRoute = useRef(readBookingListRoute(location.search)).current;
+  const [bookingTableFilters, setBookingTableFilters] = useState(() => {
+    const value = readBookingTableFilters(location.search);
+    return !new URLSearchParams(location.search).has("bookingTableState") && !value.statuses.length && initialBookingListRoute.status !== "all" ? { ...value, statuses: [initialBookingListRoute.status] } : value;
+  });
+  const [bookingColumns, setBookingColumns] = useState<BookingColumn[]>(() => {
+    try { const stored = JSON.parse(localStorage.getItem("vendor-booking-columns-v1") || "null"); return Array.isArray(stored) && stored.length ? Array.from(new Set(["reference" as BookingColumn, ...stored.filter((item): item is BookingColumn => typeof item === "string" && item in columnLabels)])) : defaultColumns; } catch { return defaultColumns; }
+  });
+  useEffect(() => { try { localStorage.setItem("vendor-booking-columns-v1", JSON.stringify(bookingColumns)); } catch { /* preferences are optional */ } }, [bookingColumns]);
+  useEffect(() => {
+    if (currentSection !== "bookings") return;
+    const search = writeBookingTableFilters(window.location.search, bookingTableFilters);
+    if (search !== window.location.search) {
+      window.history.replaceState(window.history.state, "", `${window.location.pathname}${search}${window.location.hash}`);
+    }
+  }, [bookingTableFilters, currentSection]);
   const [bookingSearch, setBookingSearch] = useState(initialBookingListRoute.search);
   const [bookingStatusFilter, setBookingStatusFilter] = useState<BookingStatusFilter>(initialBookingListRoute.status);
   const [hideNonActiveBookings, setHideNonActiveBookings] = useState(initialBookingListRoute.hideNonActive);
@@ -2542,7 +2561,7 @@ function VendorDashboardContent() {
     token, selectedTenantSlug, selectedLocationSlug, locationQuery, isOwner, isAdmin, canLoadProtectedDashboard, effectiveEntitlements, walkInDialogOpen, resourceQueueEnabled, currentSection, bookingSettingsAllowed, serviceDialogOpen, routeServiceSlug,
   });
   const { historyQuery, clientsQuery, bookingListQuery, bookingAlertsQuery } = useVendorActivityQueries({
-    token, selectedTenantSlug, selectedLocationSlug, locationQuery, canLoadProtectedDashboard, currentSection, hasActiveSubscription, effectiveEntitlements, canOperateBookingQueue, bookingPage, bookingSearch, bookingStatusFilter, hideNonActiveBookings, bookingDateRange, bookingView,
+    token, selectedTenantSlug, selectedLocationSlug, locationQuery, canLoadProtectedDashboard, currentSection, hasActiveSubscription, effectiveEntitlements, canOperateBookingQueue, bookingPage, bookingSearch, bookingStatusFilter, hideNonActiveBookings, bookingDateRange, bookingView, bookingTableFilters,
   });
   useEffect(() => {
     if (!bookingDetailOpen || !bookingDetailModalId || !token || !selectedTenantSlug) {
@@ -3727,7 +3746,7 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
       return;
     }
     setBookingPage(1);
-  }, [bookingSearch, bookingStatusFilter, hideNonActiveBookings, bookingDateRange]);
+  }, [bookingSearch, bookingStatusFilter, hideNonActiveBookings, bookingDateRange, bookingTableFilters]);
   const previousBookingContext = useRef({ tenant: selectedTenantSlug, location: selectedLocationSlug });
   useEffect(() => {
     const previous = previousBookingContext.current;
@@ -3849,19 +3868,7 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
 
   async function reloadBookings() {
     await queryClient.invalidateQueries({ queryKey: ["vendor-booking-calendar", token, selectedTenantSlug, selectedLocationSlug] });
-    await queryClient.invalidateQueries({
-      queryKey: [
-        "vendor-dashboard-bookings",
-        token,
-        selectedTenantSlug,
-        selectedLocationSlug,
-        bookingPage,
-        bookingSearch,
-        bookingStatusFilter,
-        hideNonActiveBookings,
-        bookingDateRange
-      ]
-    });
+    await queryClient.invalidateQueries({ queryKey: ["vendor-dashboard-bookings", token, selectedTenantSlug, selectedLocationSlug] });
   }
 
   async function retryDashboardContext() {
@@ -4071,10 +4078,12 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
     const state = getBookingCheckInState(booking, bookingCheckInNow);
     const paymentBlocked = booking.serviceManualPaymentRequired && booking.paymentStatus !== "paid" && !booking.paymentVerifiedAt;
     if (!canOperateBookingQueue || !state.isAwaitingCheckIn || !state.isLate || booking.noShowAt || booking.expiredAt) return null;
-    return <OperationButton data-booking-tone="warning" variant="outline" disabled={Boolean(busyAction) || bookingCheckInBlocked || paymentBlocked} onClick={() => openConfirmAction({
+    return <OperationButton data-booking-tone="warning" data-booking-emphasis="late" variant="outline" disabled={Boolean(busyAction) || bookingCheckInBlocked || paymentBlocked} onClick={() => openConfirmAction({
       title: "Check in late customer?",
       description: "The check-in window has passed. Confirm the customer is present before checking them in.",
       confirmLabel: "Check in late customer",
+      confirmColor: "orange",
+      bookingStyle: "late",
       onConfirm: async () => { await handleCheckInBooking(booking, true); },
     })}>Check in late</OperationButton>;
   }
@@ -4096,6 +4105,7 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
       <OperationButton
         leftSection={<IconAlertTriangle size={16} />}
         data-booking-tone="destructive"
+        data-booking-emphasis="destructive"
         disabled={Boolean(busyAction)}
         loading={busyAction === `booking-no-show:${booking.id}`}
         onClick={() => void handleMarkBookingNoShow(booking)}
@@ -7914,12 +7924,6 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
   }
 
   function renderBookingsPage() {
-    const pendingBookings = vendorBookings.filter(
-      (booking) => booking.status === "pending",
-    ).length;
-    const actionableBookings = vendorBookings.filter((booking) =>
-      ["pending", "confirmed", "rescheduled"].includes(booking.status),
-    ).length;
     return (
       <OperationScope busy={Boolean(busyAction)}>
         <section className="request-data-table booking-request-data-table" aria-label="Booking requests">
@@ -7929,7 +7933,7 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
               <h2 className="ops-heading">{canAdminBookings ? "Incoming booking requests" : "Booking check-in queue"}</h2>
               <p className="ops-muted">
                 Review scheduled services for {selectedLocation?.name || selectedLocationSlug}.
-                {bookingView === "table" ? <span className="booking-summary-counts">{pendingBookings} pending · {actionableBookings} active</span> : null}
+
               </p>
             </div>
             <div className="request-card-actions">
@@ -7941,8 +7945,8 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
             </div>
           </div>
 
-          <div className="request-table-surface">
-            <div className="request-filter-surface booking-filter-surface">
+          <div className={`request-table-surface${bookingView === "table" ? " booking-advanced-surface" : ""}`}>
+            {bookingView === "calendar" ? <div className="request-filter-surface booking-filter-surface">
               <div className="request-table-toolbar booking-table-toolbar">
                 <div className="request-search-field">
                   <IconSearch aria-hidden="true" />
@@ -7964,31 +7968,27 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
                       setHideNonActiveBookings(false);
                     }}
                   />
-                  <DateRangePicker
-                    value={bookingDateRange}
-                    onChange={(value) => setBookingDateRange(value)}
-                  />
-                  {bookingSearch || bookingStatusFilter !== "all" || bookingDateRange[0] || bookingDateRange[1] ? (
+                  {bookingSearch || bookingStatusFilter !== "all" ? (
                     <OperationButton
                       className="booking-clear-filters"
                       onClick={() => {
                         setBookingSearch("");
                         setBookingStatusFilter("all");
                         setHideNonActiveBookings(false);
-                        setBookingDateRange([null, null]);
                       }}
                       variant="outline"
                     >
                       Clear filters
                     </OperationButton>
                   ) : null}
+                  {canAdminBookings && token && selectedLocation ? renderManualBookingButton() : null}
                 </div>
               </div>
-            </div>
+            </div> : null}
 
-              {canAdminBookings && token && selectedLocation ? <div className="request-card-actions">{renderManualBookingButton()}</div> : null}
+              {bookingView === "table" ? <BookingTableToolbar search={bookingSearch} setSearch={setBookingSearch} filters={bookingTableFilters} setFilters={setBookingTableFilters} dates={bookingDateRange} setDates={setBookingDateRange} columns={bookingColumns} setColumns={setBookingColumns} count={bookingListQuery.isSuccess ? bookingListQuery.data.pagination?.totalItems ?? 0 : null} createAction={canAdminBookings && token && selectedLocation ? renderManualBookingButton() : null} /> : null}
 
-              {bookingView === "calendar" && token && selectedTenantSlug && selectedLocationSlug ? <BookingCalendar key={`${selectedTenantSlug}:${selectedLocationSlug}`} token={token} tenantSlug={selectedTenantSlug} locationSlug={selectedLocationSlug} timeZone={selectedLocation?.timezone || platformDefaultTimezone} search={bookingSearch} status={bookingStatusFilter} filterFrom={bookingDateRange[0] ? formatDateInputValue(bookingDateRange[0]) : null} filterTo={bookingDateRange[1] ? formatDateInputValue(bookingDateRange[1]) : null} initialView={bookingCalendarView} initialDate={bookingCalendarDate || undefined} onCalendarStateChange={(view, date) => { if (view === "month" || view === "week" || view === "day" || view === "agenda") { setBookingCalendarView(view); setBookingCalendarDate(date); replaceBookingViewRoute("calendar", view, date); } }} onOpen={openBookingDetail} /> : null}
+              {bookingView === "calendar" && token && selectedTenantSlug && selectedLocationSlug ? <BookingCalendar key={`${selectedTenantSlug}:${selectedLocationSlug}`} token={token} tenantSlug={selectedTenantSlug} locationSlug={selectedLocationSlug} timeZone={selectedLocation?.timezone || platformDefaultTimezone} search={bookingSearch} status={bookingStatusFilter} initialView={bookingCalendarView} initialDate={bookingCalendarDate || undefined} onCalendarStateChange={(view, date) => { if (view === "month" || view === "week" || view === "day" || view === "agenda") { setBookingCalendarView(view); setBookingCalendarDate(date); replaceBookingViewRoute("calendar", view, date); } }} onOpen={openBookingDetail} /> : null}
               {bookingView === "table" ? <><OperationQueryState
                 loading={bookingListQuery.isPending}
                 error={bookingListQuery.error}
@@ -8008,11 +8008,13 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
                     <QueueTable role="table" className="ops-data-table">
                       <QueueTableHeader role="rowgroup">
                         <QueueTableRow role="row">
-                          <QueueTableHead role="columnheader" scope="col">ID</QueueTableHead>
-                          <QueueTableHead role="columnheader" scope="col">Reference</QueueTableHead>
-                          <QueueTableHead role="columnheader" scope="col">Customer Name</QueueTableHead>
-                          <QueueTableHead role="columnheader" scope="col">Schedule</QueueTableHead>
-                          <QueueTableHead role="columnheader" scope="col">Status and Payment</QueueTableHead>
+                          {bookingColumns.includes("id") ? <QueueTableHead role="columnheader" scope="col">ID</QueueTableHead> : null}
+                          {bookingColumns.includes("reference") ? <QueueTableHead role="columnheader" scope="col" aria-sort={bookingTableFilters.sort === "reference" ? (bookingTableFilters.direction === "asc" ? "ascending" : "descending") : undefined}><QueueButton type="button" variant="ghost" className="booking-sort-button" onClick={() => setBookingTableFilters(current => ({ ...current, sort: "reference", direction: current.sort === "reference" && current.direction === "asc" ? "desc" : "asc" }))}>Reference {bookingTableFilters.sort === "reference" ? (bookingTableFilters.direction === "asc" ? "↑" : "↓") : <IconArrowsSort aria-hidden="true" className="booking-sort-inactive" />}</QueueButton></QueueTableHead> : null}
+                          {bookingColumns.includes("customer") ? <QueueTableHead role="columnheader" scope="col" aria-sort={bookingTableFilters.sort === "customer" ? (bookingTableFilters.direction === "asc" ? "ascending" : "descending") : undefined}><QueueButton type="button" variant="ghost" className="booking-sort-button" onClick={() => setBookingTableFilters(current => ({ ...current, sort: "customer", direction: current.sort === "customer" && current.direction === "asc" ? "desc" : "asc" }))}>Customer Name {bookingTableFilters.sort === "customer" ? (bookingTableFilters.direction === "asc" ? "↑" : "↓") : <IconArrowsSort aria-hidden="true" className="booking-sort-inactive" />}</QueueButton></QueueTableHead> : null}
+                          {bookingColumns.includes("schedule") ? <QueueTableHead role="columnheader" scope="col" aria-sort={bookingTableFilters.sort === "schedule" ? (bookingTableFilters.direction === "asc" ? "ascending" : "descending") : undefined}><QueueButton type="button" variant="ghost" className="booking-sort-button" onClick={() => setBookingTableFilters(current => ({ ...current, sort: "schedule", direction: current.sort === "schedule" && current.direction === "asc" ? "desc" : "asc" }))}>Schedule {bookingTableFilters.sort === "schedule" ? (bookingTableFilters.direction === "asc" ? "↑" : "↓") : <IconArrowsSort aria-hidden="true" className="booking-sort-inactive" />}</QueueButton></QueueTableHead> : null}
+                          {bookingColumns.includes("status") ? <QueueTableHead role="columnheader" scope="col">Status and Payment</QueueTableHead> : null}
+                          {bookingColumns.includes("checkedIn") ? <QueueTableHead role="columnheader" scope="col">Checked in</QueueTableHead> : null}
+                          {bookingColumns.includes("receipt") ? <QueueTableHead role="columnheader" scope="col">Receipt on file</QueueTableHead> : null}
                           <QueueTableHead role="columnheader" scope="col">Actions</QueueTableHead>
                         </QueueTableRow>
                       </QueueTableHeader>
@@ -8030,6 +8032,7 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
                             <OperationAction
                               label="Reschedule booking"
                               data-booking-tone="info"
+                              data-booking-emphasis="reschedule"
                               color="orange"
                               disabled={disabled}
                               onClick={() => openRescheduleDialog(booking)}
@@ -8041,6 +8044,7 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
                             <OperationAction
                               label="Cancel booking"
                               data-booking-tone="destructive"
+                              data-booking-emphasis="destructive"
                               color="red"
                               onClick={() =>
                                 openConfirmAction({
@@ -8048,6 +8052,7 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
                                   description: "Are you sure you want to cancel this booking?",
                                   confirmLabel: "Cancel booking",
                                   confirmColor: "red",
+                                  bookingStyle: "cancel",
                                   onConfirm: async () => {
                                     await handleUpdateBookingStatus(booking, "canceled");
                                   },
@@ -8062,10 +8067,10 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
                             if (booking.checkedInAt || booking.linkedTicket) return <p className="ops-muted">Manage from the live queue.</p>;
                             return <div className="ops-row">
                               {actionAvailability.canReviewPayment ? <OperationAction label="Review payment" data-booking-tone="warning" color="blue" onClick={() => openBookingDetail(booking.id)}><IconClipboardList size={16} /></OperationAction> : null}
-                              {actionAvailability.canConfirm ? <OperationAction label="Confirm booking" data-booking-tone="success" color="teal" onClick={() => handleUpdateBookingStatus(booking, "confirmed")}><IconCheck size={16} /></OperationAction> : null}
+                              {actionAvailability.canConfirm ? <OperationAction label="Confirm booking" data-booking-tone="success" data-booking-emphasis="confirm" color="teal" onClick={() => handleUpdateBookingStatus(booking, "confirmed")}><IconCheck size={16} /></OperationAction> : null}
                               {actionAvailability.canReschedule ? rescheduleAction(Boolean(busyAction)) : null}
                               {actionAvailability.canCancel ? cancelAction : null}
-                              {canAdminBookings && checkInState.isEligibleStatus && checkInState.isLate && !booking.expiredAt && !booking.noShowAt ? <OperationAction label="Mark no-show" data-booking-tone="destructive" color="red" disabled={Boolean(busyAction)} onClick={() => handleMarkBookingNoShow(booking)}><IconAlertTriangle size={16} /></OperationAction> : null}
+                              {canAdminBookings && checkInState.isEligibleStatus && checkInState.isLate && !booking.expiredAt && !booking.noShowAt ? <OperationAction label="Mark no-show" data-booking-tone="destructive" data-booking-emphasis="destructive" color="red" disabled={Boolean(busyAction)} onClick={() => handleMarkBookingNoShow(booking)}><IconAlertTriangle size={16} /></OperationAction> : null}
                             </div>;
                           })();
                           return (
@@ -8076,8 +8081,8 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
                                 openBookingDetail(booking.id);
                               }}
                             >
-                              <QueueTableCell role="cell" data-label="ID">{booking.id}</QueueTableCell>
-                              <QueueTableCell role="cell" data-label="Reference">
+                              {bookingColumns.includes("id") ? (<QueueTableCell role="cell" data-label="ID">{booking.id}</QueueTableCell>) : null}
+                              {bookingColumns.includes("reference") ? (<QueueTableCell role="cell" data-label="Reference">
                                 <OperationButton
                                   onClick={() => {
                                     openBookingDetail(booking.id);
@@ -8086,12 +8091,12 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
                                 >
                                   {booking.reference}
                                 </OperationButton>
-                              </QueueTableCell>
-                              <QueueTableCell role="cell" data-label="Customer Name">
+                              </QueueTableCell>) : null}
+                              {bookingColumns.includes("customer") ? (<QueueTableCell role="cell" data-label="Customer Name">
                                 <p className="ops-strong">{booking.customerName}</p>
-                              </QueueTableCell>
-                              <QueueTableCell role="cell" data-label="Schedule">
-                                <div className="ops-stack">
+                              </QueueTableCell>) : null}
+                              {bookingColumns.includes("schedule") ? (<QueueTableCell role="cell" data-label="Schedule">
+                                <div className="booking-schedule-stack">
                                   <p>{formatDate(booking.scheduledStartAt)}</p>
                                   <p className="ops-muted">
                                     {formatBookingScheduleTimeRange(
@@ -8100,8 +8105,8 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
                                     )}
                                   </p>
                                 </div>
-                              </QueueTableCell>
-                              <QueueTableCell role="cell" data-label="Status and Payment">
+                              </QueueTableCell>) : null}
+                              {bookingColumns.includes("status") ? (<QueueTableCell role="cell" data-label="Status and Payment">
                                 <div className="ops-row ops-status-chips">
                                   <QueueBadge variant={getBookingStatusBadgeVariant(booking)}>
                                     {hasExpired ? "expired" : booking.status}
@@ -8116,7 +8121,9 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
                                     <QueueBadge variant="destructive">No-show</QueueBadge>
                                   ) : null}
                                 </div>
-                              </QueueTableCell>
+                              </QueueTableCell>) : null}
+                              {bookingColumns.includes("checkedIn") ? <QueueTableCell role="cell" data-label="Checked in"><span role="img" aria-label={booking.checkedInAt ? "Checked in: Yes" : "Checked in: No"}>{booking.checkedInAt ? <IconCheck aria-hidden="true" size={16} /> : "—"}</span></QueueTableCell> : null}
+                              {bookingColumns.includes("receipt") ? <QueueTableCell role="cell" data-label="Receipt on file"><span role="img" aria-label={booking.hasPaymentProof || booking.paymentProof ? "Receipt on file: Yes" : "Receipt on file: No"}>{booking.hasPaymentProof || booking.paymentProof ? <IconCheck aria-hidden="true" size={16} /> : "—"}</span></QueueTableCell> : null}
                               <QueueTableCell role="cell" data-label="Actions">
                                 <div className="ops-row">
                                   {canOperateBookingQueue &&
@@ -10038,7 +10045,8 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
 
 
         <QueueConfirmation
-          cancelLabel={editingSettings ? "Keep editing" : "Cancel"}
+          cancelLabel={confirmAction?.bookingStyle === "cancel" ? "Keep booking" : editingSettings ? "Keep editing" : "Cancel"}
+          bookingStyle={confirmAction?.bookingStyle}
           eyebrow={editingSettings ? "" : undefined}
           opened={Boolean(confirmAction)}
           title={confirmAction?.title || ""}
@@ -10108,10 +10116,10 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
                     <OperationButton
                       onClick={() => {
                         if (!canLeaveFeature()) return;
-                        const pendingSearch = writeBookingListRoute(location.search, {
+                        const pendingSearch = writeBookingTableFilters(writeBookingListRoute(location.search, {
                           search: "", status: "pending", hideNonActive: false,
                           from: null, to: null, page: 1,
-                        });
+                        }), { ...defaultBookingTableFilters, statuses: ["pending"] });
                         navigate(workspacePath("bookings", "operations", pendingSearch, location.hash));
                       }}
                       variant="outline"
@@ -10141,6 +10149,7 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
                       <OperationButton
                         leftSection={<IconCalendar size={18} />}
                         data-booking-tone="info"
+                        data-booking-emphasis="reschedule"
                         disabled={
                           Boolean(busyAction) || detailPaymentGateActive
                         }
@@ -10155,6 +10164,7 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
                     {detailActions?.canConfirm ? (
                         <OperationButton
                           data-booking-tone="success"
+                          data-booking-emphasis="confirm"
                           disabled={
                             detailPaymentGateActive ||
                             busyAction ===
@@ -10177,6 +10187,7 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
                     {detailActions?.canCancel ? (
                         <OperationButton
                           data-booking-tone="destructive"
+                          data-booking-emphasis="destructive"
                           disabled={Boolean(busyAction)}
                           onClick={() =>
                             openConfirmAction({
@@ -10185,6 +10196,7 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
                                 "Are you sure you want to cancel this booking?",
                               confirmLabel: "Cancel booking",
                               confirmColor: "red",
+                              bookingStyle: "cancel",
                               onConfirm: async () => {
                                 const updated = await handleUpdateBookingStatus(
                                   detailBooking,
@@ -10198,7 +10210,7 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
                           }
                           variant="destructive"
                         >
-                          Cancel
+                          Cancel booking
                         </OperationButton>
                     ) : null}
                   </div>
