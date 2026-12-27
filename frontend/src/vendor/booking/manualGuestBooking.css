@@ -60,3 +60,5 @@
 .manual-guest-stepper [data-slot=button] { width:44px; min-width:44px; height:42px; min-height:42px; padding:0; border:0; }
 .manual-guest-stepper [data-slot=input-group-control] { min-width:0; min-height:42px; height:42px; padding:0; text-align:center; font-size:14px; font-weight:700; appearance:textfield; }
 .manual-guest-stepper [data-slot=input-group-control]::-webkit-inner-spin-button, .manual-guest-stepper [data-slot=input-group-control]::-webkit-outer-spin-button { appearance:none; margin:0; }
+.manual-guest-stepper:focus-within { outline:2px solid var(--ring); outline-offset:2px; }
+.vendor-workspace .manual-guest-stepper [data-slot=input-group-control]:focus-visible { outline:none !important; box-shadow:none !important; }
