@@ -1,7 +1,7 @@
 import { useId, useRef } from 'react';
 import { IconCalendar } from '@tabler/icons-react';
-import { Button } from '../components/ui/button';
-import { Input } from '../components/ui/input';
+import { Field, FieldLabel } from '../components/ui/field';
+import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from '../components/ui/input-group';
 import { Calendar } from '../components/ui/calendar';
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from '../components/ui/popover';
 import { isCurrentOrFutureDate } from './manualGuestBookingValidation';
@@ -22,19 +22,19 @@ export function BookingDatePicker({ value, today, disabled, open, onOpenChange, 
   const minimum = civilDate(today)!;
   const selected = civilDate(value);
   function close() { onOpenChange(false); requestAnimationFrame(() => trigger.current?.focus()); }
-  return <div className="manual-guest-field"><label htmlFor={`${id}-input`}>Appointment date (YYYY-MM-DD)</label>
-    <div className="manual-guest-date-control">
-      <Input id={`${id}-input`} value={value} maxLength={10} placeholder="YYYY-MM-DD" disabled={disabled} onChange={event => onChange(event.target.value)} aria-invalid={Boolean(value && !isCurrentOrFutureDate(value, today))} aria-describedby={value && !isCurrentOrFutureDate(value, today) ? `${id}-error` : undefined} />
-      <Popover open={open} onOpenChange={onOpenChange}>
-        <PopoverTrigger render={<Button ref={trigger} type="button" variant="ghost" size="icon" disabled={disabled} aria-label="Choose appointment date" />}>
+  return <Field className="manual-guest-field"><FieldLabel htmlFor={`${id}-input`}>Appointment date (YYYY-MM-DD)</FieldLabel>
+    <InputGroup className="manual-guest-date-control">
+      <InputGroupInput id={`${id}-input`} value={value} maxLength={10} placeholder="YYYY-MM-DD" disabled={disabled} onChange={event => onChange(event.target.value)} aria-invalid={Boolean(value && !isCurrentOrFutureDate(value, today))} aria-describedby={value && !isCurrentOrFutureDate(value, today) ? `${id}-error` : undefined} />
+      <InputGroupAddon align="inline-end"><Popover open={open} onOpenChange={onOpenChange}>
+        <PopoverTrigger render={<InputGroupButton ref={trigger} type="button" variant="ghost" size="icon-sm" className="manual-guest-date-trigger" disabled={disabled} aria-label="Choose appointment date" />}>
           <IconCalendar aria-hidden="true" />
         </PopoverTrigger>
         <PopoverContent align="end" className="manual-guest-date-popover" initialFocus={() => document.querySelector<HTMLButtonElement>('.manual-guest-date-popover button[data-selected-single="true"]:not(:disabled), .manual-guest-date-popover button[data-day]:not(:disabled)') || true} finalFocus={trigger}>
           <PopoverTitle className="vendor-visually-hidden">Choose appointment date</PopoverTitle>
           <Calendar mode="single" selected={selected} today={minimum} disabled={{ before: minimum }} defaultMonth={selected || minimum} onSelect={day => { if (day) { onChange(dateValue(day)); close(); } }} />
         </PopoverContent>
-      </Popover>
-    </div>
+      </Popover></InputGroupAddon>
+    </InputGroup>
     {value && !isCurrentOrFutureDate(value, today) ? <p id={`${id}-error`}>Enter today or a future date in YYYY-MM-DD format.</p> : null}
-  </div>;
+  </Field>;
 }

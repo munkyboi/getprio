@@ -15,9 +15,10 @@
 .manual-guest-fields input:not([type="checkbox"]):not([type="radio"]) { box-sizing:border-box; max-width:100%; }
 .manual-guest-customer-control { box-sizing:border-box; width:100%; min-width:0; height:2.75rem; }
 .manual-guest-customer-control [data-slot="input-group-control"] { min-width:0; min-height:0; height:100%; }
-.manual-guest-date-control { position:relative; min-width:0; }
-.manual-guest-date-control > input { width:100%; padding-inline-end:3rem; }
-.manual-guest-date-control > button { position:absolute; inset-block-start:0; inset-inline-end:0; width:2.75rem; height:2.75rem; min-height:2.75rem; }
+.manual-guest-date-control { box-sizing:border-box; width:100%; min-width:0; height:2.75rem; }
+.manual-guest-date-control [data-slot="input-group-control"] { min-width:0; min-height:0; height:100%; }
+.manual-guest-date-control .manual-guest-date-trigger { min-width:2.75rem; min-height:2.75rem; }
+.manual-guest-select { width:100%; }
 /* Keep the dialog description available to assistive technology while its
    visible counterpart scrolls with the form. */
 .queue-task-dialog.manual-guest-dialog .queue-dialog-guidance { position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
