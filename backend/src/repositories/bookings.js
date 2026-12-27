@@ -660,7 +660,17 @@ async function listBookingsForTenant(tenantId, options = {}) {
     filters.push(`bookings.location_id = $${params.length}`);
   }
 
-  if (options.status === "expired") {
+  if (options.statuses?.length) {
+    const includesExpired = options.statuses.includes("expired");
+    const storedStatuses = options.statuses.filter(status => status !== "expired");
+    const clauses = [];
+    if (storedStatuses.length) {
+      params.push(storedStatuses);
+      clauses.push(`(bookings.expired_at IS NULL AND bookings.status = ANY($${params.length}::text[]))`);
+    }
+    if (includesExpired) clauses.push("bookings.expired_at IS NOT NULL");
+    filters.push(`(${clauses.join(" OR ")})`);
+  } else if (options.status === "expired") {
     filters.push("bookings.expired_at IS NOT NULL");
   } else if (options.status) {
     params.push(String(options.status));
@@ -669,13 +679,24 @@ async function listBookingsForTenant(tenantId, options = {}) {
     filters.push("bookings.expired_at IS NULL");
   }
 
-  if (!options.status && options.hideNonActive === true) {
+  const hasStatus = Boolean(options.status || options.statuses?.length);
+  if (!hasStatus && options.hideNonActive === true) {
     filters.push("bookings.status IN ('pending', 'confirmed', 'rescheduled')");
     filters.push("bookings.expired_at IS NULL");
   }
 
-  if (!options.status && options.hideCompleted === true) {
+  if (!hasStatus && options.hideCompleted === true) {
     filters.push("bookings.status <> 'completed'");
+  }
+  if (options.paymentStatuses?.length) {
+    params.push(options.paymentStatuses);
+    filters.push(`bookings.payment_status = ANY($${params.length}::text[])`);
+  }
+  if (typeof options.checkedIn === "boolean") {
+    filters.push(`bookings.checked_in_at IS ${options.checkedIn ? "NOT " : ""}NULL`);
+  }
+  if (typeof options.hasReceipt === "boolean") {
+    filters.push(`NULLIF(bookings.payment_proof_object_key, '') IS ${options.hasReceipt ? "NOT " : ""}NULL`);
   }
 
   if (options.overlapDates && options.scheduledDateFrom && options.scheduledDateTo) {
@@ -728,6 +749,9 @@ async function listBookingsForTenant(tenantId, options = {}) {
   const offsetPlaceholder = listParams.length + 2;
   listParams.push(pageSize);
   listParams.push(offset);
+  const direction = options.direction === "desc" ? "DESC" : "ASC";
+  const sortColumn = options.sort === "customer" ? "LOWER(bookings.customer_name)"
+    : options.sort === "reference" ? "bookings.reference" : "bookings.scheduled_start_at";
 
   const queryText = `
     SELECT ${BOOKING_COLUMNS}
@@ -740,7 +764,7 @@ async function listBookingsForTenant(tenantId, options = {}) {
     LEFT JOIN tickets ON tickets.id = bookings.queue_ticket_id
     WHERE ${whereClause}
     ORDER BY
-      bookings.scheduled_start_at ASC,
+      ${sortColumn} ${direction},
       bookings.created_at ASC,
       bookings.id ASC
     LIMIT $${limitPlaceholder} OFFSET $${offsetPlaceholder}
