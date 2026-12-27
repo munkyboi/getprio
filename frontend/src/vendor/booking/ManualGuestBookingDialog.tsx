@@ -32,7 +32,7 @@ function ResourceChoices(model: BookingSelectionPresentationModel) {
   return <div className="manual-guest-resources">{catalog.services.map(service => {
     const root = value.find(item => item.serviceId === service.id);
     return <FieldSet key={service.id} variant="outlined" disabled={disabled}>
-      <FieldLegend>{service.name}</FieldLegend><BookingChoice label={`Select ${service.name}`} checked={Boolean(root)} disabled={disabled || !service.resourceReady} onChange={checked => model.toggleService(service, checked)} />
+      <FieldLegend className="vendor-visually-hidden">{service.name}</FieldLegend><BookingChoice label={service.name} checked={Boolean(root)} disabled={disabled || !service.resourceReady} onChange={checked => model.toggleService(service, checked)} />
       {!service.resourceReady ? <p>This service needs resource setup.</p> : null}
       {root && service.assignment === 'named' ? service.resources.filter(member => member.enabled).map(member => {
         const checked = root.resources.some(item => item.resourceMemberId === member.id);
