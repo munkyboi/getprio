@@ -89,7 +89,7 @@ test('refresh spinner respects reduced motion and schedule preview has responsiv
 
 test('multi-service schedule preview follows available times and precedes contact fields',()=>{
  const source=fs.readFileSync(path.join(__dirname,'../src/customer/components/booking/CustomerBookingView.tsx'),'utf8');
- const modeOptions=source.indexOf('<h2>How should these services be scheduled?</h2>');
+ const modeOptions=source.indexOf('<h2>How would you like to schedule your visit?</h2>');
  const durationSummary=source.indexOf('className="customer-booking-duration-summary"');
  const availability=source.indexOf('<CustomerBookingAvailabilityHeader');
  const slotGrid=source.indexOf('<CustomerBookingSlots');
