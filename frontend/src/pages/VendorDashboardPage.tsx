@@ -59,7 +59,11 @@ import { ResourceBookingPriceConfirmation } from "../vendor/ResourceBookingPrice
 import { FLAT_SERVICE_PRICE, RESOURCE_DURATION_PRICE, isVendorServicePricingBasis, savedServicePricingBasis, servicePriceFieldLabel, servicePricingBasisDescription } from "../vendor/servicePricingBasis";
 import { validateServiceEditor } from "../vendor/serviceEditorValidation";
 import { serviceQuantityError, dateExceptionPayload } from "../vendor/serviceConfigurationState";
-import { FieldGroup, FieldSet, FieldLegend } from "../vendor/components/ui/field";
+import { Field, FieldGroup, FieldLabel, FieldSet, FieldLegend } from "../vendor/components/ui/field";
+import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "../vendor/components/ui/select";
+import { BookingDatePicker } from "../vendor/booking/BookingDatePicker";
+import { dateInTimeZone } from "../vendor/booking/bookingCalendarDates";
+import { isCurrentOrFutureDate, isFutureSlot } from "../vendor/booking/manualGuestBookingValidation";
 import { ConfigurationScope, ConfigurationNumber, ConfigurationTextarea, ConfigurationInput, ConfigurationPhone, ConfigurationCheck, ConfigurationSelect, ConfigurationFile, ConfigurationSection } from "../vendor/ConfigurationUi";
 import { Tabs as ConfigTabs, TabsList as ConfigTabsList, TabsTrigger as ConfigTabsTrigger, TabsContent as ConfigTabsContent } from "../vendor/components/ui/tabs";
 import { availableRescheduleSelection, boundedPage } from "../vendor/operationsState";
@@ -2467,6 +2471,7 @@ function VendorDashboardContent() {
   const [rescheduleStartAt, setRescheduleStartAt] = useState("");
   const rescheduleFormRef = useRef<HTMLFormElement>(null);
   const [rescheduleDate, setRescheduleDate] = useState("");
+  const [rescheduleDateOpen, setRescheduleDateOpen] = useState(false);
   const [rescheduleSlots, setRescheduleSlots] = useState<BookingSlotSummary[]>([]);
   const [rescheduleSlotsLoading, setRescheduleSlotsLoading] = useState(false);
   const [rescheduleSlotsError, setRescheduleSlotsError] = useState("");
@@ -2612,7 +2617,9 @@ function VendorDashboardContent() {
   },[bookingDetailOpen,bookingDetailModalId,token,selectedTenantSlug,selectedLocationSlug]);
 
   useEffect(() => {
-    if (!rescheduleDialogOpen || !reschedulingBooking || !rescheduleDate || !token || !selectedTenantSlug) {
+    if (!rescheduleDialogOpen || !reschedulingBooking || !token || !selectedTenantSlug) return;
+    if (!isCurrentOrFutureDate(rescheduleDate, dateInTimeZone(new Date(), selectedLocation?.timezone || platformDefaultTimezone))) {
+      setRescheduleSlots([]); setRescheduleSlotsLoading(false); setRescheduleSlotsError("");
       return;
     }
 
@@ -2644,7 +2651,7 @@ function VendorDashboardContent() {
     return () => {
       active = false;
     };
-  }, [rescheduleDate, rescheduleDialogOpen, reschedulingBooking, selectedTenantSlug, token]);
+  }, [rescheduleDate, rescheduleDialogOpen, reschedulingBooking, selectedTenantSlug, selectedLocation?.timezone, token]);
 
   useEffect(() => {
     if (!activeTenants.some((tenant) => tenant.slug === selectedTenantSlug)) {
@@ -3977,7 +3984,11 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
 
     setError("");
     setReschedulingBooking(booking);
-    setRescheduleDate(formatDateInputValue(booking.scheduledStartAt));
+    const timezone = selectedLocation?.timezone || platformDefaultTimezone;
+    const today = dateInTimeZone(new Date(), timezone);
+    const bookingDate = dateInTimeZone(booking.scheduledStartAt, timezone);
+    setRescheduleDate(bookingDate >= today ? bookingDate : today);
+    setRescheduleDateOpen(false);
     setRescheduleStartAt("");
     setRescheduleSlots([]);
     setRescheduleSlotsError("");
@@ -3987,7 +3998,8 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
   async function handleRescheduleBooking(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const submittedForm = event.currentTarget;
-    if (!reschedulingBooking || !rescheduleStartAt) {
+    if (!reschedulingBooking || !rescheduleStartAt || rescheduleSlotsLoading || !isCurrentOrFutureDate(rescheduleDate, dateInTimeZone(new Date(), selectedLocation?.timezone || platformDefaultTimezone)) || !isFutureSlot(rescheduleStartAt) || !availableRescheduleSelection(rescheduleSlots, rescheduleStartAt)) {
+      setError("Choose an available future time before saving.");
       return;
     }
 
@@ -8201,16 +8213,18 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
   }
 
   function renderRescheduleDialog() {
-    const isSaving = Boolean(
-      reschedulingBooking &&
-      busyAction === `booking-reschedule:${reschedulingBooking.id}`,
-    );
+    const isSaving = Boolean(reschedulingBooking && busyAction === `booking-reschedule:${reschedulingBooking.id}`);
+    const timezone = selectedLocation?.timezone || platformDefaultTimezone;
+    const today = dateInTimeZone(new Date(), timezone);
+    const validDate = isCurrentOrFutureDate(rescheduleDate, today);
     const rescheduleSlotOptions = rescheduleSlots.map((slot) => ({
       value: String(slot.startAt),
-      label: `${formatBookingScheduleTimeRange(slot.startAt, slot.endAt)} (${slot.remainingCapacity} left)`,
-      disabled: !slot.isAvailable,
+      label: `${formatBookingScheduleTimeRange(slot.startAt, slot.endAt, timezone)} (${slot.remainingCapacity} left)`,
+      disabled: !slot.isAvailable || !isFutureSlot(String(slot.startAt)),
     }));
+    const selectedSlot = rescheduleSlotOptions.find(slot => slot.value === rescheduleStartAt && !slot.disabled);
     const closeRescheduleDialog = () => {
+      if (rescheduleDateOpen) { setRescheduleDateOpen(false); return; }
       if (isSaving || !canLeaveFeature()) return;
       unsavedForm.current.discardId("vendor-booking-reschedule");
       setRescheduleDialogOpen(false);
@@ -8220,113 +8234,36 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
       setRescheduleSlots([]);
       setRescheduleSlotsError("");
     };
-    return (
-      <TaskDialog
-        opened={rescheduleDialogOpen}
-        onClose={closeRescheduleDialog}
-        busy={Boolean(busyAction)}
-        eyebrow="BOOKING SCHEDULE"
-        title={
-          reschedulingBooking
-            ? `Reschedule ${reschedulingBooking.reference}`
-            : "Reschedule booking"
-        }
-        footer={
-          <>
-            <OperationButton
-              variant="outline"
-              disabled={Boolean(busyAction)}
-              onClick={closeRescheduleDialog}
-              className="ops-redundant-dismiss"
-            >
-              Cancel
-            </OperationButton>
-            <OperationButton
-              variant="default"
-              type="submit"
-              form="vendor-booking-reschedule"
-              loading={isSaving}
-              disabled={
-                !rescheduleStartAt ||
-                rescheduleSlotsLoading ||
-                Boolean(busyAction)
-              }
-            >
-              Save schedule
-            </OperationButton>
-          </>
-        }
-      >
-        <OperationScope busy={Boolean(busyAction)}>
-          <form
-            id="vendor-booking-reschedule"
-            ref={rescheduleFormRef}
-            onSubmit={handleRescheduleBooking}
-            className="ops-stack"
-          >
-            {error ? <OperationAlert color="red">{error}</OperationAlert> : null}
-            {reschedulingBooking ? (
-              <OperationAlert>
-                {reschedulingBooking.customerName} requested{" "}
-                {reschedulingBooking.serviceName}.
-              </OperationAlert>
-            ) : null}
-            <OperationInput
-              label="Service"
-              value={
-                reschedulingBooking
-                  ? `${reschedulingBooking.serviceName} - ${formatBookingScheduleTimeRange(reschedulingBooking.scheduledStartAt, reschedulingBooking.scheduledEndAt)}`
-                  : ""
-              }
-              readOnly
-            />
-            <OperationInput
-              label="Branch"
-              value={reschedulingBooking?.locationName || ""}
-              readOnly
-            />
-            <OperationDate
-              label="Date"
-              required
-              value={rescheduleDate || null}
-              onChange={(value) => {
-                setRescheduleDate(value || "");
-                setRescheduleStartAt("");
-              }}
-            />
-            <OperationSelect
-              data={rescheduleSlotOptions}
-              disabled={
-                rescheduleSlotsLoading || !rescheduleDate || Boolean(busyAction)
-              }
-              label="Available slot"
-              required
-              placeholder={
-                rescheduleSlotsLoading ? "Loading slots…" : "Select a time"
-              }
-              value={rescheduleStartAt}
-              onChange={(value) => {
-                if ((value || "") !== rescheduleStartAt && rescheduleFormRef.current) {
-                  unsavedForm.current.mark(rescheduleFormRef.current);
-                }
-                setRescheduleStartAt(value || "");
-              }}
-            />
-            {rescheduleSlotsError ? (
-              <OperationAlert color="red">
-                {rescheduleSlotsError}
-              </OperationAlert>
-            ) : null}
-            {!rescheduleSlotsLoading &&
-            rescheduleDate &&
-            !rescheduleSlotOptions.length &&
-            !rescheduleSlotsError ? (
-              <OperationAlert>No available slots for this date.</OperationAlert>
-            ) : null}
-          </form>
-        </OperationScope>
-      </TaskDialog>
-    );
+    return <TaskDialog opened={rescheduleDialogOpen} onClose={closeRescheduleDialog} busy={Boolean(busyAction)} localOverlayRoot
+      title={reschedulingBooking ? `Reschedule ${reschedulingBooking.reference}` : "Reschedule booking"}
+      description="Choose a new date and available time for this booking." className="manual-guest-dialog reschedule-booking-dialog"
+      footer={<><QueueButton type="button" variant="outline" disabled={Boolean(busyAction)} onClick={closeRescheduleDialog}>Cancel</QueueButton>
+        <QueueButton type="submit" form="vendor-booking-reschedule" disabled={!validDate || !selectedSlot || rescheduleSlotsLoading || Boolean(busyAction)}>{isSaving ? "Saving…" : "Save schedule"}</QueueButton></>}>
+      <form id="vendor-booking-reschedule" ref={rescheduleFormRef} onSubmit={handleRescheduleBooking}>
+        <FieldGroup className="manual-guest-fields">
+          <p className="manual-guest-intro" aria-hidden="true">Choose a new date and available time for this booking.</p>
+          {error ? <OperationAlert color="red">{error}</OperationAlert> : null}
+          {reschedulingBooking ? <p className="manual-guest-intro">{reschedulingBooking.customerName} requested {reschedulingBooking.serviceName}.</p> : null}
+          <Field><FieldLabel htmlFor="reschedule-service">Service</FieldLabel><QueueInput id="reschedule-service" value={reschedulingBooking ? `${reschedulingBooking.serviceName} - ${formatBookingScheduleTimeRange(reschedulingBooking.scheduledStartAt, reschedulingBooking.scheduledEndAt, timezone)}` : ""} readOnly /></Field>
+          <Field><FieldLabel htmlFor="reschedule-branch">Branch</FieldLabel><QueueInput id="reschedule-branch" value={reschedulingBooking?.locationName || ""} readOnly /></Field>
+          <BookingDatePicker today={today} value={rescheduleDate} open={rescheduleDateOpen} onOpenChange={setRescheduleDateOpen} disabled={Boolean(busyAction)} onChange={value => {
+            if (value === rescheduleDate) return;
+            if (rescheduleFormRef.current) unsavedForm.current.mark(rescheduleFormRef.current);
+            setRescheduleDate(value); setRescheduleStartAt(""); setRescheduleSlots([]); setRescheduleSlotsError("");
+            setRescheduleSlotsLoading(isCurrentOrFutureDate(value, dateInTimeZone(new Date(), timezone)));
+          }} />
+          <Field><FieldLabel htmlFor="reschedule-slot">Available time</FieldLabel>
+            <Select value={rescheduleStartAt || null} disabled={rescheduleSlotsLoading || !validDate || Boolean(busyAction)} onValueChange={value => {
+              if ((value || "") !== rescheduleStartAt && rescheduleFormRef.current) unsavedForm.current.mark(rescheduleFormRef.current);
+              setRescheduleStartAt(value || "");
+            }}><SelectTrigger id="reschedule-slot" className="manual-guest-select"><SelectValue placeholder={rescheduleSlotsLoading ? "Loading slots…" : "Select a time"}>{selectedSlot?.label || null}</SelectValue></SelectTrigger>
+              <SelectContent align="start" alignItemWithTrigger={false} className="manual-guest-time-options"><SelectGroup>{rescheduleSlotOptions.map(slot => <SelectItem key={slot.value} value={slot.value} disabled={slot.disabled}>{slot.label}</SelectItem>)}</SelectGroup></SelectContent>
+            </Select></Field>
+          {rescheduleSlotsError ? <OperationAlert color="red">{rescheduleSlotsError}</OperationAlert> : null}
+          {!rescheduleSlotsLoading && validDate && !rescheduleSlotOptions.some(slot => !slot.disabled) && !rescheduleSlotsError ? <OperationAlert>No available slots for this date.</OperationAlert> : null}
+        </FieldGroup>
+      </form>
+    </TaskDialog>;
   }
 
   function renderRescheduleBlockedModal() {

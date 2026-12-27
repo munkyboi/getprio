@@ -30,7 +30,7 @@ export function BookingDatePicker({ value, today, disabled, open, onOpenChange, 
         <PopoverTrigger render={<InputGroupButton ref={trigger} type="button" variant="ghost" size="icon-sm" className="manual-guest-date-trigger" disabled={disabled} aria-label="Choose appointment date" />}>
           <IconCalendar aria-hidden="true" />
         </PopoverTrigger>
-        <PopoverContent align="end" className="manual-guest-date-popover" initialFocus={() => document.querySelector<HTMLButtonElement>('.manual-guest-date-popover button[data-selected-single="true"]:not(:disabled), .manual-guest-date-popover button[data-day]:not(:disabled)') || true} finalFocus={trigger}>
+        <PopoverContent id={`${id}-popover`} align="end" className="manual-guest-date-popover" initialFocus={() => document.getElementById(`${id}-popover`)?.querySelector<HTMLButtonElement>('button[data-selected-single="true"]:not(:disabled), button[data-day]:not(:disabled)') || true} finalFocus={trigger}>
           <PopoverTitle className="vendor-visually-hidden">Choose appointment date</PopoverTitle>
           <Calendar mode="single" selected={selected} today={minimum} disabled={{ before: minimum }} defaultMonth={selected || minimum} onSelect={day => { if (day) { onChange(dateValue(day)); close(); } }} />
         </PopoverContent>
