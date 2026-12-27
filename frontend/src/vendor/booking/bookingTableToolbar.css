@@ -53,3 +53,4 @@
 @media (min-width:62em) {
   .booking-advanced-surface .booking-scroll-area .ops-data-table td { vertical-align:middle; }
 }
+.booking-advanced-surface .booking-schedule-stack p { margin:0; }
