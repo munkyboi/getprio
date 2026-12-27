@@ -3998,6 +3998,7 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
   async function handleRescheduleBooking(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const submittedForm = event.currentTarget;
+    if (busyAction) return;
     if (!reschedulingBooking || !rescheduleStartAt || rescheduleSlotsLoading || !isCurrentOrFutureDate(rescheduleDate, dateInTimeZone(new Date(), selectedLocation?.timezone || platformDefaultTimezone)) || !isFutureSlot(rescheduleStartAt) || !availableRescheduleSelection(rescheduleSlots, rescheduleStartAt)) {
       setError("Choose an available future time before saving.");
       return;
