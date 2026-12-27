@@ -48,3 +48,7 @@
 .manual-guest-timing [data-slot=toggle-group-item][aria-pressed=true] { border:2px solid var(--foreground); background:color-mix(in srgb,var(--foreground) 8%,var(--card)); }
 .manual-guest-timing strong, .manual-guest-timing small { display:block; }
 .manual-guest-timing small { margin-top:6px; color:var(--muted-foreground); font-size:14px; font-weight:400; }
+
+.manual-guest-timing [data-slot=toggle-group-item] { gap:12px; }
+.manual-guest-timing [data-slot=toggle-group-item] > span { flex:1; min-width:0; }
+.manual-guest-timing [data-slot=toggle-group-item] > svg { width:22px; height:22px; flex:none; }
