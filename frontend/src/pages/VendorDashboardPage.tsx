@@ -79,7 +79,6 @@ import {
   OperationQueryState,
 } from "../vendor/OperationsUi";
 import { Separator as QueueSeparator } from "../vendor/components/ui/separator";
-import { DateRangePicker } from "../vendor/components/ui/date-range-picker";
 import { Input as QueueInput } from "../vendor/components/ui/input";
 import { TaskDialog, QueueConfirmation } from "../vendor/TaskDialog";
 import { ManualGuestBookingDialog } from "../vendor/booking/ManualGuestBookingDialog";
@@ -2444,7 +2443,13 @@ function VendorDashboardContent() {
     try { const stored = JSON.parse(localStorage.getItem("vendor-booking-columns-v1") || "null"); return Array.isArray(stored) && stored.length ? Array.from(new Set(["reference" as BookingColumn, ...stored.filter((item): item is BookingColumn => typeof item === "string" && item in columnLabels)])) : defaultColumns; } catch { return defaultColumns; }
   });
   useEffect(() => { try { localStorage.setItem("vendor-booking-columns-v1", JSON.stringify(bookingColumns)); } catch { /* preferences are optional */ } }, [bookingColumns]);
-  useEffect(() => { if (currentSection !== "bookings") return; const search = writeBookingTableFilters(window.location.search, bookingTableFilters); if (search !== window.location.search) window.history.replaceState(window.history.state, "", `${window.location.pathname}${search}${window.location.hash}`); }, [bookingTableFilters, currentSection]);
+  useEffect(() => {
+    if (currentSection !== "bookings") return;
+    const search = writeBookingTableFilters(window.location.search, bookingTableFilters);
+    if (search !== window.location.search) {
+      window.history.replaceState(window.history.state, "", `${window.location.pathname}${search}${window.location.hash}`);
+    }
+  }, [bookingTableFilters, currentSection]);
   const [bookingSearch, setBookingSearch] = useState(initialBookingListRoute.search);
   const [bookingStatusFilter, setBookingStatusFilter] = useState<BookingStatusFilter>(initialBookingListRoute.status);
   const [hideNonActiveBookings, setHideNonActiveBookings] = useState(initialBookingListRoute.hideNonActive);
