@@ -1122,7 +1122,7 @@
 .queue-task-dialog.booking-confirmation-dialog { width:min(440px,calc(100vw - 32px)); background:var(--card); }
 .booking-confirmation-dialog .queue-dialog-header { padding:16px 64px 12px 24px; border:0; }
 .booking-confirmation-dialog .queue-dialog-header [data-slot="dialog-title"] { margin:0; line-height:1; }
-.booking-confirmation-dialog .queue-dialog-guidance { padding:0 24px 20px; }
+.booking-confirmation-dialog .queue-dialog-guidance { padding:16px 24px 20px; }
 .booking-confirmation-dialog .queue-dialog-main { padding:0 24px; }
 .booking-confirmation-dialog .queue-dialog-main:empty { display:none; }
 .booking-confirmation-dialog .queue-dialog-footer { background:var(--card); border-top:1px solid var(--border); padding:16px 24px; }
