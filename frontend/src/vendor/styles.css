@@ -1094,7 +1094,10 @@
 .vendor-workspace[data-vendor-theme=dark] { color-scheme: dark; }
 .vendor-workspace .vendor-sidebar { background: var(--sidebar); }
 .vendor-workspace .vendor-feature-content { color: var(--foreground); }
-.vendor-workspace :is(input:not([type=hidden]),select,textarea,[data-slot=select-trigger],[data-slot=button].v\:border-border) { border-color: var(--component-boundary); }
+/* Idle field boundaries use the same neutral role as grouped inputs. */
+.vendor-workspace :is(input:not([type=hidden], [type=checkbox], [type=radio], [type=range]), select, textarea, [data-slot=select-trigger]):not([aria-invalid=true], :focus-visible) { border-color: var(--border); }
+.vendor-workspace [data-slot=input-group]:not(:has([aria-invalid=true], :focus-visible)) { border-color: var(--border); }
+.vendor-workspace [data-slot=button].v\:border-border { border-color: var(--component-boundary); }
 .vendor-workspace :is(a,button,input,select,textarea,[tabindex]):focus-visible { outline: 3px solid var(--foreground) !important; outline-offset: 3px !important; }
 
 /* Tinted alerts keep their tone while small copy uses the accessible neutral role. */
