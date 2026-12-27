@@ -114,11 +114,11 @@ export function getResourceQuoteRowAmountLabel(amountCents: number | null, curre
 }
 export function CustomerResourceSchedulingOptions({selectedServiceCount,executionMode,visitDurationMinutes,selectionIncomplete,locked,onChange}:Readonly<{selectedServiceCount:number;executionMode:"parallel"|"sequential";visitDurationMinutes:number;selectionIncomplete:boolean;locked:boolean;onChange:(value:"parallel"|"sequential")=>void}>) {
   return <Card className="booking-scheduling-panel booking-timing-options">
-    <h2>How should these services be scheduled?</h2>
-    <p>Choose whether selected services start together or one after another.</p>
+    <h2>How would you like to schedule your visit?</h2>
+    <p>If you book more than one service, choose whether they start together or one after another.</p>
     <ToggleGroup className="customer-timing-toggle-group" value={[executionMode]} onValueChange={(values) => { if (values[0] === "parallel" || values[0] === "sequential") onChange(values[0]); }}>
-      <ToggleGroupItem type="button" value="parallel" disabled={locked}><IconLayers /><span><strong>In parallel</strong><small>All selected services start at the chosen time. The visit lasts as long as the longest selection.</small></span>{executionMode === "parallel" ? <IconCircleCheck /> : <IconCircle />}</ToggleGroupItem>
-      <ToggleGroupItem type="button" value="sequential" disabled={locked}><IconListOrdered /><span><strong>Back-to-back</strong><small>Services run in the order shown. Each starts when the previous one ends.</small></span>{executionMode === "sequential" ? <IconCircleCheck /> : <IconCircle />}</ToggleGroupItem>
+      <ToggleGroupItem type="button" value="parallel" disabled={locked}><IconLayers /><span><strong>In parallel</strong><small>Services start together. Your visit lasts as long as the longest service.</small></span>{executionMode === "parallel" ? <IconCircleCheck /> : <IconCircle />}</ToggleGroupItem>
+      <ToggleGroupItem type="button" value="sequential" disabled={locked}><IconListOrdered /><span><strong>Back-to-back</strong><small>Services run one after another. Each starts when the previous one ends.</small></span>{executionMode === "sequential" ? <IconCircleCheck /> : <IconCircle />}</ToggleGroupItem>
     </ToggleGroup>
     {selectedServiceCount > 1 && !selectionIncomplete && visitDurationMinutes > 0 ? <p className="customer-booking-duration-summary">{visitDurationMinutes} minute{visitDurationMinutes === 1 ? "" : "s"} total · {executionMode === "parallel" ? "In parallel" : "Back-to-back"}</p> : null}
   </Card>;
@@ -224,10 +224,10 @@ export function CustomerBookingView({
         {m.resourceMode ? <CustomerResourceSchedulingOptions selectedServiceCount={m.resourceSelectedServiceCount} executionMode={m.resourceExecutionMode} visitDurationMinutes={m.resourceVisitDurationMinutes} selectionIncomplete={m.resourceSelectionIncomplete} locked={locked} onChange={m.changeResourceExecutionMode} /> : null}
         {!m.resourceMode ? (
           <Card className="booking-scheduling-panel booking-timing-options">
-            <h2>How should these services be scheduled?</h2>
-            <p>Choose how your services fit into your visit.</p>
-            <ToggleGroup className="customer-timing-toggle-group" value={[m.executionMode]} onValueChange={(values) => { if (values[0] === "parallel" || values[0] === "sequential") m.changeExecutionMode(values[0]); }}><ToggleGroupItem type="button" value="parallel" disabled={locked}><IconLayers /><span><strong>In parallel</strong><small>Services start at the same time. Your visit ends when the longest service finishes.</small></span>{m.executionMode === "parallel" ? <IconCircleCheck /> : <IconCircle />}</ToggleGroupItem>
-            <ToggleGroupItem type="button" value="sequential" disabled={locked}><IconListOrdered /><span><strong>Back-to-back</strong><small>Services run sequentially in the order listed. Each starts when the previous one ends.</small></span>{m.executionMode === "sequential" ? <IconCircleCheck /> : <IconCircle />}</ToggleGroupItem></ToggleGroup>
+            <h2>How would you like to schedule your visit?</h2>
+            <p>If you book more than one service, choose whether they start together or one after another.</p>
+            <ToggleGroup className="customer-timing-toggle-group" value={[m.executionMode]} onValueChange={(values) => { if (values[0] === "parallel" || values[0] === "sequential") m.changeExecutionMode(values[0]); }}><ToggleGroupItem type="button" value="parallel" disabled={locked}><IconLayers /><span><strong>In parallel</strong><small>Services start together. Your visit lasts as long as the longest service.</small></span>{m.executionMode === "parallel" ? <IconCircleCheck /> : <IconCircle />}</ToggleGroupItem>
+            <ToggleGroupItem type="button" value="sequential" disabled={locked}><IconListOrdered /><span><strong>Back-to-back</strong><small>Services run one after another. Each starts when the previous one ends.</small></span>{m.executionMode === "sequential" ? <IconCircleCheck /> : <IconCircle />}</ToggleGroupItem></ToggleGroup>
           </Card>
         ) : null}
         <TabsContent value={m.resourceBooking ? "resources" : "services"}>
