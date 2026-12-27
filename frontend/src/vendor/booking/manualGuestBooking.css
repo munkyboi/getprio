@@ -27,3 +27,11 @@
 .manual-guest-dialog .manual-guest-customer-control:focus-within { outline:2px solid var(--ring); outline-offset:2px; box-shadow:none; }
 .vendor-workspace .manual-guest-dialog .manual-guest-customer-control input:focus-visible { outline:none !important; box-shadow:none !important; }
 .manual-guest-date-popover { width:auto; max-width:calc(100vw - 2rem); }
+
+.manual-guest-service-card { display:grid; gap:.75rem; padding:1rem; border:1px solid var(--border); border-radius:.75rem; box-shadow:none; }
+.manual-guest-service-card[data-selected="true"] { border-color:var(--foreground); }
+.manual-guest-service-heading { display:flex; align-items:center; justify-content:space-between; gap:.75rem; min-width:0; }
+.manual-guest-service-heading p, .manual-guest-members > p { margin:.25rem 0 0; color:var(--muted-foreground); }
+.manual-guest-service-heading button { flex:none; }
+.manual-guest-members { display:grid; gap:.5rem; }
+.manual-guest-members > p { color:var(--foreground); }

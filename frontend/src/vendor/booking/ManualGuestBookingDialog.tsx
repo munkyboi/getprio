@@ -8,6 +8,8 @@ import { ApiError } from '../../api/client';
 import { TaskDialog } from '../TaskDialog';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
+import { Card } from '../components/ui/card';
+import { IconCheck, IconPlus } from '@tabler/icons-react';
 import { Checkbox } from '../components/ui/checkbox';
 import { Field, FieldGroup, FieldLabel, FieldLegend, FieldSet } from '../components/ui/field';
 import { ToggleGroup, ToggleGroupItem } from '../components/ui/toggle-group';
@@ -29,19 +31,9 @@ function BookingNumberField({ label, value, min, max, step, disabled, onChange }
 }
 function ResourceChoices(model: BookingSelectionPresentationModel) {
   const { catalog, value, disabled, executionMode } = model;
-  return <div className="manual-guest-resources">{catalog.services.map(service => {
+  return <div className="manual-guest-resources">{catalog.blockedServices?.map(service => <p role="status" key={service.id}>{service.name}: This service needs availability or pricing setup.</p>)}{catalog.services.map(service => {
     const root = value.find(item => item.serviceId === service.id);
-    return <FieldSet key={service.id} variant="outlined" disabled={disabled}>
-      <FieldLegend className="vendor-visually-hidden">{service.name}</FieldLegend><BookingChoice label={service.name} checked={Boolean(root)} disabled={disabled || !service.resourceReady} onChange={checked => model.toggleService(service, checked)} />
-      {!service.resourceReady ? <p>This service needs resource setup.</p> : null}
-      {root && service.assignment === 'named' ? service.resources.filter(member => member.enabled).map(member => {
-        const checked = root.resources.some(item => item.resourceMemberId === member.id);
-        const occupied = !checked && model.isMemberOccupied(service.id, member.id);
-        return <BookingChoice key={member.id} label={`${member.name}${occupied ? ' — already selected' : ''}`} checked={checked} disabled={disabled || occupied} onChange={selected => model.selectMembers(service,
-          selected ? [...root.resources.map(item => item.resourceMemberId!).filter(Boolean), member.id] : root.resources.map(item => item.resourceMemberId!).filter(id => id && id !== member.id))} />;
-      }) : null}
-      {root?.resources.map(resource => <div className="manual-guest-resource" key={resource.resourceSelectionId}>
-        <strong>{service.resources.find(member => member.id === resource.resourceMemberId)?.name || service.name}</strong>
+    const resourceControls = (resource: typeof root extends undefined ? never : NonNullable<typeof root>['resources'][number]) => <>
         {service.assignment === 'automatic' ? <BookingNumberField label="Quantity" min={1} max={service.quantityMax} value={resource.quantity} disabled={disabled} onChange={quantity => model.updateResource(service.id, resource.resourceSelectionId, { ...resource, quantity })} /> : null}
         {service.duration.visible ? <BookingNumberField label="Duration count" min={service.duration.minCount} max={service.duration.maxCount} step={service.duration.stepCount} value={resource.durationCount} disabled={disabled} onChange={durationCount => model.updateResource(service.id, resource.resourceSelectionId, { ...resource, durationCount })} /> : null}
         {service.extras.map(option => {
@@ -59,9 +51,19 @@ function ResourceChoices(model: BookingSelectionPresentationModel) {
             {selected && extra.duration.visible ? <BookingNumberField label="Duration count" min={extra.duration.minCount} max={extra.duration.maxCount} step={extra.duration.stepCount} value={selected.durationCount} disabled={disabled} onChange={durationCount => model.updateExtra(service.id, resource, { ...selected, durationCount })} /> : null}
           </div>;
         })}
-      </div>)}
+      </>;
+    return <Card key={service.id} className="manual-guest-service-card" data-selected={Boolean(root)}>
+      <div className="manual-guest-service-heading"><div><strong>{service.name}</strong>{service.duration.visible && service.duration.baseMinutes > 0 ? <p>{service.duration.baseMinutes} min</p> : null}{service.manualPaymentRequired ? <p>Advance payment required; booking stays pending.</p> : null}</div><Button type="button" variant="ghost" size="icon" aria-label={`${root ? 'Remove' : 'Select'} ${service.name}`} aria-pressed={Boolean(root)} disabled={disabled || !service.resourceReady} onClick={() => model.toggleService(service, !root)}>{root ? <IconCheck aria-hidden="true" /> : <IconPlus aria-hidden="true" />}</Button></div>
+      {!service.resourceReady ? <p>This service needs resource setup.</p> : null}
+      {root && service.assignment === 'named' ? <div className="manual-guest-members"><p>Choose staff, rooms, or equipment</p>{service.resources.filter(member => member.enabled).map(member => {
+        const resource = root.resources.find(item => item.resourceMemberId === member.id);
+        const occupied = !resource && model.isMemberOccupied(service.id, member.id);
+        return <div className="manual-guest-resource" key={member.id}><BookingChoice label={`${member.name}${occupied ? ' — already selected for another simultaneous service' : ''}`} checked={Boolean(resource)} disabled={disabled || occupied} onChange={selected => model.selectMembers(service,
+          selected ? [...root.resources.map(item => item.resourceMemberId!).filter(Boolean), member.id] : root.resources.map(item => item.resourceMemberId!).filter(id => id && id !== member.id))} />{resource ? resourceControls(resource) : null}</div>;
+      })}</div> : null}
+      {root && service.assignment === 'automatic' ? root.resources.map(resource => <div className="manual-guest-resource" key={resource.resourceSelectionId}>{resourceControls(resource)}</div>) : null}
       {root && executionMode === 'parallel' ? <small>Selected resources run together.</small> : null}
-    </FieldSet>;
+    </Card>;
   })}</div>;
 }
 export function ManualGuestBookingDialog({ token, tenantSlug, locationSlug, locationId, locationName, timezone, onClose, onCreated }: Props) {
@@ -171,9 +173,10 @@ export function ManualGuestBookingDialog({ token, tenantSlug, locationSlug, loca
       {!loading && !catalog ? <Button type="button" variant="outline" onClick={() => setLoadVersion(value => value + 1)}>Retry loading services</Button> : null}
       {!loading && catalog ? <>
         {catalog.enabled && catalog.services.length && legacyServices.length ? <FieldSet variant="outlined"><FieldLegend>Service type</FieldLegend><ToggleGroup aria-label="Service type" variant="workspace" value={[mode]} onValueChange={values => { const next = values[0]; if ((next === 'resource' || next === 'legacy') && next !== mode) { invalidate(); setMode(next); } }}><ToggleGroupItem value="resource" disabled={locked}>Resource services</ToggleGroupItem><ToggleGroupItem value="legacy" disabled={locked}>Other services</ToggleGroupItem></ToggleGroup></FieldSet> : null}
-        <FieldSet variant="outlined"><FieldLegend>How should services run?</FieldLegend><ToggleGroup aria-label="How should services run?" variant="workspace" value={[executionMode]} onValueChange={values => { const next = values[0]; if ((next === 'parallel' || next === 'sequential') && next !== executionMode) { invalidate(); setExecutionMode(next); } }}><ToggleGroupItem value="parallel" disabled={locked}>In parallel</ToggleGroupItem><ToggleGroupItem value="sequential" disabled={locked}>Back-to-back</ToggleGroupItem></ToggleGroup></FieldSet>
         {mode === 'resource' && resourceSelections.length > 0 && !ready ? <p role="status">Complete each selected resource and extra, including valid quantities and duration counts.</p> : null}
-        {mode === 'resource' && selectableCatalog ? <><p>Choose services and resources. Reservations are checked when the booking is created. Services requiring advance payment remain pending until verified.</p><BookingSelectionEditorV4 catalog={selectableCatalog} value={resourceSelections} executionMode={executionMode} disabled={locked} renderPresentation={model => <ResourceChoices {...model} />} onChange={value => { invalidate(); setResourceSelections(value); }} /></> : <FieldSet variant="outlined"><FieldLegend>Services</FieldLegend>{legacyServices.length ? legacyServices.map(service => <div key={service.id}><BookingChoice label={`${service.name}${service.manualPaymentRequired ? ' — advance payment required; booking stays pending' : ''}`} checked={selected.includes(service.slug)} disabled={locked} onChange={checked => { invalidate(); if (checked) setQuantities(current => ({ ...current, [service.slug]: current[service.slug] ?? service.bookingQuantityMin ?? 1 })); setSelected(current => checked ? [...current, service.slug] : current.filter(slug => slug !== service.slug)); }} />{selected.includes(service.slug) && service.allowBookingQuantity ? <BookingNumberField label={service.bookingQuantityLabel || 'Quantity'} min={service.bookingQuantityMin || 1} max={service.bookingQuantityMax || 24} value={quantities[service.slug] ?? 1} disabled={locked} onChange={quantity => { invalidate(); setQuantities(current => ({ ...current, [service.slug]: quantity })); }} /> : null}</div>) : <p>No other services are available at this location.</p>}</FieldSet>}
+        {mode === 'resource' && selectableCatalog ? <><p>Choose services and resources. Reservations are checked when the booking is created. Services requiring advance payment remain pending until verified.</p><BookingSelectionEditorV4 catalog={selectableCatalog} value={resourceSelections} executionMode={executionMode} disabled={locked} renderPresentation={model => <ResourceChoices {...model} />} onChange={value => { invalidate(); setResourceSelections(value); }} /></> : <div className="manual-guest-resources"><strong>Services</strong>{legacyServices.length ? legacyServices.map(service => { const chosen = selected.includes(service.slug); return <Card key={service.id} className="manual-guest-service-card" data-selected={chosen}><div className="manual-guest-service-heading"><div><strong>{service.name}</strong><p>{service.durationMinutes > 0 ? `${service.durationMinutes} min · ` : ''}{new Intl.NumberFormat(undefined, { style: 'currency', currency: service.currency }).format((assignments.find(item => item.locationId === locationId && item.serviceId === service.id)?.priceAmountCents ?? service.priceAmountCents) / 100)}</p>{service.manualPaymentRequired ? <p>Advance payment required; booking stays pending.</p> : null}</div><Button type="button" variant="ghost" size="icon" aria-label={`${chosen ? 'Remove' : 'Select'} ${service.name}`} aria-pressed={chosen} disabled={locked} onClick={() => { invalidate(); if (!chosen) setQuantities(current => ({ ...current, [service.slug]: current[service.slug] ?? service.bookingQuantityMin ?? 1 })); setSelected(current => chosen ? current.filter(slug => slug !== service.slug) : [...current, service.slug]); }}>{chosen ? <IconCheck aria-hidden="true" /> : <IconPlus aria-hidden="true" />}</Button></div>{chosen && service.allowBookingQuantity ? <BookingNumberField label={service.bookingQuantityLabel || 'Quantity'} min={service.bookingQuantityMin || 1} max={service.bookingQuantityMax || 24} value={quantities[service.slug] ?? 1} disabled={locked} onChange={quantity => { invalidate(); setQuantities(current => ({ ...current, [service.slug]: quantity })); }} /> : null}</Card>; }) : <p>No other services are available at this location.</p>}</div>}
+
+        {selectedServices.length > 1 || (mode === 'resource' && resourceSelections.reduce((count, root) => count + root.resources.length, 0) > 1) || executionMode === 'sequential' ? <FieldSet variant="outlined"><FieldLegend>How should services run?</FieldLegend><ToggleGroup aria-label="How should services run?" variant="workspace" value={[executionMode]} onValueChange={values => { const next = values[0]; if ((next === 'parallel' || next === 'sequential') && next !== executionMode) { invalidate(); setExecutionMode(next); } }}><ToggleGroupItem value="parallel" disabled={locked}>In parallel</ToggleGroupItem><ToggleGroupItem value="sequential" disabled={locked}>Back-to-back</ToggleGroupItem></ToggleGroup><p>{executionMode === 'parallel' ? 'Services start together.' : 'Services run one after another.'}</p></FieldSet> : null}
         <BookingDatePicker today={today()} value={date} open={datePickerOpen} onOpenChange={setDatePickerOpen} onChange={value => { dateEdited.current = true; invalidate(); setDate(value); }} disabled={locked} />
         <Button type="button" variant="outline" disabled={locked || !ready || !isCurrentOrFutureDate(date, today())} onClick={() => void findSlots()}>Find available times</Button>
         {slotsSearched && !slots.some(item => item.isAvailable) ? <p role="status">No available times for this date and selection.</p> : null}
