@@ -7960,7 +7960,6 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
                       setHideNonActiveBookings(false);
                     }}
                   />
-                  {canAdminBookings && token && selectedLocation ? renderManualBookingButton() : null}
                   {bookingSearch || bookingStatusFilter !== "all" ? (
                     <OperationButton
                       className="booking-clear-filters"
@@ -7974,6 +7973,7 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
                       Clear filters
                     </OperationButton>
                   ) : null}
+                  {canAdminBookings && token && selectedLocation ? renderManualBookingButton() : null}
                 </div>
               </div>
             </div> : null}
