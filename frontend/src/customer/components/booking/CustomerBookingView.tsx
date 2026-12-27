@@ -21,6 +21,9 @@ import {
   CircleCheck as IconCircleCheck,
   LoaderCircle as IconLoaderCircle,
   ChevronDown as IconChevronDown,
+  CalendarClock as IconCalendarClock,
+  Mail as IconMail,
+  Phone as IconPhone,
   X as IconX,
 } from "lucide-react";
 import type { BookingRequestPresentationModel } from "../../../pages/BookingRequestPage";
@@ -120,6 +123,31 @@ export function CustomerResourceSchedulingOptions({selectedServiceCount,executio
     {selectedServiceCount > 1 && !selectionIncomplete && visitDurationMinutes > 0 ? <p className="customer-booking-duration-summary">{visitDurationMinutes} minute{visitDurationMinutes === 1 ? "" : "s"} total · {executionMode === "parallel" ? "In parallel" : "Back-to-back"}</p> : null}
   </Card>;
 }
+type AccountContact = BookingRequestPresentationModel["accountContact"];
+export function getBookingContactFields(contact: AccountContact) {
+  return { name: !contact?.name.trim(), email: !contact?.email.trim(), phone: !contact };
+}
+export function CustomerBookingAccountContact({ contact }: { contact: NonNullable<AccountContact> }) {
+  const name = contact.name.trim();
+  const email = contact.email.trim();
+  const phone = contact.phone.trim();
+  if (!name && !email && !phone) return null;
+  return <div className="customer-booking-account-contact" role="group" aria-label="Customer contact details">
+    <h3>Contact</h3>
+    {name ? <p className="customer-booking-account-name">{name}</p> : null}
+    {email ? <p><IconMail aria-hidden="true"/><span className="customer-sr-only">Email: </span><span>{email}</span></p> : null}
+    {phone ? <p><IconPhone aria-hidden="true"/><span className="customer-sr-only">Mobile: </span><span>{formatPhilippineMobileNumber(phone)}</span></p> : null}
+  </div>;
+}
+export function CustomerBookingSummaryServices({ rows }: {
+  rows: Array<{ key: string; name: string; detail: string }>;
+}) {
+  if (!rows.length) return null;
+  return <div className="customer-booking-summary-services">
+    <h3>Services</h3>
+    <ul role="list">{rows.map(row => <li key={row.key}><span>{row.name}</span><span>{row.detail}</span></li>)}</ul>
+  </div>;
+}
 export function CustomerBookingView({
   model: m,
 }: {
@@ -146,6 +174,7 @@ export function CustomerBookingView({
   const total = getBookingSummaryTotalLabel(m.resourceMode,m.resourceMode?resourceQuoteTotal:amount(m.payableAmountCents),m.resourceQuoteStatus);
   const selectionSummary = getBookingSummarySelectionLabel(m.resourceMode,m.resourceSelectionCount,m.selectedBundleServices.length);
   const canContinue = !m.slotsError&&canContinueBooking({slotsLoading:m.slotsLoading,submitting:m.submitting,hasCatalog:Boolean(m.resourceCatalog),hasVendorServices:Boolean(m.vendor?.services.length),hasSelectedSlot:Boolean(selectedSlot),hasSelectedService:Boolean(m.resourceMode?m.resourceQuoteRows.length:m.selectedBundleServices.length),resourceQuoteReady:!m.resourceMode||resourceQuoteReady});
+  const contactFields = getBookingContactFields(m.accountContact);
   const back = m.backToVendorPath;
   return (
     <section className="customer-booking-page">
@@ -334,7 +363,7 @@ export function CustomerBookingView({
           {shouldShowStandaloneSelectedTime(Boolean(selectedSlot),hasResourceSchedulePreview) ? <p className="booking-selected-time">{formatBookingScheduleTimeRange(selectedSlot!.startAt,selectedSlot!.endAt)}</p> : null}
         </section>
         {hasResourceSchedulePreview ? <CustomerResourceSchedulePreview mode={m.resourceExecutionMode} segments={m.resourceScheduleSegments}/> : null}
-        <Field className="customer-booking-field">
+        {contactFields.name ? <Field className="customer-booking-field">
           <FieldLabel htmlFor="booking-customer-name">Name</FieldLabel>
           <Input
             id="booking-customer-name"
@@ -344,8 +373,8 @@ export function CustomerBookingView({
             value={m.customerName}
             onChange={(event) => m.setCustomerName(event.target.value)}
           />
-        </Field>
-        <Field className="customer-booking-field">
+        </Field> : null}
+        {contactFields.email ? <Field className="customer-booking-field">
           <FieldLabel htmlFor="booking-customer-email">Email</FieldLabel>
           <Input
             id="booking-customer-email"
@@ -355,8 +384,8 @@ export function CustomerBookingView({
             value={m.customerEmail}
             onChange={(event) => m.setCustomerEmail(event.target.value)}
           />
-        </Field>
-        <Field className="customer-booking-field">
+        </Field> : null}
+        {contactFields.phone ? <Field className="customer-booking-field">
           <FieldLabel htmlFor="booking-customer-phone">Mobile number (optional)</FieldLabel>
           <Input
             id="booking-customer-phone"
@@ -371,7 +400,7 @@ export function CustomerBookingView({
               )
             }
           />
-        </Field>
+        </Field> : null}
         <Field className="customer-booking-field">
           <FieldLabel htmlFor="booking-notes">Notes (optional)</FieldLabel>
           <Textarea
@@ -390,14 +419,16 @@ export function CustomerBookingView({
             </span>
             <strong>{total}</strong>
           </CollapsibleTrigger><CollapsibleContent keepMounted>
-          <p>
-            {selectedSlot
+          {m.accountContact ? <CustomerBookingAccountContact contact={m.accountContact}/> : null}
+          <p className="customer-booking-summary-schedule">
+            <IconCalendarClock aria-hidden="true"/>
+            <span>{selectedSlot
               ? `${formatBookingScheduleDate(selectedSlot.startAt)} · ${formatBookingScheduleTimeRange(selectedSlot.startAt, selectedSlot.endAt)}`
-              : "Choose an available time"}
+              : "Choose an available time"}</span>
           </p>
-          {m.resourceMode
-            ? m.resourceQuoteRows.map(row=><p key={row.serviceId}>{row.serviceName} · {getResourceQuoteRowAmountLabel(row.amountCents,row.currency,m.resourceQuoteStatus)}</p>)
-            : m.selectedBundleServices.map(service=><p key={service.slug}>{service.name} · {m.getBundleItemQuantity(service)} {service.bookingQuantityLabel||"units"}</p>)}
+          <CustomerBookingSummaryServices rows={m.resourceMode
+            ? m.resourceQuoteRows.map(row => ({ key: row.serviceId, name: row.serviceName, detail: getResourceQuoteRowAmountLabel(row.amountCents, row.currency, m.resourceQuoteStatus) }))
+            : m.selectedBundleServices.map(service => ({ key: service.slug, name: service.name, detail: `${m.getBundleItemQuantity(service)} ${service.bookingQuantityLabel || "units"}` }))}/>
         </CollapsibleContent></Collapsible>
       </FieldGroup></form>
       <footer className="customer-booking-footer">

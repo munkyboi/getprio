@@ -115,7 +115,7 @@ test('booking summary reports actual selections and keeps V4 price pending vendo
  assert.equal(getBookingSummaryTotalLabel(false,'₱450.00'),'₱450.00');
  const view=fs.readFileSync(path.join(__dirname,'../src/customer/components/booking/CustomerBookingView.tsx'),'utf8');
  assert.match(view,/getBookingSummarySelectionLabel\(m\.resourceMode,m\.resourceSelectionCount,m\.selectedBundleServices\.length\)/);
- assert.match(view,/m\.resourceQuoteRows\.map\(row=/,'resource service rows use quote lines');
+ assert.match(view,/m\.resourceQuoteRows\.map\(row => \(\{ key: row\.serviceId, name: row\.serviceName, detail: getResourceQuoteRowAmountLabel\(/,'resource service rows use quote lines');
  assert.match(view,/amount\(m\.resourceQuoteTotalCents!,m\.resourceQuoteCurrency\)/,'the summary and sticky footer show the server total when ready');
  assert.match(view,/customer-booking-quote-retry/);
  assert.doesNotMatch(view,/Amount confirmed by vendor/);

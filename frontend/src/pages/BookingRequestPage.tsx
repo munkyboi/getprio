@@ -456,6 +456,7 @@ export interface BookingRequestPresentationModel {
   setSelectedSlotStartAt: (value: string) => void;
   slotPickerLabel: string;
   slotIntervalLabel: string;
+  accountContact: { name: string; email: string; phone: string } | null;
   customerName: string;
   setCustomerName: (value: string) => void;
   customerEmail: string;
@@ -474,6 +475,18 @@ export interface BookingRequestPresentationModel {
   submitting: boolean;
   error: string;
   handleSubmit: (event?: FormEvent<HTMLFormElement>) => Promise<void>;
+}
+export function resolveBookingContact(
+  useAccountContact: boolean,
+  account: BookingRequestPresentationModel["accountContact"],
+  form: { customerName: string; customerEmail: string; customerPhone: string }
+) {
+  if (!useAccountContact || !account) return form;
+  return {
+    customerName: account.name.trim() ? account.name : form.customerName,
+    customerEmail: account.email.trim() ? account.email : form.customerEmail,
+    customerPhone: account.phone.trim() ? account.phone : ""
+  };
 }
 // CUSTOMER PRESENTATION CONTRACT END
 
@@ -1133,6 +1146,13 @@ export default function BookingRequestPage({ renderPresentation, renderResourceS
     };
   }, [otp, resendSecondsRemaining]);
 
+  const accountContact = token && user
+    ? { name: user.name || "", email: user.email || "", phone: user.phone || "" }
+    : null;
+  const bookingContact = resolveBookingContact(Boolean(renderPresentation), accountContact, {
+    customerName, customerEmail, customerPhone
+  });
+
   function buildBookingRequestFields(scopedVendor: NonNullable<typeof vendor>, selectedBookingSlot: NonNullable<typeof selectedSlot>) {
     return {
       tenantSlug: scopedVendor.slug,
@@ -1146,9 +1166,7 @@ export default function BookingRequestPage({ renderPresentation, renderResourceS
         serviceSlug: service.slug,
         bookingQuantity: getBundleItemQuantity(service)
       })),
-      customerName,
-      customerEmail,
-      customerPhone,
+      ...bookingContact,
       notes
     };
   }
@@ -1405,6 +1423,7 @@ export default function BookingRequestPage({ renderPresentation, renderResourceS
       bundleVisitDurationMinutes, selectedBundleServices,
       bookingDate, setBookingDate, slots:visibleSlots, slotsLoading, availabilityScope, slotsCurrentScope:slotsScopeRef.current===availabilityScope, selectedSlot,
       selectedSlotStartAt, setSelectedSlotStartAt, slotPickerLabel, slotIntervalLabel,
+      accountContact,
       customerName, setCustomerName, customerEmail, setCustomerEmail,
       customerPhone, setCustomerPhone, notes, setNotes, payableAmountCents,
       otp, otpCode, setOtpCode, resendSecondsRemaining, resendOtpLabel, resendOtp,
