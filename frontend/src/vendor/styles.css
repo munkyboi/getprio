@@ -1148,3 +1148,10 @@
 .vendor-account-menu-heading small { color:var(--muted-foreground); }
 .vendor-account-menu [role=menuitem] { display:flex; align-items:center; gap:8px; min-height:44px; padding:8px 10px; border-radius:6px; color:var(--foreground); text-decoration:none; cursor:pointer; outline:none; }
 .vendor-account-menu [role=menuitem]:focus, .vendor-account-menu [role=menuitem]:hover { background:var(--secondary); }
+
+/* Business profile keeps its sticky actions flush with the card boundary. */
+.vendor-workspace .business-profile-tab { padding-top: 12px; }
+.vendor-workspace .business-profile-card { padding-block: 0; }
+.vendor-workspace .business-profile-card .ops-panel-content { padding: 0; }
+.vendor-workspace .business-profile-card .config-persistent-actions { padding: 16px 20px; margin: 0; background: var(--card); }
+.vendor-workspace .business-profile-card #vendor-business-profile > [data-slot=field-group] { padding: 20px; }

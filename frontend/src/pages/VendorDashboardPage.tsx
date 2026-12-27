@@ -9240,8 +9240,8 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
               <ConfigTabsTrigger value="board">Queue Board</ConfigTabsTrigger>
             ) : null}
           </ConfigTabsList>
-          <ConfigTabsContent value="contact">
-            <OperationPanel className="config-long-form">
+          <ConfigTabsContent value="contact" className="business-profile-tab">
+            <OperationPanel className="config-long-form business-profile-card">
               <form
                 id="vendor-business-profile"
                 onSubmit={handleSaveBusinessProfile}
