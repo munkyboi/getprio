@@ -117,7 +117,7 @@ export function CustomerResourceSchedulingOptions({selectedServiceCount,executio
       <ToggleGroupItem type="button" value="parallel" disabled={locked}><IconLayers /><span><strong>In parallel</strong><small>All selected services start at the chosen time. The visit lasts as long as the longest selection.</small></span>{executionMode === "parallel" ? <IconCircleCheck /> : <IconCircle />}</ToggleGroupItem>
       <ToggleGroupItem type="button" value="sequential" disabled={locked}><IconListOrdered /><span><strong>Back-to-back</strong><small>Services run in the order shown. Each starts when the previous one ends.</small></span>{executionMode === "sequential" ? <IconCircleCheck /> : <IconCircle />}</ToggleGroupItem>
     </ToggleGroup>
-    {selectedServiceCount > 0 && !selectionIncomplete && visitDurationMinutes > 0 ? <p className="customer-booking-duration-summary">{visitDurationMinutes} minute{visitDurationMinutes === 1 ? "" : "s"} total · {executionMode === "parallel" ? "In parallel" : "Back-to-back"}</p> : null}
+    {selectedServiceCount > 1 && !selectionIncomplete && visitDurationMinutes > 0 ? <p className="customer-booking-duration-summary">{visitDurationMinutes} minute{visitDurationMinutes === 1 ? "" : "s"} total · {executionMode === "parallel" ? "In parallel" : "Back-to-back"}</p> : null}
   </Card>;
 }
 export function CustomerBookingView({

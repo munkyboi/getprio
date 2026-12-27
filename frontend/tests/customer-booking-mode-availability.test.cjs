@@ -33,7 +33,7 @@ test('scheduling options remain available before and after selecting services', 
     assert.match(html, /How should these services be scheduled\?/);
     assert.match(html, /In parallel/);
     assert.match(html, /Back-to-back/);
-    if (count === 0) assert.doesNotMatch(html, /minutes? total/);
+    if (count < 2) assert.doesNotMatch(html, /minutes? total/);
     else assert.match(html, /30 minutes total · Back-to-back/);
   }
 });
