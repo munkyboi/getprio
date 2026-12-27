@@ -63,3 +63,5 @@
 .manual-guest-stepper [data-slot=input-group-control]::-webkit-inner-spin-button, .manual-guest-stepper [data-slot=input-group-control]::-webkit-outer-spin-button { appearance:none; margin:0; }
 .manual-guest-stepper:focus-within { outline:2px solid var(--ring); outline-offset:2px; }
 .vendor-workspace .manual-guest-stepper [data-slot=input-group-control]:focus-visible { outline:none !important; box-shadow:none !important; }
+
+.manual-guest-time-options { box-sizing:border-box; width:var(--anchor-width); max-width:calc(100vw - 32px); max-height:min(240px, var(--available-height)); overflow:auto; }
