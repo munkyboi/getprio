@@ -19,7 +19,7 @@ import { Link, useLocation } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import "./customer-theme.css";
 import "./customer-notifications.css";
-import { hidePendingNotifications, removeReadNotification, readPreviewNotification, type UnreadPreview } from "./components/account/notificationPreviewState";
+import { hidePendingNotifications, removeReadNotification, readPreviewNotification, recordNotificationRead, type NotificationReadState, type UnreadPreview } from "./components/account/notificationPreviewState";
 import { notificationTarget } from "./components/account/inboxPresentation";
 import { appUrl } from "../surfaces/surfaceConfig";
 import { useCustomerTheme } from "./CustomerTheme";
@@ -63,7 +63,10 @@ function NotificationMenu({ userId, token }: Readonly<{ userId: string; token: s
         setReadError(false);
         return apiRequest(`/account/notifications/${encodeURIComponent(id)}/read`, { method: "POST", token });
       },
-      commit: () => client.setQueryData<UnreadPreview<PreviewNotification>>(previewKey, data => removeReadNotification(data, id)),
+      commit: () => {
+        client.setQueryData<NotificationReadState>(["customer-inbox", userId, "read-state"], state => recordNotificationRead(state, id, new Date().toISOString()));
+        client.setQueryData<UnreadPreview<PreviewNotification>>(previewKey, data => removeReadNotification(data, id));
+      },
       refresh: () => client.invalidateQueries({ queryKey: ["customer-inbox", userId] }),
       failed: () => setReadError(true),
     });

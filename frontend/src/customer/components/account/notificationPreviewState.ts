@@ -36,3 +36,14 @@ export async function readPreviewNotification(
     actions.changed();
   }
 }
+
+export type NotificationReadState = Record<string, string>;
+
+export function recordNotificationRead(state: NotificationReadState | undefined, id: string, readAt: string): NotificationReadState {
+  return { ...state, [id]: state?.[id] || readAt };
+}
+
+export function applyNotificationReads<T extends { id: string; readAt: string | null }>(rows: T[], state: NotificationReadState | undefined): T[] {
+  if (!state) return rows;
+  return rows.map(row => row.readAt || !state[row.id] ? row : { ...row, readAt: state[row.id] });
+}

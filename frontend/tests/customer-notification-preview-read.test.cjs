@@ -48,3 +48,18 @@ test('refresh failure does not undo a successful read', async () => {
   assert.equal(failed, false);
   assert.equal(pending.size, 0);
 });
+
+test('successful reads remain applied to earlier pages through stale refetches and account changes', () => {
+  const { recordNotificationRead, applyNotificationReads } = require('../src/customer/components/account/notificationPreviewState.ts');
+  const { QueryClient } = require('@tanstack/react-query');
+  const client = new QueryClient();
+  const key = ['customer-inbox', 'account-a', 'read-state'];
+  client.setQueryData(key, state => recordNotificationRead(state, 'a', 'first'));
+  client.setQueryData(key, state => recordNotificationRead(state, 'b', 'second'));
+  client.setQueryData(key, state => recordNotificationRead(state, 'a', 'later'));
+  const stale = [{ id: 'a', readAt: null }, { id: 'b', readAt: null }, { id: 'c', readAt: 'original' }];
+  assert.deepEqual(applyNotificationReads(stale, client.getQueryData(key)).map(row => row.readAt), ['first', 'second', 'original']);
+  assert.deepEqual(applyNotificationReads(stale, client.getQueryData(['customer-inbox', 'account-b', 'read-state'])), stale);
+  assert.equal(stale[0].readAt, null);
+  client.clear();
+});
