@@ -7959,18 +7959,14 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
                       setHideNonActiveBookings(false);
                     }}
                   />
-                  <DateRangePicker
-                    value={bookingDateRange}
-                    onChange={(value) => setBookingDateRange(value)}
-                  />
-                  {bookingSearch || bookingStatusFilter !== "all" || bookingDateRange[0] || bookingDateRange[1] ? (
+                  {canAdminBookings && token && selectedLocation ? renderManualBookingButton() : null}
+                  {bookingSearch || bookingStatusFilter !== "all" ? (
                     <OperationButton
                       className="booking-clear-filters"
                       onClick={() => {
                         setBookingSearch("");
                         setBookingStatusFilter("all");
                         setHideNonActiveBookings(false);
-                        setBookingDateRange([null, null]);
                       }}
                       variant="outline"
                     >
@@ -7982,9 +7978,8 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
             </div> : null}
 
               {bookingView === "table" ? <BookingTableToolbar search={bookingSearch} setSearch={setBookingSearch} filters={bookingTableFilters} setFilters={setBookingTableFilters} dates={bookingDateRange} setDates={setBookingDateRange} columns={bookingColumns} setColumns={setBookingColumns} count={bookingListQuery.isSuccess ? bookingListQuery.data.pagination?.totalItems ?? 0 : null} createAction={canAdminBookings && token && selectedLocation ? renderManualBookingButton() : null} /> : null}
-              {bookingView === "calendar" && canAdminBookings && token && selectedLocation ? <div className="request-card-actions">{renderManualBookingButton()}</div> : null}
 
-              {bookingView === "calendar" && token && selectedTenantSlug && selectedLocationSlug ? <BookingCalendar key={`${selectedTenantSlug}:${selectedLocationSlug}`} token={token} tenantSlug={selectedTenantSlug} locationSlug={selectedLocationSlug} timeZone={selectedLocation?.timezone || platformDefaultTimezone} search={bookingSearch} status={bookingStatusFilter} filterFrom={bookingDateRange[0] ? formatDateInputValue(bookingDateRange[0]) : null} filterTo={bookingDateRange[1] ? formatDateInputValue(bookingDateRange[1]) : null} initialView={bookingCalendarView} initialDate={bookingCalendarDate || undefined} onCalendarStateChange={(view, date) => { if (view === "month" || view === "week" || view === "day" || view === "agenda") { setBookingCalendarView(view); setBookingCalendarDate(date); replaceBookingViewRoute("calendar", view, date); } }} onOpen={openBookingDetail} /> : null}
+              {bookingView === "calendar" && token && selectedTenantSlug && selectedLocationSlug ? <BookingCalendar key={`${selectedTenantSlug}:${selectedLocationSlug}`} token={token} tenantSlug={selectedTenantSlug} locationSlug={selectedLocationSlug} timeZone={selectedLocation?.timezone || platformDefaultTimezone} search={bookingSearch} status={bookingStatusFilter} initialView={bookingCalendarView} initialDate={bookingCalendarDate || undefined} onCalendarStateChange={(view, date) => { if (view === "month" || view === "week" || view === "day" || view === "agenda") { setBookingCalendarView(view); setBookingCalendarDate(date); replaceBookingViewRoute("calendar", view, date); } }} onOpen={openBookingDetail} /> : null}
               {bookingView === "table" ? <><OperationQueryState
                 loading={bookingListQuery.isPending}
                 error={bookingListQuery.error}

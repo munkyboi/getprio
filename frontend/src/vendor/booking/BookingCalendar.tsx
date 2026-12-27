@@ -9,14 +9,14 @@ import { Button } from "../components/ui/button";
 import { ToggleGroup, ToggleGroupItem } from "../components/ui/toggle-group";
 import ShadcnBigCalendar from "../components/shadcn-big-calendar/shadcn-big-calendar";
 import { loadBookingCalendarPages } from "./bookingCalendarData";
-import { dateInTimeZone, intersectCalendarRange } from "./bookingCalendarDates";
+import { dateInTimeZone } from "./bookingCalendarDates";
 import { bookingLocalizer, dayHasOffsetChange, formatOffsetTime, rangeFor, weekHasOffsetChange } from "./bookingCalendarLocalizer";
 import { bookingCalendarStatus } from "./bookingCalendarStatus";
 import "./bookingCalendar.css";
 
 type Props = {
   token: string; tenantSlug: string; locationSlug: string; timeZone: string;
-  search: string; status: string; filterFrom: string | null; filterTo: string | null;
+  search: string; status: string;
   onOpen: (bookingId: string) => void;
   initialView?: View; initialDate?: string; onCalendarStateChange?: (view: View, date: string) => void;
 };
@@ -45,7 +45,7 @@ function CalendarToolbar({ label, onNavigate, onView, view }: ToolbarProps<Booki
   </div>;
 }
 
-export function BookingCalendar({ token, tenantSlug, locationSlug, timeZone, search, status, filterFrom, filterTo, onOpen, initialView, initialDate, onCalendarStateChange }: Props) {
+export function BookingCalendar({ token, tenantSlug, locationSlug, timeZone, search, status, onOpen, initialView, initialDate, onCalendarStateChange }: Props) {
   const [view, setView] = useState<View>(initialView || Views.MONTH);
   const [date, setDate] = useState(() => initialDate ? moment.tz(`${initialDate} 12:00`, "YYYY-MM-DD HH:mm", timeZone).toDate() : new Date());
   const [calendarGeneration, setCalendarGeneration] = useState(0);
@@ -101,11 +101,11 @@ export function BookingCalendar({ token, tenantSlug, locationSlug, timeZone, sea
     agendaTimeRangeFormat: ({ start, end }: { start: Date; end: Date }) => `${formatOffsetTime(start, timeZone)} – ${formatOffsetTime(end, timeZone)}`,
   } : undefined;
   const [from, to] = rangeFor(date, view, timeZone);
-  const range = intersectCalendarRange(from, to, filterFrom, filterTo);
+  const range: [string, string] = [from, to];
   const query = useQuery({
-    queryKey: ["vendor-booking-calendar", token, tenantSlug, locationSlug, search, status, range?.[0], range?.[1]],
-    enabled: Boolean(range), retry: false, staleTime: Infinity,
-    queryFn: ({ signal }) => loadBookingCalendarPages(page => withQueueReadCooldown(() => getBookings(token, tenantSlug, locationSlug, page, search, status, range!, { pageSize: 100, signal, overlapDates: true }))),
+    queryKey: ["vendor-booking-calendar", token, tenantSlug, locationSlug, search, status, range[0], range[1]],
+    retry: false, staleTime: Infinity,
+    queryFn: ({ signal }) => loadBookingCalendarPages(page => withQueueReadCooldown(() => getBookings(token, tenantSlug, locationSlug, page, search, status, range, { pageSize: 100, signal, overlapDates: true }))),
   });
   const events = useMemo<BookingEvent[]>(() => (query.data || []).map(booking => ({
     title: `${booking.customerName || "Customer"} · ${booking.serviceName} · ${bookingCalendarStatus(booking).label}`,
@@ -117,9 +117,8 @@ export function BookingCalendar({ token, tenantSlug, locationSlug, timeZone, sea
     {query.isSuccess ? <p className="ops-muted">Last updated {new Intl.DateTimeFormat(undefined, { timeZone, hour: "numeric", minute: "2-digit" }).format(query.dataUpdatedAt)}. Select Refresh bookings to check for changes.</p> : null}
     {transitionWeek ? <p role="status">This week includes a clock change. Showing the week as a list so booking times stay accurate.</p> : null}
     {query.isSuccess && query.isStale ? <p role="status">Bookings may have changed. Select Refresh bookings for the latest.</p> : null}
-    {!range ? <p role="status">No dates in this calendar range match the selected date filter.</p> : null}
-    {range && query.isPending ? <p role="status">Loading bookings…</p> : null}
-    {range && query.isError ? <div role="alert"><p>Could not load all bookings for this calendar. Try again.</p><Button type="button" variant="outline" onClick={() => void query.refetch()}>Retry calendar</Button></div> : null}
+    {query.isPending ? <p role="status">Loading bookings…</p> : null}
+    {query.isError ? <div role="alert"><p>Could not load all bookings for this calendar. Try again.</p><Button type="button" variant="outline" onClick={() => void query.refetch()}>Retry calendar</Button></div> : null}
     <p className="booking-calendar-scroll-hint ops-muted">Scroll horizontally to see the full calendar.</p>
     <div ref={surfaceRef} className="booking-calendar-surface" role="region" aria-label="Calendar schedule" tabIndex={0} aria-busy={query.isFetching} onKeyDownCapture={event => {
       if (event.key === "Escape" && event.target === popupTriggerRef.current && popupRef.current?.isConnected) {
@@ -132,7 +131,7 @@ export function BookingCalendar({ token, tenantSlug, locationSlug, timeZone, sea
       const column = row && trigger ? showMoreColumn(row, trigger) : null;
       if (trigger) { popupTriggerRef.current = trigger; popupOrigin.current = week >= 0 && column !== null ? { week, column } : null; }
     }}>
-      <ShadcnBigCalendar<BookingEvent> key={calendarGeneration} localizer={localizer} events={range && query.isSuccess ? events : []} date={renderedDate} view={transitionWeek ? Views.AGENDA : view} views={[Views.MONTH, Views.WEEK, Views.DAY, Views.AGENDA]} length={transitionWeek ? 6 : 30} formats={formats}
+      <ShadcnBigCalendar<BookingEvent> key={calendarGeneration} localizer={localizer} events={query.isSuccess ? events : []} date={renderedDate} view={transitionWeek ? Views.AGENDA : view} views={[Views.MONTH, Views.WEEK, Views.DAY, Views.AGENDA]} length={transitionWeek ? 6 : 30} formats={formats}
         onNavigate={(next, _view, action) => { const actual = transitionWeek && (action === "PREV" || action === "NEXT") ? moment(date).tz(timeZone).add(action === "PREV" ? -1 : 1, "week").toDate() : next; setDate(actual); onCalendarStateChange?.(view, dateInTimeZone(actual, timeZone)); }}
         onView={changeView}
         onSelectEvent={event => onOpen(event.booking.id)}
