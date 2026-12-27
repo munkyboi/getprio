@@ -1,0 +1,21 @@
+.booking-advanced-toolbar { display:grid; gap: .75rem; min-width:0; padding:1rem; border:1px solid var(--border); border-radius:.75rem; }
+.booking-advanced-search { position:relative; display:grid; gap:.35rem; min-width:0; }
+.booking-filter-suggestions { position:absolute; top:100%; left:0; right:0; z-index:5; display:grid; background:var(--popover); color:var(--popover-foreground); border:1px solid var(--border); border-radius:.5rem; }
+.booking-filter-suggestions button { text-align:left; padding:.5rem; }
+.booking-advanced-actions, .booking-filter-tokens { display:flex; flex-wrap:wrap; align-items:center; gap:.5rem; }
+.booking-advanced-actions span { flex:1; }
+.booking-advanced-toolbar fieldset, .booking-advanced-filters { display:grid; gap:.5rem; }
+.booking-advanced-toolbar fieldset label, .booking-advanced-filters label { display:flex; gap:.5rem; align-items:center; min-height:2.75rem; }
+.booking-advanced-filters[hidden] { display:none; }
+.booking-advanced-filters details { border-bottom:1px solid var(--border); padding:.5rem 0; }
+.booking-advanced-filters summary { cursor:pointer; min-height:2.75rem; }
+@media (min-width: 48.0625em) { .booking-advanced-filters:not([hidden]) { grid-template-columns:repeat(3,minmax(0,1fr)); } }
+.booking-filter-suggestions [aria-selected="true"] { background:var(--accent); color:var(--accent-foreground); }
+@media (min-width:48.0625em) {
+  .booking-advanced-surface:has(.booking-advanced-filters:not([hidden])) { display:grid; grid-template-columns:minmax(12rem, 15rem) minmax(0, 1fr); gap:.75rem; align-items:start; }
+  .booking-advanced-surface:has(.booking-advanced-filters:not([hidden])) > .booking-advanced-toolbar { display:contents; }
+  .booking-advanced-surface:has(.booking-advanced-filters:not([hidden])) .booking-advanced-filters { grid-column:1; grid-row:1 / span 8; grid-template-columns:1fr; border:1px solid var(--border); border-radius:.75rem; padding:.75rem; }
+  .booking-advanced-surface:has(.booking-advanced-filters:not([hidden])) > :not(.booking-advanced-toolbar), .booking-advanced-surface:has(.booking-advanced-filters:not([hidden])) .booking-advanced-toolbar > :not(.booking-advanced-filters) { grid-column:2; min-width:0; }
+}
+.booking-advanced-surface { border:1px solid var(--border); border-radius:.75rem; padding:.75rem; }
+.booking-advanced-surface .booking-advanced-toolbar { border:0; padding:0; }
