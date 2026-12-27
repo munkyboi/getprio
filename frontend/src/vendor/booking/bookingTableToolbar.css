@@ -47,7 +47,7 @@
 .booking-advanced-surface .booking-sort-button { padding-inline:0; background:transparent; box-shadow:none; border:0; }
 .booking-schedule-stack { display:grid; gap:.125rem; }
 .booking-advanced-actions .booking-filters-trigger { border:0; background:transparent; box-shadow:none; }
-.booking-advanced-actions .booking-filters-trigger:hover { background:var(--accent); }
+.booking-advanced-actions .booking-filters-trigger:hover { background:var(--secondary, Canvas); }
 .booking-advanced-actions .booking-filters-trigger:focus-visible, .booking-advanced-surface .booking-sort-button:focus-visible { outline:2px solid var(--ring); outline-offset:2px; }
 @media (min-width:62em) {
   .booking-advanced-surface .booking-scroll-area .ops-data-table th,
