@@ -28,3 +28,17 @@ test('timeouts and uncertain errors keep the exact original request for retry', 
   assert.equal(isAmbiguousSubmissionStatus(400), false);
   assert.equal(isAmbiguousSubmissionStatus(409, 'BOOKING_PRICE_CHANGED'), false);
 });
+
+test('guest booking date and slot validation reject past or invalid values', () => {
+  const { isCurrentOrFutureDate, isFutureSlot } = loaded.exports;
+  assert.equal(isCurrentOrFutureDate('2026-12-20', '2026-12-21'), false);
+  assert.equal(isCurrentOrFutureDate('2026-12-21', '2026-12-21'), true);
+  assert.equal(isCurrentOrFutureDate('2026-12-22', '2026-12-21'), true);
+  assert.equal(isCurrentOrFutureDate('2026-02-30', '2026-02-01'), false);
+  assert.equal(isCurrentOrFutureDate('', '2026-12-21'), false);
+  const now = Date.parse('2026-12-21T00:00:00Z');
+  assert.equal(isFutureSlot('2026-12-20T23:59:00Z', now), false);
+  assert.equal(isFutureSlot('2026-12-21T00:00:00Z', now), false);
+  assert.equal(isFutureSlot('2026-12-21T00:01:00Z', now), true);
+  assert.equal(isFutureSlot('invalid', now), false);
+});

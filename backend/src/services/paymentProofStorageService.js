@@ -1,4 +1,4 @@
-const { storeLocalCustomerProof, localProofAccess } = require("./localImageStorage");
+const { storeLocalCustomerProof, localProofAccess, matchesSignature } = require("./localImageStorage");
 const { assertImageUploadSize } = require("./imageUploadPolicy");
 const crypto = require("crypto");
 const { GetObjectCommand, PutObjectCommand, S3Client } = require("@aws-sdk/client-s3");
@@ -195,7 +195,7 @@ async function createUpload({ booking, body }) {
   };
 }
 
-async function uploadBinary({ booking, body, fileBuffer }) {
+async function uploadBinary({ booking, body, fileBuffer, vendorGuest = false }) {
 
   if (!Buffer.isBuffer(fileBuffer)) {
     const error = new Error("Payment proof upload payload is invalid.");
@@ -208,10 +208,13 @@ async function uploadBinary({ booking, body, fileBuffer }) {
   const uploadBuffer = Buffer.from(fileBuffer);
   const sizeBytes = uploadBuffer.byteLength;
   assertUploadMetadata({ contentType, sizeBytes });
+  if (vendorGuest && !matchesSignature(uploadBuffer, contentType)) {
+    throw Object.assign(new Error("Payment proof bytes do not match the image type."), { statusCode: 400 });
+  }
   await assertImageUploadSize(sizeBytes);
 
   const objectKey = buildObjectKey({ booking, fileName, contentType });
-  const local=await storeLocalCustomerProof({booking,objectKey,contentType,body:uploadBuffer});
+  const local = !vendorGuest && await storeLocalCustomerProof({ booking, objectKey, contentType, body: uploadBuffer });
   if (!local) {
     assertPaymentProofStorageConfigured();
     await getS3Client().send(new PutObjectCommand({
@@ -274,7 +277,7 @@ async function createViewAccess({ booking }) {
     throw error;
   }
 
-  let url = await localProofAccess(booking);
+  let url = booking.customerUserId ? await localProofAccess(booking) : null;
   if (!url) {
     assertPaymentProofStorageConfigured();
     const command = new GetObjectCommand({

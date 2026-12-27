@@ -142,6 +142,7 @@ import { VendorToastProvider, VendorToastViewport, useVendorNotifications } from
 import { Navigate, NavLink, useLocation, useNavigate, useParams } from "react-router-dom";
 import { readBookingListRoute, replaceBookingListRouteInHistory, writeBookingListRoute } from "../vendor/booking/bookingListRoute";
 import { BookingCalendar } from "../vendor/booking/BookingCalendar";
+import { GuestPaymentProofForm } from "../vendor/booking/GuestPaymentProofForm";
 import type {
   BillingOverviewResponse,
   CreateWalkInTicketRequest,
@@ -7898,7 +7899,7 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
 
   function renderManualBookingButton() {
     return canAdminBookings && token && selectedLocation
-      ? <OperationButton onClick={() => setManualBookingOpen(true)}>Add phone appointment</OperationButton>
+      ? <OperationButton onClick={() => setManualBookingOpen(true)}>Create new booking</OperationButton>
       : null;
   }
 
@@ -7908,7 +7909,7 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
       key={`${selectedTenantSlug}:${selectedLocationSlug}`} token={token} tenantSlug={selectedTenantSlug}
       locationSlug={selectedLocationSlug} locationId={selectedLocation.id} locationName={selectedLocation.name}
       timezone={selectedLocation.timezone || platformDefaultTimezone} onClose={() => setManualBookingOpen(false)}
-      onCreated={() => { setManualBookingOpen(false); showSuccessNotification('Appointment created', 'The guest appointment is confirmed and unpaid.'); void reloadBookings(); void queryClient.invalidateQueries({ queryKey: ['vendor-booking-calendar', token, selectedTenantSlug, selectedLocationSlug] }); }}
+      onCreated={(booking) => { setManualBookingOpen(false); showSuccessNotification('Booking created', booking.status === 'pending' ? 'The booking is pending payment verification.' : 'The booking is confirmed and unpaid.'); void reloadBookings(); void queryClient.invalidateQueries({ queryKey: ['vendor-booking-calendar', token, selectedTenantSlug, selectedLocationSlug] }); }}
     />;
   }
 
@@ -10408,6 +10409,9 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
                         ) : (
                           <p className="ops-muted">No proof submitted</p>
                         )}
+                        {!detailBooking.customerUserId && detailBooking.status === "pending" && detailBooking.serviceManualPaymentRequired && detailBooking.paymentStatus === "pending" && !detailBooking.paymentProof ? (
+                          <GuestPaymentProofForm key={detailBooking.id} token={token} tenantSlug={selectedTenantSlug} booking={detailBooking} onUploaded={(booking) => { setBookingDetailBooking(current => current?.id === booking.id ? booking : current); setVendorBookings(current => current.map(item => item.id === booking.id ? booking : item)); void reloadBookings(); showSuccessNotification("Payment proof attached", "Review and verify the payment to confirm the booking."); }} />
+                        ) : null}
                         {detailPaymentReviewable ? (
                           <div className="ops-stack">
                             <div className="ops-row">

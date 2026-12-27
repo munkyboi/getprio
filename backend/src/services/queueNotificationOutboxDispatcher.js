@@ -1,4 +1,5 @@
 const bookingReminderService = require("./bookingReminderService");
+const vendorBookingEmail = require("./vendorBookingEmailService");
 const notificationInbox = require("./customerNotificationInbox");
 const crypto = require("crypto");
 const path = require("node:path");
@@ -139,6 +140,9 @@ async function dispatchIntent(intent, options = {}) {
   const workerId = options.workerId || "queue-outbox-direct";
   if (intent.booking_id) {
     return bookingReminderService.dispatch(intent, workerId, {timeoutMs:options.timeoutMs});
+  }
+  if (vendorBookingEmail.handles(intent)) {
+    return vendorBookingEmail.dispatch(intent);
   }
   const tenant = await tenantRepository.findTenantById(intent.tenant_id);
   if (!tenant) {

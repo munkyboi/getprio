@@ -2,6 +2,7 @@ const queueTypes = require("./queueTypeService");
 const maintenance = require('./platformMaintenanceService');
 const ticketServicePlanService = require("./ticketServicePlanService");
 const bookingRepository = require("../repositories/bookings");
+const vendorBookingCustomers = require("../repositories/vendorBookingCustomers");
 const db = require("../config/db");
 const resourceLedger = require("../repositories/resourceLedger");
 const bookingResourceReservationService = require("./bookingResourceReservationService");
@@ -16,11 +17,13 @@ const bookingOtpService = require("./bookingOtpService");
 const bookingSmsAlertPaymentService = require("./bookingSmsAlertPaymentService");
 const notificationService = require("./notificationService");
 const { bookingEmail } = require("./bookingEmailTemplates");
+const vendorBookingEmail = require("./vendorBookingEmailService");
 const paymentProofStorageService = require("./paymentProofStorageService");
 const pushNotificationService = require("./pushNotificationService");
 
 const { assertPublicTextFieldsAllowed } = require("./contentModeration");
 const { normalizePhilippineMobileNumber } = require("../utils/phone");
+const { isValidContactEmail } = require("../utils/email");
 const entitlementAdmissionService = require("./entitlementAdmissionService");
 const allowanceService = require("./allowanceService");
 
@@ -1303,7 +1306,8 @@ function vendorGuestLegacyQuote(plan) {
     || !Number.isSafeInteger(totalCents) || new Set(lines.map(line => line.currency)).size !== 1) {
     throw Object.assign(new Error('The booking price is unavailable. Review your choices.'), { statusCode: 409, code: 'BOOKING_PRICE_UNAVAILABLE' });
   }
-  return { contractVersion: 1, executionMode: plan.executionMode, totalCents, lines };
+  const paymentRequired = plan.items.some(item => item.service.manualPaymentRequired);
+  return { contractVersion: 1, executionMode: plan.executionMode, totalCents, lines, ...(paymentRequired ? { paymentRequired } : {}) };
 }
 
 async function quoteVendorGuestBooking({ tenant, location, body }) {
@@ -1326,10 +1330,17 @@ async function quoteVendorGuestBooking({ tenant, location, body }) {
     }
   }
   const plan = await loadComposedBookingPlan({ tenant, location, items, executionMode: body.executionMode });
-  if (plan.items.some(item => item.service.manualPaymentRequired)) {
-    throw Object.assign(new Error('This service requires verified payment before it can be confirmed.'), { statusCode: 409, code: 'BOOKING_PAYMENT_VERIFICATION_REQUIRED' });
-  }
-  return vendorGuestLegacyQuote(materializeComposedPlanAt({ plan, scheduledStartAt }));
+  const quote = vendorGuestLegacyQuote(materializeComposedPlanAt({ plan, scheduledStartAt }));
+  assertManualPaymentDestinationAvailable({ service: { manualPaymentRequired: quote.paymentRequired }, location });
+  return quote;
+}
+
+async function quoteVendorGuestResourceBooking({ scope, location, body }) {
+  const v4 = require('./bookingSelectionServiceV4');
+  const selection = await v4.capturePlan(db.pool, scope, body);
+  assertManualPaymentDestinationAvailable({ service: { manualPaymentRequired: selection.paymentRequired }, location });
+  const quote = await v4.quote(db.pool, scope, body);
+  return selection.paymentRequired ? { ...quote, paymentRequired: true } : quote;
 }
 
 async function assertVendorGuestReadiness({ client, scope, items, isV4, v4 }) {
@@ -1354,10 +1365,9 @@ async function prepareVendorGuestPlan({ client, scope, tenant, location, items, 
   const selection = isV4 ? await v4.capturePlan(client, scope, body) : null;
   const quote = isV4 ? await v4.quote(client, scope, body) : null;
   const composed = await loadComposedBookingPlan({ tenant, location, items, executionMode, client, resourceSelectionV4: isV4 });
-  if (selection?.paymentRequired || composed.items.some(item => item.service.manualPaymentRequired)) {
-    throw Object.assign(new Error('This service requires verified payment before it can be confirmed.'), { statusCode: 409, code: 'BOOKING_PAYMENT_VERIFICATION_REQUIRED' });
-  }
-  if (isV4) assertVendorGuestReviewedQuote(v4, quote, body.reviewedQuote);
+  const paymentRequired = isV4 ? selection.paymentRequired : composed.items.some(item => item.service.manualPaymentRequired);
+  assertManualPaymentDestinationAvailable({ service: { manualPaymentRequired: paymentRequired }, location });
+  if (isV4) assertVendorGuestReviewedQuote(v4, paymentRequired ? { ...quote, paymentRequired } : quote, body.reviewedQuote);
   const plan = materializeComposedPlanAt({ plan: selection ? applySelectionDurations(composed, selection) : composed, scheduledStartAt });
   if (!isV4) assertVendorGuestReviewedQuote(v4, vendorGuestLegacyQuote(plan), body.reviewedQuote);
   if (!isV4) {
@@ -1365,7 +1375,36 @@ async function prepareVendorGuestPlan({ client, scope, tenant, location, items, 
     const decision = await evaluateComposedPlanAvailability({ tenant, location, availability, plan, client });
     if (!decision.available) throw Object.assign(new Error(decision.message || 'This slot is no longer available.'), { statusCode: 409 });
   }
-  return { selection, quote, plan };
+  return { selection, quote, plan, paymentRequired };
+}
+
+async function resolveVendorBookingCustomer(client, tenantId, body) {
+  let contact = { name: body.customerName, email: body.customerEmail, phone: body.customerPhone, userId: null };
+  if (body.customerRecord != null) {
+    const { source, id } = body.customerRecord;
+    if (!["booking", "ticket"].includes(source) || typeof id !== "string" || !/^[1-9]\d{0,18}$/u.test(id)
+      || BigInt(id) > 9223372036854775807n) {
+      throw Object.assign(new Error("Choose a valid customer record."), { statusCode: 400 });
+    }
+    contact = await vendorBookingCustomers.find(tenantId, { source, id }, client);
+    if (!contact) throw Object.assign(new Error("That customer record is unavailable for this business."), { statusCode: 404 });
+  }
+  const customerName = String(contact.name || "").trim();
+  const customerEmail = String(contact.email || "").trim().toLowerCase();
+  if (!customerName || customerName.length > 200) {
+    throw Object.assign(new Error("Enter a customer name of up to 200 characters."), { statusCode: 400 });
+  }
+  if (customerEmail && (customerEmail.length > 254 || !isValidContactEmail(customerEmail))) {
+    throw Object.assign(new Error("Enter a valid customer email address."), { statusCode: 400 });
+  }
+  if (body.notifyByEmail === true && !customerEmail) {
+    throw Object.assign(new Error("Enter a customer email address to send booking updates."), { statusCode: 400 });
+  }
+  return {
+    customerName, customerEmail: customerEmail || null,
+    customerPhone: normalizePhilippineMobileNumber(contact.phone),
+    customerUserId: contact.userId, notifyByEmail: body.notifyByEmail === true
+  };
 }
 
 async function createVendorGuestBooking({ tenant, location, user, body, operationKey }) {
@@ -1377,15 +1416,10 @@ async function createVendorGuestBooking({ tenant, location, user, body, operatio
   }
   const serviceSlug = vendorServiceRepository.normalizeServiceSlug(body.serviceSlug);
   const scheduledStartAt = normalizeDateTime(body.scheduledStartAt);
-  const customerName = String(body.customerName || '').trim();
   const notes = String(body.notes || '').trim();
-  if (String(body.customerEmail || '').trim()) {
-    throw Object.assign(new Error('Guest email is not supported for phone bookings.'), { statusCode: 400 });
+  if (!serviceSlug || !scheduledStartAt) {
+    throw Object.assign(new Error('Service and appointment time are required.'), { statusCode: 400 });
   }
-  if (!serviceSlug || !customerName || !scheduledStartAt) {
-    throw Object.assign(new Error('Service, customer name and appointment time are required.'), { statusCode: 400 });
-  }
-  assertPublicTextFieldsAllowed({ 'Customer name': customerName, 'Booking notes': notes });
   const items = normalizeBookingBundleItems(body, serviceSlug);
   if (items[0]?.serviceSlug !== serviceSlug) {
     throw Object.assign(new Error('The selected service must be the first item in the booking bundle.'), { statusCode: 400 });
@@ -1417,16 +1451,18 @@ async function createVendorGuestBooking({ tenant, location, user, body, operatio
     if (scheduledStartAt.getTime() <= Date.now()) {
       throw Object.assign(new Error('scheduledStartAt must be a future date and time.'), { statusCode: 400 });
     }
+    const customer = await resolveVendorBookingCustomer(client, tenant._id, body);
+    assertPublicTextFieldsAllowed({ 'Customer name': customer.customerName, 'Booking notes': notes });
     await maintenance.assertNewIntake({ client });
     await entitlementAdmissionService.admit({ tenantId: tenant._id, featureKey: 'booking', client, lockPolicy: true });
-    const { selection, quote, plan } = await prepareVendorGuestPlan({ client, scope, tenant: lockedTenant,
+    const { selection, quote, plan, paymentRequired } = await prepareVendorGuestPlan({ client, scope, tenant: lockedTenant,
       location: lockedLocation, items, isV4, body, executionMode, scheduledStartAt, v4 });
     const created = await bookingRepository.createBooking({
       tenantId: tenant._id, locationId: location._id, serviceId: plan.items[0].service._id,
-      customerUserId: null, customerName, customerEmail: null,
-      customerPhone: normalizePhilippineMobileNumber(body.customerPhone), bookingQuantity: plan.items[0].bookingQuantity,
+      ...customer, bookingQuantity: plan.items[0].bookingQuantity,
       executionMode, scheduledStartAt: scheduledStartAt.toISOString(), scheduledEndAt: plan.scheduledEndAt.toISOString(),
-      notes, notifyByEmail: false, notifyBySms: false, contactVerifiedAt: null, contactVerificationChannel: null,
+      notes, notifyBySms: false, contactVerifiedAt: null, contactVerificationChannel: null,
+      ...(paymentRequired ? { pendingExpiresAt: getPendingBookingExpiration() } : {}),
       bundleItems: isV4 ? applyQuotedBundlePrices(snapshotBookingBundleItems(plan), quote) : snapshotVendorGuestLegacyItems(plan)
     }, { client });
     await allowanceService.consumeAllowance({ tenantId: tenant._id, resourceKey: 'serviceBookings', units: 1,
@@ -1437,14 +1473,17 @@ async function createVendorGuestBooking({ tenant, location, user, body, operatio
       await v4.persist(client, created, selection, String(user._id));
       created.selectionContractVersion = 4;
       created.selectionRevision = '1';
-      created.serviceManualPaymentRequired = false;
-      await v4.confirm(client, created);
+      created.serviceManualPaymentRequired = paymentRequired;
+      if (!paymentRequired) await v4.confirm(client, created);
     } else await bookingResourceReservationService.reserveCreatedBooking({ client, ledger, booking: created });
-    const confirmed = await bookingRepository.updateBooking(created._id, { status: 'confirmed' }, { client, requireUnarrived: true });
-    await bookingResourceReservationService.assertBookingReservationCurrent({ client, booking: confirmed });
-    await advanceBookingScope(client, confirmed);
-    await v4.writeReceipt(client, scope, String(user._id), operationKey, hash, { booking: confirmed });
-    return confirmed;
+    const saved = await bookingRepository.updateBooking(created._id,
+      paymentRequired ? { paymentStatus: 'pending' } : { status: 'confirmed' },
+      { client, requireUnarrived: true });
+    await bookingResourceReservationService.assertBookingReservationCurrent({ client, booking: saved });
+    await advanceBookingScope(client, saved);
+    if (saved.customerEmail) await vendorBookingEmail.enqueue(saved, { client });
+    await v4.writeReceipt(client, scope, String(user._id), operationKey, hash, { booking: saved });
+    return saved;
   });
   if (booking._manualReplay) { delete booking._manualReplay; return booking; }
   await publishBookingSnapshot(lockedTenant, lockedLocation);
@@ -1790,6 +1829,33 @@ async function uploadCustomerPaymentProofDirect({ user, bookingId, body, fileBuf
   });
 }
 
+async function attachVendorGuestPaymentProof({ tenant, user, bookingId, body, fileBuffer }) {
+  const paymentReference = String(body.paymentReference || "").trim();
+  if (!paymentReference || paymentReference.length > 200) {
+    throw Object.assign(new Error("Enter a payment reference of up to 200 characters."), { statusCode: 400 });
+  }
+  return withVendorBookingTransaction({ tenant, user, bookingId }, async ({ client, booking }) => {
+    if (booking.customerUserId || booking.status !== "pending" || booking.paymentStatus !== "pending") {
+      throw Object.assign(new Error("Only guest bookings awaiting advance payment can receive proof here."), { statusCode: 409 });
+    }
+    assertBookingCanAcceptPaymentProof(booking);
+    assertPendingBookingNotExpired(booking);
+    await bookingResourceReservationService.assertBookingReservationCurrent({ client, booking });
+    const { proof } = await paymentProofStorageService.uploadBinary({ booking, body, fileBuffer, vendorGuest: true });
+    assertPendingBookingNotExpired(booking);
+    const updated = await bookingRepository.updateBooking(booking._id, {
+      paymentReference,
+      paymentProofObjectKey: paymentProofStorageService.assertObjectKeyBelongsToBooking(booking, proof.objectKey),
+      paymentProofFileName: proof.fileName,
+      paymentProofContentType: proof.contentType,
+      paymentProofSizeBytes: proof.sizeBytes,
+      paymentProofUploadedAt: new Date().toISOString()
+    }, { client, requireUnarrived: true });
+    await advanceBookingScope(client, updated);
+    return updated;
+  });
+}
+
 async function submitCustomerPaymentProof({ user, bookingId, body }) {
   const paymentReference = String(body.paymentReference || "").trim();
   if (!paymentReference) {
@@ -1891,6 +1957,12 @@ function assertPendingBookingNotExpired(booking) {
     error.statusCode = 409;
     throw error;
   }
+}
+
+async function canSendVendorBookingUpdate(booking) {
+  if (!booking.customerEmail || booking.notifyByEmail === false) return false;
+  return !booking.customerUserId || Boolean(booking.contactVerifiedAt)
+    || vendorBookingCustomers.hasCurrentVerifiedEmail(booking.customerUserId, booking.customerEmail);
 }
 
 async function advanceBookingScope(client, booking) {
@@ -2039,7 +2111,7 @@ async function rejectVendorBookingPayment({ tenant, bookingId, user, reason }) {
   });
 
   const message = `${updated.tenantName}: Payment evidence for booking ${updated.reference} was rejected. ${paymentRejectionReason}`;
-  if (updated.customerEmail) {
+  if (await canSendVendorBookingUpdate(updated)) {
     await notificationService.sendEmail({
       to: updated.customerEmail,
       ...bookingEmail(updated, { subject: `${updated.tenantName}: booking payment rejected`, message }),
@@ -2128,7 +2200,7 @@ function assertCustomerBookingCancellable(booking) {
 
 async function notifyCustomerBookingCancellation(updated) {
   const message = `${updated.tenantName}: Your booking request ${updated.reference} was cancelled.`;
-  if (updated.customerEmail) {
+  if (await canSendVendorBookingUpdate(updated)) {
     await notificationService.sendEmail({
       to: updated.customerEmail,
       ...bookingEmail(updated, { subject: `${updated.tenantName}: booking cancelled`, message }),
@@ -2168,6 +2240,9 @@ async function rescheduleVendorBooking({ tenant, bookingId, user, scheduledStart
     throw error;
   }
   const updated = await withVendorBookingTransaction({ tenant, bookingId, user, validateUnarrived:false }, async ({ client, ledger, booking }) => {
+    if (booking.status === "pending" && booking.paymentStatus === "pending" && !booking.contactVerifiedAt) {
+      throw Object.assign(new Error("Verify the advance payment before rescheduling this booking."), { statusCode: 409 });
+    }
     if(booking.selectionContractVersion===4){
       const v4=require('./bookingSelectionServiceV4'),scope={tenantId:booking.tenantId,locationId:booking.locationId},hash=v4.commandHash('reschedule',{bookingId,scheduledStartAt:scheduledStartAt.toISOString()});
       const replay=await v4.readReceipt(client,scope,String(user._id),operationKey,hash);if(replay)return replay.booking;
@@ -2403,7 +2478,7 @@ async function markVendorBookingNoShow({ tenant, location, bookingId, user }) {
   });
 
   const message = `${updated.tenantName}: Your booking request ${updated.reference} was cancelled as a no-show.`;
-  if (updated.customerEmail) {
+  if (await canSendVendorBookingUpdate(updated)) {
     await notificationService.sendEmail({
       to: updated.customerEmail,
       ...bookingEmail(updated, { subject: `${updated.tenantName}: booking no-show`, message }),
@@ -2444,10 +2519,12 @@ module.exports = {
   createCustomerBooking,
   createVendorGuestBooking,
   quoteVendorGuestBooking,
+  quoteVendorGuestResourceBooking,
   createCustomerPaymentProofAccess,
   createCustomerPaymentProofUpload,
   uploadCustomerPaymentProofDirect,
   createVendorPaymentProofAccess,
+  attachVendorGuestPaymentProof,
   expirePendingBookingsForCustomer,
   expirePendingBookingsForTenant,
   expirePendingBookingsForLocation,

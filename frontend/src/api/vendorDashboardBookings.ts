@@ -9,7 +9,7 @@ import type {
   VendorCheckInBookingRequest,
   VendorCheckInBookingResponse,
 } from "@shared";
-import { apiRequest } from "./client";
+import { apiRequest, apiUpload } from "./client";
 export function getBookings(
   token: string,
   tenantSlug: string,
@@ -127,14 +127,15 @@ export interface VendorGuestLegacyQuote {
   totalCents: number;
   lines: Array<{ serviceSlug: string; bookingQuantity: number; amountCents: number; currency: string; scheduledStartAt: string; scheduledEndAt: string }>;
 }
-export type VendorGuestQuote = VendorGuestLegacyQuote | import('@shared/bookingSelectionV4').BookingResourcePriceQuoteV4;
+export type VendorGuestQuote = (VendorGuestLegacyQuote | import('@shared/bookingSelectionV4').BookingResourcePriceQuoteV4) & { paymentRequired?: boolean };
 export type VendorGuestInput = {
   locationSlug: string; serviceSlug: string; executionMode: 'parallel' | 'sequential';
   bundleItems: Array<{ serviceSlug: string; bookingQuantity: number }>;
   selectionContractVersion?: 4; catalogVersion?: string;
   serviceSelections?: import('@shared/bookingSelectionV4').BookingServiceSelectionV4[];
   scheduledStartAt?: string; date?: string; customerName?: string; customerPhone?: string;
-  reviewedQuote?: VendorGuestQuote; requestKey?: string;
+  reviewedQuote?: VendorGuestQuote; requestKey?: string; customerEmail?: string; notifyByEmail?: boolean;
+  customerRecord?: { source: 'booking' | 'ticket'; id: string };
 };
 const guestPath = (tenantSlug: string, suffix = '') => `/vendor/tenant/${encodeURIComponent(tenantSlug)}/bookings${suffix}`;
 export function getGuestResourceCatalog(token: string, tenantSlug: string, locationSlug: string) {
@@ -150,4 +151,12 @@ export function createGuestBooking(token: string, tenantSlug: string, body: Vend
   return apiRequest<VendorBookingResponse, VendorGuestInput>(guestPath(tenantSlug), {
     token, method: 'POST', body, headers: { 'Idempotency-Key': body.requestKey || '' }
   });
+}
+
+export type VendorCustomerMatch = { source: 'booking' | 'ticket'; id: string; name: string; email: string; phone: string; registered: boolean };
+export function searchBookingCustomers(token: string, tenantSlug: string, query: string) {
+  return apiRequest<{ customers: VendorCustomerMatch[] }, { query: string }>(guestPath(tenantSlug, '/customer-search'), { token, method: 'POST', body: { query } });
+}
+export function uploadGuestBookingPaymentProof(token: string, tenantSlug: string, bookingId: string, file: File, reference: string) {
+  return apiUpload<VendorBookingResponse>(guestPath(tenantSlug, `/${encodeURIComponent(bookingId)}/payment-proof?fileName=${encodeURIComponent(file.name)}`), { token, body: file, contentType: file.type, headers: { 'X-Booking-Payment-Reference': reference } });
 }
