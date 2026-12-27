@@ -5,7 +5,7 @@ import { RefreshCw, Ticket, CalendarDays } from "lucide-react";
 import { CustomerDialog } from "../components/details/CustomerDialog";
 import { useEffect, useState } from "react";
 import { Link, Navigate } from "react-router-dom";
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useMutation, useQueryClient, skipToken } from "@tanstack/react-query";
 import {
   Bell as IconBell,
 } from "lucide-react";
@@ -16,6 +16,7 @@ import {
   groupInboxNotifications,
   notificationTarget,
 } from "../components/account/inboxPresentation";
+import { applyNotificationReads, type NotificationReadState } from "../components/account/notificationPreviewState";
 import { Button, Card } from "../components/ui";
 import {
   CustomerPage,
@@ -43,6 +44,10 @@ export default function CustomerNotificationsPage() {
   const [loaded, setLoaded] = useState<Inbox["notifications"]>([]);
   const [loadedOwner, setLoadedOwner] = useState(user?.id);
   const client = useQueryClient();
+  const readState = useQuery<NotificationReadState>({
+    queryKey: ["customer-inbox", user?.id, "read-state"],
+    queryFn: skipToken,
+  });
   const cursor = pages.at(-1);
   const inbox = useQuery({
     queryKey: ["customer-inbox", user?.id, "page", cursor],
@@ -184,7 +189,7 @@ export default function CustomerNotificationsPage() {
         />
       ) : null}
       <div className="customer-record-list">
-        {groupInboxNotifications(loadedOwner === user?.id ? loaded : []).map((group) => (
+        {groupInboxNotifications(loadedOwner === user?.id ? applyNotificationReads(loaded, readState.data) : []).map((group) => (
           <section
             key={group.key}
             aria-label={group.label}

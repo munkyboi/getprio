@@ -3186,6 +3186,11 @@ html[data-customer-theme="dark"] .customer-empty-light {
   flex-wrap: wrap;
   gap: 12px;
 }
+.customer-explore-filterbar > .customer-category-filter {
+  flex: 1 1 100%;
+  align-self: stretch;
+  width: 100%;
+}
 .customer-explore-filterbar .customer-action-row {
   gap: 4px;
 }
