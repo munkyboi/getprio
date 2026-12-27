@@ -8089,7 +8089,7 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
                                 <p className="ops-strong">{booking.customerName}</p>
                               </QueueTableCell>) : null}
                               {bookingColumns.includes("schedule") ? (<QueueTableCell role="cell" data-label="Schedule">
-                                <div className="ops-stack">
+                                <div className="booking-schedule-stack">
                                   <p>{formatDate(booking.scheduledStartAt)}</p>
                                   <p className="ops-muted">
                                     {formatBookingScheduleTimeRange(
