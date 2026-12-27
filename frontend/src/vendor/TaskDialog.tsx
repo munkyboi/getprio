@@ -2,7 +2,8 @@ import { TaskDialogBody } from "./TaskDialogBody";
 import { scrollTaskControlIntoView } from "./taskDialogFocus";
 import { cn } from "cn";
 import { Button } from "./components/ui/button";
-import { useCallback, useRef, type ReactNode, type RefObject } from "react";
+import { useCallback, useContext, useRef, type ReactNode, type RefObject } from "react";
+import { VendorPortal } from "./portal";
 import {
   Dialog,
   DialogContent,
@@ -24,6 +25,7 @@ type Props = {
   bodyOverlay?: ReactNode;
   className?: string;
   initialFocus?: RefObject<HTMLElement | null>;
+  localOverlayRoot?: boolean;
 };
 export function TaskDialog({
   opened,
@@ -37,8 +39,11 @@ export function TaskDialog({
   bodyOverlay,
   className,
   initialFocus,
+  localOverlayRoot = false,
 }: Props) {
   const stopFocusObserver = useRef<(() => void) | null>(null);
+  const localPortal = useRef<HTMLDivElement>(null);
+  const inheritedPortal = useContext(VendorPortal);
   const mainRef = useCallback((main: HTMLDivElement | null) => {
     stopFocusObserver.current?.();
     stopFocusObserver.current = null;
@@ -92,6 +97,7 @@ export function TaskDialog({
         showCloseButton={!busy}
         className={cn("queue-task-dialog", className)}
       >
+        <VendorPortal.Provider value={localOverlayRoot ? localPortal : inheritedPortal}>
         <DialogHeader className="queue-dialog-header">
           <DialogTitle>
             {headingEyebrow ? <span className="vendor-eyebrow">{headingEyebrow}</span> : null}
@@ -105,6 +111,8 @@ export function TaskDialog({
         </DialogDescription>
         {bodyOverlay !== undefined ? <TaskDialogBody overlay={bodyOverlay}>{main}</TaskDialogBody> : main}
         <div className="queue-dialog-footer">{footer}</div>
+        {localOverlayRoot ? <div ref={localPortal} /> : null}
+        </VendorPortal.Provider>
       </DialogContent>
     </Dialog>
   );

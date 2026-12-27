@@ -25,7 +25,7 @@ export function BookingDatePicker({ value, today, disabled, open, onOpenChange, 
   return <div className="manual-guest-field"><label htmlFor={`${id}-input`}>Appointment date (YYYY-MM-DD)</label>
     <div className="manual-guest-date-control">
       <Input id={`${id}-input`} value={value} maxLength={10} placeholder="YYYY-MM-DD" disabled={disabled} onChange={event => onChange(event.target.value)} aria-invalid={Boolean(value && !isCurrentOrFutureDate(value, today))} aria-describedby={value && !isCurrentOrFutureDate(value, today) ? `${id}-error` : undefined} />
-      <Popover open={open} onOpenChange={onOpenChange} modal="trap-focus">
+      <Popover open={open} onOpenChange={onOpenChange}>
         <PopoverTrigger render={<Button ref={trigger} type="button" variant="ghost" size="icon" disabled={disabled} aria-label="Choose appointment date" />}>
           <IconCalendar aria-hidden="true" />
         </PopoverTrigger>

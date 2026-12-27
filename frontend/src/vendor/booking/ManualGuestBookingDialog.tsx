@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { BookingSlotSummary, LocationServiceSummary, VendorServiceSummary } from '@shared';
 import type { BookingCatalogV4, BookingServiceSelectionV4 } from '@shared/bookingSelectionV4';
 import BookingSelectionEditorV4, { findBookingNamedMemberConflict, type BookingSelectionPresentationModel } from '../../components/BookingSelectionEditorV4';
@@ -8,6 +8,10 @@ import { ApiError } from '../../api/client';
 import { TaskDialog } from '../TaskDialog';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
+import { Checkbox } from '../components/ui/checkbox';
+import { Field, FieldGroup, FieldLabel, FieldLegend, FieldSet } from '../components/ui/field';
+import { ToggleGroup, ToggleGroupItem } from '../components/ui/toggle-group';
+import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '../components/ui/select';
 import { completeSelection, isAmbiguousSubmissionStatus, isCurrentOrFutureDate, isFutureSlot } from './manualGuestBookingValidation';
 import { dateInTimeZone } from './bookingCalendarDates';
 import { BookingCustomerPicker } from './BookingCustomerPicker';
@@ -15,41 +19,49 @@ import { BookingDatePicker } from './BookingDatePicker';
 import './manualGuestBooking.css';
 
 interface Props { token: string; tenantSlug: string; locationSlug: string; locationId: string; locationName: string; timezone: string; onClose: () => void; onCreated: (booking: import('@shared').VendorBookingSummary) => void; }
+function BookingChoice({ label, checked, disabled, onChange }: { label: string; checked: boolean; disabled?: boolean; onChange: (value: boolean) => void }) {
+  const id = useId();
+  return <Field orientation="horizontal"><Checkbox id={id} checked={checked} disabled={disabled} onCheckedChange={onChange} /><FieldLabel htmlFor={id}>{label}</FieldLabel></Field>;
+}
+function BookingNumberField({ label, value, min, max, step, disabled, onChange }: { label: string; value: number; min: number; max: number; step?: number; disabled?: boolean; onChange: (value: number) => void }) {
+  const id = useId();
+  return <Field><FieldLabel htmlFor={id}>{label}</FieldLabel><Input id={id} type="number" value={value} min={min} max={max} step={step} disabled={disabled} onChange={event => onChange(Number(event.target.value))} /></Field>;
+}
 function ResourceChoices(model: BookingSelectionPresentationModel) {
   const { catalog, value, disabled, executionMode } = model;
   return <div className="manual-guest-resources">{catalog.services.map(service => {
     const root = value.find(item => item.serviceId === service.id);
-    return <fieldset key={service.id} disabled={disabled}>
-      <legend><label><input type="checkbox" checked={Boolean(root)} disabled={disabled || !service.resourceReady} onChange={event => model.toggleService(service, event.target.checked)} /> {service.name}</label></legend>
+    return <FieldSet key={service.id} variant="outlined" disabled={disabled}>
+      <FieldLegend><BookingChoice label={service.name} checked={Boolean(root)} disabled={disabled || !service.resourceReady} onChange={checked => model.toggleService(service, checked)} /></FieldLegend>
       {!service.resourceReady ? <p>This service needs resource setup.</p> : null}
       {root && service.assignment === 'named' ? service.resources.filter(member => member.enabled).map(member => {
         const checked = root.resources.some(item => item.resourceMemberId === member.id);
         const occupied = !checked && model.isMemberOccupied(service.id, member.id);
-        return <label key={member.id}><input type="checkbox" checked={checked} disabled={occupied} onChange={event => model.selectMembers(service,
-          event.target.checked ? [...root.resources.map(item => item.resourceMemberId!).filter(Boolean), member.id] : root.resources.map(item => item.resourceMemberId!).filter(id => id && id !== member.id))} /> {member.name}{occupied ? ' — already selected' : ''}</label>;
+        return <BookingChoice key={member.id} label={`${member.name}${occupied ? ' — already selected' : ''}`} checked={checked} disabled={disabled || occupied} onChange={selected => model.selectMembers(service,
+          selected ? [...root.resources.map(item => item.resourceMemberId!).filter(Boolean), member.id] : root.resources.map(item => item.resourceMemberId!).filter(id => id && id !== member.id))} />;
       }) : null}
       {root?.resources.map(resource => <div className="manual-guest-resource" key={resource.resourceSelectionId}>
         <strong>{service.resources.find(member => member.id === resource.resourceMemberId)?.name || service.name}</strong>
-        {service.assignment === 'automatic' ? <label>Quantity<Input type="number" min={1} max={service.quantityMax} value={resource.quantity} onChange={event => model.updateResource(service.id, resource.resourceSelectionId, { ...resource, quantity: Number(event.target.value) })} /></label> : null}
-        {service.duration.visible ? <label>Duration count<Input type="number" min={service.duration.minCount} max={service.duration.maxCount} step={service.duration.stepCount} value={resource.durationCount} onChange={event => model.updateResource(service.id, resource.resourceSelectionId, { ...resource, durationCount: Number(event.target.value) })} /></label> : null}
+        {service.assignment === 'automatic' ? <BookingNumberField label="Quantity" min={1} max={service.quantityMax} value={resource.quantity} disabled={disabled} onChange={quantity => model.updateResource(service.id, resource.resourceSelectionId, { ...resource, quantity })} /> : null}
+        {service.duration.visible ? <BookingNumberField label="Duration count" min={service.duration.minCount} max={service.duration.maxCount} step={service.duration.stepCount} value={resource.durationCount} disabled={disabled} onChange={durationCount => model.updateResource(service.id, resource.resourceSelectionId, { ...resource, durationCount })} /> : null}
         {service.extras.map(option => {
           const extra = catalog.services.find(item => item.id === option.serviceId);
           if (!extra) return <p key={option.serviceId}>An extra needs setup.</p>;
           const selected = resource.extras.find(item => item.serviceId === extra.id);
-          return <div key={extra.id}><label><input type="checkbox" checked={Boolean(selected)} disabled={!extra.resourceReady} onChange={event => model.toggleExtra(service.id, resource, extra, event.target.checked)} /> {extra.name}{option.required ? ' (required)' : ''}</label>
+          return <div key={extra.id}><BookingChoice label={`${extra.name}${option.required ? ' (required)' : ''}`} checked={Boolean(selected)} disabled={disabled || !extra.resourceReady} onChange={checked => model.toggleExtra(service.id, resource, extra, checked)} />
             {selected && extra.assignment === 'named' ? extra.resources.filter(member => member.enabled).map(member => {
               const ids = selected.resourceMemberIds || [];
               const checked = ids.includes(member.id);
               const occupied = !checked && model.isMemberOccupied(service.id, member.id);
-              return <label key={member.id}><input type="checkbox" checked={checked} disabled={occupied} onChange={event => { const next = event.target.checked ? [...ids, member.id] : ids.filter(id => id !== member.id); model.updateExtra(service.id, resource, { ...selected, resourceMemberIds: next, quantity: next.length }); }} /> {member.name}{occupied ? ' — already selected' : ''}</label>;
+              return <BookingChoice key={member.id} label={`${member.name}${occupied ? ' — already selected' : ''}`} checked={checked} disabled={disabled || occupied} onChange={isChecked => { const next = isChecked ? [...ids, member.id] : ids.filter(id => id !== member.id); model.updateExtra(service.id, resource, { ...selected, resourceMemberIds: next, quantity: next.length }); }} />;
             }) : null}
-            {selected && extra.assignment === 'automatic' ? <label>Quantity<Input type="number" min={1} max={extra.quantityMax} value={selected.quantity} onChange={event => model.updateExtra(service.id, resource, { ...selected, quantity: Number(event.target.value) })} /></label> : null}
-            {selected && extra.duration.visible ? <label>Duration count<Input type="number" min={extra.duration.minCount} max={extra.duration.maxCount} step={extra.duration.stepCount} value={selected.durationCount} onChange={event => model.updateExtra(service.id, resource, { ...selected, durationCount: Number(event.target.value) })} /></label> : null}
+            {selected && extra.assignment === 'automatic' ? <BookingNumberField label="Quantity" min={1} max={extra.quantityMax} value={selected.quantity} disabled={disabled} onChange={quantity => model.updateExtra(service.id, resource, { ...selected, quantity })} /> : null}
+            {selected && extra.duration.visible ? <BookingNumberField label="Duration count" min={extra.duration.minCount} max={extra.duration.maxCount} step={extra.duration.stepCount} value={selected.durationCount} disabled={disabled} onChange={durationCount => model.updateExtra(service.id, resource, { ...selected, durationCount })} /> : null}
           </div>;
         })}
       </div>)}
       {root && executionMode === 'parallel' ? <small>Selected resources run together.</small> : null}
-    </fieldset>;
+    </FieldSet>;
   })}</div>;
 }
 export function ManualGuestBookingDialog({ token, tenantSlug, locationSlug, locationId, locationName, timezone, onClose, onCreated }: Props) {
@@ -147,7 +159,7 @@ export function ManualGuestBookingDialog({ token, tenantSlug, locationSlug, loca
   }
   const formatTime = (value: string | Date) => new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit', timeZone: timezone, timeZoneName: 'short' }).format(new Date(value));
   const dialogDescription = `Create a booking at ${locationName}. Bookings requiring advance payment stay pending until payment is verified.`;
-  return <TaskDialog opened onClose={close} busy={busy} title="Create new booking" description={dialogDescription} className="manual-guest-dialog"
+  return <TaskDialog opened onClose={close} busy={busy} localOverlayRoot title="Create new booking" description={dialogDescription} className="manual-guest-dialog"
     footer={<><Button type="button" variant="outline" onClick={close} disabled={busy}>Cancel</Button><Button type="button" onClick={() => void submit()} disabled={busy || (!retryPayload && (!quote || !name.trim()))}>{busy ? 'Working…' : retryPayload ? 'Retry appointment' : 'Create appointment'}</Button></>}>
     <div className="manual-guest-fields">
       <p className="manual-guest-intro" aria-hidden="true">{dialogDescription}</p>
