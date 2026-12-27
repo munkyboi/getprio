@@ -74,7 +74,6 @@ import {
   OperationInput,
   OperationTextarea,
   OperationSelect,
-  OperationDate,
   OperationButton,
   OperationAction,
   OperationAlert,
@@ -2260,7 +2259,6 @@ function VendorDashboardContent() {
   const [checkingServiceSlug, setCheckingServiceSlug] = useState(false);
   const [locationsTab, setLocationsTab] = useState(() => currentSection === "tenants" ? initialContextTab(location.state, "tenants", "locations") : "locations");
   const [resourceConfigurationBusy, setResourceConfigurationBusy] = useState(false);
-  const [resourceConfigurationDialogOpen, setResourceConfigurationDialogOpen] = useState(false);
   const [servicesTab, setServicesTab] = useState<"catalog" | "weekly" | "exceptions" | "queue-policy">(() => {
     if (currentSection !== "services") return "catalog";
     return routedPolicyReviewTarget ? "queue-policy" : initialServicesTab(location.state);
@@ -2651,7 +2649,7 @@ function VendorDashboardContent() {
     return () => {
       active = false;
     };
-  }, [rescheduleDate, rescheduleDialogOpen, reschedulingBooking, selectedTenantSlug, selectedLocation?.timezone, token]);
+  }, [rescheduleDate, rescheduleDialogOpen, reschedulingBooking, selectedTenantSlug, selectedLocation?.timezone, platformDefaultTimezone, token]);
 
   useEffect(() => {
     if (!activeTenants.some((tenant) => tenant.slug === selectedTenantSlug)) {
@@ -6736,7 +6734,6 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
       locationSlug={selectedLocationSlug}
       locationName={selectedLocation?.name || selectedLocationSlug}
       onBusyChange={setResourceConfigurationBusy}
-      onDialogChange={setResourceConfigurationDialogOpen}
       onDiscard={(id) => unsavedForm.current.discardId(id)}
       onReviewQueuePolicy={queuePolicyVisible ? reviewLocationQueuePolicy : undefined}
     />;
