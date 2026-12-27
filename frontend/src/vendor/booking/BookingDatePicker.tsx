@@ -18,14 +18,15 @@ function dateValue(value: Date) {
 }
 export function BookingDatePicker({ value, today, disabled, open, onOpenChange, onChange }: { value: string; today: string; disabled: boolean; open: boolean; onOpenChange: (open: boolean) => void; onChange: (value: string) => void }) {
   const trigger = useRef<HTMLButtonElement>(null);
+  const restoreFocus = useRef(false);
   const id = useId();
   const minimum = civilDate(today)!;
   const selected = civilDate(value);
-  function close() { onOpenChange(false); requestAnimationFrame(() => trigger.current?.focus()); }
+  function close() { restoreFocus.current = true; onOpenChange(false); }
   return <Field className="manual-guest-field"><FieldLabel htmlFor={`${id}-input`}>Appointment date (YYYY-MM-DD)</FieldLabel>
     <InputGroup className="manual-guest-date-control">
       <InputGroupInput id={`${id}-input`} value={value} maxLength={10} placeholder="YYYY-MM-DD" disabled={disabled} onChange={event => onChange(event.target.value)} aria-invalid={Boolean(value && !isCurrentOrFutureDate(value, today))} aria-describedby={value && !isCurrentOrFutureDate(value, today) ? `${id}-error` : undefined} />
-      <InputGroupAddon align="inline-end"><Popover open={open} onOpenChange={onOpenChange}>
+      <InputGroupAddon align="inline-end"><Popover open={open} onOpenChange={(next, details) => { restoreFocus.current = !next && details.reason === 'escape-key'; onOpenChange(next); }} onOpenChangeComplete={next => { if (!next && restoreFocus.current) { restoreFocus.current = false; trigger.current?.focus(); } }}>
         <PopoverTrigger render={<InputGroupButton ref={trigger} type="button" variant="ghost" size="icon-sm" className="manual-guest-date-trigger" disabled={disabled} aria-label="Choose appointment date" />}>
           <IconCalendar aria-hidden="true" />
         </PopoverTrigger>
