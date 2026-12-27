@@ -3,11 +3,12 @@ import { OperationAlert, OperationButton, OperationPanel } from "../vendor/Opera
 import { VendorAuthLayout } from "../vendor/VendorAuthLayout";
 import { useParams } from "react-router-dom";
 import type { QueueSnapshot } from "@shared";
-import { API_BASE_URL, ApiError, apiRequest } from "../api/client";
+import { API_BASE_URL, apiRequest } from "../api/client";
 import { getErrorMessage } from "../utils/errors";
 import { QUEUE_BOARD_POLL_INTERVAL, queueBoardPollingState } from "../utils/queueBoardPolling";
 import StyledQRCode from "../components/StyledQRCode";
 import PublicQueuePage from "./PublicQueuePage";
+import { requestBoardPairing } from "./requestBoardPairing";
 
 interface Pairing { code: string; matchCode: string; expiresAt: string; approvalUrl: string; locationName: string }
 export default function SecureQueueBoardPage() {
@@ -64,17 +65,8 @@ export default function SecureQueueBoardPage() {
           if (pollState === "final-check") setError("This access request has expired. Refresh the access request to try again.");
           if (!requestedPairing) {
             requestedPairing = true;
-            let request: Pairing;
-            try {
-              request = await apiRequest<Pairing>(`${base}/pairing`, { method: "POST", body: {} });
-            } catch (cause) {
-              if (!active) return;
-              if (!(cause instanceof ApiError) || cause.status !== 403 || cause.code !== "CSRF_VALIDATION_FAILED") throw cause;
-              await apiRequest("/auth/csrf");
-              if (!active) return;
-              request = await apiRequest<Pairing>(`${base}/pairing`, { method: "POST", body: {} });
-            }
-            if (active) { setPairing(request); setError(""); pairingExpiresAt = new Date(request.expiresAt).getTime(); }
+            const request = await requestBoardPairing<Pairing>(base, () => active);
+            if (active && request) { setPairing(request); setError(""); pairingExpiresAt = new Date(request.expiresAt).getTime(); }
           }
         }
       } catch (cause) {
