@@ -10,6 +10,7 @@ import { getErrorMessage } from "../utils/errors";
 import { resolveVendorProfileMedia } from "../utils/vendorTheme";
 import StyledQRCode from "../components/StyledQRCode";
 import "./vendorQueueBoard.css";
+import { readPreference } from "../vendor/workspace";
 import {
   getLocationStatusSummary,
   getQueueStateSummary,
@@ -195,7 +196,8 @@ export default function PublicQueuePage({ initialSnapshot }: { initialSnapshot?:
   const [clockNow, setClockNow] = useState(() => new Date());
   const [boardTheme] = useState<"light" | "dark">(() => {
     if (typeof window === "undefined") return "light";
-    try { const saved = window.localStorage.getItem("getprio.vendor.theme"); if (saved === "light" || saved === "dark") return saved; } catch { /* Use system preference. */ }
+    const saved = readPreference("getprio.vendor.theme");
+    if (saved === "light" || saved === "dark") return saved;
     return window.matchMedia?.("(prefers-color-scheme: dark)").matches ? "dark" : "light";
   });
   const lookupCode = searchParams.get("ticket") || "";
