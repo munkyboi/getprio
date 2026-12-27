@@ -189,6 +189,7 @@ export default function PublicQueuePage({ initialSnapshot }: { initialSnapshot?:
   const [searchParams] = useSearchParams();
   const [publicSnapshot, setSnapshot] = useState<QueueSnapshot | null>(null);
   const snapshot = initialSnapshot ?? publicSnapshot;
+  const isVendorBoard = Boolean(initialSnapshot);
   const BoardShell = initialSnapshot ? "div" : Box;
   const BoardLabel = initialSnapshot ? "p" : Text;
   const [error, setError] = useState("");
@@ -223,11 +224,11 @@ export default function PublicQueuePage({ initialSnapshot }: { initialSnapshot?:
   const pageStyle = publicBoardStyle(theme);
 
   useEffect(() => {
-    const intervalId = window.setInterval(() => setClockNow(new Date()), initialSnapshot ? 1_000 : 30_000);
+    const intervalId = window.setInterval(() => setClockNow(new Date()), isVendorBoard ? 1_000 : 30_000);
     setClockNow(new Date());
 
     return () => window.clearInterval(intervalId);
-  }, [initialSnapshot]);
+  }, [isVendorBoard]);
 
   usePaymentSync({ locationSlug, navigate, paymentId, paymentStatus, setError, setPaymentSyncing, tenantSlug: tenantSlugValue });
   useQueueSnapshot({ locationSlug, lookupCode, setError, setSnapshot, tenantSlug });
