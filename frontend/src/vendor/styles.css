@@ -1120,11 +1120,12 @@
 .vendor-workspace[data-vendor-theme="dark"] :is(.booking-request-data-table,.booking-detail-footer-actions) button[data-booking-emphasis="destructive"]:not(:disabled):hover { background:color-mix(in srgb,#fca5a5 15%,transparent); }
 /* Booking confirmations keep the safe action and consequence easy to scan. */
 .queue-task-dialog.booking-confirmation-dialog { width:min(440px,calc(100vw - 32px)); background:var(--card); }
-.booking-confirmation-dialog .queue-dialog-header { padding:24px 64px 8px 24px; border:0; }
+.booking-confirmation-dialog .queue-dialog-header { padding:16px 64px 12px 24px; border:0; }
+.booking-confirmation-dialog .queue-dialog-header [data-slot="dialog-title"] { margin:0; line-height:1; }
 .booking-confirmation-dialog .queue-dialog-guidance { padding:0 24px 20px; }
 .booking-confirmation-dialog .queue-dialog-main { padding:0 24px; }
 .booking-confirmation-dialog .queue-dialog-main:empty { display:none; }
-.booking-confirmation-dialog .queue-dialog-footer { background:var(--card); border:0; padding:0 24px 24px; }
+.booking-confirmation-dialog .queue-dialog-footer { background:var(--card); border-top:1px solid var(--border); padding:16px 24px; }
 .booking-confirmation-dialog button[data-booking-confirmation="cancel"]:not(:disabled) { background:#b91c1c; border-color:#b91c1c; color:#fff; }
 .booking-confirmation-dialog button[data-booking-confirmation="cancel"]:not(:disabled):hover { background:#991b1b; border-color:#991b1b; }
 .booking-confirmation-dialog button[data-booking-confirmation="late"]:not(:disabled) { background:#fbbf24; border-color:#fbbf24; color:#291800; }
