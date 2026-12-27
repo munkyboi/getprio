@@ -1130,9 +1130,9 @@
 @media (max-width:48em) { .queue-task-dialog.booking-confirmation-dialog { width:100%; } :is(.booking-confirmation-dialog,.manual-guest-dialog) .queue-dialog-footer { padding-bottom:max(16px,env(safe-area-inset-bottom)); } }
 
 /* Expanded stacks scroll so persistent operational alerts remain reachable. */
-.vendor-workspace .vendor-toast-viewport[data-expanded] { display:flex; flex-direction:column-reverse; gap:12px; overflow-y:auto; overflow-x:hidden; pointer-events:auto; }
-.vendor-workspace .vendor-toast-viewport[data-expanded] .vendor-toast { position:relative; inset:auto; height:auto; transform:none; flex-shrink:0; }
-.vendor-workspace .vendor-toast-viewport[data-expanded] .vendor-toast-content { opacity:1; }
+.vendor-workspace .vendor-toast-viewport:is([data-expanded], :focus-within) { display:flex; flex-direction:column-reverse; gap:12px; overflow-y:auto; overflow-x:hidden; pointer-events:auto; }
+.vendor-workspace .vendor-toast-viewport:is([data-expanded], :focus-within) .vendor-toast { position:relative; inset:auto; height:auto; transform:none; flex-shrink:0; }
+.vendor-workspace .vendor-toast-viewport:is([data-expanded], :focus-within) .vendor-toast-content { opacity:1; }
 .vendor-toast-message > button { align-self:flex-start; margin-top:4px; }
 
 .vendor-sidebar-heading { display:flex; align-items:center; justify-content:space-between; padding-right:12px; }
