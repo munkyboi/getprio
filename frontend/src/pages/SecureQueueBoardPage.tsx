@@ -8,6 +8,7 @@ import { getErrorMessage } from "../utils/errors";
 import { QUEUE_BOARD_POLL_INTERVAL, queueBoardPollingState } from "../utils/queueBoardPolling";
 import StyledQRCode from "../components/StyledQRCode";
 import PublicQueuePage from "./PublicQueuePage";
+import { requestBoardPairing } from "./requestBoardPairing";
 
 interface Pairing { code: string; matchCode: string; expiresAt: string; approvalUrl: string; locationName: string }
 export default function SecureQueueBoardPage() {
@@ -63,8 +64,9 @@ export default function SecureQueueBoardPage() {
           setSnapshot(null);
           if (pollState === "final-check") setError("This access request has expired. Refresh the access request to try again.");
           if (!requestedPairing) {
-            const request = await apiRequest<Pairing>(`${base}/pairing`, { method: "POST", body: {} });
-            if (active) { setPairing(request); setError(""); requestedPairing = true; pairingExpiresAt = new Date(request.expiresAt).getTime(); }
+            requestedPairing = true;
+            const request = await requestBoardPairing<Pairing>(base, () => active);
+            if (active && request) { setPairing(request); setError(""); pairingExpiresAt = new Date(request.expiresAt).getTime(); }
           }
         }
       } catch (cause) {
