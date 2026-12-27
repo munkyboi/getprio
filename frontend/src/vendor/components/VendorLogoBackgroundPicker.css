@@ -11,7 +11,7 @@
 
 .vendor-logo-color-popover .react-colorful {
   width: 100%;
-  height: calc(7rem + 88px + 1rem);
+  height: calc(7rem + 92px + 1rem);
   gap: 0.5rem;
 }
 
@@ -21,7 +21,7 @@
 }
 
 .vendor-logo-color-popover :is(.react-colorful__hue, .react-colorful__alpha) {
-  height: 44px;
+  height: 46px;
   flex: none;
 }
 
