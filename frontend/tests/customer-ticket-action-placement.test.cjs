@@ -144,7 +144,6 @@ test('people ahead is unavailable without a valid active waiting position', () =
   }
   for (const ticket of [
     { status: 'called', position: 1 },
-    { status: 'called', position: 1, customerConfirmedAt: '2026-12-28T04:02:00Z' },
     { status: 'pending_carry_over', position: 1 },
   ]) {
     assert.match(render(ticket), /<dt>People ahead<\/dt><dd>Unavailable<\/dd>/);
@@ -156,6 +155,23 @@ test('people ahead is unavailable without a valid active waiting position', () =
   const skipped = render({ status: 'skipped', position: 4 });
   assert.match(skipped, /<dt>Waiting now<\/dt><dd class="customer-ticket-muted-value">--<\/dd>/);
   assert.doesNotMatch(skipped, /<dt>People ahead<\/dt>/);
+});
+
+test('on-site tickets use the service layout with placeholder timings', () => {
+  const joinedAt = '2026-12-28T03:40:00Z';
+  const html = render({
+    status: 'called', joinedAt, customerConfirmedAt: '2026-12-28T04:00:00Z', estimatedWaitMinutes: 45, position: 1,
+  });
+  assert.deepEqual(ticketDetails(html), [
+    ['Joined', formatBookingScheduleDateTime(joinedAt)],
+    ['Waiting now', '2'],
+    ['Location', 'Main location'],
+  ]);
+  assert.match(html, /<strong>On site<\/strong>/);
+  assert.match(html, /<dt>Serviced<\/dt><dd>--<\/dd>/);
+  assert.match(html, /<dt>Service duration<\/dt><dd>--<\/dd>/);
+  assert.match(html, /<p>Your service will begin shortly\.<\/p>/);
+  assert.doesNotMatch(html, /<dt>(Position|Estimated wait|People ahead)<\/dt>|<p>Currently serving |You are currently being served\./);
 });
 
 test('in-service tickets hide position and wait and show recorded timings in the queue card', (t) => {
@@ -268,51 +284,67 @@ function actionTag(html, label) {
 
 const isDisabled = tag => /\sdisabled(?:\s|=|>)/.test(tag);
 
-test('on-site and in-service tickets keep the QR action visible but unavailable after arrival', () => {
+test('nonterminal tickets outside Called hide both queue actions while keeping Refresh ticket', () => {
   for (const ticket of [
+    { status: 'waiting' },
+    { status: 'pending_carry_over' },
     { status: 'called', customerConfirmedAt: '2026-12-04T00:00:00Z' },
     { status: 'called', serviceStartedAt: '2026-12-04T00:01:00Z' },
+    { status: 'called', queueLifecycle: { version: 1, state: 'in_service' } },
+    { status: 'in_service' },
+    { status: 'unknown' },
+    null,
   ]) {
     const html = render(ticket, { canJoinAgain: true });
-    assert.equal(isDisabled(actionTag(html, 'Show QR pass')), true);
-    assert.equal((html.match(/Show QR pass/g) || []).length, 1);
-    assert.equal((html.match(/Join again/g) || []).length, 1);
-    assert.match(html, /customer-ticket-secondary-actions[^>]*>.*Refresh ticket.*Join again/s);
-    assert.doesNotMatch(html, /customer-detail-sticky-actions[^>]*>.*Join again/s);
+    assert.doesNotMatch(html, /Join again|Show QR pass|customer-ticket-primary-actions/);
+    assert.equal(isDisabled(actionTag(html, 'Refresh ticket')), false);
   }
 });
 
-test('waiting and called tickets retain the usable QR action before arrival', () => {
-  for (const status of ['waiting', 'called', 'pending_carry_over']) {
-    const html = render({ status }, { canJoinAgain: status === 'called', canCancelTicket: status === 'waiting' });
-    assert.equal(isDisabled(actionTag(html, 'Show QR pass')), false);
-    assert.equal((html.match(/Show QR pass/g) || []).length, 1);
-    assert.equal((html.match(/Join again/g) || []).length, status === 'called' ? 1 : 0);
-    if (status === 'waiting') assert.match(html, /Cancel ticket/);
-  }
+test('Called tickets offer a QR pass only when the underlying pass is usable', () => {
+  const called = render({ status: 'called' }, { canJoinAgain: true });
+  assert.equal(isDisabled(actionTag(called, 'Show QR pass')), false);
+  assert.equal((called.match(/Show QR pass/g) || []).length, 1);
+  assert.doesNotMatch(called, /Join again/);
+
+  const unavailable = render({ status: 'called', serviceOutcome: 'completed' });
+  assert.equal(isDisabled(actionTag(unavailable, 'Show QR pass')), true);
 });
 
-test('guest ticket keeps account action and exactly one inline Join again', () => {
+test('waiting tickets keep Cancel ticket without showing a QR pass', () => {
+  const html = render({ status: 'waiting' }, { canCancelTicket: true });
+  assert.match(html, /Cancel ticket/);
+  assert.doesNotMatch(html, /Join again|Show QR pass/);
+});
+
+test('active guest ticket keeps only the account action and Refresh ticket', () => {
   const html = render({ status: 'called', customerConfirmedAt: '2026-12-04T00:00:00Z' }, { canJoinAgain: true, customerAuthenticated: false });
   assert.match(html, /Create customer account/);
-  assert.equal((html.match(/Join again/g) || []).length, 1);
-  assert.match(html, /customer-ticket-secondary-actions[^>]*>.*Refresh ticket.*Join again/s);
-  assert.equal(isDisabled(actionTag(html, 'Show QR pass')), true);
+  assert.match(html, /Refresh ticket/);
+  assert.doesNotMatch(html, /Join again|Show QR pass/);
 });
 
 test('terminal Join again is centered beside Refresh and keeps eligible or disabled behavior', () => {
-  for (const status of ['served', 'skipped', 'cancelled', 'unserved']) {
+  const serviceEndedAt = '2026-12-04T00:01:00Z';
+  for (const ticket of [
+    ...['served', 'skipped', 'cancelled', 'expired', 'unserved'].map(status => ({ status })),
+    { status: 'unserved', statusReason: 'service_interrupted' },
+    { status: 'called', serviceEndedAt, serviceOutcome: 'completed' },
+    { status: 'called', serviceEndedAt, serviceOutcome: 'interrupted' },
+  ]) {
     for (const canJoinAgain of [true, false]) {
-      const html = render({ status }, { canJoinAgain });
-      const expectedJoin = canJoinAgain || status === 'served' || status === 'skipped';
+      const html = render(ticket, { canJoinAgain, queueState: canJoinAgain ? undefined : { label: 'Closed', message: 'Queue is closed.' } });
+      const expectedJoin = canJoinAgain || ticket.status === 'served' || ticket.status === 'skipped';
       assert.equal((html.match(/Join again/g) || []).length, expectedJoin ? 1 : 0);
       if (expectedJoin) {
         assert.match(html, /customer-ticket-secondary-actions[^>]*>.*Refresh ticket.*Join again/s);
-        assert.equal(isDisabled(actionTag(html, 'Join again')), !canJoinAgain);
+        const joinAction = actionTag(html, 'Join again');
+        if (canJoinAgain) assert.match(joinAction, /href="\/join\/a-vendor"/);
+        else assert.equal(isDisabled(joinAction), true);
       }
       assert.doesNotMatch(html, /Show QR pass/);
-      if (status === 'served') assert.match(html, /Rate vendor/);
-      if (status === 'skipped') assert.doesNotMatch(html, /customer-detail-sticky-actions/);
+      if (ticket.status === 'served') assert.match(html, /Rate vendor/);
+      else assert.doesNotMatch(html, /customer-detail-sticky-actions/);
     }
   }
 });
