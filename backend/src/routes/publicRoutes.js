@@ -503,8 +503,8 @@ function getRequestIp(req) {
   );
 }
 
-async function verifyQrTurnstileIfNeeded(req, joinChannel) {
-  if (joinChannel !== "qr") {
+async function verifyJoinTurnstileIfNeeded(req, joinChannel) {
+  if (req.user && joinChannel !== "qr") {
     return;
   }
 
@@ -818,7 +818,7 @@ router.post(
 
     await queueFeeService.assertTenantCanAcceptCustomerJoins(tenant._id);
     await storeHoursService.assertLocationOpenForCustomerJoin(location);
-    await verifyQrTurnstileIfNeeded(req, payload.joinChannel);
+    await verifyJoinTurnstileIfNeeded(req, payload.joinChannel);
 
     const result = await queueJoinPaymentService.handleDirectJoin({
       tenant,
@@ -842,7 +842,7 @@ router.post(
 
     await queueFeeService.assertTenantCanAcceptCustomerJoins(tenant._id);
     await storeHoursService.assertLocationOpenForCustomerJoin(location);
-    await verifyQrTurnstileIfNeeded(req, payload.joinChannel);
+    await verifyJoinTurnstileIfNeeded(req, payload.joinChannel);
 
     const otp = await queueJoinOtpService.requestJoinOtp({
       tenant,

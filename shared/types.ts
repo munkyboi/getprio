@@ -1441,6 +1441,7 @@ export interface QueueFocusTicket {
   customerDisplayName?: string | null;
   status: TicketStatus;
   customerConfirmedAt?: string | Date | null;
+  serviceCounterName?: string;
   barcodeRotationRequired?: boolean;
   serviceStartedAt?: string | Date | null;
   serviceEndedAt?: string | Date | null;

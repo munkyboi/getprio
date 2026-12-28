@@ -2,6 +2,7 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Info } from "lucide-react";
+import { useCustomerTheme } from "../CustomerTheme";
 import JoinQueuePage, { type JoinQueuePresentationModel } from "../../pages/JoinQueuePage";
 import PaymentReturnPage from "../../pages/PaymentReturnPage";
 import { formatDisplayTime } from "../../utils/dates";
@@ -23,15 +24,15 @@ function JoinView({ model: m, issued }: { model: JoinQueuePresentationModel; iss
   const [step, setStep] = useState<"confirm" | "details">("confirm");
   const snapshot = m.queueSnapshot;
   const close = () => navigate(m.back, { replace: true, state: { restoreJoinFocus: true } });
-  const blocked = m.submitting || m.queueJoinUnavailable || (m.shouldUseTurnstile && !m.turnstileReady);
+  const blocked = m.submitting || m.authLoading || m.queueJoinUnavailable || (m.shouldUseTurnstile && !m.turnstileReady);
   const waitingForSecurity = m.shouldUseTurnstile && !m.turnstileReady && !m.queueJoinUnavailable;
   let joinButtonLabel = m.canSkipOtp ? "Get priority number" : "Send verification code";
   if (m.submitting) joinButtonLabel = m.canSkipOtp ? "Joining…" : "Sending code…";
-  else if (waitingForSecurity) joinButtonLabel = "Waiting for security check";
+  else if (m.authLoading) joinButtonLabel = "Checking your session…";
   let securityFeedback = null;
-  if (waitingForSecurity && step === "details" && !m.otp && !issued) {
+  if (waitingForSecurity && !m.submitting) {
     securityFeedback = m.turnstileError ? (
-      <Alert data-intent="error"><Info /><div><p>{m.turnstileError}</p><Button type="button" variant="outline" onClick={m.retryTurnstile}>Retry security check</Button></div></Alert>
+      <Alert data-intent="error" role="alert"><Info /><div><p>{m.turnstileError}</p>{m.turnstileConfigured ? <Button type="button" variant="outline" onClick={m.retryTurnstile}>Retry security check</Button> : null}</div></Alert>
     ) : <output>Preparing security check…</output>;
   }
   const title = issued ? "You’re in the queue" : m.otp ? "Verify your email" : step === "confirm" ? "Join queue" : "Your details";
@@ -40,16 +41,14 @@ function JoinView({ model: m, issued }: { model: JoinQueuePresentationModel; iss
   ) : m.otp ? (
     <><Button form="customer-join-otp" type="submit" disabled={m.submitting || m.queueJoinUnavailable || m.otpCode.length !== 6}>{m.submitting ? "Verifying…" : "Verify and join queue"}</Button><Button variant="outline" disabled={m.submitting} onClick={close}>Cancel and return</Button></>
   ) : step === "confirm" ? (
-    <><Button disabled={!snapshot || m.submitting || m.queueJoinUnavailable} onClick={() => setStep("details")}>Continue</Button><Button variant="outline" disabled={m.submitting} onClick={close}>Cancel and return</Button></>
+    <><Button key="confirm-queue" type="button" disabled={!snapshot || m.submitting || m.queueJoinUnavailable} onClick={() => setStep("details")}>Continue</Button><Button variant="outline" disabled={m.submitting} onClick={close}>Cancel and return</Button></>
   ) : (
-    <><Button form="customer-join-details" type="submit" disabled={blocked}>{joinButtonLabel}</Button><Button variant="outline" disabled={m.submitting} onClick={close}>Cancel and return</Button></>
+    <><Button key="submit-join-details" form="customer-join-details" type="submit" disabled={blocked}>{joinButtonLabel}</Button><Button variant="outline" disabled={m.submitting} onClick={close}>Cancel and return</Button></>
   );
 
   return <>
     <CustomerVendorDetailsPage />
     <ControlledDrawer title={title} description={`${m.pageTitle}${m.locationName ? ` · ${m.locationName}` : ""}`} open containFocus busy={m.submitting} onOpenChange={(open) => { if (!open) close(); }} footer={footer}>
-      {m.shouldUseTurnstile ? <div ref={m.turnstileContainerRef} /> : null}
-      {securityFeedback}
       {!m.tenantInfo || !snapshot ? (m.error ? <CustomerError error={m.error} retry={() => window.location.reload()} /> : <p role="status">Loading queue…</p>) : <div className="customer-join-drawer-content">
         <BusinessMedia variant="join" theme={resolveCustomerBusinessMedia(snapshot.publicBoardTheme?.theme, snapshot.businessProfileTheme?.theme)} name={m.pageTitle} />
         <section className="customer-join-context" aria-label="Selected queue">
@@ -62,18 +61,23 @@ function JoinView({ model: m, issued }: { model: JoinQueuePresentationModel; iss
           <div className="customer-join-metrics"><div><span>Waiting</span><strong>{snapshot.stats.waitingCount ?? "Not available"}</strong></div><div><span>Estimated wait</span><strong>{snapshot.stats.estimatedWaitMinutes != null ? `${snapshot.stats.estimatedWaitMinutes} min` : "Not available"}</strong></div>{snapshot.stats.currentTicketNumber ? <div><span>Now serving</span><strong>{snapshot.stats.currentTicketNumber}</strong></div> : null}</div>
         </section>
         {m.queueJoinUnavailable && !issued ? <Alert data-intent={m.queueIntakePaused ? "warning" : "error"}><Info /><span>{m.queueStateBadge.message}</span></Alert> : null}
+        {m.submissionError && !issued ? <Alert data-intent="error" role="alert"><Info /><span>{m.submissionError}</span></Alert> : null}
         {m.requiresQueuePayment && !issued ? <Alert data-intent="info"><Info /><div><strong>Queue fee: {m.tenantInfo.queueFee.displayAmount}</strong><p>We’ll verify your contact details before opening checkout. Your ticket is issued after payment is confirmed.</p></div></Alert> : null}
         {issued ? <p role="status">Your ticket has been issued. You can view it now.</p> : m.otp ? <form id="customer-join-otp" className="customer-page-stack" onSubmit={m.handleVerifyOtp}>
           <p>Enter the code sent to your {m.otp.deliveryChannel} {m.maskedDeliveryTarget}.</p><p>Expires at {formatDisplayTime(m.otp.expiresAt)}.</p>
           <CustomerOtpField label="Verification code" name="otpCode" value={m.otpCode} onChange={m.setOtpCode} onVerify={() => m.handleVerifyOtp()} verificationKey={m.otp.otpId} autoFocus disabled={m.submitting || m.queueJoinUnavailable} required />
           <Button type="button" variant="link" disabled={m.submitting || m.resendSecondsRemaining > 0} onClick={() => void m.resendOtp()}>{m.resendLabel}</Button>
-        </form> : step === "confirm" ? <><p>Confirm this branch before joining.</p>{!m.requiresQueuePayment ? <p>No queue entry payment is requested unless checkout is shown.</p> : null}</> : <form id="customer-join-details" onSubmit={m.handleSubmit} className="customer-page-stack">
+        </form> : step === "confirm" ? <><p>Confirm this branch before joining.</p>{!m.requiresQueuePayment ? <Alert data-intent="info"><Info /><span>No queue entry payment is requested unless checkout is shown.</span></Alert> : null}</> : <form id="customer-join-details" onSubmit={m.handleSubmit} className="customer-page-stack">
           <p>{m.signedInCustomer ? "Your saved details are filled in. Changes here apply to this visit only." : "Enter the details you want on this ticket."}</p>
           <Field><FieldLabel htmlFor="join-name">Name</FieldLabel><Input id="join-name" name="customerName" autoComplete="name" required disabled={m.submitting} value={m.form.customerName} onChange={(e) => m.setForm((f) => ({ ...f, customerName: e.target.value }))} /></Field>
           <Field><FieldLabel htmlFor="join-email">Email</FieldLabel><Input id="join-email" name="customerEmail" type="email" autoComplete="email" required={m.requiresEmail} disabled={m.submitting} value={m.form.customerEmail} onChange={(e) => m.setForm((f) => ({ ...f, customerEmail: e.target.value }))} /></Field>
           <Field><FieldLabel htmlFor="join-phone">Phone</FieldLabel><Input id="join-phone" name="customerPhone" type="tel" autoComplete="tel" required={m.requiresPhone} disabled={m.submitting} value={m.form.customerPhone} onChange={(e) => m.setForm((f) => ({ ...f, customerPhone: e.target.value }))} /></Field>
           <Field><FieldLabel htmlFor="join-notes">Notes</FieldLabel><Textarea id="join-notes" name="notes" disabled={m.submitting} value={m.form.notes} onChange={(e) => m.setForm((f) => ({ ...f, notes: e.target.value }))} /></Field>
           <FieldLabel className="customer-switch-row"><span>Email me when I’m almost next</span><Switch className="customer-switch" checked={m.form.notifyByEmail} disabled={m.submitting} onCheckedChange={(checked) => m.setForm((f) => ({ ...f, notifyByEmail: checked }))} /></FieldLabel>
+          {m.shouldUseTurnstile ? <div className="customer-join-security">
+            {m.turnstileConfigured ? <div ref={m.turnstileContainerRef} /> : null}
+            {securityFeedback}
+          </div> : null}
         </form>}
       </div>}
     </ControlledDrawer>
@@ -82,7 +86,8 @@ function JoinView({ model: m, issued }: { model: JoinQueuePresentationModel; iss
 
 export default function CustomerQueueJoinPage() {
   const [issued, setIssued] = useState<IssuedTicket | null>(null);
-  return <JoinQueuePage onTicketIssued={(path, state) => setIssued({ path, state })} renderPresentation={(model) => <JoinView model={model} issued={issued} />} />;
+  const { theme } = useCustomerTheme();
+  return <JoinQueuePage turnstileTheme={theme} onTicketIssued={(path, state) => setIssued({ path, state })} renderPresentation={(model) => <JoinView model={model} issued={issued} />} />;
 }
 
 export function CustomerPaymentReturnPage() {

@@ -66,7 +66,7 @@ test("queue snapshot helpers resolve primary locations when none are specified",
   assert.equal(result.emailQuotaPolicy, "unmetered");
 });
 
-test("queue snapshot helpers prefer a ticket location when lookup code resolves", async () => {
+test("queue snapshot helpers prefer a ticket location when lookup code resolves", async (t) => {
   const storeLocations = require("../src/repositories/storeLocations");
   const tickets = require("../src/repositories/tickets");
   const closures = require("../src/repositories/queueDayClosures");
@@ -162,6 +162,53 @@ test("queue snapshot helpers prefer a ticket location when lookup code resolves"
   assert.equal(servedResult.focusTicket.servedAt.toISOString(), "2026-06-30T00:16:00.000Z");
   assert.equal(servedResult.focusTicket.serviceStartedAt, null);
   assert.equal(servedResult.focusTicket.serviceEndedAt, null);
+
+  await t.test("only a Called focus ticket gets its matched location counter name", async (t) => {
+    const counters = require("../src/repositories/serviceCounters");
+    const { boardSnapshot, discoverySnapshot, trackingSnapshot } = require("../src/services/queueBoardProjection");
+    const frontDesk = { _id: "17", tenantId: "10", locationId: "2", isActive: true, name: "  Front Desk  " };
+    const readCounters = t.mock.method(counters, "listCountersByLocationId", async (locationId) => {
+      assert.equal(locationId, 2);
+      return [
+        { ...frontDesk, locationId: "1", name: "Other Branch" },
+        { ...frontDesk, tenantId: "22", name: "Other Business" },
+        frontDesk,
+        { ...frontDesk, _id: "18", isActive: false, name: "Inactive Counter" },
+        { ...frontDesk, _id: "19", name: "  " },
+      ];
+    });
+    const calledTicket = {
+      ...lookupTicket, status: "called", customerConfirmedAt: null, serviceStartedAt: null,
+      serviceEndedAt: null, serviceOutcome: null,
+    };
+    let currentTicket;
+    t.mock.method(tickets, "findTicketByTenantAndLookupCode", async () => currentTicket);
+    const cases = [
+      [{ serviceCounterId: 17 }, "Front Desk"],
+      [{ serviceCounterId: "23" }, undefined],
+      [{ serviceCounterId: "18" }, undefined],
+      [{ serviceCounterId: "19" }, undefined],
+      [{ serviceCounterId: "invalid" }, undefined],
+      [{ serviceCounterId: null }, undefined],
+      [{ serviceCounterId: 17, customerConfirmedAt: new Date() }, undefined],
+      [{ serviceCounterId: 17, serviceStartedAt: new Date() }, undefined],
+      [{ serviceCounterId: 17, status: "served" }, undefined],
+    ];
+    for (const [fields, expected] of cases) {
+      currentTicket = { ...calledTicket, ...fields };
+      const snapshot = await queueSnapshotHelpers.buildQueueSnapshot(
+        { _id: 10, name: "Tenant", slug: "tenant", averageServiceMinutes: 10 },
+        { lookupCode: "abc123" },
+        async () => ({ emailsSentThisPeriod: 0 })
+      );
+      const focus = trackingSnapshot(snapshot).focusTicket;
+      assert.equal(focus.serviceCounterName, expected);
+      assert.equal(Object.hasOwn(focus, "serviceCounterId"), false);
+      assert.equal(discoverySnapshot(snapshot).focusTicket, null);
+      assert.equal(boardSnapshot(snapshot).focusTicket, null);
+    }
+    assert.equal(readCounters.mock.callCount(), cases.length);
+  });
 });
 
 test("queue snapshot overflow includes tickets saved for future carry-over", async () => {

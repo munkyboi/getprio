@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { containsProductionApiReference, validateMaterializedSite } from "./release-bundle.mjs";
 
 const root = path.resolve(new URL("..", import.meta.url).pathname);
@@ -24,6 +24,22 @@ test("a production Platform artifact without the live authentication gate is rej
   await assert.rejects(validateMaterializedSite("platform", output, sha), /missing the live authentication gate/u);
 });
 
+test("Customer build requires a Turnstile key for the production API only", () => {
+  const loadCustomerConfig = (apiUrl) => spawnSync(process.execPath, [
+    "--input-type=module", "-e",
+    'import { loadConfigFromFile } from "vite"; await loadConfigFromFile({ command: "build", mode: "production" }, "vite.config.ts");'
+  ], {
+    cwd: path.join(root, "frontend"),
+    env: { ...process.env, VITE_APP_SURFACE: "customer", VITE_API_URL: apiUrl, VITE_TURNSTILE_SITE_KEY: " " },
+    encoding: "utf8"
+  });
+  const production = loadCustomerConfig("https://api.getprio.online/api");
+  assert.equal(production.status, 1);
+  assert.match(production.stderr, /VITE_TURNSTILE_SITE_KEY is required for the production Customer build/u);
+  const local = loadCustomerConfig("http://127.0.0.1:5091/api");
+  assert.equal(local.status, 0, local.stderr);
+});
+
 function run(stage, env = {}) {
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, ["scripts/release-bundle.mjs", "materialize", stage, sha], { cwd: root, env: { ...process.env, ...env } });
@@ -40,7 +56,7 @@ test("materialization preserves developer output and binds production runtime co
   const developer = path.join(stage, "developer");
   await fs.mkdir(developer);
   await fs.writeFile(path.join(developer, "sentinel.txt"), "preserve");
-  await run(stage, { TURNSTILE_SECRET_KEY: "configured", TURNSTILE_SITE_KEY: "site-key", VITE_PLATFORM_DATA_SOURCE: "fixture" });
+  await run(stage, { TURNSTILE_SECRET_KEY: "configured", TURNSTILE_SITE_KEY: "getprio-fixture-public-turnstile-site-key", VITE_PLATFORM_DATA_SOURCE: "fixture" });
   assert.equal(await fs.readFile(path.join(developer, "sentinel.txt"), "utf8"), "preserve");
   for (const site of ["frontend", "customer", "vendor", "platform"]) {
     const files = await fs.readdir(path.join(stage, site), { recursive: true });
@@ -51,6 +67,13 @@ test("materialization preserves developer output and binds production runtime co
     assert.doesNotMatch(contents, /https?:\/\/(?:127\.0\.0\.1|localhost):(?:5091|5190|5191|5192|5193|5194)/u);
     assert.match(contents, /https:\/\/api\.getprio\.online\/api/u);
     assert.doesNotMatch(contents, /__GETPRIO_TURNSTILE_SITE_KEY__/u);
+    if (site === "customer") {
+      const html = await fs.readFile(path.join(stage, site, "index.html"), "utf8");
+      const entry = html.match(/src="\/(assets\/[^"]+\.js)"/u)?.[1];
+      assert.ok(entry, "Customer entry script must exist");
+      const script = await fs.readFile(path.join(stage, site, entry), "utf8");
+      assert.match(script, /getprio-fixture-public-turnstile-site-key/u);
+    }
   }
   const platformAssets = await fs.readdir(path.join(stage, "platform", "assets"));
   const platformScript = (await Promise.all(platformAssets.filter((file) => file.endsWith(".js")).map((file) => fs.readFile(path.join(stage, "platform", "assets", file), "utf8")))).join("\n");

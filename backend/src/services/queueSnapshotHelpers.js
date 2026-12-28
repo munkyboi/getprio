@@ -283,6 +283,17 @@ async function buildQueueSnapshot(tenant, options = {}, getTenantUsage) {
         })
       : { estimatedWaitMinutes: prediction.estimatedWaitMinutes };
 
+    const assignedCounterId = String(lookupTicket.serviceCounterId ?? "");
+    const calledForArrival = lookupTicket.status === "called" && !lookupTicket.customerConfirmedAt
+      && !lookupTicket.serviceStartedAt && !lookupTicket.serviceEndedAt && !lookupTicket.serviceOutcome;
+    const assignedCounter = calledForArrival && /^[1-9]\d*$/u.test(assignedCounterId)
+      && locationId != null && String(lookupTicket.locationId) === String(locationId)
+      && String(lookupTicket.tenantId) === String(tenant._id)
+      ? counters.find((counter) => counter.isActive === true && String(counter._id) === assignedCounterId
+        && String(counter.locationId) === String(locationId) && String(counter.tenantId) === String(tenant._id))
+      : null;
+    const serviceCounterName = typeof assignedCounter?.name === "string" ? assignedCounter.name.trim() : "";
+
     focusTicket = {
       id: String(lookupTicket._id),
       lookupCode: lookupTicket.lookupCode,
@@ -292,6 +303,7 @@ async function buildQueueSnapshot(tenant, options = {}, getTenantUsage) {
       status: lookupTicket.status,
       queueLifecycle: customerQueueLifecycle(lookupTicket),
       customerConfirmedAt: lookupTicket.customerConfirmedAt || null,
+      ...(serviceCounterName ? { serviceCounterName } : {}),
       barcodeRotationRequired: Boolean(lookupTicket.barcodeRotationEnabled || (lookupTicket.userId && !lookupTicket.developerProjectId)),
       serviceStartedAt: lookupTicket.serviceStartedAt || null,
       serviceEndedAt: lookupTicket.serviceEndedAt || null,

@@ -4,12 +4,19 @@ import tailwindcss from "@tailwindcss/vite";
 import path from "node:path";
 import { fileURLToPath, URL } from "node:url";
 
-export default defineConfig(({ mode }) => {
+export default defineConfig(({ command, mode }) => {
   const env = loadEnv(mode, "..", "");
   const surface = env.VITE_APP_SURFACE || "legacy";
   if (!["legacy", "marketing", "customer", "vendor"].includes(surface)) {
     throw new Error("Unknown application surface.");
   }
+  const apiUrl = env.VITE_API_URL;
+  const productionCustomerBuild = command === "build" && surface === "customer" && apiUrl &&
+    URL.canParse(apiUrl) && new URL(apiUrl).origin === "https://api.getprio.online";
+  if (productionCustomerBuild && !env.VITE_TURNSTILE_SITE_KEY?.trim()) {
+    throw new Error("VITE_TURNSTILE_SITE_KEY is required for the production Customer build.");
+  }
+
   const appEntry = surface === "legacy"
     ? "./src/App.tsx"
     : `./src/surfaces/${surface[0].toUpperCase()}${surface.slice(1)}App.tsx`;
