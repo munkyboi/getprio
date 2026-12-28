@@ -190,9 +190,11 @@ export function mountQueueJoinTurnstile(options: QueueTurnstileOptions): () => v
 }
 
 // CUSTOMER JOIN PRESENTATION CONTRACT START
-export interface JoinQueuePresentationModel {tenantInfo:TenantSummary|null;locationName:string;queueSnapshot:QueueSnapshot|null;form:JoinQueueFormState;setForm:Dispatch<SetStateAction<JoinQueueFormState>>;error:string;submissionError:string;submitting:boolean;otp:RequestJoinOtpResponse|null;otpCode:string;setOtpCode:(v:string)=>void;resendLabel:string;resendSecondsRemaining:number;requiresQueuePayment:boolean;canSkipOtp:boolean;queueIntakePaused:boolean;queueStateBadge:ReturnType<typeof getQueueStateSummary>;queueJoinUnavailable:boolean;requiresEmail:boolean;requiresPhone:boolean;pageTitle:string;signedInCustomer:boolean;authLoading:boolean;shouldUseTurnstile:boolean;turnstileConfigured:boolean;turnstileReady:boolean;turnstileError:string;retryTurnstile:()=>void;turnstileContainerRef:RefCallback<HTMLDivElement>;handleSubmit:(event:FormEvent<HTMLFormElement>)=>Promise<void>;handleVerifyOtp:(event?:FormEvent<HTMLFormElement>)=>Promise<void>;resendOtp:()=>Promise<void>;back:string;cancel:()=>void;maskedDeliveryTarget:string;}
+type JoinCsrfRecovery = "required" | "restoring" | "refresh-required";
+
+export interface JoinQueuePresentationModel {tenantInfo:TenantSummary|null;locationName:string;queueSnapshot:QueueSnapshot|null;form:JoinQueueFormState;setForm:Dispatch<SetStateAction<JoinQueueFormState>>;error:string;submissionError:string;csrfRecovery:JoinCsrfRecovery|null;restoreSecuritySession:()=>Promise<void>;submitting:boolean;otp:RequestJoinOtpResponse|null;otpCode:string;setOtpCode:(v:string)=>void;resendLabel:string;resendSecondsRemaining:number;requiresQueuePayment:boolean;canSkipOtp:boolean;queueIntakePaused:boolean;queueStateBadge:ReturnType<typeof getQueueStateSummary>;queueJoinUnavailable:boolean;requiresEmail:boolean;requiresPhone:boolean;pageTitle:string;signedInCustomer:boolean;authLoading:boolean;shouldUseTurnstile:boolean;turnstileConfigured:boolean;turnstileReady:boolean;turnstileError:string;retryTurnstile:()=>void;turnstileContainerRef:RefCallback<HTMLDivElement>;handleSubmit:(event:FormEvent<HTMLFormElement>)=>Promise<void>;handleVerifyOtp:(event?:FormEvent<HTMLFormElement>)=>Promise<void>;resendOtp:()=>Promise<void>;back:string;cancel:()=>void;maskedDeliveryTarget:string;}
 // CUSTOMER JOIN PRESENTATION CONTRACT END
-export default function JoinQueuePage({renderPresentation,onTicketIssued,turnstileTheme = "auto"}:{renderPresentation?:(model:JoinQueuePresentationModel)=>ReactNode;onTicketIssued?:(path:string,state:unknown)=>void;turnstileTheme?:TurnstileTheme;}={}) {
+export default function JoinQueuePage({renderPresentation,onTicketIssued,turnstileTheme = "auto",enableGuestCsrfRecovery=false}:{renderPresentation?:(model:JoinQueuePresentationModel)=>ReactNode;onTicketIssued?:(path:string,state:unknown)=>void;turnstileTheme?:TurnstileTheme;enableGuestCsrfRecovery?:boolean;}={}) {
   const { tenantSlug, locationSlug } = useParams<{ tenantSlug: string; locationSlug?: string }>();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
@@ -203,6 +205,8 @@ export default function JoinQueuePage({renderPresentation,onTicketIssued,turnsti
   const turnstileTokenRef = useRef("");
   const acceptsTurnstileToken = useRef(false);
   const joinRequestPending = useRef(false);
+  const csrfRecoveryRequest = useRef<AbortController | null>(null);
+  const [csrfRecoveryState, setCsrfRecoveryState] = useState<{ scope: string; status: JoinCsrfRecovery } | null>(null);
   const [tenantInfo, setTenantInfo] = useState<TenantSummary | null>(null);
   const [locationName, setLocationName] = useState("");
   const [queueSnapshot, setQueueSnapshot] = useState<QueueSnapshot | null>(null);
@@ -228,6 +232,8 @@ export default function JoinQueuePage({renderPresentation,onTicketIssued,turnsti
     ? `/public/tenant/${tenantSlugValue}/location/${locationSlug}`
     : `/public/tenant/${tenantSlugValue}`;
   const joinSource = searchParams.get("source")?.toLowerCase() === "qr" ? "qr" : "online";
+  const csrfRecoveryScope = `${publicApiBase}:${joinSource}`;
+  const csrfRecovery = csrfRecoveryState?.scope === csrfRecoveryScope ? csrfRecoveryState.status : null;
   const turnstileSiteKey = import.meta.env.VITE_TURNSTILE_SITE_KEY?.trim() || "";
   const shouldUseTurnstile = !authLoading && (joinSource === "qr" || !user);
   const turnstileConfigured = Boolean(turnstileSiteKey);
@@ -345,7 +351,7 @@ export default function JoinQueuePage({renderPresentation,onTicketIssued,turnsti
       setError("");
     };
     eventSource.onerror = () => {
-      setError("Live queue updates interrupted. Reconnecting…");
+      setError((current) => current || "Live queue updates interrupted. Reconnecting…");
     };
 
     return () => {
@@ -450,6 +456,11 @@ export default function JoinQueuePage({renderPresentation,onTicketIssued,turnsti
     };
   }, [otp, resendSecondsRemaining]);
 
+  useEffect(() => () => {
+    csrfRecoveryRequest.current?.abort();
+    csrfRecoveryRequest.current = null;
+  }, [csrfRecoveryScope]);
+
   const invalidateTurnstile = useCallback(() => {
     acceptsTurnstileToken.current = false;
     turnstileTokenRef.current = "";
@@ -470,7 +481,7 @@ export default function JoinQueuePage({renderPresentation,onTicketIssued,turnsti
     invalidateTurnstile();
     setTurnstileError("");
 
-    if (!shouldUseTurnstile || !turnstileSiteKey || !turnstileContainer || !turnstileSize) return;
+    if (csrfRecovery || !shouldUseTurnstile || !turnstileSiteKey || !turnstileContainer || !turnstileSize) return;
 
     acceptsTurnstileToken.current = true;
     function handleChallengeFailure(message: string) {
@@ -494,12 +505,35 @@ export default function JoinQueuePage({renderPresentation,onTicketIssued,turnsti
       onExpired: () => handleChallengeFailure("The security check expired. Please retry it."),
       onFailure: () => handleChallengeFailure("Security check could not finish. Retry it, or open this link in your browser.")
     });
-  }, [invalidateTurnstile, publicApiBase, shouldUseTurnstile, turnstileSiteKey, turnstileAttempt, turnstileContainer, turnstileSize, turnstileTheme]);
+  }, [csrfRecovery, invalidateTurnstile, publicApiBase, shouldUseTurnstile, turnstileSiteKey, turnstileAttempt, turnstileContainer, turnstileSize, turnstileTheme]);
 
   function retryTurnstile() {
     invalidateTurnstile();
     setTurnstileError("");
     setTurnstileAttempt((attempt) => attempt + 1);
+  }
+
+  async function restoreSecuritySession() {
+    if (csrfRecovery !== "required" || csrfRecoveryRequest.current) return;
+
+    const controller = new AbortController();
+    csrfRecoveryRequest.current = controller;
+    setCsrfRecoveryState({ scope: csrfRecoveryScope, status: "restoring" });
+    try {
+      const data = await apiRequest<{ csrfToken?: string }>("/auth/csrf", { signal: controller.signal });
+      if (controller.signal.aborted) return;
+      if (typeof data.csrfToken !== "string" || !data.csrfToken.trim()) throw new Error("The security session could not be restored.");
+
+      setSubmissionError("");
+      retryTurnstile();
+      setCsrfRecoveryState(null);
+    } catch {
+      if (controller.signal.aborted) return;
+      setSubmissionError("Could not restore your security session. Refresh this page and try again. If this keeps happening, sign in again in your browser.");
+      setCsrfRecoveryState({ scope: csrfRecoveryScope, status: "refresh-required" });
+    } finally {
+      if (csrfRecoveryRequest.current === controller) csrfRecoveryRequest.current = null;
+    }
   }
 
   async function requestOtp(body: JoinQueueRequest) {
@@ -559,7 +593,7 @@ export default function JoinQueuePage({renderPresentation,onTicketIssued,turnsti
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (authLoading || submitting || joinRequestPending.current || otp) return;
+    if (authLoading || submitting || joinRequestPending.current || otp || csrfRecovery) return;
     if (queueJoinUnavailable || queueIntakePaused) {
       setSubmissionError(queueJoinUnavailable ? queueClosedMessage : queuePauseMessage);
       return;
@@ -585,7 +619,12 @@ export default function JoinQueuePage({renderPresentation,onTicketIssued,turnsti
         setTurnstileError(securityCheckRejected);
       } else {
         setSubmissionError(getErrorMessage(submitError));
-        if (shouldUseTurnstile) retryTurnstile();
+        if (enableGuestCsrfRecovery && !user && !canSkipOtp
+          && submitError instanceof ApiError && submitError.status === 403 && submitError.code === "CSRF_VALIDATION_FAILED") {
+          setCsrfRecoveryState({ scope: csrfRecoveryScope, status: "required" });
+        } else if (shouldUseTurnstile) {
+          retryTurnstile();
+        }
       }
     } finally {
       joinRequestPending.current = false;
@@ -658,7 +697,7 @@ export default function JoinQueuePage({renderPresentation,onTicketIssued,turnsti
   }, [form.customerEmail, form.customerName, form.customerPhone, joinedQueueNavigationState, locationSlug, navigate, onTicketIssued, otp, otpCode, publicApiBase, tenantSlugValue, submitting, queueJoinUnavailable]);
 
 
-  if(renderPresentation)return renderPresentation({tenantInfo,locationName,queueSnapshot,form,setForm,error,submissionError,submitting,otp,otpCode,setOtpCode,resendLabel,resendSecondsRemaining,requiresQueuePayment,canSkipOtp,queueIntakePaused,queueStateBadge,queueJoinUnavailable,requiresEmail,requiresPhone,pageTitle,signedInCustomer,authLoading,shouldUseTurnstile,turnstileConfigured,turnstileReady,turnstileError:securityCheckError,retryTurnstile,turnstileContainerRef,handleSubmit,handleVerifyOtp,resendOtp,back:`/vendors/${tenantSlugValue}`,cancel:()=>navigate("/"),maskedDeliveryTarget:otp?maskDeliveryTarget(otp.deliveryChannel,otp.deliveryTarget):""});
+  if(renderPresentation)return renderPresentation({tenantInfo,locationName,queueSnapshot,form,setForm,error,submissionError,csrfRecovery,restoreSecuritySession,submitting,otp,otpCode,setOtpCode,resendLabel,resendSecondsRemaining,requiresQueuePayment,canSkipOtp,queueIntakePaused,queueStateBadge,queueJoinUnavailable,requiresEmail,requiresPhone,pageTitle,signedInCustomer,authLoading,shouldUseTurnstile,turnstileConfigured,turnstileReady,turnstileError:securityCheckError,retryTurnstile,turnstileContainerRef,handleSubmit,handleVerifyOtp,resendOtp,back:`/vendors/${tenantSlugValue}`,cancel:()=>navigate("/"),maskedDeliveryTarget:otp?maskDeliveryTarget(otp.deliveryChannel,otp.deliveryTarget):""});
 
   let legacySecurityFeedback: ReactNode = null;
   if (shouldUseTurnstile && !turnstileReady && !queueJoinUnavailable && !submitting) {

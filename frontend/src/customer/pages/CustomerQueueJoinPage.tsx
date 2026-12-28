@@ -1,13 +1,14 @@
 /* eslint-disable react-hooks/refs -- Presentation models forward ref objects to JSX without reading their current values. */
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Info } from "lucide-react";
 import { useCustomerTheme } from "../CustomerTheme";
 import JoinQueuePage, { type JoinQueuePresentationModel } from "../../pages/JoinQueuePage";
 import PaymentReturnPage from "../../pages/PaymentReturnPage";
 import { formatDisplayTime } from "../../utils/dates";
+import { showCustomerError } from "../../utils/customerNotifications";
 import { Alert, Badge, Button, Input } from "../components/ui";
-import { CustomerError, StatusBadge } from "../components/account/CustomerPage";
+import { StatusBadge } from "../components/account/CustomerPage";
 import { BusinessMedia } from "../components/details/BusinessMedia";
 import { resolveCustomerBusinessMedia } from "../../utils/vendorTheme";
 import { ControlledDrawer } from "../components/details/ControlledDrawer";
@@ -24,16 +25,39 @@ function JoinView({ model: m, issued }: { model: JoinQueuePresentationModel; iss
   const [step, setStep] = useState<"confirm" | "details">("confirm");
   const snapshot = m.queueSnapshot;
   const close = () => navigate(m.back, { replace: true, state: { restoreJoinFocus: true } });
-  const blocked = m.submitting || m.authLoading || m.queueJoinUnavailable || (m.shouldUseTurnstile && !m.turnstileReady);
-  const waitingForSecurity = m.shouldUseTurnstile && !m.turnstileReady && !m.queueJoinUnavailable;
+  const blocked = m.submitting || m.authLoading || m.queueJoinUnavailable || (m.shouldUseTurnstile && !m.turnstileReady) || Boolean(m.csrfRecovery);
+  const waitingForSecurity = m.shouldUseTurnstile && !m.turnstileReady && !m.queueJoinUnavailable && !m.csrfRecovery;
+  const actionableLoadError = m.error === "Live queue updates interrupted. Reconnecting…" ? "" : m.error;
+  const detailsOpen = step === "details" && !m.otp && !issued;
+  const securityError = detailsOpen && waitingForSecurity ? m.turnstileError : "";
+  const { submissionError } = m;
+
+  useEffect(() => {
+    if (actionableLoadError) showCustomerError(actionableLoadError);
+  }, [actionableLoadError]);
+
+  useEffect(() => {
+    if (securityError) showCustomerError(securityError, "Security check");
+  }, [securityError]);
+
+  useEffect(() => {
+    if (submissionError) showCustomerError(submissionError);
+  }, [submissionError]);
   let joinButtonLabel = m.canSkipOtp ? "Get priority number" : "Send verification code";
   if (m.submitting) joinButtonLabel = m.canSkipOtp ? "Joining…" : "Sending code…";
   else if (m.authLoading) joinButtonLabel = "Checking your session…";
-  let securityFeedback = null;
-  if (waitingForSecurity && !m.submitting) {
-    securityFeedback = m.turnstileError ? (
-      <Alert data-intent="error" role="alert"><Info /><div><p>{m.turnstileError}</p>{m.turnstileConfigured ? <Button type="button" variant="outline" onClick={m.retryTurnstile}>Retry security check</Button> : null}</div></Alert>
-    ) : <output>Preparing security check…</output>;
+  const reloadPage = () => window.location.reload();
+  let detailsAction = <Button key="submit-join-details" form="customer-join-details" type="submit" disabled={blocked}>{joinButtonLabel}</Button>;
+  if (m.csrfRecovery === "required" || m.csrfRecovery === "restoring") {
+    detailsAction = (
+      <Button key="restore-join-session" type="button" disabled={m.csrfRecovery === "restoring"} onClick={() => void m.restoreSecuritySession()}>
+        {m.csrfRecovery === "restoring" ? "Restoring security session…" : "Restore security session"}
+      </Button>
+    );
+  } else if (m.csrfRecovery === "refresh-required" || (securityError && !m.turnstileConfigured)) {
+    detailsAction = <Button key="refresh-join-page" type="button" onClick={reloadPage}>Refresh page</Button>;
+  } else if (securityError && m.turnstileConfigured) {
+    detailsAction = <Button key="retry-join-security" type="button" onClick={m.retryTurnstile}>Retry security check</Button>;
   }
   const title = issued ? "You’re in the queue" : m.otp ? "Verify your email" : step === "confirm" ? "Join queue" : "Your details";
   const footer = issued ? (
@@ -43,13 +67,13 @@ function JoinView({ model: m, issued }: { model: JoinQueuePresentationModel; iss
   ) : step === "confirm" ? (
     <><Button key="confirm-queue" type="button" disabled={!snapshot || m.submitting || m.queueJoinUnavailable} onClick={() => setStep("details")}>Continue</Button><Button variant="outline" disabled={m.submitting} onClick={close}>Cancel and return</Button></>
   ) : (
-    <><Button key="submit-join-details" form="customer-join-details" type="submit" disabled={blocked}>{joinButtonLabel}</Button><Button variant="outline" disabled={m.submitting} onClick={close}>Cancel and return</Button></>
+    <>{detailsAction}<Button variant="outline" disabled={m.submitting} onClick={close}>Cancel and return</Button></>
   );
 
   return <>
     <CustomerVendorDetailsPage />
     <ControlledDrawer title={title} description={`${m.pageTitle}${m.locationName ? ` · ${m.locationName}` : ""}`} open containFocus busy={m.submitting} onOpenChange={(open) => { if (!open) close(); }} footer={footer}>
-      {!m.tenantInfo || !snapshot ? (m.error ? <CustomerError error={m.error} retry={() => window.location.reload()} /> : <p role="status">Loading queue…</p>) : <div className="customer-join-drawer-content">
+      {!m.tenantInfo || !snapshot ? (m.error ? <Button type="button" variant="outline" onClick={reloadPage}>Retry loading queue</Button> : <p role="status">Loading queue…</p>) : <div className="customer-join-drawer-content">
         <BusinessMedia variant="join" theme={resolveCustomerBusinessMedia(snapshot.publicBoardTheme?.theme, snapshot.businessProfileTheme?.theme)} name={m.pageTitle} />
         <section className="customer-join-context" aria-label="Selected queue">
           <h3>{m.pageTitle}</h3><p>{m.locationName}</p>
@@ -61,7 +85,6 @@ function JoinView({ model: m, issued }: { model: JoinQueuePresentationModel; iss
           <div className="customer-join-metrics"><div><span>Waiting</span><strong>{snapshot.stats.waitingCount ?? "Not available"}</strong></div><div><span>Estimated wait</span><strong>{snapshot.stats.estimatedWaitMinutes != null ? `${snapshot.stats.estimatedWaitMinutes} min` : "Not available"}</strong></div>{snapshot.stats.currentTicketNumber ? <div><span>Now serving</span><strong>{snapshot.stats.currentTicketNumber}</strong></div> : null}</div>
         </section>
         {m.queueJoinUnavailable && !issued ? <Alert data-intent={m.queueIntakePaused ? "warning" : "error"}><Info /><span>{m.queueStateBadge.message}</span></Alert> : null}
-        {m.submissionError && !issued ? <Alert data-intent="error" role="alert"><Info /><span>{m.submissionError}</span></Alert> : null}
         {m.requiresQueuePayment && !issued ? <Alert data-intent="info"><Info /><div><strong>Queue fee: {m.tenantInfo.queueFee.displayAmount}</strong><p>We’ll verify your contact details before opening checkout. Your ticket is issued after payment is confirmed.</p></div></Alert> : null}
         {issued ? <p role="status">Your ticket has been issued. You can view it now.</p> : m.otp ? <form id="customer-join-otp" className="customer-page-stack" onSubmit={m.handleVerifyOtp}>
           <p>Enter the code sent to your {m.otp.deliveryChannel} {m.maskedDeliveryTarget}.</p><p>Expires at {formatDisplayTime(m.otp.expiresAt)}.</p>
@@ -76,7 +99,7 @@ function JoinView({ model: m, issued }: { model: JoinQueuePresentationModel; iss
           <FieldLabel className="customer-switch-row"><span>Email me when I’m almost next</span><Switch className="customer-switch" checked={m.form.notifyByEmail} disabled={m.submitting} onCheckedChange={(checked) => m.setForm((f) => ({ ...f, notifyByEmail: checked }))} /></FieldLabel>
           {m.shouldUseTurnstile ? <div className="customer-join-security">
             {m.turnstileConfigured ? <div ref={m.turnstileContainerRef} /> : null}
-            {securityFeedback}
+            {waitingForSecurity && !m.submitting && !securityError ? <output>Preparing security check…</output> : null}
           </div> : null}
         </form>}
       </div>}
@@ -87,7 +110,7 @@ function JoinView({ model: m, issued }: { model: JoinQueuePresentationModel; iss
 export default function CustomerQueueJoinPage() {
   const [issued, setIssued] = useState<IssuedTicket | null>(null);
   const { theme } = useCustomerTheme();
-  return <JoinQueuePage turnstileTheme={theme} onTicketIssued={(path, state) => setIssued({ path, state })} renderPresentation={(model) => <JoinView model={model} issued={issued} />} />;
+  return <JoinQueuePage enableGuestCsrfRecovery turnstileTheme={theme} onTicketIssued={(path, state) => setIssued({ path, state })} renderPresentation={(model) => <JoinView model={model} issued={issued} />} />;
 }
 
 export function CustomerPaymentReturnPage() {
