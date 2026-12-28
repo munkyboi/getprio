@@ -202,10 +202,11 @@ function ticketRatingAction(model: TicketModel, outlined = false) {
   </Button>;
 }
 
-function TicketActions({ model: m, ticket: t, status, arrivalPassAvailable, refreshButton, openQr }: Readonly<{
+function TicketActions({ model: m, ticket: t, status, showQrAction, arrivalPassAvailable, refreshButton, openQr }: Readonly<{
   model: TicketModel;
   ticket: FocusTicket;
   status: TicketStatus;
+  showQrAction: boolean;
   arrivalPassAvailable: boolean;
   refreshButton: RefObject<HTMLButtonElement | null>;
   openQr: () => void;
@@ -213,9 +214,8 @@ function TicketActions({ model: m, ticket: t, status, arrivalPassAvailable, refr
   const skipped = t?.status === "skipped";
   const served = t?.status === "served" || skipped;
   const completed = t?.status === "served" || t?.serviceOutcome === "completed";
-  const inService = status.key === "in_service";
-  const showJoinAgain = !inService && (m.canJoinAgain || status.key === "confirmed" || served);
-  const showQrAction = !inService && Boolean(t && !served && ["waiting", "called", "pending_carry_over"].includes(t.status));
+  const terminal = ["served", "skipped", "cancelled", "expired", "unserved", "service_interrupted"].includes(status.key);
+  const showJoinAgain = terminal && (m.canJoinAgain || served);
   const showStickyActions = (served && !skipped) || m.canCancelTicket || showQrAction;
   let joinAgain = null;
   if (showJoinAgain) {
@@ -327,7 +327,9 @@ export function TicketView({ model: m }: Readonly<{ model: JoinedQueuePresentati
   const qrTrigger = useRef<HTMLElement | null>(null);
   const refreshButton = useRef<HTMLButtonElement | null>(null);
   const statusAnchor = useRef<HTMLDivElement | null>(null);
-  const arrivalPassAvailable = customerArrivalPassAvailable(t);
+  const ticketStatus = customerTicketStatus(t);
+  const showQrAction = ticketStatus.key === "called";
+  const arrivalPassAvailable = showQrAction && customerArrivalPassAvailable(t);
   const openQr = () => {
     if (!t?.id || !arrivalPassAvailable) return;
     setQrTicket(String(t.id));
@@ -335,7 +337,7 @@ export function TicketView({ model: m }: Readonly<{ model: JoinedQueuePresentati
     setQr(true);
   };
   useEffect(() => {
-    if (qr && customerArrivalPassShouldClose(qrTicket, t)) {
+    if (qr && (!arrivalPassAvailable || customerArrivalPassShouldClose(qrTicket, t))) {
       setQrTicket(null);
       setQr(false);
       window.requestAnimationFrame(() => {
@@ -344,15 +346,15 @@ export function TicketView({ model: m }: Readonly<{ model: JoinedQueuePresentati
         else statusAnchor.current?.focus();
       });
     }
-  }, [qr, qrTicket, t]);
-  const ticketStatus = customerTicketStatus(t);
+  }, [qr, qrTicket, t, arrivalPassAvailable]);
   return (
     <CustomerPage title="Ticket details" back={back}>
       {m.error ? <CustomerError error={m.error} retry={() => window.location.reload()} /> : null}
       {!s ? <p><output>Loading ticket…</output></p> : <>
         <TicketNotices model={m} ticket={t} status={ticketStatus} statusAnchor={statusAnchor} />
         <TicketPassCard model={m} snapshot={s} ticket={t} status={ticketStatus} onContact={() => setContact(true)} />
-        <TicketActions model={m} ticket={t} status={ticketStatus} arrivalPassAvailable={arrivalPassAvailable} refreshButton={refreshButton} openQr={openQr} />
+        <TicketActions model={m} ticket={t} status={ticketStatus} showQrAction={showQrAction}
+          arrivalPassAvailable={arrivalPassAvailable} refreshButton={refreshButton} openQr={openQr} />
         <CustomerDialog
           title="Your arrival pass"
           open={qr && arrivalPassAvailable && Boolean(t && qrTicket === String(t.id))}
