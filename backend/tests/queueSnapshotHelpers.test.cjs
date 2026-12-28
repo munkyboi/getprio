@@ -251,10 +251,11 @@ test("wait-time prediction features use the lookup ticket Queue Day", async (t) 
   const originalSnapshotHelpers = require.cache[
     require.resolve("../src/services/queueSnapshotHelpers")
   ];
-  const predictedFeatures = [];
+  const predictions = [];
+  const observedAt = new Date("2026-09-29T10:00:00Z");
   waitTimePredictor.predictWaitTime = (input) => {
-    const prediction = originalPredictWaitTime(input);
-    predictedFeatures.push(prediction.features);
+    const prediction = originalPredictWaitTime({ ...input, observedAt });
+    predictions.push(prediction);
     return prediction;
   };
   delete require.cache[require.resolve("../src/services/queueSnapshotHelpers")];
@@ -277,6 +278,10 @@ test("wait-time prediction features use the lookup ticket Queue Day", async (t) 
     customerName: "Test Customer",
     status: "waiting",
     servicePriorityBand: "normal",
+    linkedBookingEstimation: {
+      scheduledStartAt: "2026-09-28T09:00:00Z",
+      scheduledEndAt: "2026-09-28T09:25:00Z"
+    },
     createdAt: new Date("2026-09-28T09:00:00.000Z")
   };
 
@@ -287,7 +292,8 @@ test("wait-time prediction features use the lookup ticket Queue Day", async (t) 
   tickets.findTicketByTenantAndLookupCode = async () => lookupTicket;
   tickets.findCurrentCalledTicket = async (_tenantId, options = {}) => ({
     _id: options.dateKey === lookupTicket.dateKey ? 50 : 60,
-    calledAt: new Date(Date.now() - (options.dateKey === lookupTicket.dateKey ? 120_000 : 30_000))
+    calledAt: options.dateKey === lookupTicket.dateKey ? "2026-09-29T09:52:00Z" : "2026-09-29T09:59:30Z",
+    serviceStartedAt: options.dateKey === lookupTicket.dateKey ? "2026-09-29T09:55:00Z" : null
   });
   tickets.listCalledTickets = async () => [
     { _id: 60, ticketNumber: "Q060", serviceCounterId: "1", status: "called", dateKey: "20260928" },
@@ -345,10 +351,16 @@ test("wait-time prediction features use the lookup ticket Queue Day", async (t) 
   assert.equal(result.counterDispatch[2].canCallNext, true);
   assert.equal(result.readyWaitingCount, 1);
   assert.equal(result.focusTicket.position, 2);
-  assert.equal(predictedFeatures[0].waitingCount, 2);
-  assert.equal(predictedFeatures[0].position, 2);
-  assert.equal(predictedFeatures[0].queuePaused, true);
-  assert.ok(predictedFeatures[0].currentTicketElapsedMinutes >= 2);
+  assert.equal(result.focusTicket.estimatedWaitMinutes, 15);
+  assert.equal(result.focusTicket.estimatedServiceMinutes, 25);
+  assert.equal(result.stats.estimatedWaitMinutes, 10);
+  assert.equal(predictions[0].estimatedWaitMinutes, 20);
+  assert.equal(predictions[0].predictorVersion, "baseline-v1");
+  assert.equal(predictions[0].observedAt, observedAt);
+  assert.equal(predictions[0].features.waitingCount, 2);
+  assert.equal(predictions[0].features.position, 2);
+  assert.equal(predictions[0].features.queuePaused, true);
+  assert.equal(predictions[0].features.currentTicketElapsedMinutes, 8);
   // Dispatch-only exclusion does not remove started work from the full snapshot.
   const calledRows=[
     { _id:60,ticketNumber:'Q060',serviceCounterId:'1',status:'called',dateKey:'20260928' },
@@ -368,4 +380,15 @@ test("wait-time prediction features use the lookup ticket Queue Day", async (t) 
   assert.equal(reads[0].excludeAllocatedService,undefined);
   assert.equal(reads[1].excludeAllocatedService,true);
   assert.equal(reads[1].locationId,location._id);
+
+  t.mock.method(require("../src/config/db").pool, "query", async () => ({ rows: [] }));
+  for (const queueType of ["resource", "workflow"]) {
+    const otherSnapshot = await snapshotHelpersWithPredictorSpy.buildQueueSnapshot(
+      { _id: 10, name: "Tenant", slug: "tenant", averageServiceMinutes: 10 },
+      { location: { ...location, queueType }, lookupCode: lookupTicket.lookupCode, queueDateKey: "20260929" },
+      async () => ({ emailsSentThisPeriod: 0 })
+    );
+    assert.equal(otherSnapshot.focusTicket.estimatedWaitMinutes, 20);
+    assert.equal(Object.hasOwn(otherSnapshot.focusTicket, "estimatedServiceMinutes"), false);
+  }
 });

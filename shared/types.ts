@@ -1459,6 +1459,7 @@ export interface QueueFocusTicket {
   emailJourneyMode?: "not_eligible" | "metered" | "journey_exhausted" | "unmetered";
   position: number | null;
   estimatedWaitMinutes: number;
+  estimatedServiceMinutes?: number | null;
   joinedAt: string | Date;
 }
 

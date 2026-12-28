@@ -68,7 +68,15 @@ function formatRecordedDuration(start: DateInput, end: DateInput): string {
   return minutes ? `${hoursLabel} ${minutesLabel}` : hoursLabel;
 }
 
-function ticketRows(model: TicketModel, ticket: FocusTicket, status: TicketStatus, served: boolean, displayWait: number | null | undefined): [string, string][] {
+function ticketRows(model: TicketModel, ticket: FocusTicket, served: boolean, {
+  waitingPosition,
+  displayWait,
+  showServiceEstimate,
+}: {
+  waitingPosition: number | null;
+  displayWait: number | null | undefined;
+  showServiceEstimate: boolean;
+}): [string, string][] {
   const joined = formatBookingScheduleDateTime(ticket?.joinedAt) || "Not available";
   if (ticket?.status === "served") {
     return [
@@ -81,19 +89,23 @@ function ticketRows(model: TicketModel, ticket: FocusTicket, status: TicketStatu
   let position = "Not available";
   if (served) position = "--";
   else if (ticket?.position != null) position = `#${ticket.position}`;
-  const waitingPosition = ticket?.position;
   let peopleAhead = "Not available";
   if (served) peopleAhead = "--";
-  else if (status.key === "waiting" && typeof waitingPosition === "number" && Number.isSafeInteger(waitingPosition) && waitingPosition > 0) {
-    peopleAhead = String(waitingPosition - 1);
-  }
-  return [
+  else if (waitingPosition !== null) peopleAhead = String(waitingPosition - 1);
+  const rows: [string, string][] = [
     ["Joined", joined],
     ["Position", position],
     ["Estimated wait", displayWait != null ? `${displayWait} min` : "Not available"],
-    ["People ahead", peopleAhead],
-    ["Location", model.locationName],
   ];
+  if (showServiceEstimate) {
+    const minutes = waitingPosition === null ? null : ticket?.estimatedServiceMinutes;
+    const serviceEstimate = typeof minutes === "number" && Number.isFinite(minutes) && minutes >= 0
+      ? `${minutes} min`
+      : "Not available";
+    rows.push(["Estimated service time", serviceEstimate]);
+  }
+  rows.push(["People ahead", peopleAhead], ["Location", model.locationName]);
+  return rows;
 }
 
 function TicketQueueStatus({ snapshot, displayWait }: Readonly<{ snapshot: TicketSnapshot; displayWait: number | null | undefined }>) {
@@ -110,9 +122,14 @@ function TicketPassCard({ model: m, snapshot: s, ticket: t, status, onContact }:
   const skipped = t?.status === "skipped";
   const served = t?.status === "served" || skipped;
   const completed = t?.status === "served" || t?.serviceOutcome === "completed";
-  const liveWait = t?.status === "pending_carry_over" || skipped ? null : t?.estimatedWaitMinutes;
-  const displayWait = served ? null : liveWait;
-  const rows = ticketRows(m, t, status, served, displayWait);
+  const position = t?.position;
+  const waitingPosition = status.key === "waiting" && typeof position === "number" && Number.isSafeInteger(position) && position > 0
+    ? position
+    : null;
+  const showServiceEstimate = status.key === "waiting" && !t?.journey && (s.location?.queueType || "simple") === "simple";
+  const hideWaitEstimate = served || t?.status === "pending_carry_over" || (showServiceEstimate && waitingPosition === null);
+  const displayWait = hideWaitEstimate ? null : t?.estimatedWaitMinutes;
+  const rows = ticketRows(m, t, served, { waitingPosition, displayWait, showServiceEstimate });
   const theme = resolveCustomerBusinessMedia(
     s?.publicBoardTheme?.theme,
     s?.businessProfileTheme?.theme,
