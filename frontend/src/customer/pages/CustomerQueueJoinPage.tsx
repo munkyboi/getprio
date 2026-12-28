@@ -29,9 +29,9 @@ function JoinView({ model: m, issued }: { model: JoinQueuePresentationModel; iss
   if (m.submitting) joinButtonLabel = m.canSkipOtp ? "Joining…" : "Sending code…";
   else if (waitingForSecurity) joinButtonLabel = "Waiting for security check";
   let securityFeedback = null;
-  if (waitingForSecurity && step === "details" && !m.otp && !issued) {
+  if (waitingForSecurity && step === "details" && !m.submitting && !m.otp && !issued) {
     securityFeedback = m.turnstileError ? (
-      <Alert data-intent="error"><Info /><div><p>{m.turnstileError}</p><Button type="button" variant="outline" onClick={m.retryTurnstile}>Retry security check</Button></div></Alert>
+      <Alert data-intent="error" role="alert"><Info /><div><p>{m.turnstileError}</p><Button type="button" variant="outline" onClick={m.retryTurnstile}>Retry security check</Button></div></Alert>
     ) : <output>Preparing security check…</output>;
   }
   const title = issued ? "You’re in the queue" : m.otp ? "Verify your email" : step === "confirm" ? "Join queue" : "Your details";
@@ -62,6 +62,7 @@ function JoinView({ model: m, issued }: { model: JoinQueuePresentationModel; iss
           <div className="customer-join-metrics"><div><span>Waiting</span><strong>{snapshot.stats.waitingCount ?? "Not available"}</strong></div><div><span>Estimated wait</span><strong>{snapshot.stats.estimatedWaitMinutes != null ? `${snapshot.stats.estimatedWaitMinutes} min` : "Not available"}</strong></div>{snapshot.stats.currentTicketNumber ? <div><span>Now serving</span><strong>{snapshot.stats.currentTicketNumber}</strong></div> : null}</div>
         </section>
         {m.queueJoinUnavailable && !issued ? <Alert data-intent={m.queueIntakePaused ? "warning" : "error"}><Info /><span>{m.queueStateBadge.message}</span></Alert> : null}
+        {m.submissionError && !issued ? <Alert data-intent="error" role="alert"><Info /><span>{m.submissionError}</span></Alert> : null}
         {m.requiresQueuePayment && !issued ? <Alert data-intent="info"><Info /><div><strong>Queue fee: {m.tenantInfo.queueFee.displayAmount}</strong><p>We’ll verify your contact details before opening checkout. Your ticket is issued after payment is confirmed.</p></div></Alert> : null}
         {issued ? <p role="status">Your ticket has been issued. You can view it now.</p> : m.otp ? <form id="customer-join-otp" className="customer-page-stack" onSubmit={m.handleVerifyOtp}>
           <p>Enter the code sent to your {m.otp.deliveryChannel} {m.maskedDeliveryTarget}.</p><p>Expires at {formatDisplayTime(m.otp.expiresAt)}.</p>

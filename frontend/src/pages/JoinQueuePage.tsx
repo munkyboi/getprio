@@ -35,7 +35,7 @@ import type {
   TenantSummary,
   VerifyJoinOtpRequest
 } from "@shared";
-import { API_BASE_URL, apiRequest } from "../api/client";
+import { API_BASE_URL, ApiError, apiRequest } from "../api/client";
 import { useAuth } from "../context/AuthContext";
 import PhilippineMobileInput from "../components/PhilippineMobileInput";
 import { buildJoinedQueuePathWithTicket } from "../queuePaths";
@@ -46,6 +46,7 @@ import { getQueueStateSummary, isQueueAcceptingJoins } from "../utils/queueStatu
 import { resolveVendorProfileMedia } from "../utils/vendorTheme";
 
 type JoinQueueFormState = Omit<JoinQueueRequest, "joinChannel" | "turnstileToken">;
+const securityCheckRejected = "Verification failed. Please retry the security check.";
 
 function maskSegment(value: string): string {
   if (!value) {
@@ -100,6 +101,7 @@ type QueueTurnstileOptions = {
   widgetId: { current: string | null };
   retry: boolean;
   onToken: (token: string) => void;
+  onExpired: () => void;
   onFailure: () => void;
 };
 
@@ -116,13 +118,15 @@ export function mountQueueJoinTurnstile(options: QueueTurnstileOptions): () => v
     script = null;
   }
 
-  function fail() {
+  function stop(onStopped: () => void) {
     if (!active || failed) return;
     failed = true;
     window.clearInterval(pollTimer);
     window.clearTimeout(timeoutTimer);
-    options.onFailure();
+    onStopped();
   }
+
+  const fail = () => stop(options.onFailure);
 
   function render() {
     const container = options.container();
@@ -136,7 +140,7 @@ export function mountQueueJoinTurnstile(options: QueueTurnstileOptions): () => v
           window.clearTimeout(timeoutTimer);
           options.onToken(token);
         },
-        "expired-callback": fail,
+        "expired-callback": () => stop(options.onExpired),
         "error-callback": fail
       });
       window.clearInterval(pollTimer);
@@ -147,19 +151,18 @@ export function mountQueueJoinTurnstile(options: QueueTurnstileOptions): () => v
     }
   }
 
-  let createdScript: HTMLScriptElement | null = null;
-  if (!script && !window.turnstile) {
+  const createScript = !script && !window.turnstile;
+  if (createScript) {
     script = document.createElement("script");
     script.src = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
     script.async = true;
     script.defer = true;
-    createdScript = script;
   }
   script?.addEventListener("load", render);
   script?.addEventListener("error", fail);
   const pollTimer = window.setInterval(render, 250);
   timeoutTimer = window.setTimeout(fail, 15000);
-  if (createdScript) document.head.appendChild(createdScript);
+  if (createScript && script) document.head.appendChild(script);
   render();
 
   return () => {
@@ -176,7 +179,7 @@ export function mountQueueJoinTurnstile(options: QueueTurnstileOptions): () => v
 }
 
 // CUSTOMER JOIN PRESENTATION CONTRACT START
-export interface JoinQueuePresentationModel {tenantInfo:TenantSummary|null;locationName:string;queueSnapshot:QueueSnapshot|null;form:JoinQueueFormState;setForm:Dispatch<SetStateAction<JoinQueueFormState>>;error:string;submitting:boolean;otp:RequestJoinOtpResponse|null;otpCode:string;setOtpCode:(v:string)=>void;resendLabel:string;resendSecondsRemaining:number;requiresQueuePayment:boolean;canSkipOtp:boolean;queueIntakePaused:boolean;queueStateBadge:ReturnType<typeof getQueueStateSummary>;queueJoinUnavailable:boolean;requiresEmail:boolean;requiresPhone:boolean;pageTitle:string;signedInCustomer:boolean;shouldUseTurnstile:boolean;turnstileReady:boolean;turnstileError:string;retryTurnstile:()=>void;turnstileContainerRef:RefObject<HTMLDivElement|null>;handleSubmit:(event:FormEvent<HTMLFormElement>)=>Promise<void>;handleVerifyOtp:(event?:FormEvent<HTMLFormElement>)=>Promise<void>;resendOtp:()=>Promise<void>;back:string;cancel:()=>void;maskedDeliveryTarget:string;}
+export interface JoinQueuePresentationModel {tenantInfo:TenantSummary|null;locationName:string;queueSnapshot:QueueSnapshot|null;form:JoinQueueFormState;setForm:Dispatch<SetStateAction<JoinQueueFormState>>;error:string;submissionError:string;submitting:boolean;otp:RequestJoinOtpResponse|null;otpCode:string;setOtpCode:(v:string)=>void;resendLabel:string;resendSecondsRemaining:number;requiresQueuePayment:boolean;canSkipOtp:boolean;queueIntakePaused:boolean;queueStateBadge:ReturnType<typeof getQueueStateSummary>;queueJoinUnavailable:boolean;requiresEmail:boolean;requiresPhone:boolean;pageTitle:string;signedInCustomer:boolean;shouldUseTurnstile:boolean;turnstileReady:boolean;turnstileError:string;retryTurnstile:()=>void;turnstileContainerRef:RefObject<HTMLDivElement|null>;handleSubmit:(event:FormEvent<HTMLFormElement>)=>Promise<void>;handleVerifyOtp:(event?:FormEvent<HTMLFormElement>)=>Promise<void>;resendOtp:()=>Promise<void>;back:string;cancel:()=>void;maskedDeliveryTarget:string;}
 // CUSTOMER JOIN PRESENTATION CONTRACT END
 export default function JoinQueuePage({renderPresentation,onTicketIssued}:{renderPresentation?:(model:JoinQueuePresentationModel)=>ReactNode;onTicketIssued?:(path:string,state:unknown)=>void;}={}) {
   const { tenantSlug, locationSlug } = useParams<{ tenantSlug: string; locationSlug?: string }>();
@@ -185,6 +188,9 @@ export default function JoinQueuePage({renderPresentation,onTicketIssued}:{rende
   const { token, user } = useAuth();
   const turnstileContainerRef = useRef<HTMLDivElement | null>(null);
   const turnstileWidgetIdRef = useRef<string | null>(null);
+  const turnstileTokenRef = useRef("");
+  const acceptsTurnstileToken = useRef(false);
+  const joinRequestPending = useRef(false);
   const [tenantInfo, setTenantInfo] = useState<TenantSummary | null>(null);
   const [locationName, setLocationName] = useState("");
   const [queueSnapshot, setQueueSnapshot] = useState<QueueSnapshot | null>(null);
@@ -197,8 +203,8 @@ export default function JoinQueuePage({renderPresentation,onTicketIssued}:{rende
     notes: ""
   });
   const [error, setError] = useState("");
+  const [submissionError, setSubmissionError] = useState("");
   const [submitting, setSubmitting] = useState(false);
-  const [turnstileToken, setTurnstileToken] = useState("");
   const [turnstileReady, setTurnstileReady] = useState(false);
   const [turnstileError, setTurnstileError] = useState("");
   const [turnstileAttempt, setTurnstileAttempt] = useState(0);
@@ -430,8 +436,14 @@ export default function JoinQueuePage({renderPresentation,onTicketIssued}:{rende
     };
   }, [otp, resendSecondsRemaining]);
 
+  const invalidateTurnstile = useCallback(() => {
+    acceptsTurnstileToken.current = false;
+    turnstileTokenRef.current = "";
+    setTurnstileReady(false);
+  }, []);
+
   useEffect(() => {
-    setTurnstileToken("");
+    invalidateTurnstile();
     setTurnstileError("");
 
     if (!shouldUseTurnstile) {
@@ -439,149 +451,62 @@ export default function JoinQueuePage({renderPresentation,onTicketIssued}:{rende
       return undefined;
     }
 
-    setTurnstileReady(false);
+    acceptsTurnstileToken.current = true;
+    function handleChallengeFailure(message: string) {
+      if (!acceptsTurnstileToken.current) return;
+      invalidateTurnstile();
+      setTurnstileError(message);
+    }
     return mountQueueJoinTurnstile({
       siteKey: turnstileSiteKey,
       container: () => turnstileContainerRef.current,
       widgetId: turnstileWidgetIdRef,
       retry: turnstileAttempt > 0,
       onToken: (nextToken) => {
-        setTurnstileToken(nextToken);
+        if (!acceptsTurnstileToken.current || !nextToken) return;
+        turnstileTokenRef.current = nextToken;
         setTurnstileReady(true);
         setTurnstileError("");
       },
-      onFailure: () => {
-        setTurnstileToken("");
-        setTurnstileReady(false);
-        setTurnstileError("Security check could not finish. Retry it, or open this link in your browser.");
-      }
+      onExpired: () => handleChallengeFailure("The security check expired. Please retry it."),
+      onFailure: () => handleChallengeFailure("Security check could not finish. Retry it, or open this link in your browser.")
     });
-  }, [shouldUseTurnstile, turnstileSiteKey, turnstileAttempt]);
+  }, [invalidateTurnstile, shouldUseTurnstile, turnstileSiteKey, turnstileAttempt]);
 
   function retryTurnstile() {
+    invalidateTurnstile();
     setTurnstileError("");
     setTurnstileAttempt((attempt) => attempt + 1);
   }
 
-  function resetTurnstile() {
-    setTurnstileToken("");
-    setTurnstileReady(false);
-    setTurnstileError("");
-
-    if (turnstileWidgetIdRef.current && window.turnstile) {
-      window.turnstile.reset(turnstileWidgetIdRef.current);
-    } else {
-      retryTurnstile();
-    }
+  async function requestOtp(body: JoinQueueRequest) {
+    const data = await apiRequest<RequestJoinOtpResponse, JoinQueueRequest>(
+      `${publicApiBase}/join-otp`, { method: "POST", token, body }
+    );
+    setOtp(data);
+    setOtpCode("");
   }
 
-  function buildJoinRequest(): JoinQueueRequest {
-    return {
-      ...form,
-      joinChannel: joinSource,
-      turnstileToken: shouldUseTurnstile ? turnstileToken : undefined
-    };
-  }
+  async function submitDirectJoin(body: JoinQueueRequest) {
+    const data = await apiRequest<QueueJoinPaymentResponse, JoinQueueRequest>(
+      `${publicApiBase}/join`, { method: "POST", token, body }
+    );
 
-  async function requestOtp() {
-    setSubmitting(true);
-    setError("");
-
-    try {
-      if (queueJoinUnavailable) {
-        setError(queueClosedMessage);
-        setSubmitting(false);
-        return;
-      }
-
-      if (queueIntakePaused) {
-        setError(queuePauseMessage);
-        setSubmitting(false);
-        return;
-      }
-
-      if (shouldUseTurnstile && !turnstileToken) {
-        setError("Please complete the security check before joining.");
-        setSubmitting(false);
-        return;
-      }
-
-      const data = await apiRequest<RequestJoinOtpResponse, JoinQueueRequest>(
-        `${publicApiBase}/join-otp`,
-        {
-          method: "POST",
-          token,
-          body: buildJoinRequest()
-        }
-      );
-      setOtp(data);
-      setOtpCode("");
-    } catch (submitError) {
-      setError(getErrorMessage(submitError));
-      if (shouldUseTurnstile) {
-        resetTurnstile();
-      }
-    } finally {
-      setSubmitting(false);
-    }
-  }
-
-  async function submitDirectJoin() {
-    setSubmitting(true);
-    setError("");
-
-    try {
-      if (queueJoinUnavailable) {
-        setError(queueClosedMessage);
-        setSubmitting(false);
-        return;
-      }
-
-      if (queueIntakePaused) {
-        setError(queuePauseMessage);
-        setSubmitting(false);
-        return;
-      }
-
-      if (shouldUseTurnstile && !turnstileToken) {
-        setError("Please complete the security check before joining.");
-        setSubmitting(false);
-        return;
-      }
-
-      const data = await apiRequest<QueueJoinPaymentResponse, JoinQueueRequest>(
-        `${publicApiBase}/join`,
-        {
-          method: "POST",
-          token,
-          body: buildJoinRequest()
-        }
-      );
-
-      if (data.ticket?.lookupCode) {
-        saveJoinedQueueAccess(data.ticket.lookupCode, {
-          customerEmail: form.customerEmail,
-          customerPhone: form.customerPhone,
-          customerName: form.customerName
-        });
-        notifications.show({
-          color: "teal",
-          icon: <IconCheck size={18} />,
-          message: "Your ticket has been issued.",
-          title: "Joined queue"
-        });
-        const issuedPath = buildJoinedQueuePathWithTicket(tenantSlugValue, data.ticket.lookupCode, locationSlug);
-        if (onTicketIssued) onTicketIssued(issuedPath, joinedQueueNavigationState);
-        else navigate(issuedPath, { replace: true, state: joinedQueueNavigationState });
-        return;
-      }
-    } catch (submitError) {
-      setError(getErrorMessage(submitError));
-      if (shouldUseTurnstile) {
-        resetTurnstile();
-      }
-    } finally {
-      setSubmitting(false);
+    if (data.ticket?.lookupCode) {
+      saveJoinedQueueAccess(data.ticket.lookupCode, {
+        customerEmail: form.customerEmail,
+        customerPhone: form.customerPhone,
+        customerName: form.customerName
+      });
+      notifications.show({
+        color: "teal",
+        icon: <IconCheck size={18} />,
+        message: "Your ticket has been issued.",
+        title: "Joined queue"
+      });
+      const issuedPath = buildJoinedQueuePathWithTicket(tenantSlugValue, data.ticket.lookupCode, locationSlug);
+      if (onTicketIssued) onTicketIssued(issuedPath, joinedQueueNavigationState);
+      else navigate(issuedPath, { replace: true, state: joinedQueueNavigationState });
     }
   }
 
@@ -591,7 +516,7 @@ export default function JoinQueuePage({renderPresentation,onTicketIssued}:{rende
     }
 
     setSubmitting(true);
-    setError("");
+    setSubmissionError("");
 
     try {
       const data = await apiRequest<RequestJoinOtpResponse>(
@@ -603,7 +528,7 @@ export default function JoinQueuePage({renderPresentation,onTicketIssued}:{rende
       setOtp(data);
       setOtpCode("");
     } catch (submitError) {
-      setError(getErrorMessage(submitError));
+      setSubmissionError(getErrorMessage(submitError));
     } finally {
       setSubmitting(false);
     }
@@ -611,12 +536,38 @@ export default function JoinQueuePage({renderPresentation,onTicketIssued}:{rende
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (canSkipOtp) {
-      await submitDirectJoin();
+    if (submitting || joinRequestPending.current || otp) return;
+    if (queueJoinUnavailable || queueIntakePaused) {
+      setSubmissionError(queueJoinUnavailable ? queueClosedMessage : queuePauseMessage);
       return;
     }
 
-    await requestOtp();
+    const turnstileToken = shouldUseTurnstile ? turnstileTokenRef.current : undefined;
+    if (shouldUseTurnstile && !turnstileToken) {
+      setSubmissionError("Please complete the security check before joining.");
+      return;
+    }
+
+    const body: JoinQueueRequest = { ...form, joinChannel: joinSource, turnstileToken };
+    joinRequestPending.current = true;
+    if (shouldUseTurnstile) invalidateTurnstile();
+    setSubmitting(true);
+    setSubmissionError("");
+
+    try {
+      if (canSkipOtp) await submitDirectJoin(body);
+      else await requestOtp(body);
+    } catch (submitError) {
+      if (shouldUseTurnstile && submitError instanceof ApiError && submitError.status === 400 && submitError.message === securityCheckRejected) {
+        setTurnstileError(securityCheckRejected);
+      } else {
+        setSubmissionError(getErrorMessage(submitError));
+        if (shouldUseTurnstile) retryTurnstile();
+      }
+    } finally {
+      joinRequestPending.current = false;
+      setSubmitting(false);
+    }
   }
 
   const handleVerifyOtp = useCallback(async (event?: FormEvent<HTMLFormElement>) => {
@@ -627,7 +578,7 @@ export default function JoinQueuePage({renderPresentation,onTicketIssued}:{rende
     }
 
     setSubmitting(true);
-    setError("");
+    setSubmissionError("");
 
     try {
       const data = await apiRequest<QueueJoinPaymentResponse, VerifyJoinOtpRequest>(
@@ -677,17 +628,17 @@ export default function JoinQueuePage({renderPresentation,onTicketIssued}:{rende
         title: "Join request submitted"
       });
     } catch (submitError) {
-      setError(getErrorMessage(submitError));
+      setSubmissionError(getErrorMessage(submitError));
     } finally {
       setSubmitting(false);
     }
   }, [form.customerEmail, form.customerName, form.customerPhone, joinedQueueNavigationState, locationSlug, navigate, onTicketIssued, otp, otpCode, publicApiBase, tenantSlugValue, submitting, queueJoinUnavailable]);
 
 
-  if(renderPresentation)return renderPresentation({tenantInfo,locationName,queueSnapshot,form,setForm,error,submitting,otp,otpCode,setOtpCode,resendLabel,resendSecondsRemaining,requiresQueuePayment,canSkipOtp,queueIntakePaused,queueStateBadge,queueJoinUnavailable,requiresEmail,requiresPhone,pageTitle,signedInCustomer,shouldUseTurnstile,turnstileReady,turnstileError,retryTurnstile,turnstileContainerRef,handleSubmit,handleVerifyOtp,resendOtp,back:`/vendors/${tenantSlugValue}`,cancel:()=>navigate("/"),maskedDeliveryTarget:otp?maskDeliveryTarget(otp.deliveryChannel,otp.deliveryTarget):""});
+  if(renderPresentation)return renderPresentation({tenantInfo,locationName,queueSnapshot,form,setForm,error,submissionError,submitting,otp,otpCode,setOtpCode,resendLabel,resendSecondsRemaining,requiresQueuePayment,canSkipOtp,queueIntakePaused,queueStateBadge,queueJoinUnavailable,requiresEmail,requiresPhone,pageTitle,signedInCustomer,shouldUseTurnstile,turnstileReady,turnstileError,retryTurnstile,turnstileContainerRef,handleSubmit,handleVerifyOtp,resendOtp,back:`/vendors/${tenantSlugValue}`,cancel:()=>navigate("/"),maskedDeliveryTarget:otp?maskDeliveryTarget(otp.deliveryChannel,otp.deliveryTarget):""});
 
   let legacySecurityFeedback: ReactNode = null;
-  if (shouldUseTurnstile && !turnstileReady && !queueJoinUnavailable) {
+  if (shouldUseTurnstile && !turnstileReady && !queueJoinUnavailable && !submitting) {
     if (turnstileError) {
       legacySecurityFeedback = <Alert color="red"><Stack gap="xs"><Text>{turnstileError}</Text><Button type="button" variant="outline" onClick={retryTurnstile}>Retry security check</Button></Stack></Alert>;
     } else {
@@ -811,7 +762,7 @@ export default function JoinQueuePage({renderPresentation,onTicketIssued}:{rende
                     verificationKey={otp.otpId}
                     disabled={submitting || queueJoinUnavailable}
                   />
-                  {error ? <Alert color="red">{error}</Alert> : null}
+                  {submissionError || error ? <Alert color="red">{submissionError || error}</Alert> : null}
                   <Button
                     className="vendor-theme-button join-queue-primary-action"
                     color="dark"
@@ -891,7 +842,7 @@ export default function JoinQueuePage({renderPresentation,onTicketIssued}:{rende
                       {legacySecurityFeedback}
                     </Paper>
                   ) : null}
-                  {error ? <Alert color="red">{error}</Alert> : null}
+                  {submissionError || error ? <Alert color="red">{submissionError || error}</Alert> : null}
                   <Button
                     className="vendor-theme-button customer-primary-action join-queue-primary-action"
                     color="dark"

@@ -49,6 +49,7 @@ function browserHarness(existingScript = false) {
 function setup(harness, overrides = {}) {
   const tokens = [];
   let failures = 0;
+  let expirations = 0;
   const widgetId = { current: null };
   const cleanup = mountQueueJoinTurnstile({
     siteKey: 'test-site-key',
@@ -56,10 +57,11 @@ function setup(harness, overrides = {}) {
     widgetId,
     retry: false,
     onToken: (token) => tokens.push(token),
+    onExpired: () => { expirations += 1; },
     onFailure: () => { failures += 1; },
     ...overrides,
   });
-  return { cleanup, widgetId, tokens, get failures() { return failures; } };
+  return { cleanup, widgetId, tokens, get failures() { return failures; }, get expirations() { return expirations; } };
 }
 
 test('late Turnstile API on an already-loaded script still renders and accepts its token', () => {
@@ -145,6 +147,32 @@ test('a widget that never completes times out and ignores a late token', () => {
   } finally { harness.restore(); }
 });
 
+test('an expired challenge ignores late tokens and a new widget can verify', () => {
+  const harness = browserHarness();
+  try {
+    const widgets = [];
+    harness.browser.turnstile = {
+      render(_container, options) { widgets.push(options); return `widget-${widgets.length}`; },
+      remove() {},
+    };
+    const first = setup(harness);
+    widgets[0].callback('first-token');
+    widgets[0]['expired-callback']();
+    widgets[0].callback('late-token');
+    assert.deepEqual(first.tokens, ['first-token']);
+    assert.equal(first.expirations, 1);
+    assert.equal(first.failures, 0);
+    first.cleanup();
+
+    const second = setup(harness, { retry: true });
+    widgets[0].callback('removed-widget-token');
+    widgets[1].callback('fresh-token');
+    assert.deepEqual(first.tokens, ['first-token']);
+    assert.deepEqual(second.tokens, ['fresh-token']);
+    second.cleanup();
+  } finally { harness.restore(); }
+});
+
 test('QR security and queue gates still prevent form submission while blocked', () => {
   const join = fs.readFileSync(path.join(__dirname, '../src/pages/JoinQueuePage.tsx'), 'utf8');
   const drawer = fs.readFileSync(path.join(__dirname, '../src/customer/pages/CustomerQueueJoinPage.tsx'), 'utf8');
@@ -152,4 +180,5 @@ test('QR security and queue gates still prevent form submission while blocked', 
   assert.match(join, /if \(shouldUseTurnstile && !turnstileToken\)/);
   assert.match(drawer, /m\.queueJoinUnavailable \|\| \(m\.shouldUseTurnstile && !m\.turnstileReady\)/);
   assert.match(drawer, /m\.turnstileError[\s\S]*Retry security check/);
+  assert.match(drawer, /m\.submissionError && !issued/);
 });
