@@ -38,6 +38,9 @@ async function buildFrontendSurface(output, root, deploymentSha, surface) {
       NODE_OPTIONS: process.env.NODE_OPTIONS || "--max-old-space-size=4096",
       VITE_PUBLIC_UNIVERSAL_AUTH: "1",
       VITE_APP_SURFACE: surface,
+      ...(surface === "customer" && {
+        VITE_TURNSTILE_SITE_KEY: (process.env.TURNSTILE_SITE_KEY || process.env.VITE_TURNSTILE_SITE_KEY || "").trim()
+      }),
       VITE_LOCAL_SURFACES: "0",
       VITE_API_URL: API_ORIGIN,
       VITE_DEPLOY_SHA: deploymentSha
