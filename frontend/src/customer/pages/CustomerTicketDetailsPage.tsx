@@ -68,7 +68,7 @@ function formatRecordedDuration(start: DateInput, end: DateInput): string {
   return minutes ? `${hoursLabel} ${minutesLabel}` : hoursLabel;
 }
 
-function ticketRows(model: TicketModel, snapshot: TicketSnapshot, ticket: FocusTicket, served: boolean, displayWait: number | null | undefined): [string, string][] {
+function ticketRows(model: TicketModel, ticket: FocusTicket, status: TicketStatus, served: boolean, displayWait: number | null | undefined): [string, string][] {
   const joined = formatBookingScheduleDateTime(ticket?.joinedAt) || "Not available";
   if (ticket?.status === "served") {
     return [
@@ -81,14 +81,17 @@ function ticketRows(model: TicketModel, snapshot: TicketSnapshot, ticket: FocusT
   let position = "Not available";
   if (served) position = "--";
   else if (ticket?.position != null) position = `#${ticket.position}`;
-  let queueLength = "Not available";
-  if (served) queueLength = "--";
-  else if (snapshot.stats.waitingCount != null) queueLength = `${snapshot.stats.waitingCount} waiting`;
+  const waitingPosition = ticket?.position;
+  let peopleAhead = "Not available";
+  if (served) peopleAhead = "--";
+  else if (status.key === "waiting" && typeof waitingPosition === "number" && Number.isSafeInteger(waitingPosition) && waitingPosition > 0) {
+    peopleAhead = String(waitingPosition - 1);
+  }
   return [
     ["Joined", joined],
     ["Position", position],
     ["Estimated wait", displayWait != null ? `${displayWait} min` : "Not available"],
-    ["Queue length", queueLength],
+    ["People ahead", peopleAhead],
     ["Location", model.locationName],
   ];
 }
@@ -109,7 +112,7 @@ function TicketPassCard({ model: m, snapshot: s, ticket: t, status, onContact }:
   const completed = t?.status === "served" || t?.serviceOutcome === "completed";
   const liveWait = t?.status === "pending_carry_over" || skipped ? null : t?.estimatedWaitMinutes;
   const displayWait = served ? null : liveWait;
-  const rows = ticketRows(m, s, t, served, displayWait);
+  const rows = ticketRows(m, t, status, served, displayWait);
   const theme = resolveCustomerBusinessMedia(
     s?.publicBoardTheme?.theme,
     s?.businessProfileTheme?.theme,
@@ -124,7 +127,7 @@ function TicketPassCard({ model: m, snapshot: s, ticket: t, status, onContact }:
     <div className="booking-detail-seam ticket-native-seam" aria-hidden="true"/>
     <section className="ticket-native-body" data-completed={t?.status === "served" || undefined}>
       {t?.status === "served" ? <img className="ticket-served-watermark" src={servedWatermark} alt="" aria-hidden="true" /> : null}
-      <dl className="ticket-native-fields">{rows.map(([label,value]) => <div key={label}><dt>{label}</dt><dd className={served && (label === "Position" || label === "Queue length") ? "customer-ticket-muted-value" : undefined}>{value}</dd></div>)}
+      <dl className="ticket-native-fields">{rows.map(([label,value]) => <div key={label}><dt>{label}</dt><dd className={served && (label === "Position" || label === "People ahead") ? "customer-ticket-muted-value" : undefined}>{value}</dd></div>)}
       {m.linkedBookingReference ? <div><dt>Booking reference</dt><dd>{m.customerAuthenticated && t?.linkedBookingId ? <Link to={`/account/bookings/${encodeURIComponent(t.linkedBookingId)}`}>{m.linkedBookingReference}</Link> : m.linkedBookingReference}</dd></div> : null}</dl>
       {!completed && !skipped ? <TicketQueueStatus snapshot={s} displayWait={displayWait} /> : null}
     </section>

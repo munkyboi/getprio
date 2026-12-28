@@ -20,10 +20,11 @@ function render(ticket, {
   linkedBookingReference = null,
   queueState = { label: 'Open', message: '' },
   emailDeliveryFallback = false,
+  waitingCount = 2,
 } = {}) {
   const snapshot = {
     focusTicket: ticket && { id: 'ticket-1', ticketNumber: 'A1', customerName: 'A Customer', lookupCode: 'LOOKUP', ...ticket },
-    stats: { waitingCount: 2 },
+    stats: { waitingCount },
     tenant: { name: 'A Vendor' },
     location: { name: 'Main location' },
   };
@@ -122,6 +123,31 @@ function ticketDetails(html) {
     ([, label, value]) => [label, value]);
 }
 
+test('people ahead excludes the current ticket and waiting now stays an aggregate', () => {
+  for (const [position, peopleAhead] of [[4, '3'], [1, '0']]) {
+    const html = render({ status: 'waiting', position }, { waitingCount: 4 });
+    const details = Object.fromEntries(ticketDetails(html));
+    assert.equal(details.Position, `#${position}`);
+    assert.equal(details['People ahead'], peopleAhead);
+    assert.match(html, /<dt>Waiting now<\/dt><dd>4<\/dd>/);
+  }
+});
+
+test('people ahead is unavailable without a valid active waiting position', () => {
+  for (const position of [undefined, null, 0, -1, 1.5, '4', Number.MAX_SAFE_INTEGER + 1]) {
+    const html = render({ status: 'waiting', position });
+    assert.equal(Object.fromEntries(ticketDetails(html))['People ahead'], 'Not available');
+  }
+  for (const ticket of [
+    { status: 'called', position: 4 },
+    { status: 'waiting', position: 4, serviceStartedAt: '2026-12-28T04:02:00Z' },
+    { status: 'pending_carry_over', position: 4 },
+  ]) {
+    assert.equal(Object.fromEntries(ticketDetails(render(ticket)))['People ahead'], 'Not available');
+  }
+  assert.match(render({ status: 'skipped', position: 4 }), /<dt>People ahead<\/dt><dd class="customer-ticket-muted-value">--<\/dd>/);
+});
+
 test('served details report actual waiting and service time in order', () => {
   const joinedAt = '2026-12-28T02:36:00Z';
   const serviceStartedAt = '2026-12-28T04:00:00Z';
@@ -159,7 +185,7 @@ test('served details handle old and invalid timing without inventing durations',
 test('a completed outcome on a called ticket keeps the existing queue details', () => {
   const html = render({ status: 'called', serviceOutcome: 'completed' });
   assert.deepEqual(ticketDetails(html).map(([label]) => label), [
-    'Joined', 'Position', 'Estimated wait', 'Queue length', 'Location',
+    'Joined', 'Position', 'Estimated wait', 'People ahead', 'Location',
   ]);
   assert.doesNotMatch(html, /class="ticket-served-watermark"/);
 });
