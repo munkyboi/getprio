@@ -38,7 +38,7 @@ function discoverySnapshot(snapshot, location) {
   }
   return metadata;
 }
-function trackingSnapshot(snapshot) {
-  return { ...queueMetadata(snapshot), focusTicket: snapshot.focusTicket };
+function trackingSnapshot(snapshot, location) {
+  return { ...discoverySnapshot(snapshot, location), focusTicket: snapshot.focusTicket };
 }
 module.exports = { displayTicket, queueMetadata, boardSnapshot, discoverySnapshot, trackingSnapshot };

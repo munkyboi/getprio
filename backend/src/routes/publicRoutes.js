@@ -566,6 +566,20 @@ async function readCurrentQueueScope(tenant, location) {
   return { currentTenant, currentLocation };
 }
 
+async function formatTrackingReadSnapshot(snapshot, ticket, tenantId, locationId = ticket.locationId) {
+  const ticketSnapshot = await queueJourneyProjection.attach(snapshot, ticket);
+  if (!snapshot.stats?.currentTicketNumber || !locationId
+    || String(ticket.tenantId) !== String(tenantId)
+    || String(ticket.locationId) !== String(locationId)
+    || String(snapshot.focusTicket?.id) !== String(ticket._id)
+    || snapshot.location?.id !== String(locationId)) {
+    return trackingSnapshot(ticketSnapshot);
+  }
+
+  const location = await storeLocationRepository.findLocationById(locationId);
+  return trackingSnapshot(ticketSnapshot, String(location?.tenantId) === String(tenantId) ? location : null);
+}
+
 router.get(
   ["/tenant/:tenantSlug/queue", "/tenant/:tenantSlug/location/:locationSlug/queue"],
   queueTicketReadLimiter,
@@ -601,7 +615,13 @@ router.get(
     }
 
     if (lookupCode) {
-      res.json(await queueJourneyProjection.attach(withoutStaffServiceTiming(snapshot), authorizedJourneyTicket));
+      res.setHeader("Cache-Control", "no-store");
+      res.json(await formatTrackingReadSnapshot(
+        snapshot,
+        authorizedJourneyTicket,
+        tenant._id,
+        req.params.locationSlug ? location._id : undefined
+      ));
       return;
     }
 
@@ -1039,12 +1059,11 @@ router.get(
         let payload;
         if (lookupCode) {
           const { currentTenant, currentLocation } = await readCurrentQueueScope(tenant, location);
-          payload = await queueJourneyProjection.attach(
-            withoutStaffServiceTiming(await getQueueSnapshot(currentTenant, {
-              lookupCode,
-              location: currentLocation
-            })),
-            await readAuthorizedTicket()
+          payload = await formatTrackingReadSnapshot(
+            await getQueueSnapshot(currentTenant, { lookupCode, location: currentLocation }),
+            await readAuthorizedTicket(),
+            currentTenant._id,
+            currentLocation._id
           );
         } else {
           const snapshot = await getQueueSnapshot(tenant, { location });

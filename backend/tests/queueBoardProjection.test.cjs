@@ -47,6 +47,19 @@ test("public discovery exposes only the display number for an active public-boar
   }
 });
 
+test("authorized tracking can expose the public display number alongside only its own ticket", () => {
+  const location = { _id: "location-1", isActive: true, queueBoardPublic: true };
+  const authorized = trackingSnapshot(snapshot, location);
+  assert.deepEqual(authorized, {
+    ...discoverySnapshot(snapshot, location),
+    focusTicket: snapshot.focusTicket
+  });
+  assert.equal(authorized.stats.currentTicketNumber, "P001");
+  assert.doesNotMatch(JSON.stringify(authorized), /SECRET|OTHER|Other Customer|P002|private-board-url|currentTicketId/);
+  assert.equal(trackingSnapshot(snapshot).stats.currentTicketNumber, null);
+  assert.equal(trackingSnapshot(snapshot, { ...location, queueBoardPublic: false }).stats.currentTicketNumber, null);
+});
+
 test("public projections retain the non-sensitive email quota policy", () => {
   for (const project of [queueMetadata, boardSnapshot, trackingSnapshot]) {
     assert.equal(project(snapshot).emailQuotaPolicy, "unmetered");
