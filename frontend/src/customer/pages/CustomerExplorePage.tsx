@@ -16,7 +16,7 @@ import {
 import type { PublicVendorListResponse, PublicVendorProfile } from "@shared";
 import { apiRequest } from "../../api/client";
 import { getErrorMessage } from "../../utils/errors";
-import { getVendorLogoBackgroundColor, resolveVendorProfileMedia } from "../../utils/vendorTheme";
+import { getVendorLogoBackgroundColor, resolveCustomerBusinessMedia } from "../../utils/vendorTheme";
 import {
   Alert,
   AlertDescription,
@@ -70,13 +70,13 @@ function VendorCard({ vendor }: { vendor: PublicVendorProfile }) {
       ),
     staleTime: 60000,
   });
-  const media = resolveVendorProfileMedia(
+  const media = resolveCustomerBusinessMedia(
     vendor.publicBoardTheme?.theme,
     vendor.businessProfileTheme?.theme,
   );
   const cover = media?.backgroundImageUrl || "";
   const logo = media?.logoUrl || vendor.imageUrl || "/logo.svg";
-  const [failedCover, setFailedCover] = useState(false);
+  const [failedCover, setFailedCover] = useState("");
   const [failedLogo, setFailedLogo] = useState("");
   const location = [
     vendor.location.name,
@@ -88,12 +88,13 @@ function VendorCard({ vendor }: { vendor: PublicVendorProfile }) {
   return (
     <Card className="customer-directory-card">
         <div className="customer-directory-cover">
-          {cover && !failedCover ? (
+          {cover && failedCover !== cover ? (
             <img
               src={cover}
+              style={{ objectFit: media?.backgroundImageFit }}
               alt=""
               loading="lazy"
-              onError={() => setFailedCover(true)}
+              onError={() => setFailedCover(cover)}
             />
           ) : (
             <img

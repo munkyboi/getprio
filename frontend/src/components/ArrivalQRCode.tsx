@@ -1,16 +1,16 @@
 import { useEffect, useState } from "react";
 import QRCodeStyling from "qr-code-styling";
+import { squareQrAppearance } from "../../../shared/qrAppearance";
 
 export default function ArrivalQRCode({ value }: Readonly<{ value: string }>) {
   const [image, setImage] = useState<{ value: string; url: string } | null>(null);
   useEffect(() => {
     let active = true;
     let url: string | undefined;
+    const size = 688;
     const qr = new QRCodeStyling({
-      type: "canvas", width: 688, height: 688, margin: 40, data: value,
-      qrOptions: { errorCorrectionLevel: "M" },
-      dotsOptions: { color: "#000000", type: "square" },
-      backgroundOptions: { color: "#ffffff" }
+      type: "canvas", width: size, height: size, data: value,
+      ...squareQrAppearance(size),
     });
     void qr.getRawData("png").then((blob) => {
       if (!active || !(blob instanceof Blob)) return;

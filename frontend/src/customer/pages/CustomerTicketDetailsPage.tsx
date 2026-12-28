@@ -24,7 +24,7 @@ import {
   StatusBadge,
 } from "../components/account/CustomerPage";
 import { BusinessMedia } from "../components/details/BusinessMedia";
-import { resolveVendorProfileMedia } from "../../utils/vendorTheme";
+import { resolveCustomerBusinessMedia } from "../../utils/vendorTheme";
 import { ControlledDrawer } from "../components/details/ControlledDrawer";
 
 type TicketModel = JoinedQueuePresentationModel;
@@ -84,7 +84,7 @@ function TicketPassCard({ model: m, snapshot: s, ticket: t, status, onContact }:
   const liveWait = t?.status === "pending_carry_over" || skipped ? null : t?.estimatedWaitMinutes;
   const displayWait = served ? null : liveWait;
   const rows = ticketRows(m, s, t, served, displayWait);
-  const theme = resolveVendorProfileMedia(
+  const theme = resolveCustomerBusinessMedia(
     s?.publicBoardTheme?.theme,
     s?.businessProfileTheme?.theme,
   );
@@ -96,7 +96,9 @@ function TicketPassCard({ model: m, snapshot: s, ticket: t, status, onContact }:
       <CardContent data-slot="card-content"><div className="ticket-native-person"><div><span>Ticket number</span><strong className="ticket-number">{t?.ticketNumber || "Not available"}</strong></div><Separator orientation="vertical" data-slot="separator"/><div><span>Customer</span><strong>{t?.customerDisplayName || t?.customerName || "Not available"}</strong></div></div></CardContent>
     </div>
     <div className="booking-detail-seam ticket-native-seam" aria-hidden="true"/>
-    <section className="ticket-native-body"><dl className="ticket-native-fields">{rows.map(([label,value]) => <div key={label}><dt>{label}</dt><dd className={served && (label === "Position" || label === "Queue length") ? "customer-ticket-muted-value" : undefined}>{value}</dd></div>)}
+    <section className="ticket-native-body" data-completed={t?.status === "served" || undefined}>
+      {t?.status === "served" ? <img className="ticket-served-watermark" src="/illustrations/generated/ticket-served-stamp.png" alt="" aria-hidden="true" /> : null}
+      <dl className="ticket-native-fields">{rows.map(([label,value]) => <div key={label}><dt>{label}</dt><dd className={served && (label === "Position" || label === "Queue length") ? "customer-ticket-muted-value" : undefined}>{value}</dd></div>)}
       {m.linkedBookingReference ? <div><dt>Booking reference</dt><dd>{m.customerAuthenticated && t?.linkedBookingId ? <Link to={`/account/bookings/${encodeURIComponent(t.linkedBookingId)}`}>{m.linkedBookingReference}</Link> : m.linkedBookingReference}</dd></div> : null}</dl>
       {!completed && !skipped ? <TicketQueueStatus snapshot={s} displayWait={displayWait} /> : null}
     </section>

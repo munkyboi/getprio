@@ -5,7 +5,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const React = require("react");
 const { renderToStaticMarkup } = require("react-dom/server");
-const { buildVendorThemeStyle, getVendorLogoBackgroundColor, resolveVendorProfileMedia } = require("../src/utils/vendorTheme.ts");
+const { buildVendorThemeStyle, getVendorLogoBackgroundColor, resolveCustomerBusinessMedia, resolveVendorProfileMedia } = require("../src/utils/vendorTheme.ts");
 const { BusinessMedia } = require("../src/customer/components/details/BusinessMedia.tsx");
 
 const ticketPage = fs.readFileSync(
@@ -14,7 +14,7 @@ const ticketPage = fs.readFileSync(
 );
 
 test("ticket uses the same media resolver as vendor details and queue join", () => {
-  const expectedSelection = /resolveVendorProfileMedia\(\s*s\?\.publicBoardTheme\?\.theme,\s*s\?\.businessProfileTheme\?\.theme,\s*\)/;
+  const expectedSelection = /resolveCustomerBusinessMedia\(\s*s\?\.publicBoardTheme\?\.theme,\s*s\?\.businessProfileTheme\?\.theme,\s*\)/;
   assert.match(ticketPage, expectedSelection);
 
   for (const page of [
@@ -22,10 +22,24 @@ test("ticket uses the same media resolver as vendor details and queue join", () 
     "CustomerQueueJoinPage.tsx",
   ]) {
     const source = fs.readFileSync(path.resolve(__dirname, "../src/customer/pages", page), "utf8");
-    assert.match(source, /resolveVendorProfileMedia\(/);
+    assert.match(source, /resolveCustomerBusinessMedia\(/);
     assert.match(source, /publicBoardTheme\?\.theme/);
     assert.match(source, /businessProfileTheme\?\.theme/);
   }
+});
+
+test("Customer displays use the business cover and its fit with a legacy location fallback", () => {
+  const business = { logoUrl: "/business-logo.png", logoFit: "cover", backgroundImageUrl: "/business-cover.png", backgroundImageFit: "contain" };
+  const location = { logoUrl: "/location-logo.png", logoFit: "contain", backgroundImageUrl: "/location-cover.png", backgroundImageFit: "cover" };
+  const selected = resolveCustomerBusinessMedia(location, business);
+  assert.deepEqual(selected, { ...business, logoBackgroundColor: "" });
+  assert.deepEqual(resolveCustomerBusinessMedia(location, { ...business, backgroundImageUrl: "" }), {
+    ...location, logoUrl: business.logoUrl, logoFit: business.logoFit, logoBackgroundColor: "",
+  });
+  assert.equal(resolveCustomerBusinessMedia(null, null), null);
+  const markup = renderToStaticMarkup(React.createElement(BusinessMedia, { theme: selected, name: "Test vendor" }));
+  assert.match(markup, /src="\/business-cover.png" style="object-fit:contain"/);
+  assert.doesNotMatch(markup, /location-cover/);
 });
 
 test("business default logo and its fit win while location cover remains selected", () => {

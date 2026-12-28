@@ -3727,6 +3727,21 @@ html[data-customer-theme="dark"] .customer-empty-light {
 .customer-mobile-web .ticket-native-person .ticket-number{font:700 28px/1.25 var(--font-display);color:var(--foreground)}
 .customer-mobile-web .ticket-native-person>[data-slot=separator]{height:auto;width:1px;align-self:stretch}
 .customer-mobile-web .ticket-native-body{padding:0 20px 20px;border-bottom:1px solid var(--border);border-radius:0 0 24px 24px}
+.customer-mobile-web .ticket-native-body[data-completed=true] {
+  position: relative;
+  isolation: isolate;
+}
+.customer-mobile-web .ticket-served-watermark {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  object-position: bottom right;
+  opacity: .1;
+  pointer-events: none;
+}
 .customer-mobile-web .ticket-native-fields{margin:0}
 .customer-mobile-web .ticket-native-fields>div{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;padding-block:7px;align-items:start}
 .customer-mobile-web .ticket-native-fields dt{color:var(--muted-foreground);font-size:14px}

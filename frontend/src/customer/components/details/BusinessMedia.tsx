@@ -26,6 +26,7 @@ export function BusinessMedia({
           cover === fallback || failedCover === cover ? "is-default" : ""
         }
         src={failedCover === cover ? fallback : cover}
+        style={cover !== fallback && failedCover !== cover ? { objectFit: theme?.backgroundImageFit } : undefined}
         alt=""
         onError={() => setFailedCover(cover)}
       /></div>

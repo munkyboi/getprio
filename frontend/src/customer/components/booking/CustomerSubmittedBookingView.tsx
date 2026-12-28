@@ -9,7 +9,7 @@ import { useAuth } from "../../../context/AuthContext";
 import { showCustomerError } from "../../../utils/customerNotifications";
 import { ControlledDrawer } from "../details/ControlledDrawer";
 import { ResponsiveDrawer } from "../vendor/ResponsiveDrawer";
-import { resolveVendorProfileMedia } from "../../../utils/vendorTheme";
+import { resolveCustomerBusinessMedia } from "../../../utils/vendorTheme";
 import { Link } from "react-router-dom";
 import { Info as IconInfoCircle, RefreshCw as IconRefresh } from "lucide-react";
 import type { BookingRequestPresentationModel } from "../../../pages/BookingRequestPage";
@@ -186,7 +186,7 @@ export function CustomerSubmittedBookingView({
         setContactResolved(generation);
         if (vendor?.slug !== tenantSlug) return;
         const location = vendor.locations.find(item => item.slug === locationSlug);
-        setBranding({ bookingId, tenantSlug, locationSlug, generation, theme: resolveVendorProfileMedia(vendor.publicBoardTheme?.theme, vendor.businessProfileTheme?.theme), contactEmail: location?.contactEmail, contactPhone: location?.contactPhone });
+        setBranding({ bookingId, tenantSlug, locationSlug, generation, theme: resolveCustomerBusinessMedia(vendor.publicBoardTheme?.theme, vendor.businessProfileTheme?.theme), contactEmail: location?.contactEmail, contactPhone: location?.contactPhone });
       }
     })
       .catch(() => { if (!controller.signal.aborted && identityRef.current.generation === generation) setContactResolved(generation); });

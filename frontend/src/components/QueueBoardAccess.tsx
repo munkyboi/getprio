@@ -83,6 +83,7 @@ export function QueueBoardScanner(
   scope: Scope & {
     onBusyChange?: (busy: boolean) => void;
     onDiscard?: () => void;
+    onApproved?: () => void;
   },
 ) {
   const [input, setInput] = useState(
@@ -175,6 +176,7 @@ export function QueueBoardScanner(
       setDisplayName("");
       setOpened(false);
       setCamera(false);
+      scope.onApproved?.();
       const url = new URL(window.location.href);
       url.searchParams.delete("boardPairing");
       window.history.replaceState(null, "", url);
@@ -349,7 +351,8 @@ export function QueueBoardSettings({
   locationSlug,
   onChanged,
   onBusyChange,
-}: Scope & { onChanged?: () => void; onBusyChange?: (busy: boolean) => void }) {
+  refreshKey = 0,
+}: Scope & { onChanged?: () => void; onBusyChange?: (busy: boolean) => void; refreshKey?: number }) {
   const scope = { token, tenantSlug, locationSlug };
   const [settings, setSettings] = useState<Settings | null>(null);
   const [error, setError] = useState("");
@@ -382,7 +385,7 @@ export function QueueBoardSettings({
         if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
-  }, [token, tenantSlug, locationSlug, retry]);
+  }, [token, tenantSlug, locationSlug, retry, refreshKey]);
   const requestChange = (change: BoardChange) => {
     if (busy) return;
     setError("");
