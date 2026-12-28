@@ -26,6 +26,7 @@ import {
 import { BusinessMedia } from "../components/details/BusinessMedia";
 import { resolveCustomerBusinessMedia } from "../../utils/vendorTheme";
 import { ControlledDrawer } from "../components/details/ControlledDrawer";
+import servedWatermark from "../assets/ticket-served-stamp.png";
 
 type TicketModel = JoinedQueuePresentationModel;
 type TicketSnapshot = NonNullable<TicketModel["snapshot"]>;
@@ -97,7 +98,7 @@ function TicketPassCard({ model: m, snapshot: s, ticket: t, status, onContact }:
     </div>
     <div className="booking-detail-seam ticket-native-seam" aria-hidden="true"/>
     <section className="ticket-native-body" data-completed={t?.status === "served" || undefined}>
-      {t?.status === "served" ? <img className="ticket-served-watermark" src="/illustrations/generated/ticket-served-stamp.png" alt="" aria-hidden="true" /> : null}
+      {t?.status === "served" ? <img className="ticket-served-watermark" src={servedWatermark} alt="" aria-hidden="true" /> : null}
       <dl className="ticket-native-fields">{rows.map(([label,value]) => <div key={label}><dt>{label}</dt><dd className={served && (label === "Position" || label === "Queue length") ? "customer-ticket-muted-value" : undefined}>{value}</dd></div>)}
       {m.linkedBookingReference ? <div><dt>Booking reference</dt><dd>{m.customerAuthenticated && t?.linkedBookingId ? <Link to={`/account/bookings/${encodeURIComponent(t.linkedBookingId)}`}>{m.linkedBookingReference}</Link> : m.linkedBookingReference}</dd></div> : null}</dl>
       {!completed && !skipped ? <TicketQueueStatus snapshot={s} displayWait={displayWait} /> : null}
