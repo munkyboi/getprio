@@ -89,9 +89,8 @@ function ticketRows(model: TicketModel, ticket: FocusTicket, served: boolean, {
   let position = "Not available";
   if (served) position = "--";
   else if (ticket?.position != null) position = `#${ticket.position}`;
-  let peopleAhead = "Not available";
-  if (served) peopleAhead = "--";
-  else if (waitingPosition !== null) peopleAhead = String(waitingPosition - 1);
+  const waitingCount = model.snapshot?.stats.waitingCount;
+  const waitingNow = waitingCount != null ? String(waitingCount) : "Not available";
   const rows: [string, string][] = [
     ["Joined", joined],
     ["Position", position],
@@ -104,12 +103,16 @@ function ticketRows(model: TicketModel, ticket: FocusTicket, served: boolean, {
       : "Not available";
     rows.push(["Estimated service time", serviceEstimate]);
   }
-  rows.push(["People ahead", peopleAhead], ["Location", model.locationName]);
+  rows.push(["Waiting now", served ? "--" : waitingNow], ["Location", model.locationName]);
   return rows;
 }
 
-function TicketQueueStatus({ snapshot, displayWait }: Readonly<{ snapshot: TicketSnapshot; displayWait: number | null | undefined }>) {
-  return <section className="ticket-native-status" aria-label="Current queue"><div><dl><div><dt>Estimated wait</dt><dd>{displayWait != null ? `${displayWait} min` : "Unavailable"}</dd></div><div><dt>Waiting now</dt><dd>{snapshot.stats.waitingCount ?? "Unavailable"}</dd></div></dl><p>Currently serving <strong>{snapshot.current?.ticketNumber || snapshot.stats.currentTicketNumber || "--"}</strong></p></div></section>;
+function TicketQueueStatus({ snapshot, displayWait, peopleAhead }: Readonly<{
+  snapshot: TicketSnapshot;
+  displayWait: number | null | undefined;
+  peopleAhead: number | null;
+}>) {
+  return <section className="ticket-native-status" aria-label="Current queue"><div><dl><div><dt>Estimated wait</dt><dd>{displayWait != null ? `${displayWait} min` : "Unavailable"}</dd></div><div><dt>People ahead</dt><dd>{peopleAhead ?? "Unavailable"}</dd></div></dl><p>Currently serving <strong>{snapshot.current?.ticketNumber || snapshot.stats.currentTicketNumber || "--"}</strong></p></div></section>;
 }
 
 function TicketPassCard({ model: m, snapshot: s, ticket: t, status, onContact }: Readonly<{
@@ -126,6 +129,7 @@ function TicketPassCard({ model: m, snapshot: s, ticket: t, status, onContact }:
   const waitingPosition = status.key === "waiting" && typeof position === "number" && Number.isSafeInteger(position) && position > 0
     ? position
     : null;
+  const peopleAhead = waitingPosition === null ? null : waitingPosition - 1;
   const showServiceEstimate = status.key === "waiting" && !t?.journey && (s.location?.queueType || "simple") === "simple";
   const hideWaitEstimate = served || t?.status === "pending_carry_over" || (showServiceEstimate && waitingPosition === null);
   const displayWait = hideWaitEstimate ? null : t?.estimatedWaitMinutes;
@@ -144,9 +148,9 @@ function TicketPassCard({ model: m, snapshot: s, ticket: t, status, onContact }:
     <div className="booking-detail-seam ticket-native-seam" aria-hidden="true"/>
     <section className="ticket-native-body" data-completed={t?.status === "served" || undefined}>
       {t?.status === "served" ? <img className="ticket-served-watermark" src={servedWatermark} alt="" aria-hidden="true" /> : null}
-      <dl className="ticket-native-fields">{rows.map(([label,value]) => <div key={label}><dt>{label}</dt><dd className={served && (label === "Position" || label === "People ahead") ? "customer-ticket-muted-value" : undefined}>{value}</dd></div>)}
+      <dl className="ticket-native-fields">{rows.map(([label,value]) => <div key={label}><dt>{label}</dt><dd className={served && (label === "Position" || label === "Waiting now") ? "customer-ticket-muted-value" : undefined}>{value}</dd></div>)}
       {m.linkedBookingReference ? <div><dt>Booking reference</dt><dd>{m.customerAuthenticated && t?.linkedBookingId ? <Link to={`/account/bookings/${encodeURIComponent(t.linkedBookingId)}`}>{m.linkedBookingReference}</Link> : m.linkedBookingReference}</dd></div> : null}</dl>
-      {!completed && !skipped ? <TicketQueueStatus snapshot={s} displayWait={displayWait} /> : null}
+      {!completed && !skipped ? <TicketQueueStatus snapshot={s} displayWait={displayWait} peopleAhead={peopleAhead} /> : null}
     </section>
   </Card>;
 }
