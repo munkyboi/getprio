@@ -124,29 +124,38 @@ function ticketDetails(html) {
     ([, label, value]) => [label, value]);
 }
 
-test('people ahead excludes the current ticket and waiting now stays an aggregate', () => {
-  for (const [position, peopleAhead] of [[4, '3'], [1, '0']]) {
-    const html = render({ status: 'waiting', position }, { waitingCount: 4 });
+test('ticket details show total waiting and the Current queue card shows people ahead', () => {
+  for (const [position, waitingCount, peopleAhead] of [[2, 2, 1], [2, 4, 1], [4, 4, 3], [1, 4, 'You&#x27;re next in line']]) {
+    const html = render({ status: 'waiting', position }, { waitingCount });
     const details = Object.fromEntries(ticketDetails(html));
     assert.equal(details.Position, `#${position}`);
-    assert.equal(details['People ahead'], peopleAhead);
-    assert.match(html, /<dt>Waiting now<\/dt><dd>4<\/dd>/);
+    assert.equal(details['Waiting now'], String(waitingCount));
+    assert.equal(Object.hasOwn(details, 'People ahead'), false);
+    const card = html.match(/<section class="ticket-native-status"[^>]*>([\s\S]*?)<\/section>/)?.[1];
+    assert.ok(card?.includes(`<dt>People ahead</dt><dd>${peopleAhead}</dd>`));
+    assert.doesNotMatch(card, /<dt>Waiting now<\/dt>/);
   }
 });
 
 test('people ahead is unavailable without a valid active waiting position', () => {
   for (const position of [undefined, null, 0, -1, 1.5, '4', Number.MAX_SAFE_INTEGER + 1]) {
     const html = render({ status: 'waiting', position });
-    assert.equal(Object.fromEntries(ticketDetails(html))['People ahead'], 'Not available');
+    assert.match(html, /<dt>People ahead<\/dt><dd>Unavailable<\/dd>/);
   }
   for (const ticket of [
-    { status: 'called', position: 4 },
-    { status: 'waiting', position: 4, serviceStartedAt: '2026-12-28T04:02:00Z' },
-    { status: 'pending_carry_over', position: 4 },
+    { status: 'called', position: 1 },
+    { status: 'waiting', position: 1, serviceStartedAt: '2026-12-28T04:02:00Z' },
+    { status: 'pending_carry_over', position: 1 },
   ]) {
-    assert.equal(Object.fromEntries(ticketDetails(render(ticket)))['People ahead'], 'Not available');
+    assert.match(render(ticket), /<dt>People ahead<\/dt><dd>Unavailable<\/dd>/);
   }
-  assert.match(render({ status: 'skipped', position: 4 }), /<dt>People ahead<\/dt><dd class="customer-ticket-muted-value">--<\/dd>/);
+  for (const [waitingCount, label] of [[null, 'Not available'], [0, '0']]) {
+    const html = render({ status: 'waiting', position: null }, { waitingCount });
+    assert.equal(Object.fromEntries(ticketDetails(html))['Waiting now'], label);
+  }
+  const skipped = render({ status: 'skipped', position: 4 });
+  assert.match(skipped, /<dt>Waiting now<\/dt><dd class="customer-ticket-muted-value">--<\/dd>/);
+  assert.doesNotMatch(skipped, /<dt>People ahead<\/dt>/);
 });
 
 test('simple waiting tickets display the wait and own service estimates separately', () => {
@@ -191,6 +200,7 @@ test('served details report actual waiting and service time in order', () => {
     ['Service time', '24 mins'],
   ]);
   assert.match(html, /class="ticket-served-watermark"/);
+  assert.doesNotMatch(html, /<dt>People ahead<\/dt>/);
 });
 
 test('served details handle old and invalid timing without inventing durations', () => {
@@ -215,7 +225,7 @@ test('served details handle old and invalid timing without inventing durations',
 test('a completed outcome on a called ticket keeps the existing queue details', () => {
   const html = render({ status: 'called', serviceOutcome: 'completed' });
   assert.deepEqual(ticketDetails(html).map(([label]) => label), [
-    'Joined', 'Position', 'Estimated wait', 'People ahead', 'Location',
+    'Joined', 'Position', 'Estimated wait', 'Waiting now', 'Location',
   ]);
   assert.doesNotMatch(html, /class="ticket-served-watermark"/);
 });

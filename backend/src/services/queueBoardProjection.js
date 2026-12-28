@@ -28,17 +28,35 @@ function boardSnapshot(snapshot) {
     counterDispatch: (snapshot.counterDispatch || []).map((lane) => ({ serviceCounterId: lane.serviceCounterId, counterSlug: lane.counterSlug, counterName: lane.counterName })),
     nextUp: (snapshot.nextUp || []).map(displayTicket) };
 }
-function discoverySnapshot(snapshot, location) {
-  const metadata = queueMetadata(snapshot);
+function currentDisplayNumber(snapshot, location) {
   const ticketNumber = snapshot.stats?.currentTicketNumber;
-  if (location?.isActive === true && location.queueBoardPublic === true
+  if (location?.isActive === true
     && location._id != null && snapshot.location?.id === String(location._id)
     && typeof ticketNumber === "string" && ticketNumber) {
-    metadata.stats.currentTicketNumber = ticketNumber;
+    return ticketNumber;
   }
+  return null;
+}
+function discoverySnapshot(snapshot, location) {
+  const metadata = queueMetadata(snapshot);
+  if (location?.queueBoardPublic === true) metadata.stats.currentTicketNumber = currentDisplayNumber(snapshot, location);
   return metadata;
 }
 function trackingSnapshot(snapshot, location) {
   return { ...discoverySnapshot(snapshot, location), focusTicket: snapshot.focusTicket };
 }
-module.exports = { displayTicket, queueMetadata, boardSnapshot, discoverySnapshot, trackingSnapshot };
+function ownedTicketTrackingSnapshot(snapshot, location, ticket, user) {
+  const tracking = trackingSnapshot(snapshot, location);
+  if (Array.isArray(user?.roles) && user.roles.includes("customer")
+    && user._id && ticket?.userId && String(ticket.userId) === String(user._id)
+    && (ticket.status === "waiting" || ticket.status === "called")
+    && !ticket.serviceEndedAt && !ticket.serviceOutcome && !ticket.terminalAt
+    && ticket._id != null && snapshot.focusTicket?.id === String(ticket._id)
+    && location?.tenantId != null && snapshot.tenant?.id === String(location.tenantId)
+    && String(ticket.tenantId) === String(location.tenantId)
+    && location._id != null && String(ticket.locationId) === String(location._id)) {
+    tracking.stats.currentTicketNumber = currentDisplayNumber(snapshot, location);
+  }
+  return tracking;
+}
+module.exports = { displayTicket, queueMetadata, boardSnapshot, discoverySnapshot, trackingSnapshot, ownedTicketTrackingSnapshot };

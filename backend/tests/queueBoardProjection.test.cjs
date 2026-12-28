@@ -1,7 +1,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { boardSnapshot, discoverySnapshot, trackingSnapshot, queueMetadata } = require("../src/services/queueBoardProjection");
-const snapshot = { emailQuotaPolicy: "unmetered", tenant: { name: "Vendor", monitorUrl: "private-board-url" }, location: { id: "location-1", name: "Location", monitorUrl: "private-board-url" },
+const { boardSnapshot, discoverySnapshot, trackingSnapshot, ownedTicketTrackingSnapshot, queueMetadata } = require("../src/services/queueBoardProjection");
+const snapshot = { emailQuotaPolicy: "unmetered", tenant: { id: "tenant-1", name: "Vendor", monitorUrl: "private-board-url" }, location: { id: "location-1", name: "Location", monitorUrl: "private-board-url" },
   stats: { waitingCount: 3, currentTicketNumber: "P001" }, current: { id: "1", ticketNumber: "P001", customerName: "Other Customer", lookupCode: "SECRET" },
   calledTickets: [{ id: "1", ticketNumber: "P001", customerPhone: "private", serviceCounterId: "2" }],
   nextUp: [{ id: "3", ticketNumber: "P002", customerDisplayName: "Private", customerEmail: "private", lookupCode: "OTHER" }],
@@ -58,6 +58,30 @@ test("authorized tracking can expose the public display number alongside only it
   assert.doesNotMatch(JSON.stringify(authorized), /SECRET|OTHER|Other Customer|P002|private-board-url|currentTicketId/);
   assert.equal(trackingSnapshot(snapshot).stats.currentTicketNumber, null);
   assert.equal(trackingSnapshot(snapshot, { ...location, queueBoardPublic: false }).stats.currentTicketNumber, null);
+});
+
+test("only the explicit active-owner projection adds a private display number", () => {
+  const location = { _id: "location-1", tenantId: "tenant-1", isActive: true, queueBoardPublic: false };
+  const ticket = { _id: "7", tenantId: "tenant-1", locationId: "location-1", userId: "owner-id", status: "called" };
+  const user = { _id: "owner-id", roles: ["customer"] };
+  const expected = trackingSnapshot(snapshot, location);
+  assert.deepEqual(ownedTicketTrackingSnapshot(snapshot, location, ticket, user), {
+    ...expected,
+    stats: { ...expected.stats, currentTicketNumber: "P001" }
+  });
+  assert.equal(discoverySnapshot(snapshot, location).stats.currentTicketNumber, null);
+  assert.equal(expected.stats.currentTicketNumber, null);
+
+  for (const [locationContext, ownTicket, candidate] of [
+    [location, { ...ticket, _id: "other" }, user],
+    [location, { ...ticket, locationId: "other" }, user],
+    [location, { ...ticket, tenantId: "other" }, user],
+    [location, { ...ticket, userId: null }, user],
+    [location, ticket, { ...user, roles: "customer" }],
+    [{ ...location, isActive: false }, ticket, user],
+  ]) {
+    assert.equal(ownedTicketTrackingSnapshot(snapshot, locationContext, ownTicket, candidate).stats.currentTicketNumber, null);
+  }
 });
 
 test("public projections retain the non-sensitive email quota policy", () => {

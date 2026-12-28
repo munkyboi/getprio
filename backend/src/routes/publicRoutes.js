@@ -38,7 +38,7 @@ const {
 const { normalizePhilippineMobileNumber } = require("../utils/phone");
 const entitlementAdmissionService = require("../services/entitlementAdmissionService");
 
-const { discoverySnapshot, trackingSnapshot } = require("../services/queueBoardProjection");
+const { discoverySnapshot, trackingSnapshot, ownedTicketTrackingSnapshot } = require("../services/queueBoardProjection");
 const { assertPublicJoinFlowSupported } = require("../services/publicQueueAdmission");
 const router = express.Router();
 router.get('/maintenance', asyncHandler(async (_req, res) => {
@@ -566,18 +566,49 @@ async function readCurrentQueueScope(tenant, location) {
   return { currentTenant, currentLocation };
 }
 
-async function formatTrackingReadSnapshot(snapshot, ticket, tenantId, locationId = ticket.locationId) {
-  const ticketSnapshot = await queueJourneyProjection.attach(snapshot, ticket);
+async function readTrackingTicket(req, tenantId, lookupCode, { locationId, revalidate = false } = {}) {
+  const ticket = await ticketRepository.findTicketByTenantAndLookupCode(tenantId, lookupCode);
+  if (!ticket || String(ticket.tenantId) !== String(tenantId)
+    || (locationId != null && String(ticket.locationId) !== String(locationId))) {
+    const error = new Error("Queue ticket not found.");
+    error.statusCode = 404;
+    throw error;
+  }
+  if (revalidate) await revalidateAuthenticatedUser(req);
+  assertQueueTicketDetailsAccess(req, ticket);
+  return ticket;
+}
+
+async function readTrackingNumberLocation(snapshot, ticket, tenant, locationId) {
   if (!snapshot.stats?.currentTicketNumber || !locationId
-    || String(ticket.tenantId) !== String(tenantId)
+    || String(ticket.tenantId) !== String(tenant._id)
     || String(ticket.locationId) !== String(locationId)
     || String(snapshot.focusTicket?.id) !== String(ticket._id)
     || snapshot.location?.id !== String(locationId)) {
-    return trackingSnapshot(ticketSnapshot);
+    return null;
   }
 
   const location = await storeLocationRepository.findLocationById(locationId);
-  return trackingSnapshot(ticketSnapshot, String(location?.tenantId) === String(tenantId) ? location : null);
+  if (String(location?.tenantId) !== String(tenant._id)) return null;
+  if (location.isActive === true && location.queueBoardPublic !== true) {
+    const currentTenant = await getTenantOrThrow(tenant.slug);
+    if (String(currentTenant._id) !== String(tenant._id)) return null;
+  }
+  return location;
+}
+
+async function buildTrackingReadSnapshot(req, snapshot, ticket, tenant, lookupCode, {
+  locationId = ticket.locationId,
+  revalidate,
+  requireTicketLocation = false
+} = {}) {
+  const ticketSnapshot = await queueJourneyProjection.attach(snapshot, ticket);
+  const numberLocation = await readTrackingNumberLocation(snapshot, ticket, tenant, locationId);
+  const currentTicket = await readTrackingTicket(req, tenant._id, lookupCode, {
+    locationId: requireTicketLocation ? locationId : undefined,
+    revalidate
+  });
+  return ownedTicketTrackingSnapshot(ticketSnapshot, numberLocation, currentTicket, req.user);
 }
 
 router.get(
@@ -588,20 +619,8 @@ router.get(
     const tenant = await getTenantOrThrow(req.params.tenantSlug);
     const location = await getLocationOrPrimary(tenant, req.params.locationSlug);
     const lookupCode = String(req.query.lookupCode || "").trim().toUpperCase();
-    let authorizedJourneyTicket;
-    if (lookupCode) {
-      const ticket = await ticketRepository.findTicketByTenantAndLookupCode(
-        tenant._id,
-        lookupCode
-      );
-      if (!ticket) {
-        const error = new Error("Queue ticket not found.");
-        error.statusCode = 404;
-        throw error;
-      }
-      assertQueueTicketDetailsAccess(req, ticket);
-      authorizedJourneyTicket=ticket;
-    }
+    const authenticatedAtRead = Boolean(req.user);
+    const authorizedJourneyTicket = lookupCode ? await readTrackingTicket(req, tenant._id, lookupCode) : null;
 
     const snapshot = await getQueueSnapshot(tenant, {
       location,
@@ -616,11 +635,13 @@ router.get(
 
     if (lookupCode) {
       res.setHeader("Cache-Control", "no-store");
-      res.json(await formatTrackingReadSnapshot(
+      res.json(await buildTrackingReadSnapshot(
+        req,
         snapshot,
         authorizedJourneyTicket,
-        tenant._id,
-        req.params.locationSlug ? location._id : undefined
+        tenant,
+        lookupCode,
+        { locationId: req.params.locationSlug ? location._id : undefined, revalidate: authenticatedAtRead }
       ));
       return;
     }
@@ -1016,24 +1037,14 @@ router.get(
       ? String(req.query.lookupCode).trim().toUpperCase()
       : "";
     const authenticatedAtOpen = Boolean(req.user);
-    const readAuthorizedTicket = async () => {
-      const ticket = await ticketRepository.findTicketByTenantAndLookupCode(tenant._id, lookupCode);
-      if (!ticket || String(ticket.locationId) !== String(location._id)) {
-        const error = new Error("Queue ticket not found.");
-        error.statusCode = 404;
-        throw error;
-      }
-      assertQueueTicketDetailsAccess(req, ticket);
-      if (authenticatedAtOpen) {
-        await revalidateAuthenticatedUser(req);
-        assertQueueTicketDetailsAccess(req, ticket);
-      }
-      return ticket;
-    };
+    const readAuthorizedTicket = () => readTrackingTicket(req, tenant._id, lookupCode, {
+      locationId: location._id,
+      revalidate: authenticatedAtOpen
+    });
     if (lookupCode) await readAuthorizedTicket();
 
     res.setHeader("Content-Type", "text/event-stream");
-    res.setHeader("Cache-Control", lookupCode ? "no-cache" : "no-store");
+    res.setHeader("Cache-Control", "no-store");
     res.setHeader("Connection", "keep-alive");
     res.flushHeaders();
 
@@ -1059,18 +1070,19 @@ router.get(
         let payload;
         if (lookupCode) {
           const { currentTenant, currentLocation } = await readCurrentQueueScope(tenant, location);
-          payload = await formatTrackingReadSnapshot(
+          payload = await buildTrackingReadSnapshot(
+            req,
             await getQueueSnapshot(currentTenant, { lookupCode, location: currentLocation }),
             await readAuthorizedTicket(),
-            currentTenant._id,
-            currentLocation._id
+            currentTenant,
+            lookupCode,
+            { locationId: currentLocation._id, revalidate: authenticatedAtOpen, requireTicketLocation: true }
           );
         } else {
           const snapshot = await getQueueSnapshot(tenant, { location });
           const { currentLocation } = await readCurrentQueueScope(tenant, location);
           payload = discoverySnapshot(snapshot, currentLocation);
         }
-        if (lookupCode) await readAuthorizedTicket();
         if (!closed) res.write(`data: ${JSON.stringify(payload)}\n\n`);
       } catch (error) {
         if ([401, 403, 404].includes(error.statusCode)) cleanup();
