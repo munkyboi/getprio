@@ -22,14 +22,17 @@ function loadPublicRouter(stubs) {
   }
 }
 
-function harness({ scoped = true, guest = false } = {}) {
+function harness({ scoped = true, guest = false, authenticated = !guest, roles = ["customer"] } = {}) {
+  const email = "fixture@example.test";
   const state = {
     tenant: { _id: "tenant-1", slug: "demo", isActive: true,
       averageServiceMinutes: 10, autoPauseEnabled: false, autoPauseThreshold: 4 },
     location: { _id: "location-1", tenantId: "tenant-1", slug: "main", isActive: true,
       queueLifecycleMode: "legacy", queueBoardPublic: true },
     ticket: { _id: "ticket-1", tenantId: "tenant-1", locationId: "location-1",
-      lookupCode: "OWN123", userId: guest ? null : "user-1" },
+      lookupCode: "OWN123", userId: guest ? null : "user-1", status: "waiting", customerEmail: email },
+    account: { _id: "user-1", roles, email, emailVerifiedAt: "2026-12-28T05:00:00Z" },
+    sessionRevoked: false, beforeRevalidate: null, beforeTicketRead: null,
     tenantReads: 0, locationReads: 0, ticketReads: 0, revalidations: 0,
     snapshots: [], writes: [], ended: false, headersFlushed: false, onEvent: null,
     beforeSnapshot: null, afterFirstTenantRead: null, scopeError: null,
@@ -42,7 +45,9 @@ function harness({ scoped = true, guest = false } = {}) {
       maybeAuthenticate: (_req, _res, next) => next(),
       revalidateAuthenticatedUser: async req => {
         state.revalidations += 1;
-        req.user = { _id: "user-1" };
+        if (state.beforeRevalidate) await state.beforeRevalidate();
+        if (state.sessionRevoked) throw Object.assign(new Error("Session revoked."), { statusCode: 401 });
+        req.user = { ...state.account };
       }
     },
     "../repositories/tenants": {
@@ -71,6 +76,7 @@ function harness({ scoped = true, guest = false } = {}) {
     "../repositories/tickets": {
       findTicketByTenantAndLookupCode: async () => {
         state.ticketReads += 1;
+        if (state.beforeTicketRead) await state.beforeTicketRead();
         return state.ticket ? { ...state.ticket } : null;
       }
     },
@@ -82,7 +88,7 @@ function harness({ scoped = true, guest = false } = {}) {
           ? state.alternateLocation
           : location;
         return {
-          tenant: { averageServiceMinutes: tenant.averageServiceMinutes },
+          tenant: { id: String(tenant._id), averageServiceMinutes: tenant.averageServiceMinutes },
           location: { id: String(snapshotLocation._id) },
           queueIntake: { state: tenant.autoPauseEnabled ? "paused" : "open" },
           stats: { currentTicketNumber: state.currentTicketNumber },
@@ -107,7 +113,7 @@ function harness({ scoped = true, guest = false } = {}) {
   const req = new EventEmitter();
   req.params = { tenantSlug: "demo", locationSlug: "main" };
   req.query = scoped ? { lookupCode: "OWN123" } : {};
-  req.user = guest ? null : { _id: "user-1" };
+  req.user = authenticated ? { ...state.account } : null;
   const res = new EventEmitter();
   res.setHeader = (name, value) => { state.headers.set(name, value); };
   res.json = value => { state.json = value; };
@@ -245,7 +251,7 @@ test("public queue GET shows the current display number with fresh public consen
 });
 
 test("owned ticket GET uses its actual public branch and preserves lookup authorization", async () => {
-  const h = harness();
+  const h = harness({ roles: ["vendor"] });
   h.state.alternateLocation = { ...h.state.location, _id: "location-2", slug: "west" };
   h.state.location.queueBoardPublic = false;
   h.state.ticket.locationId = "location-2";
@@ -279,7 +285,7 @@ test("owned ticket GET uses its actual public branch and preserves lookup author
 });
 
 test("owned ticket SSE checks current public visibility after assembling the ticket", async () => {
-  const h = harness();
+  const h = harness({ roles: ["vendor"] });
   try {
     await h.handler(h.req, h.res);
     assert.equal(h.snapshot(0).stats.currentTicketNumber, "P001");
@@ -298,6 +304,143 @@ test("owned ticket SSE checks current public visibility after assembling the tic
     h.state.onEvent();
     await h.flush();
     assert.equal(h.snapshot(2).stats.currentTicketNumber, "P002");
+  } finally {
+    h.res.emit("close");
+  }
+});
+
+test("private queue lookup GET and SSE share only the current number with active signed-in owners", async () => {
+  for (const active of [
+    { status: "waiting" },
+    { status: "called" },
+    { status: "called", customerConfirmedAt: "2026-12-28T05:00:00Z" },
+    { status: "called", serviceStartedAt: "2026-12-28T05:00:00Z" }
+  ]) {
+    const h = harness();
+    Object.assign(h.state.ticket, active);
+    h.state.location.queueBoardPublic = false;
+    try {
+      await h.queueHandler(h.req, h.res);
+      assert.equal(h.state.headers.get("Cache-Control"), "no-store");
+      await h.handler(h.req, h.res);
+      assert.equal(h.state.headers.get("Cache-Control"), "no-store");
+      for (const payload of [h.state.json, h.snapshot(0)]) {
+        assert.equal(payload.stats.currentTicketNumber, "P001");
+        assert.equal(payload.focusTicket.id, "ticket-1");
+        assert.equal(payload.current, null);
+        assert.deepEqual(payload.calledTickets, []);
+        assert.deepEqual(payload.nextUp, []);
+        assert.doesNotMatch(JSON.stringify(payload), /OTHER|Private customer|other-ticket/);
+      }
+      h.state.currentTicketNumber = null;
+      h.state.onEvent();
+      await h.flush();
+      assert.equal(h.snapshot(1).stats.currentTicketNumber, null);
+    } finally {
+      h.res.emit("close");
+    }
+  }
+});
+
+test("private queue lookup does not widen access for guests, other roles, or different accounts", async () => {
+  for (const options of [
+    { guest: true },
+    { guest: true, authenticated: true },
+    { roles: ["vendor"] },
+    { roles: ["platform_admin"] }
+  ]) {
+    const h = harness(options);
+    h.state.location.queueBoardPublic = false;
+    try {
+      await h.queueHandler(h.req, h.res);
+      await h.handler(h.req, h.res);
+      assert.equal(h.state.json.stats.currentTicketNumber, null);
+      assert.equal(h.snapshot(0).stats.currentTicketNumber, null);
+    } finally {
+      h.res.emit("close");
+    }
+  }
+  for (const [options, expectedStatus] of [
+    [{ authenticated: false }, 401],
+    [{}, 403]
+  ]) {
+    const h = harness(options);
+    h.state.location.queueBoardPublic = false;
+    if (expectedStatus === 403) {
+      h.state.account = h.req.user = { _id: "other-user", roles: ["customer"] };
+    }
+    await assert.rejects(h.queueHandler(h.req, h.res), { statusCode: expectedStatus });
+    await assert.rejects(h.handler(h.req, h.res), { statusCode: expectedStatus });
+    assert.equal(h.state.json, undefined);
+    assert.equal(h.state.headersFlushed, false);
+  }
+});
+
+test("private number requires an active ticket and matching live tenant and location", async () => {
+  for (const change of [
+    state => { state.ticket.status = "pending_carry_over"; },
+    state => { state.ticket.status = "skipped"; },
+    state => { state.ticket.status = "served"; },
+    state => { state.ticket.status = "cancelled"; },
+    state => { state.ticket.status = "unserved"; },
+    state => { state.ticket.status = "expired"; },
+    state => { state.ticket.status = "called"; state.ticket.serviceEndedAt = "2026-12-28T05:01:00Z"; },
+    state => { state.ticket.status = "called"; state.ticket.serviceOutcome = "interrupted"; },
+    state => { state.ticket.status = "called"; state.ticket.terminalAt = "2026-12-28T05:01:00Z"; },
+    state => { state.location.isActive = false; }
+  ]) {
+    const h = harness();
+    h.state.location.queueBoardPublic = false;
+    h.state.beforeAttach = () => change(h.state);
+    await h.queueHandler(h.req, h.res);
+    assert.equal(h.state.json.stats.currentTicketNumber, null);
+  }
+
+  const otherBranch = harness();
+  otherBranch.state.location.queueBoardPublic = false;
+  otherBranch.state.alternateLocation = { ...otherBranch.state.location, _id: "location-2", slug: "west" };
+  otherBranch.state.ticket.locationId = "location-2";
+  await otherBranch.queueHandler(otherBranch.req, otherBranch.res);
+  assert.equal(otherBranch.state.json.stats.currentTicketNumber, null);
+  await assert.rejects(otherBranch.handler(otherBranch.req, otherBranch.res), { statusCode: 404 });
+  delete otherBranch.req.params.locationSlug;
+  await otherBranch.queueHandler(otherBranch.req, otherBranch.res);
+  assert.equal(otherBranch.state.json.stats.currentTicketNumber, "P001");
+  otherBranch.state.alternateLocation.tenantId = "other-tenant";
+  await otherBranch.queueHandler(otherBranch.req, otherBranch.res);
+  assert.equal(otherBranch.state.json.stats.currentTicketNumber, null);
+});
+
+test("private ticket SSE masks stale status or role and closes on revoked authentication", async () => {
+  const h = harness();
+  h.state.location.queueBoardPublic = false;
+  try {
+    await h.handler(h.req, h.res);
+    assert.equal(h.snapshot(0).stats.currentTicketNumber, "P001");
+
+    h.state.currentTicketNumber = "P002";
+    h.state.beforeAttach = () => { h.state.ticket.status = "served"; };
+    h.state.onEvent();
+    await h.flush();
+    assert.equal(h.snapshot(1).stats.currentTicketNumber, null);
+
+    h.state.ticket.status = "waiting";
+    h.state.beforeAttach = () => {
+      h.state.beforeRevalidate = () => { h.state.account.roles = ["vendor"]; };
+    };
+    h.state.onEvent();
+    await h.flush();
+    assert.equal(h.snapshot(2).stats.currentTicketNumber, null);
+
+    h.state.account.roles = ["customer"];
+    h.state.beforeRevalidate = null;
+    h.state.beforeAttach = () => {
+      h.state.beforeTicketRead = () => { h.state.sessionRevoked = true; };
+    };
+    h.state.onEvent();
+    await h.flush();
+    assert.equal(h.state.writes.length, 3);
+    assert.equal(h.state.ended, true);
   } finally {
     h.res.emit("close");
   }
