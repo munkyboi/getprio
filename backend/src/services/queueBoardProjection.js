@@ -28,7 +28,17 @@ function boardSnapshot(snapshot) {
     counterDispatch: (snapshot.counterDispatch || []).map((lane) => ({ serviceCounterId: lane.serviceCounterId, counterSlug: lane.counterSlug, counterName: lane.counterName })),
     nextUp: (snapshot.nextUp || []).map(displayTicket) };
 }
+function discoverySnapshot(snapshot, location) {
+  const metadata = queueMetadata(snapshot);
+  const ticketNumber = snapshot.stats?.currentTicketNumber;
+  if (location?.isActive === true && location.queueBoardPublic === true
+    && location._id != null && snapshot.location?.id === String(location._id)
+    && typeof ticketNumber === "string" && ticketNumber) {
+    metadata.stats.currentTicketNumber = ticketNumber;
+  }
+  return metadata;
+}
 function trackingSnapshot(snapshot) {
   return { ...queueMetadata(snapshot), focusTicket: snapshot.focusTicket };
 }
-module.exports = { displayTicket, queueMetadata, boardSnapshot, trackingSnapshot };
+module.exports = { displayTicket, queueMetadata, boardSnapshot, discoverySnapshot, trackingSnapshot };
