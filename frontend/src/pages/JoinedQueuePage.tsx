@@ -1,3 +1,4 @@
+import type { CustomerRegistrationState } from "./RegisterCustomerPage";
 import {currentJourneyStage,journeyStageLabels,type QueueJourneyProgress} from "../../../shared/queueJourneyProgress";
 import { getBookingEmailStatus, needsEmailDeliveryFallback } from "../utils/ticketEmailStatus";
 import { customerArrivalPassAvailable } from "../customer/utils/customerTicketStatus";
@@ -21,7 +22,6 @@ import {
 import { useMediaQuery } from "@mantine/hooks";
 import { notifications } from "@mantine/notifications";
 import { IconArrowLeft, IconBuildingStore, IconCalendar, IconCheck, IconClock, IconInfoCircle, IconMessageDots, IconStar, IconTicket, IconX } from "@tabler/icons-react";
-import "jsbarcode/dist/barcodes/JsBarcode.code128.min.js";
 import { Link, Navigate, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import type { CancelQueueTicketRequest, CustomerVisitReviewStatus, PublicVendorProfileResponse, QueueJoinPaymentSyncResponse, QueueSnapshot, StoreHourSummary } from "@shared";
 import { ApiError, apiRequest, runtimeApiBaseUrl } from "../api/client";
@@ -163,41 +163,14 @@ function normalizeHours(hours: StoreHourSummary[] = []): StoreHourSummary[][] {
   });
 }
 
-function TicketBarcode({ value }: { value: string }) {
-  const barcodeRef = useRef<SVGSVGElement | null>(null);
-
-  useEffect(() => {
-    if (!barcodeRef.current || !value) {
-      return;
-    }
-
-    window.JsBarcode(barcodeRef.current, value, {
-      background: "#ffffff",
-      displayValue: false,
-      format: "CODE128",
-      height: 56,
-      lineColor: "#17202a",
-      margin: 0,
-      marginLeft: 20,
-      marginRight: 20,
-      marginTop: 4,
-      marginBottom: 4,
-      width: 2
-    });
-  }, [value]);
-
+function StaticArrivalPass({ value }: Readonly<{ value: string }>) {
   return (
-    <div className="ticket-page-barcode" aria-label={`Ticket ID ${value}`}>
-      <svg
-        ref={barcodeRef}
-        aria-label={`Ticket code for ticket ID ${value}`}
-        preserveAspectRatio="none"
-        role="img"
-      />
-      <Text className="ticket-page-barcode-value" c="dimmed" size="sm">
+    <Stack gap="xs" className="ticket-page-barcode customer-arrival-pass">
+      <ArrivalQRCode value={value} />
+      <Text className="ticket-page-barcode-value customer-arrival-pass-code" c="dimmed" size="sm">
         {value}
       </Text>
-    </div>
+    </Stack>
   );
 }
 
@@ -238,7 +211,7 @@ function RotatingTicketBarcode({ ticketId, token, renderPresentation }: Readonly
 
 // CUSTOMER TICKET PRESENTATION CONTRACT START
 export interface JoinedQueuePresentationModel {
- snapshot:QueueSnapshot|null;error:string;businessName:string;locationName:string;backLink:string;vendorDetailsPath:string;joinPath:string;bookingPath:string;bookingAvailable:boolean;canJoinAgain:boolean;canCancelTicket:boolean;ticketState:ReturnType<typeof getCustomerTicketStateSummary>;queueState:ReturnType<typeof getQueueStateSummary>;ticketDisplayStatus:string;ticketBarcode:ReactNode;emailDeliveryFallback:boolean;isBookingTicket:boolean;linkedBookingReference?:string|null;bookingEmailStatus:string;customerAuthenticated:boolean;registrationState:unknown;
+ snapshot:QueueSnapshot|null;error:string;businessName:string;locationName:string;backLink:string;vendorDetailsPath:string;joinPath:string;bookingPath:string;bookingAvailable:boolean;canJoinAgain:boolean;canCancelTicket:boolean;ticketState:ReturnType<typeof getCustomerTicketStateSummary>;queueState:ReturnType<typeof getQueueStateSummary>;ticketDisplayStatus:string;ticketBarcode:ReactNode;emailDeliveryFallback:boolean;isBookingTicket:boolean;linkedBookingReference?:string|null;bookingEmailStatus:string;customerAuthenticated:boolean;guestRegistrationAvailable:boolean;registrationState:CustomerRegistrationState;
  cancelSubmitting:boolean;cancelConfirmOpen:boolean;setCancelConfirmOpen:(v:boolean)=>void;cancelErrorModalOpen:boolean;setCancelErrorModalOpen:(v:boolean)=>void;handleCancelTicket:()=>Promise<void>;
  queueRatingOpen:boolean;setQueueRatingOpen:(v:boolean)=>void;queueRatingStars:number;setQueueRatingStars:(v:number)=>void;queueRatingComment:string;setQueueRatingComment:(v:string)=>void;queueRatingSubmitting:boolean;queueRatingStatus:CustomerVisitReviewStatus|null;handleSubmitQueueRating:()=>Promise<void>;
 }
@@ -251,12 +224,12 @@ function advanceRatingScope(current: { identity: string; generation: number }, i
   return JSON.stringify([identity, current.generation]);
 }
 
-export default function JoinedQueuePage({renderPresentation,renderUnavailable,renderPendingPayment,renderArrivalCode,renderArrivalStatus}:{renderArrivalCode?:(model:ArrivalCodePresentationModel)=>ReactNode;renderArrivalStatus?:(message:string)=>ReactNode;renderPresentation?:(model:JoinedQueuePresentationModel)=>ReactNode;renderUnavailable?:(error:string,back:string)=>ReactNode;renderPendingPayment?:(model:{error:string;pending:boolean;busy:boolean;back:string})=>ReactNode;}={}) {
+export default function JoinedQueuePage({renderPresentation,renderUnavailable,renderPendingPayment,renderArrivalCode,renderArrivalStatus,ticketRefreshRevision=0}:{ticketRefreshRevision?:number;renderArrivalCode?:(model:ArrivalCodePresentationModel)=>ReactNode;renderArrivalStatus?:(message:string)=>ReactNode;renderPresentation?:(model:JoinedQueuePresentationModel)=>ReactNode;renderUnavailable?:(error:string,back:string)=>ReactNode;renderPendingPayment?:(model:{error:string;pending:boolean;busy:boolean;back:string})=>ReactNode;}={}) {
   const { tenantSlug, locationSlug } = useParams<{ tenantSlug: string; locationSlug?: string }>();
   const location = useLocation();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
-  const { token, user } = useAuth();
+  const { loading: authLoading, token, user } = useAuth();
   const [snapshot, setSnapshot] = useState<(QueueSnapshot & { emailQuotaPolicy?: "unmetered" }) | null>(null);
   const [bookingAvailable, setBookingAvailable] = useState(false);
   const [error, setError] = useState("");
@@ -610,6 +583,7 @@ export default function JoinedQueuePage({renderPresentation,renderUnavailable,re
     missingLookupCode,
     missingTenant,
     tenantSlugValue,
+    ticketRefreshRevision,
     token
   ]);
 
@@ -844,13 +818,13 @@ export default function JoinedQueuePage({renderPresentation,renderUnavailable,re
   if (focusTicket && !customerArrivalPassAvailable(focusTicket)) {
     ticketBarcode = renderArrivalStatus ? renderArrivalStatus("Your arrival pass is no longer needed.") : <Text ta="center" c="dimmed" size="sm">Your arrival pass is no longer needed.</Text>;
   }
-  if (focusTicket && customerArrivalPassAvailable(focusTicket) && !focusTicket.barcodeRotationRequired) ticketBarcode = <TicketBarcode value={focusTicket.lookupCode} />;
+  if (focusTicket && customerArrivalPassAvailable(focusTicket) && !focusTicket.barcodeRotationRequired) ticketBarcode = <StaticArrivalPass value={focusTicket.lookupCode} />;
   if (focusTicket?.barcodeRotationRequired && customerArrivalPassAvailable(focusTicket)) {
     ticketBarcode = token ? <RotatingTicketBarcode key={`${focusTicket.id}:${token}`} ticketId={focusTicket.id} token={token} renderPresentation={renderArrivalCode} /> :
       renderArrivalStatus ? renderArrivalStatus("Sign in to the ticket owner’s account to display its current arrival QR code.") : <Text ta="center" size="sm">Sign in to the ticket owner’s account to display its current arrival QR code.</Text>;
   }
 
-  if(renderPresentation)return renderPresentation({snapshot,error,businessName,locationName,backLink,vendorDetailsPath,joinPath,bookingPath,bookingAvailable,canJoinAgain,canCancelTicket,ticketState,queueState,ticketDisplayStatus,ticketBarcode,emailDeliveryFallback,isBookingTicket,linkedBookingReference,bookingEmailStatus,customerAuthenticated:userIsCustomer,registrationState,cancelSubmitting,cancelConfirmOpen,setCancelConfirmOpen,cancelErrorModalOpen,setCancelErrorModalOpen,handleCancelTicket,queueRatingOpen,setQueueRatingOpen,queueRatingStars,setQueueRatingStars,queueRatingComment,setQueueRatingComment,queueRatingSubmitting,queueRatingStatus,handleSubmitQueueRating});
+  if(renderPresentation)return renderPresentation({snapshot,error,businessName,locationName,backLink,vendorDetailsPath,joinPath,bookingPath,bookingAvailable,canJoinAgain,canCancelTicket,ticketState,queueState,ticketDisplayStatus,ticketBarcode,emailDeliveryFallback,isBookingTicket,linkedBookingReference,bookingEmailStatus,customerAuthenticated:userIsCustomer,guestRegistrationAvailable:!authLoading && !user,registrationState,cancelSubmitting,cancelConfirmOpen,setCancelConfirmOpen,cancelErrorModalOpen,setCancelErrorModalOpen,handleCancelTicket,queueRatingOpen,setQueueRatingOpen,queueRatingStars,setQueueRatingStars,queueRatingComment,setQueueRatingComment,queueRatingSubmitting,queueRatingStatus,handleSubmitQueueRating});
 
   return (
     <Stack className="vendor-profile-page" gap="xl" style={themeStyle}>

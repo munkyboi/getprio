@@ -1,11 +1,11 @@
 import { customerArrivalPassAvailable, customerArrivalPassShouldClose, customerTicketStatus } from "../utils/customerTicketStatus";
-import { CustomerArrivalCode, CustomerArrivalStatus } from "../components/CustomerFallbackPresentations";
+import { CustomerArrivalCode, CustomerArrivalStatus, CustomerLoading, CustomerRegistrationForm } from "../components/CustomerFallbackPresentations";
 import { CardHeader, CardTitle, CardDescription, Separator, CardContent } from "../components/ui";
 import { Field, FieldLabel } from "../components/shadcn/field";
 import { CustomerDialog } from "../components/details/CustomerDialog";
 import { customerTicketBack } from "../components/account/ticketOrigin";
-import { useEffect, useRef, useState, type RefObject } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { useEffect, useId, useRef, useState, type MouseEvent, type RefObject } from "react";
+import { Link, useLocation, useSearchParams } from "react-router-dom";
 import {
   Info as IconInfoCircle,
   QrCode as IconQrcode,
@@ -16,6 +16,7 @@ import {
 import JoinedQueuePage, {
   type JoinedQueuePresentationModel,
 } from "../../pages/JoinedQueuePage";
+import RegisterCustomerPage, { type CustomerRegistrationPresentationModel, type CustomerRegistrationState } from "../../pages/RegisterCustomerPage";
 import { formatBookingScheduleDateTime, toTimestamp, type DateInput } from "../../utils/dates";
 import { Alert, Button, Card, Textarea, ToggleGroup, ToggleGroupItem } from "../components/ui";
 import {
@@ -32,6 +33,7 @@ type TicketModel = JoinedQueuePresentationModel;
 type TicketSnapshot = NonNullable<TicketModel["snapshot"]>;
 type FocusTicket = TicketSnapshot["focusTicket"] | undefined;
 type TicketStatus = ReturnType<typeof customerTicketStatus>;
+type OpenRegistration = (state: CustomerRegistrationState, trigger: HTMLAnchorElement) => void;
 type ServiceSummary = { servicedLabel: string; durationLabel: string; message: string };
 
 function ticketAlertIntent(status: TicketStatus) {
@@ -217,7 +219,7 @@ function ticketRatingAction(model: TicketModel, outlined = false) {
   </Button>;
 }
 
-function TicketActions({ model: m, ticket: t, status, showQrAction, arrivalPassAvailable, refreshButton, openQr }: Readonly<{
+function TicketActions({ model: m, ticket: t, status, showQrAction, arrivalPassAvailable, refreshButton, openQr, onRegister }: Readonly<{
   model: TicketModel;
   ticket: FocusTicket;
   status: TicketStatus;
@@ -225,6 +227,7 @@ function TicketActions({ model: m, ticket: t, status, showQrAction, arrivalPassA
   arrivalPassAvailable: boolean;
   refreshButton: RefObject<HTMLButtonElement | null>;
   openQr: () => void;
+  onRegister?: OpenRegistration;
 }>) {
   const skipped = t?.status === "skipped";
   const served = t?.status === "served" || skipped;
@@ -244,12 +247,21 @@ function TicketActions({ model: m, ticket: t, status, showQrAction, arrivalPassA
   } else if (m.canCancelTicket) {
     primaryAction = <Button variant="outline" onClick={() => m.setCancelConfirmOpen(true)}>Cancel ticket</Button>;
   }
+  function openRegistration(event: MouseEvent<HTMLAnchorElement>) {
+    if (!onRegister || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+    event.preventDefault();
+    onRegister(m.registrationState, event.currentTarget);
+  }
+
   return <>
     <div className="customer-detail-refresh customer-ticket-secondary-actions"><Button ref={refreshButton} variant="outline" disabled={served} onClick={() => window.location.reload()}><IconRefresh />Refresh ticket</Button>{joinAgain}</div>
     <div className="customer-action-row">
       {completed && !served && m.customerAuthenticated && (m.queueRatingStatus?.rating || m.queueRatingStatus?.eligible) ? ticketRatingAction(m, true) : null}
-      {!m.customerAuthenticated ? <Button render={<Link to="/register/customer" state={m.registrationState} />}>Create customer account</Button> : null}
     </div>
+    {t && m.guestRegistrationAvailable ? <p className="customer-ticket-registration">
+      Still not a member of GetPrio?{" "}
+      <Link to="/register/customer" state={m.registrationState} aria-haspopup="dialog" onClick={openRegistration}>Create an account now</Link>
+    </p> : null}
     {showStickyActions ? <div className="customer-action-row customer-detail-sticky-actions customer-detail-primary-actions customer-ticket-primary-actions">{primaryAction}{showQrAction ? <Button disabled={!arrivalPassAvailable} onClick={openQr}><IconQrcode />Show QR pass</Button> : null}</div> : null}
   </>;
 }
@@ -329,7 +341,7 @@ function TicketRatingDrawer({ model: m }: Readonly<{ model: TicketModel }>) {
     </div>}
   </ControlledDrawer>;
 }
-export function TicketView({ model: m }: Readonly<{ model: JoinedQueuePresentationModel }>) {
+export function TicketView({ model: m, onRegister }: Readonly<{ model: JoinedQueuePresentationModel; onRegister?: OpenRegistration }>) {
   const [params] = useSearchParams();
   const back = m.customerAuthenticated
     ? customerTicketBack(params.get("from"))
@@ -369,7 +381,7 @@ export function TicketView({ model: m }: Readonly<{ model: JoinedQueuePresentati
         <TicketNotices model={m} ticket={t} status={ticketStatus} statusAnchor={statusAnchor} />
         <TicketPassCard model={m} snapshot={s} ticket={t} status={ticketStatus} onContact={() => setContact(true)} />
         <TicketActions model={m} ticket={t} status={ticketStatus} showQrAction={showQrAction}
-          arrivalPassAvailable={arrivalPassAvailable} refreshButton={refreshButton} openQr={openQr} />
+          arrivalPassAvailable={arrivalPassAvailable} refreshButton={refreshButton} openQr={openQr} onRegister={onRegister} />
         <CustomerDialog
           title="Your arrival pass"
           open={qr && arrivalPassAvailable && Boolean(t && qrTicket === String(t.id))}
@@ -384,34 +396,112 @@ export function TicketView({ model: m }: Readonly<{ model: JoinedQueuePresentati
     </CustomerPage>
   );
 }
-export default function CustomerTicketDetailsPage() {
-  return (
-    <JoinedQueuePage
-      renderArrivalCode={CustomerArrivalCode}
-      renderArrivalStatus={(message) => <CustomerArrivalStatus message={message} />}
-      renderPresentation={(model) => <TicketView key={model.snapshot?.focusTicket?.id || "loading"} model={model} />}
-      renderUnavailable={(error, back) => (
-        <CustomerPage title="Ticket details" back={back}>
-          <CustomerError error={error} retry={() => window.location.reload()} />
-        </CustomerPage>
-      )}
-      renderPendingPayment={(m) => (
-        <CustomerPage title="Confirming payment" back={m.back}>
-          {m.error ? (
-            <CustomerError error={m.error} />
-          ) : (
-            <Alert data-intent="info">
-              <IconInfoCircle />
-              {m.pending
-                ? "Payment confirmation is still pending."
-                : "We are checking your payment and loading your ticket."}
-            </Alert>
-          )}
-          <Button disabled={m.busy} onClick={() => window.location.reload()}>
-            Refresh payment status
-          </Button>
-        </CustomerPage>
-      )}
+function TicketRegistrationDrawer({ model, open, onOpenChange, onClosed, finalFocus }: Readonly<{
+  model: CustomerRegistrationPresentationModel;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onClosed: () => void;
+  finalFocus: RefObject<HTMLAnchorElement | null>;
+}>) {
+  const formId = useId();
+  const [discard, setDiscard] = useState(false);
+  const { isDirty, isSubmitting } = model.form.formState;
+  return <>
+    <ControlledDrawer
+      title="Create your Customer account"
+      description="Sign up to save this ticket to your account."
+      open={open}
+      onOpenChange={onOpenChange}
+      onOpenChangeComplete={(visible) => { if (!visible) onClosed(); }}
+      finalFocus={finalFocus}
+      canClose={() => {
+        if (model.accountCreated || !isDirty) return true;
+        setDiscard(true);
+        return false;
+      }}
+      busy={isSubmitting}
+      containFocus
+      footer={model.accountCreated ? undefined : <Button
+        form={formId}
+        type="submit"
+        disabled={isSubmitting || model.checkingUsername}
+      >{isSubmitting ? "Creating account…" : "Create account"}</Button>}
+    >
+      <div className="customer-page-stack"><CustomerRegistrationForm model={model} formId={formId} /></div>
+    </ControlledDrawer>
+    <CustomerDialog
+      title="Discard unsaved changes?"
+      description="Your account details have not been saved."
+      open={discard}
+      onOpenChange={setDiscard}
+      footer={<>
+        <Button variant="outline" onClick={() => setDiscard(false)}>Keep editing</Button>
+        <Button onClick={() => { setDiscard(false); onOpenChange(false); }}>Discard changes</Button>
+      </>}
     />
+  </>;
+}
+
+export default function CustomerTicketDetailsPage() {
+  const location = useLocation();
+  const [registration, setRegistration] = useState<CustomerRegistrationState | null>(null);
+  const [registrationOpen, setRegistrationOpen] = useState(false);
+  const [ticketRefreshRevision, setTicketRefreshRevision] = useState(0);
+  const registrationTrigger = useRef<HTMLAnchorElement | null>(null);
+  const register: OpenRegistration = (state, trigger) => {
+    registrationTrigger.current = trigger;
+    setRegistration(state);
+    setRegistrationOpen(true);
+  };
+  const ticketPath = `${location.pathname}${location.search}${location.hash}`;
+
+  return (
+    <>
+      <JoinedQueuePage
+        ticketRefreshRevision={ticketRefreshRevision}
+        renderArrivalCode={CustomerArrivalCode}
+        renderArrivalStatus={(message) => <CustomerArrivalStatus message={message} />}
+        renderPresentation={(model) => <TicketView key={model.snapshot?.focusTicket?.id || "loading"} model={model} onRegister={register} />}
+        renderUnavailable={(error, back) => (
+          <CustomerPage title="Ticket details" back={back}>
+            <CustomerError error={error} retry={() => window.location.reload()} />
+          </CustomerPage>
+        )}
+        renderPendingPayment={(m) => (
+          <CustomerPage title="Confirming payment" back={m.back}>
+            {m.error ? (
+              <CustomerError error={m.error} />
+            ) : (
+              <Alert data-intent="info">
+                <IconInfoCircle />
+                {m.pending
+                  ? "Payment confirmation is still pending."
+                  : "We are checking your payment and loading your ticket."}
+              </Alert>
+            )}
+            <Button disabled={m.busy} onClick={() => window.location.reload()}>
+              Refresh payment status
+            </Button>
+          </CustomerPage>
+        )}
+      />
+      {registration && registration.redirectTo === ticketPath ? <RegisterCustomerPage
+        inline={{
+          state: registration,
+          onComplete: () => {
+            setRegistrationOpen(false);
+            setTicketRefreshRevision(revision => revision + 1);
+          },
+        }}
+        renderLoading={() => <CustomerLoading />}
+        renderPresentation={(model) => <TicketRegistrationDrawer
+          model={model}
+          open={registrationOpen}
+          onOpenChange={setRegistrationOpen}
+          onClosed={() => setRegistration(null)}
+          finalFocus={registrationTrigger}
+        />}
+      /> : null}
+    </>
   );
 }

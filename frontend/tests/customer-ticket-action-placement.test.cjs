@@ -17,6 +17,7 @@ function render(ticket, {
   canJoinAgain = false,
   canCancelTicket = false,
   customerAuthenticated = true,
+  guestRegistrationAvailable = !customerAuthenticated,
   linkedBookingReference = null,
   queueState = { label: 'Open', message: '' },
   emailDeliveryFallback = false,
@@ -47,6 +48,8 @@ function render(ticket, {
     queueRatingSubmitting: false,
     queueRatingStatus: { eligible: true, rating: null },
     customerAuthenticated,
+    guestRegistrationAvailable,
+    registrationState: { redirectTo: "/tickets/fixture/LOOKUP", claimLookupCode: "LOOKUP" },
     linkedBookingReference,
     ticketBarcode: React.createElement('span', null, 'Arrival barcode'),
     setQueueRatingOpen() {},
@@ -332,7 +335,10 @@ test('waiting tickets keep Cancel ticket without showing a QR pass', () => {
 
 test('active guest ticket keeps only the account action and Refresh ticket', () => {
   const html = render({ status: 'called', customerConfirmedAt: '2026-12-04T00:00:00Z' }, { canJoinAgain: true, customerAuthenticated: false });
-  assert.match(html, /Create customer account/);
+  assert.match(html, /Still not a member of GetPrio\? <a[^>]*aria-haspopup="dialog"[^>]*href="\/register\/customer"[^>]*>Create an account now<\/a>/);
+  assert.doesNotMatch(render({ status: 'called' }), /Create an account now/);
+  assert.doesNotMatch(render({ status: 'called' }, { customerAuthenticated: false, guestRegistrationAvailable: false }), /Create an account now/);
+  assert.doesNotMatch(render(null, { customerAuthenticated: false }), /Create an account now/);
   assert.match(html, /Refresh ticket/);
   assert.doesNotMatch(html, /Join again|Show QR pass/);
 });
@@ -360,4 +366,21 @@ test('terminal Join again is centered beside Refresh and keeps eligible or disab
       else assert.doesNotMatch(html, /customer-detail-sticky-actions/);
     }
   }
+});
+
+test('guest registration uses a persistent submit and confirms dirty drawer dismissal', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const src = path.resolve(__dirname, '../src/customer');
+  const ticket = fs.readFileSync(path.join(src, 'pages/CustomerTicketDetailsPage.tsx'), 'utf8');
+  const form = fs.readFileSync(path.join(src, 'components/CustomerFallbackPresentations.tsx'), 'utf8');
+  const drawer = fs.readFileSync(path.join(src, 'components/details/ControlledDrawer.tsx'), 'utf8');
+
+  assert.match(ticket, /footer=\{model\.accountCreated \? undefined : <Button\s+form=\{formId\}\s+type="submit"/);
+  assert.match(form, /<form id=\{formId\}[^>]*onSubmit=\{m\.handleSubmit\}/);
+  assert.match(form, /formId \? null : <Button type="submit"/);
+  assert.match(form, /setValue\('phone'[^\n]*shouldDirty:true/);
+  assert.match(ticket, /if \(model\.accountCreated \|\| !isDirty\) return true;\s*setDiscard\(true\);\s*return false;/);
+  assert.match(ticket, /title="Discard unsaved changes\?"/);
+  assert.match(drawer, /!v && \(busy \|\| canClose\?\.\(\) === false\)/);
 });

@@ -86,17 +86,25 @@ function CustomerSignInForm({ model: m, busy }: Readonly<{ model: CustomerLoginP
 export function CustomerRegistrationFallback(model: Readonly<CustomerRegistrationPresentationModel>) {
   return <CustomerRegistrationView model={model} />;
 }
-function CustomerRegistrationView({ model: m }: Readonly<{ model: CustomerRegistrationPresentationModel }>) {
+function CustomerRegistrationView({ model }: Readonly<{ model: CustomerRegistrationPresentationModel }>) {
+  return <Card className="customer-fallback-card"><CardHeader><CardTitle>Create your Customer account</CardTitle></CardHeader><CardContent className="customer-page-stack"><CustomerRegistrationForm model={model} /></CardContent></Card>;
+}
+export function CustomerRegistrationForm({ model: m, formId }: Readonly<{ model: CustomerRegistrationPresentationModel; formId?: string }>) {
   const {form}=m;
   const passwordHelpId = useId();
-  return <Card className="customer-fallback-card"><CardHeader><CardTitle>Create your Customer account</CardTitle></CardHeader><CardContent className="customer-page-stack"><form className="customer-page-stack" onSubmit={m.handleSubmit}>
+  if (m.accountCreated) {
+    return m.error ? <Notice error title="We couldn’t add this ticket to your account.">{m.error}</Notice>
+      : <p role="status">{form.formState.isSubmitting ? "Adding this ticket to your account…" : "You’re signed in."}</p>;
+  }
+  return <><form id={formId} className="customer-page-stack" onSubmit={m.handleSubmit}>
     <AuthField label="Name" required error={form.formState.errors.name?.message} {...form.register('name')} />
-    <AuthField label="Username" required error={form.formState.errors.username?.message || (m.username && m.usernameMessage && !m.usernameAvailable ? m.usernameMessage : undefined)} description={m.checkingUsername ? 'Checking username…' : m.usernameMessage} {...form.register('username',{onChange:e=>{m.setUsernameManuallyEdited(true);form.setValue('username',normalizeUsernameInput(e.target.value),{shouldValidate:true});}})} />
+    <AuthField label="Username" required error={form.formState.errors.username?.message || (m.username && m.usernameMessage && !m.usernameAvailable ? m.usernameMessage : undefined)} description={m.checkingUsername ? 'Checking username…' : m.usernameMessage} {...form.register('username',{onChange:e=>{m.setUsernameManuallyEdited(true);form.setValue('username',normalizeUsernameInput(e.target.value),{shouldValidate:true,shouldDirty:true});}})} />
     <AuthField label="Email" required type="email" error={form.formState.errors.email?.message} {...form.register('email')} />
-    <AuthField label="Phone" inputMode="numeric" placeholder="(0917) 123-4567" error={form.formState.errors.phone?.message} value={formatPhilippineMobileNumber(form.watch('phone') || '')} onChange={e=>form.setValue('phone',normalizePhilippineMobileNumber(e.currentTarget.value),{shouldValidate:true})} />
+    <AuthField label="Phone" inputMode="numeric" placeholder="(0917) 123-4567" error={form.formState.errors.phone?.message} value={formatPhilippineMobileNumber(form.watch('phone') || '')} onChange={e=>form.setValue('phone',normalizePhilippineMobileNumber(e.currentTarget.value),{shouldValidate:true,shouldDirty:true})} />
     <PasswordGuidance id={passwordHelpId} value={form.watch("password") || ""} minimumEight /><AuthField password label="Password" required autoComplete="new-password" aria-describedby={passwordHelpId} error={form.formState.errors.password?.message} {...form.register('password')} />
-    {m.error ? <Notice error>{m.error}</Notice> : null}<Button type="submit" disabled={form.formState.isSubmitting || m.checkingUsername}>Create account</Button>
-  </form><CustomerSocial intent="register_customer" /><a href={appUrl('marketing','/login?app=customer')}>Already have an account? Sign in</a></CardContent></Card>;
+    {m.error ? <Notice error>{m.error}</Notice> : null}
+    {formId ? null : <Button type="submit" disabled={form.formState.isSubmitting || m.checkingUsername}>Create account</Button>}
+  </form><CustomerSocial intent="register_customer" /><a href={appUrl('marketing','/login?app=customer')}>Already have an account? Sign in</a></>;
 }
 
 export function CustomerBookingUnavailable(m: { error: string; status: number | null; backTo: string; onRetry: () => void }) {

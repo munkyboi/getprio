@@ -1,4 +1,4 @@
-import { useRef, type KeyboardEvent, type ReactNode } from "react";
+import { useRef, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { CustomerDrawer, CustomerDrawerClose, CustomerDrawerContent, CustomerDrawerTitle, CustomerDrawerDescription, CustomerDrawerBody } from "../shadcn/drawer";
 import { X as IconX } from "lucide-react";
 import { Button } from "../ui";
@@ -7,6 +7,9 @@ export function ControlledDrawer({
   description,
   open,
   onOpenChange,
+  onOpenChangeComplete,
+  finalFocus,
+  canClose,
   children,
   footer,
   busy = false,
@@ -16,6 +19,9 @@ export function ControlledDrawer({
   description?: string;
   open: boolean;
   onOpenChange: (v: boolean) => void;
+  onOpenChangeComplete?: (v: boolean) => void;
+  finalFocus?: RefObject<HTMLElement | null>;
+  canClose?: () => boolean;
   children: ReactNode;
   footer?: ReactNode;
   busy?: boolean;
@@ -35,12 +41,13 @@ export function ControlledDrawer({
   return (
     <CustomerDrawer
       open={open}
+      onOpenChangeComplete={onOpenChangeComplete}
       onOpenChange={(v, details) => {
-        if (busy && !v) details.cancel();
+        if (!v && (busy || canClose?.() === false)) details.cancel();
         else onOpenChange(v);
       }}
     >
-        <CustomerDrawerContent initialFocus={containFocus ? closeRef : undefined} onKeyDown={handleKeyDown}>
+        <CustomerDrawerContent initialFocus={containFocus ? closeRef : undefined} finalFocus={finalFocus} onKeyDown={handleKeyDown}>
           <header>
             <div>
               <CustomerDrawerTitle>{title}</CustomerDrawerTitle>

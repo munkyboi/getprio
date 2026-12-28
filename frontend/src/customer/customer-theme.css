@@ -4046,6 +4046,8 @@ html[data-customer-theme] [data-slot="field-label"].customer-switch-row:hover { 
 
 .customer-mobile-web .customer-detail-refresh { display: flex; justify-content: safe center; inline-size: 100%; }
 .customer-mobile-web .customer-ticket-secondary-actions { align-items: center; flex-wrap: wrap; gap: 12px; }
+.customer-mobile-web .customer-ticket-registration { margin: 0; text-align: center; font-size: 0.875rem; }
+.customer-mobile-web .customer-ticket-registration a { color: inherit; font-weight: 700; text-decoration: underline; text-underline-offset: 3px; }
 
 .customer-mobile-web .customer-ticket-muted-value { color: var(--muted); }
 .customer-mobile-web .customer-ticket-rating-stars { display: flex; justify-content: safe center; inline-size: 100%; }
