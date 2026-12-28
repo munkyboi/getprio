@@ -32,7 +32,7 @@ type TicketModel = JoinedQueuePresentationModel;
 type TicketSnapshot = NonNullable<TicketModel["snapshot"]>;
 type FocusTicket = TicketSnapshot["focusTicket"] | undefined;
 type TicketStatus = ReturnType<typeof customerTicketStatus>;
-type InServiceTiming = { servicedLabel: string; durationLabel: string };
+type ServiceSummary = { servicedLabel: string; durationLabel: string; message: string };
 
 function ticketAlertIntent(status: TicketStatus) {
   if (status.key === "served") return "success";
@@ -73,12 +73,12 @@ function ticketRows(model: TicketModel, ticket: FocusTicket, served: boolean, {
   waitingPosition,
   displayWait,
   showServiceEstimate,
-  inService,
+  hasServiceSummary,
 }: {
   waitingPosition: number | null;
   displayWait: number | null | undefined;
   showServiceEstimate: boolean;
-  inService: boolean;
+  hasServiceSummary: boolean;
 }): [string, string][] {
   const joined = formatBookingScheduleDateTime(ticket?.joinedAt) || "Not available";
   if (ticket?.status === "served") {
@@ -95,7 +95,7 @@ function ticketRows(model: TicketModel, ticket: FocusTicket, served: boolean, {
   const waitingCount = model.snapshot?.stats.waitingCount;
   const waitingNow = waitingCount != null ? String(waitingCount) : "Not available";
   const rows: [string, string][] = [["Joined", joined]];
-  if (!inService) {
+  if (!hasServiceSummary) {
     rows.push(["Position", position], ["Estimated wait", displayWait != null ? `${displayWait} min` : "Not available"]);
   }
   if (showServiceEstimate) {
@@ -109,20 +109,20 @@ function ticketRows(model: TicketModel, ticket: FocusTicket, served: boolean, {
   return rows;
 }
 
-function TicketQueueStatus({ snapshot, displayWait, peopleAhead, inServiceTiming }: Readonly<{
+function TicketQueueStatus({ snapshot, displayWait, peopleAhead, serviceSummary }: Readonly<{
   snapshot: TicketSnapshot;
   displayWait: number | null | undefined;
   peopleAhead: number | null;
-  inServiceTiming: InServiceTiming | null;
+  serviceSummary: ServiceSummary | null;
 }>) {
   const peopleAheadLabel = peopleAhead === 0 ? "You're next in line" : peopleAhead ?? "Unavailable";
   return <section className="ticket-native-status" aria-label="Current queue">
-    <div>{inServiceTiming ? <>
+    <div>{serviceSummary ? <>
       <dl>
-        <div><dt>Serviced</dt><dd>{inServiceTiming.servicedLabel}</dd></div>
-        <div><dt>Service duration</dt><dd>{inServiceTiming.durationLabel}</dd></div>
+        <div><dt>Serviced</dt><dd>{serviceSummary.servicedLabel}</dd></div>
+        <div><dt>Service duration</dt><dd>{serviceSummary.durationLabel}</dd></div>
       </dl>
-      <p>You are currently being served.</p>
+      <p>{serviceSummary.message}</p>
     </> : <>
       <dl>
         <div><dt>Estimated wait</dt><dd>{displayWait != null ? `${displayWait} min` : "Unavailable"}</dd></div>
@@ -166,11 +166,19 @@ function TicketPassCard({ model: m, snapshot: s, ticket: t, status, onContact }:
   }, [inService, startedAt]);
 
   const validStart = Number.isFinite(startedAt) && startedAt <= now;
-  const inServiceTiming = inService ? {
-    servicedLabel: (validStart && formatBookingScheduleDateTime(startedAt)) || "Not available",
-    durationLabel: formatRecordedDuration(startedAt, now),
-  } : null;
-  const rows = ticketRows(m, t, served, { waitingPosition, displayWait, showServiceEstimate, inService });
+  let serviceSummary: ServiceSummary | null = null;
+  if (inService) {
+    serviceSummary = {
+      servicedLabel: (validStart && formatBookingScheduleDateTime(startedAt)) || "Not available",
+      durationLabel: formatRecordedDuration(startedAt, now),
+      message: "You are currently being served.",
+    };
+  } else if (status.key === "confirmed") {
+    serviceSummary = { servicedLabel: "--", durationLabel: "--", message: "Your service will begin shortly." };
+  }
+  const rows = ticketRows(m, t, served, {
+    waitingPosition, displayWait, showServiceEstimate, hasServiceSummary: serviceSummary !== null,
+  });
   const theme = resolveCustomerBusinessMedia(
     s?.publicBoardTheme?.theme,
     s?.businessProfileTheme?.theme,
@@ -187,8 +195,8 @@ function TicketPassCard({ model: m, snapshot: s, ticket: t, status, onContact }:
       {t?.status === "served" ? <img className="ticket-served-watermark" src={servedWatermark} alt="" aria-hidden="true" /> : null}
       <dl className="ticket-native-fields">{rows.map(([label,value]) => <div key={label}><dt>{label}</dt><dd className={served && (label === "Position" || label === "Waiting now") ? "customer-ticket-muted-value" : undefined}>{value}</dd></div>)}
       {m.linkedBookingReference ? <div><dt>Booking reference</dt><dd>{m.customerAuthenticated && t?.linkedBookingId ? <Link to={`/account/bookings/${encodeURIComponent(t.linkedBookingId)}`}>{m.linkedBookingReference}</Link> : m.linkedBookingReference}</dd></div> : null}</dl>
-      {!skipped && (!completed || inServiceTiming) ? <TicketQueueStatus snapshot={s} displayWait={displayWait}
-        peopleAhead={peopleAhead} inServiceTiming={inServiceTiming} /> : null}
+      {!skipped && (!completed || serviceSummary) ? <TicketQueueStatus snapshot={s} displayWait={displayWait}
+        peopleAhead={peopleAhead} serviceSummary={serviceSummary} /> : null}
     </section>
   </Card>;
 }

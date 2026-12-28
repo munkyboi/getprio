@@ -144,7 +144,6 @@ test('people ahead is unavailable without a valid active waiting position', () =
   }
   for (const ticket of [
     { status: 'called', position: 1 },
-    { status: 'called', position: 1, customerConfirmedAt: '2026-12-28T04:02:00Z' },
     { status: 'pending_carry_over', position: 1 },
   ]) {
     assert.match(render(ticket), /<dt>People ahead<\/dt><dd>Unavailable<\/dd>/);
@@ -156,6 +155,23 @@ test('people ahead is unavailable without a valid active waiting position', () =
   const skipped = render({ status: 'skipped', position: 4 });
   assert.match(skipped, /<dt>Waiting now<\/dt><dd class="customer-ticket-muted-value">--<\/dd>/);
   assert.doesNotMatch(skipped, /<dt>People ahead<\/dt>/);
+});
+
+test('on-site tickets use the service layout with placeholder timings', () => {
+  const joinedAt = '2026-12-28T03:40:00Z';
+  const html = render({
+    status: 'called', joinedAt, customerConfirmedAt: '2026-12-28T04:00:00Z', estimatedWaitMinutes: 45, position: 1,
+  });
+  assert.deepEqual(ticketDetails(html), [
+    ['Joined', formatBookingScheduleDateTime(joinedAt)],
+    ['Waiting now', '2'],
+    ['Location', 'Main location'],
+  ]);
+  assert.match(html, /<strong>On site<\/strong>/);
+  assert.match(html, /<dt>Serviced<\/dt><dd>--<\/dd>/);
+  assert.match(html, /<dt>Service duration<\/dt><dd>--<\/dd>/);
+  assert.match(html, /<p>Your service will begin shortly\.<\/p>/);
+  assert.doesNotMatch(html, /<dt>(Position|Estimated wait|People ahead)<\/dt>|<p>Currently serving |You are currently being served\./);
 });
 
 test('in-service tickets hide position and wait and show recorded timings in the queue card', (t) => {
