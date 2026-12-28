@@ -16,22 +16,25 @@ function buildErrorHandlerMock() {
 }
 
 function buildPublicAuthMock() {
+  const readUser = (req) => req.headers["x-test-auth-mode"] === "customer"
+    ? {
+        _id: "user-1",
+        roles: ["customer"],
+        email: "customer@example.com",
+        phone: "09171234567"
+      }
+    : null;
+
   return {
     maybeAuthenticate(req, _res, next) {
-      const mode = req.headers["x-test-auth-mode"];
-
-      if (mode === "customer") {
-        req.user = {
-          _id: "user-1",
-          roles: ["customer"],
-          email: "customer@example.com",
-          phone: "09171234567"
-        };
-      } else {
-        req.user = null;
-      }
-
+      req.user = readUser(req);
       next();
+    },
+    async revalidateAuthenticatedUser(req) {
+      req.user = readUser(req);
+      if (!req.user) {
+        throw Object.assign(new Error("Authentication required."), { statusCode: 401 });
+      }
     }
   };
 }
