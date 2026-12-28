@@ -1,3 +1,4 @@
+const { requiresGuestServiceStart } = require("./guestQueueServicePolicy");
 const { createHash } = require('node:crypto');
 const db = require('../config/db');
 const tickets = require('../repositories/tickets');
@@ -101,8 +102,9 @@ async function evaluate(client,context,params,actor){
    if(group.some(g=>new Date(g.expiresAt)<=observedAt))for(const action of ['start','skip'])actions[action]=blocked('RESERVATION_EXPIRED','The call protection expired. Refresh the request before calling it again.');
   }else{
    const t=current.ticket,confirmed=t.customerConfirmedAt||t.joinChannel==='vendor';
+   current.requiresGuestServiceStart=requiresGuestServiceStart(t,branch.queue_type);
    actions.confirm=confirmed?blocked('ALREADY_CONFIRMED','This ticket is already confirmed.'):available({kind:'scan',ticketId:current.ticketId,ticketNumber:current.ticketNumber,...binding});
-   actions.start=t.serviceStartedAt?blocked('ALREADY_STARTED','Service is already started.'):!confirmed?blocked('CUSTOMER_CONFIRMATION_REQUIRED','Confirm the customer before starting service.'):!branch.is_active||!branch.tenant_active?blocked('RESOURCE_SCOPE_INACTIVE','The business or branch is inactive.'):available(writeCommand(current,branch.service_timing_enabled?'start':'serve'));
+   actions.start=t.serviceStartedAt?blocked('ALREADY_STARTED','Service is already started.'):!confirmed?blocked('CUSTOMER_CONFIRMATION_REQUIRED','Confirm the customer before starting service.'):!branch.is_active||!branch.tenant_active?blocked('RESOURCE_SCOPE_INACTIVE','The business or branch is inactive.'):available(writeCommand(current,(branch.service_timing_enabled||current.requiresGuestServiceStart)?'start':'serve'));
    actions.skip=t.serviceStartedAt?blocked('SERVICE_ALREADY_STARTED','Use Interrupt for started work.'):available(writeCommand(current,'skip'));
    actions.complete=t.serviceStartedAt&&!t.serviceEndedAt?available(writeCommand(current,'complete')):blocked('SERVICE_NOT_STARTED','Start service before completing it.');
    actions.interrupt=t.serviceStartedAt&&!t.serviceEndedAt?available(writeCommand(current,'interrupt')):blocked('SERVICE_NOT_STARTED','Start service before interrupting it.');

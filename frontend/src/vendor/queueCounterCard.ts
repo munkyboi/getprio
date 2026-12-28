@@ -41,9 +41,10 @@ export function counterCardShowsStart(plan: CounterCardPlan | null, current: Que
 
 export function counterCurrentStart(current:QueueCounterTargetV1|null|undefined,action:QueueCounterActionV1|undefined,counterSlug:string,counterId:string|undefined):QueueCounterCommandV1|null {
   const command=action?.command;
-  if(!current||current.kind==='unknown'||current.state!=='called'||current.serviceStartedAt||!action?.enabled||!command||(command.kind!=='plan'&&command.kind!=='legacy')||command.action!=='start'||command.body.counterSlug!==counterSlug||command.body.expectedCounterId!==counterId)return null;
-  if(command.kind==='plan')return current.kind==='plan'&&current.planId&&command.planId===current.planId?command:null;
-  return current.kind==='legacy'&&(command.ticketId||command.body.ticketId)===current.ticketId?command:null;
+  if(!current||current.kind==='unknown'||current.state!=='called'||current.serviceStartedAt||!action?.enabled||!command||(command.kind!=='plan'&&command.kind!=='legacy')||command.body.counterSlug!==counterSlug||command.body.expectedCounterId!==counterId)return null;
+  if(command.kind==='plan')return command.action==='start'&&current.kind==='plan'&&current.planId&&command.planId===current.planId?command:null;
+  return current.kind==='legacy'&&(command.action==='start'||(command.action==='serve'&&!current.requiresGuestServiceStart))
+  &&(command.ticketId||command.body.ticketId)===current.ticketId?command:null;
 }
 export function counterPlanSummary(plan:CounterCardPlan|undefined|null) {
   if(!plan)return null;

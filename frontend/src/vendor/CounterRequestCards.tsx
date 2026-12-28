@@ -6,9 +6,9 @@ import { RequestStatusBadge } from './RequestStatusBadge';
 import { ServiceHoursNotice } from './ServiceHoursNotice';
 import { Badge } from './components/ui/badge';
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger } from './components/ui/select';
-type Props={current?:QueueCounterTargetV1|null;currentPlan?:CounterCardPlan;nextTarget?:QueueCounterTargetV1|null;nextPlan:CounterCardPlan|null;pickerPlans:CounterCardPlan[];selected:boolean;loading:boolean;disabled:boolean;openDisabled:boolean;startEnabled:boolean;callEnabled:boolean;eligible:boolean;onSelect:(id:string)=>void;onOpen:(id:string)=>void;onStart:()=>void;onCall:()=>void};
+type Props={current?:QueueCounterTargetV1|null;currentPlan?:CounterCardPlan;nextTarget?:QueueCounterTargetV1|null;nextPlan:CounterCardPlan|null;pickerPlans:CounterCardPlan[];selected:boolean;loading:boolean;disabled:boolean;openDisabled:boolean;startEnabled:boolean;startLabel?:string;callEnabled:boolean;eligible:boolean;onSelect:(id:string)=>void;onOpen:(id:string)=>void;onStart:()=>void;onCall:()=>void};
 function Metadata({plan,loading}:{plan?:CounterCardPlan|null;loading:boolean}){const summary=counterPlanSummary(plan);return <div className="queue-counter-next-details">{summary?<><p>{summary.services} service{summary.services===1?'':'s'} · {summary.resources} resource{summary.resources===1?'':'s'}</p><p>{summary.minutes?`${summary.minutes} min total duration`:'Duration unavailable'}</p></>:<p className="ops-muted">{loading?'Loading request details…':'Request details unavailable.'}</p>}</div>;}
-export function CounterRequestCards({current,currentPlan,nextTarget,nextPlan,pickerPlans,selected,loading,disabled,openDisabled,startEnabled,callEnabled,eligible,onSelect,onOpen,onStart,onCall}:Props){
+export function CounterRequestCards({current,currentPlan,nextTarget,nextPlan,pickerPlans,selected,loading,disabled,openDisabled,startEnabled,startLabel="Start service",callEnabled,eligible,onSelect,onOpen,onStart,onCall}:Props){
   const currentId=current?.planId;
   const exactCurrent=currentPlan?.id===currentId?currentPlan:undefined;
   const next=nextPlan&&(!currentId||nextPlan.id!==currentId)&&(!current||nextPlan.ticketId!==current.ticketId)?nextPlan:null;
@@ -26,7 +26,7 @@ export function CounterRequestCards({current,currentPlan,nextTarget,nextPlan,pic
       <div className="queue-counter-next-header"><p className="queue-counter-next-label">Current ticket</p><RequestStatusBadge state={current.state}/></div>
       <p className="queue-counter-next-ticket">{current.ticketNumber} · {current.customerName||'Customer'}</p>
       <Metadata plan={exactCurrent} loading={loading}/>
-      <div className="queue-counter-card-actions">{current.state==='called'&&!current.serviceStartedAt?<OperationButton disabled={disabled||!startEnabled} onClick={onStart}><IconPlayerPlay aria-hidden="true"/>Start service</OperationButton>:null}<OperationButton variant="outline" disabled={openDisabled||!currentId} onClick={()=>{if(currentId)onOpen(currentId);}}><IconEye aria-hidden="true"/>Open current request</OperationButton></div>
+      <div className="queue-counter-card-actions">{current.state==='called'&&!current.serviceStartedAt?<OperationButton disabled={disabled||!startEnabled} onClick={onStart}><IconPlayerPlay aria-hidden="true"/>{startLabel}</OperationButton>:null}<OperationButton variant="outline" disabled={openDisabled||!currentId} onClick={()=>{if(currentId)onOpen(currentId);}}><IconEye aria-hidden="true"/>Open current request</OperationButton></div>
     </section>:null}
     <section className="queue-counter-next-panel queue-counter-next-card" aria-label={selected?'Selected request':'Next eligible'}>
       <div className="queue-counter-next-header"><p className="queue-counter-next-label">{selected?'Selected request':'Next eligible'}</p>{eligible?<Badge variant="success">{callEnabled?'Ready to call':'Eligible'}</Badge>:null}</div>

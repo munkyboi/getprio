@@ -1390,6 +1390,7 @@ export interface QueueCurrentTicket {
   customerDisplayName?: string | null;
   calledAt: string | Date | null;
   serviceStartedAt?: string | Date | null;
+  requiresGuestServiceStart?: boolean;
   joinChannel?: JoinChannel;
   customerConfirmedAt?: string | Date | null;
   servicePriorityBand?: QueuePriorityBand;

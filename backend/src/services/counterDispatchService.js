@@ -1,3 +1,4 @@
+const { requiresGuestServiceStart } = require("./guestQueueServicePolicy");
 const tickets = require("../repositories/tickets");
 
 function fail(message, code, statusCode = 409) {
@@ -63,7 +64,7 @@ async function lockCurrent(client, scope, options) {
   return ticket;
 }
 
-function formatCalledTicket(ticket) {
+function formatCalledTicket(ticket, queueType) {
   return {
     id: String(ticket._id), ticketNumber: ticket.ticketNumber,
     serviceCounterId: ticket.serviceCounterId || null,
@@ -71,6 +72,7 @@ function formatCalledTicket(ticket) {
     customerName: ticket.customerName, customerDisplayName: ticket.customerDisplayName || null,
     calledAt: ticket.calledAt, serviceStartedAt: ticket.serviceStartedAt,
     joinChannel: ticket.joinChannel, customerConfirmedAt: ticket.customerConfirmedAt || null,
+    requiresGuestServiceStart: requiresGuestServiceStart(ticket, queueType),
     servicePriorityBand: ticket.servicePriorityBand || "normal",
     linkedBookingReference: ticket.linkedBookingReference || null
   };

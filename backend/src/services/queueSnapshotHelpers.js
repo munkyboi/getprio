@@ -96,7 +96,7 @@ async function buildQueueSnapshot(tenant, options = {}, getTenantUsage) {
   // Baseline estimates retain the current day's inputs; unresolved calls remain
   // visible across days for counter occupancy and explicit staff resolution.
   const currentDayCalled = called.find(ticket => ticket.dateKey === dateKey) || null;
-  const calledTickets = called.map(counterDispatchService.formatCalledTicket);
+  const calledTickets = called.map(ticket => counterDispatchService.formatCalledTicket(ticket, locationToUse?.queueType));
   // Preserve all called/started tickets above for history, timing and explicit
   // outcomes. Dispatch advice uses the same resource-backed lane rule as claim.
   const dispatchCalled = await ticketRepository.listCalledTickets(tenant._id, {
@@ -107,7 +107,7 @@ async function buildQueueSnapshot(tenant, options = {}, getTenantUsage) {
     ? await ticketRepository.countReadyWaitingTickets(tenant._id, { locationId, dateKey }) : 0;
   const queueOpen = !queueDayClosure && (locationToUse?.queueLifecycleMode !== "enforced"
     || await queueDayRepository.isOpenForDispatch(tenant._id, locationId, dateKey));
-  const counterDispatch = counterDispatchService.buildCounterDispatch(counters, dispatchCalled.map(counterDispatchService.formatCalledTicket), readyWaitingCount, queueOpen);
+  const counterDispatch = counterDispatchService.buildCounterDispatch(counters, dispatchCalled.map(ticket => counterDispatchService.formatCalledTicket(ticket, locationToUse?.queueType)), readyWaitingCount, queueOpen);
   const waitingTickets = await ticketRepository.listWaitingTickets(tenant._id, { locationId, dateKey });
   const overflowTickets = await ticketRepository.listWaitingTickets(tenant._id, {
     locationId,
