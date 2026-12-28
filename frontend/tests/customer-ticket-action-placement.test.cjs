@@ -142,12 +142,7 @@ test('people ahead is unavailable without a valid active waiting position', () =
     const html = render({ status: 'waiting', position });
     assert.match(html, /<dt>People ahead<\/dt><dd>Unavailable<\/dd>/);
   }
-  for (const ticket of [
-    { status: 'called', position: 1 },
-    { status: 'pending_carry_over', position: 1 },
-  ]) {
-    assert.match(render(ticket), /<dt>People ahead<\/dt><dd>Unavailable<\/dd>/);
-  }
+  assert.match(render({ status: 'pending_carry_over', position: 1 }), /<dt>People ahead<\/dt><dd>Unavailable<\/dd>/);
   for (const [waitingCount, label] of [[null, 'Not available'], [0, '0']]) {
     const html = render({ status: 'waiting', position: null }, { waitingCount });
     assert.equal(Object.fromEntries(ticketDetails(html))['Waiting now'], label);
@@ -157,21 +152,22 @@ test('people ahead is unavailable without a valid active waiting position', () =
   assert.doesNotMatch(skipped, /<dt>People ahead<\/dt>/);
 });
 
-test('on-site tickets use the service layout with placeholder timings', () => {
+test('Called and On site tickets share the service layout and keep their own status and actions', () => {
   const joinedAt = '2026-12-28T03:40:00Z';
-  const html = render({
-    status: 'called', joinedAt, customerConfirmedAt: '2026-12-28T04:00:00Z', estimatedWaitMinutes: 45, position: 1,
-  });
-  assert.deepEqual(ticketDetails(html), [
-    ['Joined', formatBookingScheduleDateTime(joinedAt)],
-    ['Waiting now', '2'],
-    ['Location', 'Main location'],
-  ]);
-  assert.match(html, /<strong>On site<\/strong>/);
-  assert.match(html, /<dt>Serviced<\/dt><dd>--<\/dd>/);
-  assert.match(html, /<dt>Service duration<\/dt><dd>--<\/dd>/);
-  assert.match(html, /<p>Your service will begin shortly\.<\/p>/);
-  assert.doesNotMatch(html, /<dt>(Position|Estimated wait|People ahead)<\/dt>|<p>Currently serving |You are currently being served\./);
+  for (const [label, customerConfirmedAt] of [['Called', undefined], ['On site', '2026-12-28T04:00:00Z']]) {
+    const html = render({ status: 'called', joinedAt, customerConfirmedAt, estimatedWaitMinutes: 45, position: 1 });
+    assert.deepEqual(ticketDetails(html), [
+      ['Joined', formatBookingScheduleDateTime(joinedAt)],
+      ['Waiting now', '2'],
+      ['Location', 'Main location'],
+    ]);
+    assert.ok(html.includes(`<strong>${label}</strong>`));
+    assert.equal(html.includes('Show QR pass'), label === 'Called');
+    assert.match(html, /<dt>Serviced<\/dt><dd>--<\/dd>/);
+    assert.match(html, /<dt>Service duration<\/dt><dd>--<\/dd>/);
+    assert.match(html, /<p>Your service will begin shortly\.<\/p>/);
+    assert.doesNotMatch(html, /<dt>(Position|Estimated wait|People ahead)<\/dt>|<p>Currently serving |You are currently being served\./);
+  }
 });
 
 test('in-service tickets hide position and wait and show recorded timings in the queue card', (t) => {
@@ -265,11 +261,12 @@ test('served details handle old and invalid timing without inventing durations',
   ]);
 });
 
-test('a completed outcome on a called ticket keeps the existing queue details', () => {
+test('a completed outcome without an end timestamp retains Called details', () => {
   const html = render({ status: 'called', serviceOutcome: 'completed' });
   assert.deepEqual(ticketDetails(html).map(([label]) => label), [
-    'Joined', 'Position', 'Estimated wait', 'Waiting now', 'Location',
+    'Joined', 'Waiting now', 'Location',
   ]);
+  assert.match(html, /<strong>Called<\/strong>/);
   assert.doesNotMatch(html, /class="ticket-served-watermark"/);
 });
 

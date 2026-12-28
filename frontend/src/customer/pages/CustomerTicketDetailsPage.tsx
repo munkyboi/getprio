@@ -173,7 +173,7 @@ function TicketPassCard({ model: m, snapshot: s, ticket: t, status, onContact }:
       durationLabel: formatRecordedDuration(startedAt, now),
       message: "You are currently being served.",
     };
-  } else if (status.key === "confirmed") {
+  } else if (status.key === "called" || status.key === "confirmed") {
     serviceSummary = { servicedLabel: "--", durationLabel: "--", message: "Your service will begin shortly." };
   }
   const rows = ticketRows(m, t, served, {
