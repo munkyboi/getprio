@@ -268,17 +268,24 @@ function actionTag(html, label) {
 
 const isDisabled = tag => /\sdisabled(?:\s|=|>)/.test(tag);
 
-test('on-site and in-service tickets keep the QR action visible but unavailable after arrival', () => {
+test('on-site tickets keep the QR action visible but unavailable after arrival', () => {
+  const html = render({ status: 'called', customerConfirmedAt: '2026-12-04T00:00:00Z' }, { canJoinAgain: true });
+  assert.equal(isDisabled(actionTag(html, 'Show QR pass')), true);
+  assert.equal((html.match(/Show QR pass/g) || []).length, 1);
+  assert.equal((html.match(/Join again/g) || []).length, 1);
+  assert.match(html, /customer-ticket-secondary-actions[^>]*>.*Refresh ticket.*Join again/s);
+  assert.doesNotMatch(html, /customer-detail-sticky-actions[^>]*>.*Join again/s);
+});
+
+test('in-service tickets hide Join again and Show QR pass while keeping Refresh ticket', () => {
   for (const ticket of [
-    { status: 'called', customerConfirmedAt: '2026-12-04T00:00:00Z' },
     { status: 'called', serviceStartedAt: '2026-12-04T00:01:00Z' },
+    { status: 'called', queueLifecycle: { version: 1, state: 'in_service' } },
+    { status: 'in_service' },
   ]) {
     const html = render(ticket, { canJoinAgain: true });
-    assert.equal(isDisabled(actionTag(html, 'Show QR pass')), true);
-    assert.equal((html.match(/Show QR pass/g) || []).length, 1);
-    assert.equal((html.match(/Join again/g) || []).length, 1);
-    assert.match(html, /customer-ticket-secondary-actions[^>]*>.*Refresh ticket.*Join again/s);
-    assert.doesNotMatch(html, /customer-detail-sticky-actions[^>]*>.*Join again/s);
+    assert.doesNotMatch(html, /Join again|Show QR pass|customer-ticket-primary-actions/);
+    assert.equal(isDisabled(actionTag(html, 'Refresh ticket')), false);
   }
 });
 

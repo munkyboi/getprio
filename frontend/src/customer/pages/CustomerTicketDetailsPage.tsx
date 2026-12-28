@@ -213,8 +213,9 @@ function TicketActions({ model: m, ticket: t, status, arrivalPassAvailable, refr
   const skipped = t?.status === "skipped";
   const served = t?.status === "served" || skipped;
   const completed = t?.status === "served" || t?.serviceOutcome === "completed";
-  const showJoinAgain = m.canJoinAgain || status.key === "confirmed" || served;
-  const showQrAction = Boolean(t && !served && ["waiting", "called", "pending_carry_over"].includes(t.status));
+  const inService = status.key === "in_service";
+  const showJoinAgain = !inService && (m.canJoinAgain || status.key === "confirmed" || served);
+  const showQrAction = !inService && Boolean(t && !served && ["waiting", "called", "pending_carry_over"].includes(t.status));
   const showStickyActions = (served && !skipped) || m.canCancelTicket || showQrAction;
   let joinAgain = null;
   if (showJoinAgain) {
