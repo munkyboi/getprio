@@ -128,7 +128,7 @@ function buildPublicRouter(ticket, cancelTicketMock, publicCapabilities = {
   booking: true,
   campaigns: true,
   branding: true
-}, enterpriseInquiryMocks = {}, locationTimezones = {}) {
+}, publicFlowMocks = {}, locationTimezones = {}) {
   const vendorProfiles = [
     {
       name: "Demo Tenant",
@@ -387,15 +387,15 @@ function buildPublicRouter(ticket, cancelTicketMock, publicCapabilities = {
       subscribe: () => () => {}
     },
     "../services/turnstileService": {
-      verifyTurnstileToken: enterpriseInquiryMocks.verifyTurnstileToken || (async () => ({ success: true }))
+      verifyTurnstileToken: publicFlowMocks.verifyTurnstileToken || (async () => ({ success: true }))
     },
     "../services/queueJoinOtpService": {
-      requestJoinOtp: async () => ({ otpId: "otp-1" }),
+      requestJoinOtp: publicFlowMocks.requestJoinOtp || (async () => ({ otpId: "otp-1" })),
       resendJoinOtp: async () => ({ otpId: "otp-2" }),
       verifyJoinOtp: async () => ({})
     },
     "../services/queueJoinPaymentService": {
-      handleDirectJoin: async () => ({}),
+      handleDirectJoin: publicFlowMocks.handleDirectJoin || (async () => ({})),
       handleVerifiedJoin: async () => ({}),
       syncQueueJoinPayment: async () => ({ synced: true, paid: false })
     },
@@ -413,7 +413,7 @@ function buildPublicRouter(ticket, cancelTicketMock, publicCapabilities = {
       resolvePublicCapabilities: async () => publicCapabilities
     },
     "../services/notificationService": {
-      sendEmail: enterpriseInquiryMocks.sendEmail || (async () => {}),
+      sendEmail: publicFlowMocks.sendEmail || (async () => {}),
       sendSms: async () => {}
     },
     "../repositories/platform": {
@@ -1352,6 +1352,63 @@ test("public direct and OTP joins cannot claim the vendor walk-in channel", asyn
         });
         assert.equal(response.status, joinChannel === "vendor" ? 400 : 201);
         if (joinChannel === "vendor") assert.match((await response.json()).message, /online or QR/);
+      }
+    }
+  } finally { await stopServer(server); }
+});
+
+test("public join routes verify guests on online and QR links and preserve signed-in QR verification", async () => {
+  const verifiedTokens = [];
+  const admitted = [];
+  const router = buildPublicRouter(null, async () => ({}), undefined, {
+    verifyTurnstileToken: async ({ token }) => {
+      verifiedTokens.push(token);
+      return { success: token === "verified-test-token" };
+    },
+    requestJoinOtp: async ({ payload }) => {
+      admitted.push({ route: "join-otp", joinChannel: payload.joinChannel });
+      return { otpId: "test-otp" };
+    },
+    handleDirectJoin: async ({ payload }) => {
+      admitted.push({ route: "join", joinChannel: payload.joinChannel });
+      return {};
+    }
+  });
+  const { server, baseUrl } = await startServer(router, "/api/public");
+  const cases = [
+    { joinChannel: "online", token: undefined, signedIn: false, expectVerification: true, expectedStatus: 400 },
+    { joinChannel: "online", token: "invalid-test-token", signedIn: false, expectVerification: true, expectedStatus: 400 },
+    { joinChannel: "online", token: "verified-test-token", signedIn: false, expectVerification: true, expectedStatus: 201 },
+    { joinChannel: "qr", token: undefined, signedIn: false, expectVerification: true, expectedStatus: 400 },
+    { joinChannel: "qr", token: "verified-test-token", signedIn: false, expectVerification: true, expectedStatus: 201 },
+    { joinChannel: "online", token: undefined, signedIn: true, expectVerification: false, expectedStatus: 201 },
+    { joinChannel: "qr", token: undefined, signedIn: true, expectVerification: true, expectedStatus: 400 },
+    { joinChannel: "qr", token: "verified-test-token", signedIn: true, expectVerification: true, expectedStatus: 201 }
+  ];
+  try {
+    for (const location of ["", "/location/ayala"]) {
+      for (const route of ["join", "join-otp"]) {
+        for (const { joinChannel, token, signedIn, expectVerification, expectedStatus } of cases) {
+          verifiedTokens.length = 0;
+          admitted.length = 0;
+          const response = await fetch(`${baseUrl}/tenant/demo${location}/${route}`, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              ...(signedIn ? { "X-Test-Auth-Mode": "customer" } : {})
+            },
+            body: JSON.stringify({
+              customerName: "Test customer",
+              joinChannel,
+              turnstileToken: token,
+              userId: "untrusted-body-user"
+            })
+          });
+          assert.equal(response.status, expectedStatus);
+          assert.deepEqual(verifiedTokens, expectVerification ? [token] : []);
+          assert.deepEqual(admitted, expectedStatus === 201 ? [{ route, joinChannel }] : []);
+          if (expectedStatus === 400) assert.match((await response.json()).message, /security check/);
+        }
       }
     }
   } finally { await stopServer(server); }
