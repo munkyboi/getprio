@@ -195,9 +195,15 @@ test('Customer join errors use the shared toast and keep retry actions in the dr
   assert.match(drawer, /if \(securityError\) showCustomerError\(securityError,/);
   assert.match(drawer, /if \(submissionError\) showCustomerError\(submissionError\)/);
   assert.match(drawer, /m\.error === "Live queue updates interrupted\. Reconnecting…" \? "" : m\.error/);
-  assert.match(drawer, /<Button[^>]*onClick=\{reloadPage\}>Retry loading queue/);
+  assert.match(drawer, /!m\.tenantInfo \|\| !snapshot \? \(m\.error \? <Button[^>]*onClick=\{reloadPage\}>Retry loading queue/);
   assert.match(drawer, /<Button[^>]*onClick=\{reloadPage\}>Refresh page/);
   assert.match(drawer, /onClick=\{\(\) => void m\.restoreSecuritySession\(\)\}/);
+});
+
+test('queue stream reconnects preserve an existing load error until a snapshot succeeds', () => {
+  const join = fs.readFileSync(path.join(__dirname, '../src/pages/JoinQueuePage.tsx'), 'utf8');
+  assert.match(join, /eventSource\.onerror = \(\) => \{\s*setError\(\(current\) => current \|\| "Live queue updates interrupted\. Reconnecting…"/);
+  assert.match(join, /eventSource\.onmessage = .*?=> \{[\s\S]*?setQueueSnapshot\(data\);[\s\S]*?setError\(""\)/);
 });
 
 test('only exact guest OTP CSRF rejection pauses submission for an explicit session refresh', () => {

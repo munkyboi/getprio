@@ -351,7 +351,7 @@ export default function JoinQueuePage({renderPresentation,onTicketIssued,turnsti
       setError("");
     };
     eventSource.onerror = () => {
-      setError("Live queue updates interrupted. Reconnecting…");
+      setError((current) => current || "Live queue updates interrupted. Reconnecting…");
     };
 
     return () => {

@@ -73,7 +73,7 @@ function JoinView({ model: m, issued }: { model: JoinQueuePresentationModel; iss
   return <>
     <CustomerVendorDetailsPage />
     <ControlledDrawer title={title} description={`${m.pageTitle}${m.locationName ? ` · ${m.locationName}` : ""}`} open containFocus busy={m.submitting} onOpenChange={(open) => { if (!open) close(); }} footer={footer}>
-      {!m.tenantInfo || !snapshot ? (actionableLoadError ? <Button type="button" variant="outline" onClick={reloadPage}>Retry loading queue</Button> : <p role="status">Loading queue…</p>) : <div className="customer-join-drawer-content">
+      {!m.tenantInfo || !snapshot ? (m.error ? <Button type="button" variant="outline" onClick={reloadPage}>Retry loading queue</Button> : <p role="status">Loading queue…</p>) : <div className="customer-join-drawer-content">
         <BusinessMedia variant="join" theme={resolveCustomerBusinessMedia(snapshot.publicBoardTheme?.theme, snapshot.businessProfileTheme?.theme)} name={m.pageTitle} />
         <section className="customer-join-context" aria-label="Selected queue">
           <h3>{m.pageTitle}</h3><p>{m.locationName}</p>
