@@ -9,6 +9,7 @@ export function ControlledDrawer({
   onOpenChange,
   onOpenChangeComplete,
   finalFocus,
+  canClose,
   children,
   footer,
   busy = false,
@@ -20,6 +21,7 @@ export function ControlledDrawer({
   onOpenChange: (v: boolean) => void;
   onOpenChangeComplete?: (v: boolean) => void;
   finalFocus?: RefObject<HTMLElement | null>;
+  canClose?: () => boolean;
   children: ReactNode;
   footer?: ReactNode;
   busy?: boolean;
@@ -41,7 +43,7 @@ export function ControlledDrawer({
       open={open}
       onOpenChangeComplete={onOpenChangeComplete}
       onOpenChange={(v, details) => {
-        if (busy && !v) details.cancel();
+        if (!v && (busy || canClose?.() === false)) details.cancel();
         else onOpenChange(v);
       }}
     >

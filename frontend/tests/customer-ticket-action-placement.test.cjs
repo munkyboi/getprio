@@ -367,3 +367,20 @@ test('terminal Join again is centered beside Refresh and keeps eligible or disab
     }
   }
 });
+
+test('guest registration uses a persistent submit and confirms dirty drawer dismissal', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const src = path.resolve(__dirname, '../src/customer');
+  const ticket = fs.readFileSync(path.join(src, 'pages/CustomerTicketDetailsPage.tsx'), 'utf8');
+  const form = fs.readFileSync(path.join(src, 'components/CustomerFallbackPresentations.tsx'), 'utf8');
+  const drawer = fs.readFileSync(path.join(src, 'components/details/ControlledDrawer.tsx'), 'utf8');
+
+  assert.match(ticket, /footer=\{model\.accountCreated \? undefined : <Button\s+form=\{formId\}\s+type="submit"/);
+  assert.match(form, /<form id=\{formId\}[^>]*onSubmit=\{m\.handleSubmit\}/);
+  assert.match(form, /formId \? null : <Button type="submit"/);
+  assert.match(form, /setValue\('phone'[^\n]*shouldDirty:true/);
+  assert.match(ticket, /if \(model\.accountCreated \|\| !isDirty\) return true;\s*setDiscard\(true\);\s*return false;/);
+  assert.match(ticket, /title="Discard unsaved changes\?"/);
+  assert.match(drawer, /!v && \(busy \|\| canClose\?\.\(\) === false\)/);
+});

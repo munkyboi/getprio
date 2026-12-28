@@ -4,7 +4,7 @@ import { CardHeader, CardTitle, CardDescription, Separator, CardContent } from "
 import { Field, FieldLabel } from "../components/shadcn/field";
 import { CustomerDialog } from "../components/details/CustomerDialog";
 import { customerTicketBack } from "../components/account/ticketOrigin";
-import { useEffect, useRef, useState, type MouseEvent, type RefObject } from "react";
+import { useEffect, useId, useRef, useState, type MouseEvent, type RefObject } from "react";
 import { Link, useLocation, useSearchParams } from "react-router-dom";
 import {
   Info as IconInfoCircle,
@@ -16,7 +16,7 @@ import {
 import JoinedQueuePage, {
   type JoinedQueuePresentationModel,
 } from "../../pages/JoinedQueuePage";
-import RegisterCustomerPage, { type CustomerRegistrationState } from "../../pages/RegisterCustomerPage";
+import RegisterCustomerPage, { type CustomerRegistrationPresentationModel, type CustomerRegistrationState } from "../../pages/RegisterCustomerPage";
 import { formatBookingScheduleDateTime, toTimestamp, type DateInput } from "../../utils/dates";
 import { Alert, Button, Card, Textarea, ToggleGroup, ToggleGroupItem } from "../components/ui";
 import {
@@ -396,6 +396,52 @@ export function TicketView({ model: m, onRegister }: Readonly<{ model: JoinedQue
     </CustomerPage>
   );
 }
+function TicketRegistrationDrawer({ model, open, onOpenChange, onClosed, finalFocus }: Readonly<{
+  model: CustomerRegistrationPresentationModel;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onClosed: () => void;
+  finalFocus: RefObject<HTMLAnchorElement | null>;
+}>) {
+  const formId = useId();
+  const [discard, setDiscard] = useState(false);
+  const { isDirty, isSubmitting } = model.form.formState;
+  return <>
+    <ControlledDrawer
+      title="Create your Customer account"
+      description="Sign up to save this ticket to your account."
+      open={open}
+      onOpenChange={onOpenChange}
+      onOpenChangeComplete={(visible) => { if (!visible) onClosed(); }}
+      finalFocus={finalFocus}
+      canClose={() => {
+        if (model.accountCreated || !isDirty) return true;
+        setDiscard(true);
+        return false;
+      }}
+      busy={isSubmitting}
+      containFocus
+      footer={model.accountCreated ? undefined : <Button
+        form={formId}
+        type="submit"
+        disabled={isSubmitting || model.checkingUsername}
+      >{isSubmitting ? "Creating account…" : "Create account"}</Button>}
+    >
+      <div className="customer-page-stack"><CustomerRegistrationForm model={model} formId={formId} /></div>
+    </ControlledDrawer>
+    <CustomerDialog
+      title="Discard unsaved changes?"
+      description="Your account details have not been saved."
+      open={discard}
+      onOpenChange={setDiscard}
+      footer={<>
+        <Button variant="outline" onClick={() => setDiscard(false)}>Keep editing</Button>
+        <Button onClick={() => { setDiscard(false); onOpenChange(false); }}>Discard changes</Button>
+      </>}
+    />
+  </>;
+}
+
 export default function CustomerTicketDetailsPage() {
   const location = useLocation();
   const [registration, setRegistration] = useState<CustomerRegistrationState | null>(null);
@@ -448,18 +494,13 @@ export default function CustomerTicketDetailsPage() {
           },
         }}
         renderLoading={() => <CustomerLoading />}
-        renderPresentation={(model) => <ControlledDrawer
-          title="Create your Customer account"
-          description="Sign up to save this ticket to your account."
+        renderPresentation={(model) => <TicketRegistrationDrawer
+          model={model}
           open={registrationOpen}
           onOpenChange={setRegistrationOpen}
-          onOpenChangeComplete={(open) => { if (!open) setRegistration(null); }}
+          onClosed={() => setRegistration(null)}
           finalFocus={registrationTrigger}
-          busy={model.form.formState.isSubmitting}
-          containFocus
-        >
-          <div className="customer-page-stack"><CustomerRegistrationForm model={model} /></div>
-        </ControlledDrawer>}
+        />}
       /> : null}
     </>
   );
