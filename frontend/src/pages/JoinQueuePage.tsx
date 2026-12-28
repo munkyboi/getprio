@@ -5,7 +5,7 @@ import {
   useMemo,
   useRef,
   useState,
-  type ReactNode, type Dispatch, type SetStateAction, type RefObject,
+  type ReactNode, type Dispatch, type SetStateAction, type RefCallback,
   type CSSProperties,
   type FormEvent
 } from "react";
@@ -47,6 +47,9 @@ import { resolveVendorProfileMedia } from "../utils/vendorTheme";
 
 type JoinQueueFormState = Omit<JoinQueueRequest, "joinChannel" | "turnstileToken">;
 const securityCheckRejected = "Verification failed. Please retry the security check.";
+const securityCheckUnavailable = "The security check is unavailable. Contact support if you still can't join after reloading.";
+type TurnstileTheme = "light" | "dark" | "auto";
+type TurnstileSize = "compact" | "flexible";
 
 function maskSegment(value: string): string {
   if (!value) {
@@ -84,6 +87,9 @@ declare global {
         container: HTMLElement,
         options: {
           sitekey: string;
+          appearance?: "always";
+          size?: TurnstileSize;
+          theme?: TurnstileTheme;
           callback: (token: string) => void;
           "expired-callback": () => void;
           "error-callback": () => void;
@@ -97,6 +103,8 @@ declare global {
 
 type QueueTurnstileOptions = {
   siteKey: string;
+  theme: TurnstileTheme;
+  size: TurnstileSize;
   container: () => HTMLDivElement | null;
   widgetId: { current: string | null };
   retry: boolean;
@@ -134,6 +142,9 @@ export function mountQueueJoinTurnstile(options: QueueTurnstileOptions): () => v
     try {
       options.widgetId.current = window.turnstile.render(container, {
         sitekey: options.siteKey,
+        appearance: "always",
+        theme: options.theme,
+        size: options.size,
         callback: (token) => {
           if (!active || failed) return;
           solved = true;
@@ -179,14 +190,15 @@ export function mountQueueJoinTurnstile(options: QueueTurnstileOptions): () => v
 }
 
 // CUSTOMER JOIN PRESENTATION CONTRACT START
-export interface JoinQueuePresentationModel {tenantInfo:TenantSummary|null;locationName:string;queueSnapshot:QueueSnapshot|null;form:JoinQueueFormState;setForm:Dispatch<SetStateAction<JoinQueueFormState>>;error:string;submissionError:string;submitting:boolean;otp:RequestJoinOtpResponse|null;otpCode:string;setOtpCode:(v:string)=>void;resendLabel:string;resendSecondsRemaining:number;requiresQueuePayment:boolean;canSkipOtp:boolean;queueIntakePaused:boolean;queueStateBadge:ReturnType<typeof getQueueStateSummary>;queueJoinUnavailable:boolean;requiresEmail:boolean;requiresPhone:boolean;pageTitle:string;signedInCustomer:boolean;shouldUseTurnstile:boolean;turnstileReady:boolean;turnstileError:string;retryTurnstile:()=>void;turnstileContainerRef:RefObject<HTMLDivElement|null>;handleSubmit:(event:FormEvent<HTMLFormElement>)=>Promise<void>;handleVerifyOtp:(event?:FormEvent<HTMLFormElement>)=>Promise<void>;resendOtp:()=>Promise<void>;back:string;cancel:()=>void;maskedDeliveryTarget:string;}
+export interface JoinQueuePresentationModel {tenantInfo:TenantSummary|null;locationName:string;queueSnapshot:QueueSnapshot|null;form:JoinQueueFormState;setForm:Dispatch<SetStateAction<JoinQueueFormState>>;error:string;submissionError:string;submitting:boolean;otp:RequestJoinOtpResponse|null;otpCode:string;setOtpCode:(v:string)=>void;resendLabel:string;resendSecondsRemaining:number;requiresQueuePayment:boolean;canSkipOtp:boolean;queueIntakePaused:boolean;queueStateBadge:ReturnType<typeof getQueueStateSummary>;queueJoinUnavailable:boolean;requiresEmail:boolean;requiresPhone:boolean;pageTitle:string;signedInCustomer:boolean;authLoading:boolean;shouldUseTurnstile:boolean;turnstileConfigured:boolean;turnstileReady:boolean;turnstileError:string;retryTurnstile:()=>void;turnstileContainerRef:RefCallback<HTMLDivElement>;handleSubmit:(event:FormEvent<HTMLFormElement>)=>Promise<void>;handleVerifyOtp:(event?:FormEvent<HTMLFormElement>)=>Promise<void>;resendOtp:()=>Promise<void>;back:string;cancel:()=>void;maskedDeliveryTarget:string;}
 // CUSTOMER JOIN PRESENTATION CONTRACT END
-export default function JoinQueuePage({renderPresentation,onTicketIssued}:{renderPresentation?:(model:JoinQueuePresentationModel)=>ReactNode;onTicketIssued?:(path:string,state:unknown)=>void;}={}) {
+export default function JoinQueuePage({renderPresentation,onTicketIssued,turnstileTheme = "auto"}:{renderPresentation?:(model:JoinQueuePresentationModel)=>ReactNode;onTicketIssued?:(path:string,state:unknown)=>void;turnstileTheme?:TurnstileTheme;}={}) {
   const { tenantSlug, locationSlug } = useParams<{ tenantSlug: string; locationSlug?: string }>();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
-  const { token, user } = useAuth();
-  const turnstileContainerRef = useRef<HTMLDivElement | null>(null);
+  const { token, user, loading: authLoading } = useAuth();
+  const [turnstileContainer, turnstileContainerRef] = useState<HTMLDivElement | null>(null);
+  const [turnstileSize, setTurnstileSize] = useState<TurnstileSize | null>(null);
   const turnstileWidgetIdRef = useRef<string | null>(null);
   const turnstileTokenRef = useRef("");
   const acceptsTurnstileToken = useRef(false);
@@ -216,8 +228,10 @@ export default function JoinQueuePage({renderPresentation,onTicketIssued}:{rende
     ? `/public/tenant/${tenantSlugValue}/location/${locationSlug}`
     : `/public/tenant/${tenantSlugValue}`;
   const joinSource = searchParams.get("source")?.toLowerCase() === "qr" ? "qr" : "online";
-  const turnstileSiteKey = import.meta.env.VITE_TURNSTILE_SITE_KEY || "";
-  const shouldUseTurnstile = joinSource === "qr" && Boolean(turnstileSiteKey);
+  const turnstileSiteKey = import.meta.env.VITE_TURNSTILE_SITE_KEY?.trim() || "";
+  const shouldUseTurnstile = !authLoading && (joinSource === "qr" || !user);
+  const turnstileConfigured = Boolean(turnstileSiteKey);
+  const securityCheckError = shouldUseTurnstile && !turnstileConfigured ? securityCheckUnavailable : turnstileError;
   const resendAvailableAtMs = otp ? toTimestamp(otp.resendAvailableAt) : 0;
   const resendSecondsRemaining = Math.max(
     0,
@@ -443,13 +457,20 @@ export default function JoinQueuePage({renderPresentation,onTicketIssued}:{rende
   }, []);
 
   useEffect(() => {
+    if (!turnstileContainer) return;
+    const measure = () => setTurnstileSize(turnstileContainer.clientWidth < 300 ? "compact" : "flexible");
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(turnstileContainer);
+    return () => observer.disconnect();
+  }, [turnstileContainer]);
+
+  useEffect(() => {
     invalidateTurnstile();
     setTurnstileError("");
 
-    if (!shouldUseTurnstile) {
-      setTurnstileReady(true);
-      return undefined;
-    }
+    if (!shouldUseTurnstile || !turnstileSiteKey || !turnstileContainer || !turnstileSize) return;
 
     acceptsTurnstileToken.current = true;
     function handleChallengeFailure(message: string) {
@@ -459,7 +480,9 @@ export default function JoinQueuePage({renderPresentation,onTicketIssued}:{rende
     }
     return mountQueueJoinTurnstile({
       siteKey: turnstileSiteKey,
-      container: () => turnstileContainerRef.current,
+      theme: turnstileTheme,
+      size: turnstileSize,
+      container: () => turnstileContainer,
       widgetId: turnstileWidgetIdRef,
       retry: turnstileAttempt > 0,
       onToken: (nextToken) => {
@@ -471,7 +494,7 @@ export default function JoinQueuePage({renderPresentation,onTicketIssued}:{rende
       onExpired: () => handleChallengeFailure("The security check expired. Please retry it."),
       onFailure: () => handleChallengeFailure("Security check could not finish. Retry it, or open this link in your browser.")
     });
-  }, [invalidateTurnstile, shouldUseTurnstile, turnstileSiteKey, turnstileAttempt]);
+  }, [invalidateTurnstile, publicApiBase, shouldUseTurnstile, turnstileSiteKey, turnstileAttempt, turnstileContainer, turnstileSize, turnstileTheme]);
 
   function retryTurnstile() {
     invalidateTurnstile();
@@ -536,7 +559,7 @@ export default function JoinQueuePage({renderPresentation,onTicketIssued}:{rende
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (submitting || joinRequestPending.current || otp) return;
+    if (authLoading || submitting || joinRequestPending.current || otp) return;
     if (queueJoinUnavailable || queueIntakePaused) {
       setSubmissionError(queueJoinUnavailable ? queueClosedMessage : queuePauseMessage);
       return;
@@ -544,7 +567,7 @@ export default function JoinQueuePage({renderPresentation,onTicketIssued}:{rende
 
     const turnstileToken = shouldUseTurnstile ? turnstileTokenRef.current : undefined;
     if (shouldUseTurnstile && !turnstileToken) {
-      setSubmissionError("Please complete the security check before joining.");
+      setSubmissionError(turnstileConfigured ? "Please complete the security check before joining." : securityCheckUnavailable);
       return;
     }
 
@@ -635,19 +658,19 @@ export default function JoinQueuePage({renderPresentation,onTicketIssued}:{rende
   }, [form.customerEmail, form.customerName, form.customerPhone, joinedQueueNavigationState, locationSlug, navigate, onTicketIssued, otp, otpCode, publicApiBase, tenantSlugValue, submitting, queueJoinUnavailable]);
 
 
-  if(renderPresentation)return renderPresentation({tenantInfo,locationName,queueSnapshot,form,setForm,error,submissionError,submitting,otp,otpCode,setOtpCode,resendLabel,resendSecondsRemaining,requiresQueuePayment,canSkipOtp,queueIntakePaused,queueStateBadge,queueJoinUnavailable,requiresEmail,requiresPhone,pageTitle,signedInCustomer,shouldUseTurnstile,turnstileReady,turnstileError,retryTurnstile,turnstileContainerRef,handleSubmit,handleVerifyOtp,resendOtp,back:`/vendors/${tenantSlugValue}`,cancel:()=>navigate("/"),maskedDeliveryTarget:otp?maskDeliveryTarget(otp.deliveryChannel,otp.deliveryTarget):""});
+  if(renderPresentation)return renderPresentation({tenantInfo,locationName,queueSnapshot,form,setForm,error,submissionError,submitting,otp,otpCode,setOtpCode,resendLabel,resendSecondsRemaining,requiresQueuePayment,canSkipOtp,queueIntakePaused,queueStateBadge,queueJoinUnavailable,requiresEmail,requiresPhone,pageTitle,signedInCustomer,authLoading,shouldUseTurnstile,turnstileConfigured,turnstileReady,turnstileError:securityCheckError,retryTurnstile,turnstileContainerRef,handleSubmit,handleVerifyOtp,resendOtp,back:`/vendors/${tenantSlugValue}`,cancel:()=>navigate("/"),maskedDeliveryTarget:otp?maskDeliveryTarget(otp.deliveryChannel,otp.deliveryTarget):""});
 
   let legacySecurityFeedback: ReactNode = null;
   if (shouldUseTurnstile && !turnstileReady && !queueJoinUnavailable && !submitting) {
-    if (turnstileError) {
-      legacySecurityFeedback = <Alert color="red"><Stack gap="xs"><Text>{turnstileError}</Text><Button type="button" variant="outline" onClick={retryTurnstile}>Retry security check</Button></Stack></Alert>;
+    if (securityCheckError) {
+      legacySecurityFeedback = <Alert color="red"><Stack gap="xs"><Text>{securityCheckError}</Text>{turnstileConfigured ? <Button type="button" variant="outline" onClick={retryTurnstile}>Retry security check</Button> : null}</Stack></Alert>;
     } else {
       legacySecurityFeedback = <output>Preparing security check…</output>;
     }
   }
   let legacyJoinButtonLabel = canSkipOtp ? "Get priority number" : "Send verification code";
   if (submitting) legacyJoinButtonLabel = canSkipOtp ? "Joining..." : "Sending code...";
-  else if (shouldUseTurnstile && !turnstileReady && !queueJoinUnavailable) legacyJoinButtonLabel = "Waiting for security check";
+  else if (authLoading) legacyJoinButtonLabel = "Checking your session…";
 
   return (
     <Stack className="vendor-profile-page join-queue-page" gap="lg" style={themeStyle}>
@@ -838,7 +861,7 @@ export default function JoinQueuePage({renderPresentation,onTicketIssued}:{rende
                   />
                   {shouldUseTurnstile ? (
                     <Paper className="finazze-soft-panel" p="md">
-                      <div ref={turnstileContainerRef} />
+                      {turnstileConfigured ? <div ref={turnstileContainerRef} /> : null}
                       {legacySecurityFeedback}
                     </Paper>
                   ) : null}
@@ -846,7 +869,7 @@ export default function JoinQueuePage({renderPresentation,onTicketIssued}:{rende
                   <Button
                     className="vendor-theme-button customer-primary-action join-queue-primary-action"
                     color="dark"
-                    disabled={submitting || queueJoinUnavailable || (shouldUseTurnstile && !turnstileReady)}
+                    disabled={submitting || authLoading || queueJoinUnavailable || (shouldUseTurnstile && !turnstileReady)}
                     size="lg"
                     type="submit"
                   >

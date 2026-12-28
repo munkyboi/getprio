@@ -53,6 +53,8 @@ function setup(harness, overrides = {}) {
   const widgetId = { current: null };
   const cleanup = mountQueueJoinTurnstile({
     siteKey: 'test-site-key',
+    theme: 'dark',
+    size: 'compact',
     container: () => ({}),
     widgetId,
     retry: false,
@@ -74,6 +76,9 @@ test('late Turnstile API on an already-loaded script still renders and accepts i
       remove() {},
     };
     harness.tickInterval();
+    assert.equal(challenge.appearance, 'always');
+    assert.equal(challenge.theme, 'dark');
+    assert.equal(challenge.size, 'compact');
     challenge.callback('verified-token');
     assert.deepEqual(result.tokens, ['verified-token']);
     assert.equal(result.failures, 0);
@@ -176,9 +181,11 @@ test('an expired challenge ignores late tokens and a new widget can verify', () 
 test('QR security and queue gates still prevent form submission while blocked', () => {
   const join = fs.readFileSync(path.join(__dirname, '../src/pages/JoinQueuePage.tsx'), 'utf8');
   const drawer = fs.readFileSync(path.join(__dirname, '../src/customer/pages/CustomerQueueJoinPage.tsx'), 'utf8');
-  assert.match(join, /joinSource === "qr" && Boolean\(turnstileSiteKey\)/);
+  assert.match(join, /!authLoading && \(joinSource === "qr" \|\| !user\)/);
+  assert.match(join, /if \(authLoading \|\| submitting \|\| joinRequestPending\.current \|\| otp\) return/);
   assert.match(join, /if \(shouldUseTurnstile && !turnstileToken\)/);
   assert.match(drawer, /m\.queueJoinUnavailable \|\| \(m\.shouldUseTurnstile && !m\.turnstileReady\)/);
-  assert.match(drawer, /m\.turnstileError[\s\S]*Retry security check/);
+  assert.match(drawer, /m\.turnstileConfigured \? <Button[^>]*onClick=\{m\.retryTurnstile\}>Retry security check/);
+  assert.match(drawer, /<form id="customer-join-details"[\s\S]*Email me when I’m almost next[\s\S]*ref=\{m\.turnstileContainerRef\}[\s\S]*<\/form>/);
   assert.match(drawer, /m\.submissionError && !issued/);
 });
