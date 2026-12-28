@@ -155,7 +155,9 @@ test('people ahead is unavailable without a valid active waiting position', () =
 test('Called and On site tickets share the service layout and keep their own status and actions', () => {
   const joinedAt = '2026-12-28T03:40:00Z';
   for (const [label, customerConfirmedAt] of [['Called', undefined], ['On site', '2026-12-28T04:00:00Z']]) {
-    const html = render({ status: 'called', joinedAt, customerConfirmedAt, estimatedWaitMinutes: 45, position: 1 });
+    const html = render({
+      status: 'called', joinedAt, customerConfirmedAt, serviceCounterName: '  Counter A  ', estimatedWaitMinutes: 45, position: 1,
+    });
     assert.deepEqual(ticketDetails(html), [
       ['Joined', formatBookingScheduleDateTime(joinedAt)],
       ['Waiting now', '2'],
@@ -165,8 +167,22 @@ test('Called and On site tickets share the service layout and keep their own sta
     assert.equal(html.includes('Show QR pass'), label === 'Called');
     assert.match(html, /<dt>Serviced<\/dt><dd>--<\/dd>/);
     assert.match(html, /<dt>Service duration<\/dt><dd>--<\/dd>/);
-    assert.match(html, /<p>Your service will begin shortly\.<\/p>/);
+    if (label === 'Called') {
+      assert.match(html, /<p>Please show your confirmation QR at Counter A\.<\/p>/);
+      assert.doesNotMatch(html, /<p>Your service will begin shortly\.<\/p>/);
+    } else {
+      assert.match(html, /<p>Your service will begin shortly\.<\/p>/);
+      assert.doesNotMatch(html, /Please show your confirmation QR/);
+    }
     assert.doesNotMatch(html, /<dt>(Position|Estimated wait|People ahead)<\/dt>|<p>Currently serving |You are currently being served\./);
+  }
+});
+
+test('Called tickets direct customers to staff when a usable counter name is absent', () => {
+  for (const serviceCounterName of [undefined, null, '  ', 17]) {
+    const html = render({ status: 'called', serviceCounterName });
+    assert.match(html, /<p>Please show your confirmation QR to staff\.<\/p>/);
+    assert.match(html, /Show QR pass/);
   }
 });
 
