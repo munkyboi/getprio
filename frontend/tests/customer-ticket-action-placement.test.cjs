@@ -13,7 +13,14 @@ const { MemoryRouter } = require('react-router-dom');
 const { TicketView } = require('../src/customer/pages/CustomerTicketDetailsPage.tsx');
 const { formatBookingScheduleDateTime } = require('../src/utils/dates.ts');
 
-function render(ticket, { canJoinAgain = false, canCancelTicket = false, customerAuthenticated = true, linkedBookingReference = null } = {}) {
+function render(ticket, {
+  canJoinAgain = false,
+  canCancelTicket = false,
+  customerAuthenticated = true,
+  linkedBookingReference = null,
+  queueState = { label: 'Open', message: '' },
+  emailDeliveryFallback = false,
+} = {}) {
   const snapshot = {
     focusTicket: { id: 'ticket-1', ticketNumber: 'A1', customerName: 'A Customer', lookupCode: 'LOOKUP', ...ticket },
     stats: { waitingCount: 2 },
@@ -30,7 +37,8 @@ function render(ticket, { canJoinAgain = false, canCancelTicket = false, custome
     joinPath: '/join/a-vendor',
     canJoinAgain,
     canCancelTicket,
-    queueState: { label: 'Open', message: '' },
+    queueState,
+    emailDeliveryFallback,
     queueRatingComment: '',
     queueRatingStars: 0,
     queueRatingOpen: false,
@@ -62,6 +70,26 @@ test('gray queue summary has no information icon or horizontal divider', () => {
   assert.match(html, /<section class="ticket-native-status" aria-label="Current queue"><div><dl>/);
   assert.doesNotMatch(html, /ticket-native-service/);
   assert.match(html, /customer-ticket-secondary-actions[^>]*>.*Refresh ticket/s);
+});
+
+test('served tickets hide the current queue notice and keep the served confirmation', () => {
+  const queueState = { label: 'Not open yet', message: 'Staff have not opened today’s queue.' };
+  const html = render({ status: 'served' }, { queueState, emailDeliveryFallback: true });
+  assert.match(html, /<strong>Served<\/strong><p>Your service has been completed\.<\/p>/);
+  assert.doesNotMatch(html, /Not open yet|Staff have not opened/);
+  assert.match(html, /Email updates are not confirmed for this ticket/);
+});
+
+test('waiting and called tickets keep the current queue notice', () => {
+  const queueState = { label: 'Not open yet', message: 'Staff have not opened today’s queue.' };
+  for (const ticket of [
+    { status: 'waiting' },
+    { status: 'called' },
+    { status: 'called', serviceOutcome: 'completed' },
+  ]) {
+    const html = render(ticket, { queueState });
+    assert.match(html, /<strong>Not open yet<\/strong><p>Staff have not opened today’s queue\.<\/p>/);
+  }
 });
 
 function ticketDetails(html) {
