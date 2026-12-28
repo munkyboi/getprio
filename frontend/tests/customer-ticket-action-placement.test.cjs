@@ -22,7 +22,7 @@ function render(ticket, {
   emailDeliveryFallback = false,
 } = {}) {
   const snapshot = {
-    focusTicket: { id: 'ticket-1', ticketNumber: 'A1', customerName: 'A Customer', lookupCode: 'LOOKUP', ...ticket },
+    focusTicket: ticket && { id: 'ticket-1', ticketNumber: 'A1', customerName: 'A Customer', lookupCode: 'LOOKUP', ...ticket },
     stats: { waitingCount: 2 },
     tenant: { name: 'A Vendor' },
     location: { name: 'Main location' },
@@ -80,16 +80,39 @@ test('served tickets hide the current queue notice and keep the served confirmat
   assert.match(html, /Email updates are not confirmed for this ticket/);
 });
 
-test('waiting and called tickets keep the current queue notice', () => {
+test('active tickets keep the current queue notice', () => {
   const queueState = { label: 'Not open yet', message: 'Staff have not opened today’s queue.' };
-  for (const ticket of [
-    { status: 'waiting' },
-    { status: 'called' },
-    { status: 'called', serviceOutcome: 'completed' },
+  for (const [ticket, label] of [
+    [{ status: 'waiting' }, 'Waiting'],
+    [{ status: 'called' }, 'Called'],
+    [{ status: 'called', serviceOutcome: 'completed' }, 'Called'],
+    [{ status: 'called', customerConfirmedAt: '2026-12-28T04:00:00Z' }, 'On site'],
+    [{ status: 'called', serviceStartedAt: '2026-12-28T04:02:00Z' }, 'In service'],
   ]) {
     const html = render(ticket, { queueState });
+    assert.ok(html.includes(`<strong>${label}</strong>`));
     assert.match(html, /<strong>Not open yet<\/strong><p>Staff have not opened today’s queue\.<\/p>/);
   }
+});
+
+test('inactive tickets keep their own status and hide the current queue notice', () => {
+  const queueState = { label: 'Not open yet', message: 'Staff have not opened today’s queue.' };
+  const serviceEndedAt = '2026-12-28T04:24:00Z';
+  for (const [ticket, label] of [
+    [{ status: 'cancelled' }, 'Cancelled'],
+    [{ status: 'skipped' }, 'Skipped'],
+    [{ status: 'expired' }, 'Expired'],
+    [{ status: 'pending_carry_over' }, 'Saved for carry-over'],
+    [{ status: 'unserved' }, 'Unserved'],
+    [{ status: 'called', serviceEndedAt, serviceOutcome: 'interrupted' }, 'Service interrupted'],
+    [{ status: 'called', serviceEndedAt, serviceOutcome: 'completed' }, 'Served'],
+    [{ status: 'unknown' }, 'Status unavailable'],
+  ]) {
+    const html = render(ticket, { queueState });
+    assert.ok(html.includes(`<strong>${label}</strong>`));
+    assert.doesNotMatch(html, /Not open yet|Staff have not opened/);
+  }
+  assert.doesNotMatch(render(null, { queueState }), /Not open yet|Staff have not opened/);
 });
 
 function ticketDetails(html) {

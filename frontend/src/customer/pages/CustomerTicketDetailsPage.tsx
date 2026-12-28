@@ -45,9 +45,12 @@ function TicketNotices({ model: m, ticket, status, statusAnchor }: Readonly<{
   status: TicketStatus;
   statusAnchor: RefObject<HTMLDivElement | null>;
 }>) {
+  const showQueueState = ["waiting", "called", "confirmed", "in_service"].includes(status.key)
+    && m.queueState.label !== "Open";
+
   return <>
     {ticket ? <Alert data-intent={ticketAlertIntent(status)} role="status" aria-live="polite"><IconInfoCircle /><div ref={statusAnchor} tabIndex={-1}><strong>{status.label}</strong><p>{status.message}</p></div></Alert> : null}
-    {ticket?.status !== "served" && m.queueState.label !== "Open" ? <Alert data-intent="info"><IconInfoCircle /><div><strong>{m.queueState.label}</strong><p>{m.queueState.message}</p></div></Alert> : null}
+    {showQueueState ? <Alert data-intent="info"><IconInfoCircle /><div><strong>{m.queueState.label}</strong><p>{m.queueState.message}</p></div></Alert> : null}
     {m.emailDeliveryFallback ? <Alert data-intent="info"><IconInfoCircle />Follow live updates on this page. Email updates are not confirmed for this ticket.</Alert> : null}
   </>;
 }
