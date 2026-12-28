@@ -52,20 +52,31 @@ export function LegacyRegistrationPassword({ form }: Readonly<{ form: UseFormRet
   </Field>;
 }
 
+export interface CustomerRegistrationState {
+  prefill?: Partial<RegisterCustomerRequest>;
+  redirectTo?: string;
+  claimLookupCode?: string;
+}
+
 export interface CustomerRegistrationPresentationModel {
   form: UseFormReturn<CustomerFormValues>; handleSubmit: (e?: FormEvent<HTMLFormElement>) => Promise<void>;
   username: string; usernameMessage: string; usernameAvailable: boolean; checkingUsername: boolean; error: string; redirectTo: string;
   setUsernameManuallyEdited: (v:boolean)=>void;
+  accountCreated: boolean;
 }
-export default function RegisterCustomerPage({ renderPresentation, renderLoading }: { renderPresentation?: (model: CustomerRegistrationPresentationModel)=>ReactNode; renderLoading?: ()=>ReactNode } = {}) {
+export default function RegisterCustomerPage({
+  renderPresentation,
+  renderLoading,
+  inline,
+}: Readonly<{
+  renderPresentation?: (model: CustomerRegistrationPresentationModel) => ReactNode;
+  renderLoading?: () => ReactNode;
+  inline?: { state: CustomerRegistrationState; onComplete: () => void };
+}> = {}) {
   const location = useLocation();
   const navigate = useNavigate();
   const { loading, registerCustomer, user } = useAuth();
-  const registrationState = (location.state as {
-    prefill?: Partial<RegisterCustomerRequest>;
-    redirectTo?: string;
-    claimLookupCode?: string;
-  } | null) || null;
+  const registrationState = inline?.state ?? (location.state as CustomerRegistrationState | null);
   const redirectTo = currentSurface === "customer" ? safeSurfaceNext(registrationState?.redirectTo, "customer") : registrationState?.redirectTo || "/";
   const claimLookupCode = registrationState?.claimLookupCode || "";
   const [usernameMessage, setUsernameMessage] = useState("");
@@ -73,6 +84,7 @@ export default function RegisterCustomerPage({ renderPresentation, renderLoading
   const [checkingUsername, setCheckingUsername] = useState(false);
   const [usernameManuallyEdited, setUsernameManuallyEdited] = useState(Boolean(registrationState?.prefill?.username));
   const [error, setError] = useState("");
+  const [accountCreated, setAccountCreated] = useState(false);
 
   const form = useForm<CustomerFormValues>({
     resolver: zodResolver(customerSchema),
@@ -89,10 +101,10 @@ export default function RegisterCustomerPage({ renderPresentation, renderLoading
   const name = form.watch("name");
 
   useEffect(() => {
-    if (user && (currentSurface === "customer" || !user.tenants?.length)) {
+    if (!inline && user && (currentSurface === "customer" || !user.tenants?.length)) {
       navigate(redirectTo, { replace: true });
     }
-  }, [navigate, redirectTo, user]);
+  }, [inline, navigate, redirectTo, user]);
 
   useEffect(() => {
     const nextUsername = username.trim();
@@ -160,11 +172,12 @@ export default function RegisterCustomerPage({ renderPresentation, renderLoading
     return <Paper className="finazze-auth-card" p="xl">Loading session...</Paper>;
   }
 
-  if (user && (currentSurface === "customer" || !user.tenants?.length)) {
+  if (!inline && user && (currentSurface === "customer" || !user.tenants?.length)) {
     return <Navigate to={redirectTo} replace />;
   }
 
   const handleSubmit = form.handleSubmit(async (values) => {
+    if (inline && (accountCreated || user)) return;
     setError("");
     if (!usernameAvailable) {
       setError(usernameMessage || "Choose an available username before creating your account.");
@@ -176,16 +189,18 @@ export default function RegisterCustomerPage({ renderPresentation, renderLoading
         ...values,
         phone: values.phone || ""
       });
+      if (inline) setAccountCreated(true);
       if (claimLookupCode) {
         await customerAccountApi.claimTicket(authResponse.token || "cookie-session", claimLookupCode);
       }
-      navigate(redirectTo, { replace: true });
+      if (inline) inline.onComplete();
+      else navigate(redirectTo, { replace: true });
     } catch (submitError) {
       setError(getErrorMessage(submitError));
     }
   });
 
-  if (renderPresentation) return renderPresentation({ form, handleSubmit, username, usernameMessage, usernameAvailable, checkingUsername, error, redirectTo, setUsernameManuallyEdited });
+  if (renderPresentation) return renderPresentation({ form, handleSubmit, username, usernameMessage, usernameAvailable, checkingUsername, error, redirectTo, setUsernameManuallyEdited, accountCreated: accountCreated || Boolean(inline && user) });
 
   return (
     <Paper className="finazze-auth-card finazze-auth-card-wide onboarding-shell" p={{ base: "xl", md: 44 }}>

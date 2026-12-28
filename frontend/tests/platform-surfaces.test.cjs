@@ -32,12 +32,53 @@ test('actual customer password and MFA handlers keep multi-role identity on cust
   await handler({identifier:'unit',password:'unit',preventDefault(){}});assert.equal(navigations[0][0],'/account/bookings?tab=active#today');
  }
 });
-test('actual customer registration handler retains ticket claim and only then follows intended destination',async()=>{
- const events=[];const handler=extract('pages/RegisterCustomerPage.tsx',node=>ts.isVariableDeclaration(node)&&node.name.getText()==='handleSubmit',{
-  form:{handleSubmit:fn=>fn},setError(){},usernameAvailable:true,registerCustomer:async values=>{events.push(['register',values.username]);return {token:'cookie-session'};},claimLookupCode:'LOCAL-CLAIM',customerAccountApi:{claimTicket:async(token,code)=>events.push(['claim',token,code])},navigate:path=>events.push(['navigate',path]),redirectTo:'/account/tickets?claim=done#recent',getErrorMessage:e=>String(e),
- });await handler({name:'Local Customer',username:'manual_customer',phone:'',password:'unit-password'});
- assert.deepEqual(events,[['register','manual_customer'],['claim','cookie-session','LOCAL-CLAIM'],['navigate','/account/tickets?claim=done#recent']]);
+function registrationHandler(events, options = {}) {
+ return extract('pages/RegisterCustomerPage.tsx', node => ts.isVariableDeclaration(node) && node.name.getText() === 'handleSubmit', {
+  form: { handleSubmit: fn => fn },
+  inline: undefined,
+  accountCreated: false,
+  user: null,
+  setAccountCreated: () => {},
+  setError: error => { if (error) events.push(['error', error]); },
+  usernameAvailable: true,
+  registerCustomer: async values => { events.push(['register', values.username]); return { token: 'cookie-session' }; },
+  claimLookupCode: 'LOCAL-CLAIM',
+  customerAccountApi: { claimTicket: async (token, code) => { events.push(['claim', token, code]); } },
+  navigate: path => events.push(['navigate', path]),
+  redirectTo: '/account/tickets?claim=done#recent',
+  getErrorMessage: error => String(error),
+  ...options,
+ });
+}
+
+const registrationValues = { name: 'Local Customer', username: 'manual_customer', phone: '', password: 'unit-password' };
+
+test('actual customer registration handler retains ticket claim and only then follows intended destination', async () => {
+ const events = [];
+ await registrationHandler(events)(registrationValues);
+ assert.deepEqual(events, [['register', 'manual_customer'], ['claim', 'cookie-session', 'LOCAL-CLAIM'], ['navigate', '/account/tickets?claim=done#recent']]);
 });
+
+test('inline registration completes only after claim and never navigates to another page', async () => {
+ const events = [];
+ const inline = { onComplete: () => events.push(['complete']) };
+ await registrationHandler(events, { inline })(registrationValues);
+ assert.deepEqual(events, [['register', 'manual_customer'], ['claim', 'cookie-session', 'LOCAL-CLAIM'], ['complete']]);
+});
+
+test('inline registration keeps claim errors and does not submit the new account again', async () => {
+ const events = [];
+ const inline = { onComplete: () => events.push(['complete']) };
+ await registrationHandler(events, {
+  inline,
+  setAccountCreated: value => events.push(['created', value]),
+  customerAccountApi: { claimTicket: async () => { throw new Error('Claim failed'); } },
+ })(registrationValues);
+ assert.deepEqual(events, [['register', 'manual_customer'], ['created', true], ['error', 'Error: Claim failed']]);
+ await registrationHandler(events, { inline, accountCreated: true })(registrationValues);
+ assert.equal(events.length, 3);
+});
+
 function routeApp(file) {
  const text=fs.readFileSync(path.resolve(__dirname,'../src/surfaces',file),'utf8').replaceAll('import.meta.env','{}');
  const output=ts.transpileModule(text,{compilerOptions:{jsx:ts.JsxEmit.ReactJSX,module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;

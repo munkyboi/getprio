@@ -17,6 +17,7 @@ function render(ticket, {
   canJoinAgain = false,
   canCancelTicket = false,
   customerAuthenticated = true,
+  guestRegistrationAvailable = !customerAuthenticated,
   linkedBookingReference = null,
   queueState = { label: 'Open', message: '' },
   emailDeliveryFallback = false,
@@ -47,6 +48,8 @@ function render(ticket, {
     queueRatingSubmitting: false,
     queueRatingStatus: { eligible: true, rating: null },
     customerAuthenticated,
+    guestRegistrationAvailable,
+    registrationState: { redirectTo: "/tickets/fixture/LOOKUP", claimLookupCode: "LOOKUP" },
     linkedBookingReference,
     ticketBarcode: React.createElement('span', null, 'Arrival barcode'),
     setQueueRatingOpen() {},
@@ -332,7 +335,10 @@ test('waiting tickets keep Cancel ticket without showing a QR pass', () => {
 
 test('active guest ticket keeps only the account action and Refresh ticket', () => {
   const html = render({ status: 'called', customerConfirmedAt: '2026-12-04T00:00:00Z' }, { canJoinAgain: true, customerAuthenticated: false });
-  assert.match(html, /Create customer account/);
+  assert.match(html, /Still not a member of GetPrio\? <a[^>]*aria-haspopup="dialog"[^>]*href="\/register\/customer"[^>]*>Create an account now<\/a>/);
+  assert.doesNotMatch(render({ status: 'called' }), /Create an account now/);
+  assert.doesNotMatch(render({ status: 'called' }, { customerAuthenticated: false, guestRegistrationAvailable: false }), /Create an account now/);
+  assert.doesNotMatch(render(null, { customerAuthenticated: false }), /Create an account now/);
   assert.match(html, /Refresh ticket/);
   assert.doesNotMatch(html, /Join again|Show QR pass/);
 });
