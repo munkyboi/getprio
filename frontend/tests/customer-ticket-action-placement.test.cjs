@@ -144,7 +144,7 @@ test('people ahead is unavailable without a valid active waiting position', () =
   }
   for (const ticket of [
     { status: 'called', position: 1 },
-    { status: 'waiting', position: 1, serviceStartedAt: '2026-12-28T04:02:00Z' },
+    { status: 'called', position: 1, customerConfirmedAt: '2026-12-28T04:02:00Z' },
     { status: 'pending_carry_over', position: 1 },
   ]) {
     assert.match(render(ticket), /<dt>People ahead<\/dt><dd>Unavailable<\/dd>/);
@@ -156,6 +156,33 @@ test('people ahead is unavailable without a valid active waiting position', () =
   const skipped = render({ status: 'skipped', position: 4 });
   assert.match(skipped, /<dt>Waiting now<\/dt><dd class="customer-ticket-muted-value">--<\/dd>/);
   assert.doesNotMatch(skipped, /<dt>People ahead<\/dt>/);
+});
+
+test('in-service tickets hide position and wait and show recorded timings in the queue card', (t) => {
+  const joinedAt = '2026-12-28T03:40:00Z';
+  const serviceStartedAt = '2026-12-28T04:00:00Z';
+  t.mock.method(Date, 'now', () => Date.parse('2026-12-28T05:14:30Z'));
+  const html = render({ status: 'called', joinedAt, serviceStartedAt, estimatedWaitMinutes: 45, position: 1 });
+  const serviced = formatBookingScheduleDateTime(serviceStartedAt);
+  assert.deepEqual(ticketDetails(html), [
+    ['Joined', formatBookingScheduleDateTime(joinedAt)],
+    ['Waiting now', '2'],
+    ['Location', 'Main location'],
+  ]);
+  assert.ok(html.includes(`<dt>Serviced</dt><dd>${serviced}</dd>`));
+  assert.match(html, /<dt>Service duration<\/dt><dd>1 hour 14 mins<\/dd>/);
+  assert.match(html, /<p>You are currently being served\.<\/p>/);
+  assert.doesNotMatch(html, /<dt>(Position|Estimated wait|People ahead)<\/dt>|<p>Currently serving |ticket-served-watermark/);
+});
+
+test('in-service details show unavailable timing for missing, invalid, and future starts', (t) => {
+  t.mock.method(Date, 'now', () => Date.parse('2026-12-28T04:00:00Z'));
+  for (const serviceStartedAt of [null, 'invalid', '2026-12-28T04:01:00Z']) {
+    const html = render({ status: 'called', queueLifecycle: { version: 1, state: 'in_service' }, serviceStartedAt });
+    assert.match(html, /<dt>Serviced<\/dt><dd>Not available<\/dd>/);
+    assert.match(html, /<dt>Service duration<\/dt><dd>Not available<\/dd>/);
+    assert.match(html, /<p>You are currently being served\.<\/p>/);
+  }
 });
 
 test('simple waiting tickets display the wait and own service estimates separately', () => {
@@ -200,7 +227,7 @@ test('served details report actual waiting and service time in order', () => {
     ['Service time', '24 mins'],
   ]);
   assert.match(html, /class="ticket-served-watermark"/);
-  assert.doesNotMatch(html, /<dt>People ahead<\/dt>/);
+  assert.doesNotMatch(html, /<dt>(People ahead|Serviced|Service duration)<\/dt>/);
 });
 
 test('served details handle old and invalid timing without inventing durations', () => {
