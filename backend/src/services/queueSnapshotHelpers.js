@@ -282,6 +282,7 @@ async function buildQueueSnapshot(tenant, options = {}, getTenantUsage) {
       barcodeRotationRequired: Boolean(lookupTicket.barcodeRotationEnabled || (lookupTicket.userId && !lookupTicket.developerProjectId)),
       serviceStartedAt: lookupTicket.serviceStartedAt || null,
       serviceEndedAt: lookupTicket.serviceEndedAt || null,
+      ...(lookupTicket.status === "served" ? { servedAt: lookupTicket.servedAt || null } : {}),
       serviceOutcome: lookupTicket.serviceOutcome || null,
       statusReason: lookupTicket.statusReason || null,
       isCarriedOver: Boolean(

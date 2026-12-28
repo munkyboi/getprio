@@ -89,7 +89,7 @@ test("queue snapshot helpers prefer a ticket location when lookup code resolves"
       ? { _id: 2, tenantId: 10, slug: "branch", timezone: "Asia/Manila", isPrimary: false, isActive: true }
       : null;
   storeLocations.listHoursByLocationId = async () => [];
-  tickets.findTicketByTenantAndLookupCode = async () => ({
+  const lookupTicket = {
     _id: 99,
     userId: "1",
     tenantId: 10,
@@ -108,7 +108,8 @@ test("queue snapshot helpers prefer a ticket location when lookup code resolves"
     linkedBookingEstimation: { id: "9007199254740993", reference: "BK-123" },
     carryOverCount: 1,
     createdAt: new Date("2026-06-30T00:00:00Z")
-  });
+  };
+  tickets.findTicketByTenantAndLookupCode = async () => lookupTicket;
   tickets.findCurrentCalledTicket = async () => null;
   tickets.listWaitingTickets = async () => [];
   tickets.listPendingCarryOverTickets = async () => [];
@@ -134,6 +135,7 @@ test("queue snapshot helpers prefer a ticket location when lookup code resolves"
   assert.equal(result.focusTicket.position, null);
   assert.equal(result.focusTicket.serviceStartedAt.toISOString(), "2026-06-30T00:06:00.000Z");
   assert.equal(result.focusTicket.serviceEndedAt.toISOString(), "2026-06-30T00:16:00.000Z");
+  assert.equal(Object.hasOwn(result.focusTicket, "servedAt"), false);
   assert.equal(result.focusTicket.serviceOutcome, "interrupted");
   assert.equal(result.focusTicket.isCarriedOver, true);
   assert.equal(result.focusTicket.carryOverCount, 1);
@@ -143,6 +145,23 @@ test("queue snapshot helpers prefer a ticket location when lookup code resolves"
   assert.equal(result.focusTicket.linkedBookingId, "9007199254740993");
   assert.equal(result.current?.linkedBookingId, undefined);
   assert.equal(result.nextUp?.[0]?.linkedBookingId, undefined);
+
+  tickets.findTicketByTenantAndLookupCode = async () => ({
+    ...lookupTicket,
+    status: "served",
+    servedAt: new Date("2026-06-30T00:16:00Z"),
+    serviceStartedAt: null,
+    serviceEndedAt: null,
+    serviceOutcome: null,
+  });
+  const servedResult = await queueSnapshotHelpers.buildQueueSnapshot(
+    { _id: 10, name: "Tenant", slug: "tenant", averageServiceMinutes: 10 },
+    { lookupCode: "abc123" },
+    async () => ({ emailsSentThisPeriod: 0 })
+  );
+  assert.equal(servedResult.focusTicket.servedAt.toISOString(), "2026-06-30T00:16:00.000Z");
+  assert.equal(servedResult.focusTicket.serviceStartedAt, null);
+  assert.equal(servedResult.focusTicket.serviceEndedAt, null);
 });
 
 test("queue snapshot overflow includes tickets saved for future carry-over", async () => {

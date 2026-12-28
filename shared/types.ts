@@ -1444,6 +1444,7 @@ export interface QueueFocusTicket {
   barcodeRotationRequired?: boolean;
   serviceStartedAt?: string | Date | null;
   serviceEndedAt?: string | Date | null;
+  servedAt?: string | Date | null;
   serviceOutcome?: "completed" | "interrupted" | null;
   statusReason?: string | null;
   isCarriedOver?: boolean;
