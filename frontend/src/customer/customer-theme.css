@@ -3849,11 +3849,11 @@ html[data-customer-theme="dark"] .customer-empty-light {
 .customer-join-metrics {
   display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr);
   margin-top: 12px; padding-block: 10px;
-  border: 1px solid var(--line); border-radius: 12px; background: var(--secondary);
+  border: 1px solid var(--line); border-radius: 12px; background: var(--customer-soft); color: var(--text);
 }
 .customer-join-metrics > div { display: flex; flex-direction: column; gap: 4px; padding-inline: 8px; text-align: center; overflow-wrap: anywhere; }
 .customer-join-metrics > div + div { border-inline-start: 1px solid var(--line); }
-.customer-join-metrics span { color: var(--muted-foreground); font-size: 12px; }
+.customer-join-metrics span { color: var(--muted); font-size: 12px; }
 .customer-join-security { display: grid; min-width: 0; gap: 8px; }
 .customer-join-security > div { min-width: 0; }
 .customer-join-drawer-content .customer-page-stack { display: flex; flex-direction: column; gap: 16px; }
