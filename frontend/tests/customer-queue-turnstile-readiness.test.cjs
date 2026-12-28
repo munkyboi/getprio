@@ -182,7 +182,7 @@ test('QR security and queue gates still prevent form submission while blocked', 
   const join = fs.readFileSync(path.join(__dirname, '../src/pages/JoinQueuePage.tsx'), 'utf8');
   const drawer = fs.readFileSync(path.join(__dirname, '../src/customer/pages/CustomerQueueJoinPage.tsx'), 'utf8');
   assert.match(join, /!authLoading && \(joinSource === "qr" \|\| !user\)/);
-  assert.match(join, /if \(authLoading \|\| submitting \|\| joinRequestPending\.current \|\| otp \|\| csrfRecovery \|\| alternateEntry\) return/);
+  assert.match(join, /if \(authLoading \|\| submitting \|\| joinRequestPending\.current \|\| otp \|\| csrfRecovery \|\| alternateEntry \|\| guestSessionBlocked\) return/);
   assert.match(join, /if \(shouldUseTurnstile && !turnstileToken\)/);
   assert.match(drawer, /m\.queueJoinUnavailable \|\| \(m\.shouldUseTurnstile && !m\.turnstileReady\)/);
   assert.match(drawer, /securityError && m\.turnstileConfigured[\s\S]*?onClick=\{m\.retryTurnstile\}>Retry security check/);
@@ -209,10 +209,10 @@ test('queue stream reconnects preserve an existing load error until a snapshot s
 test('only exact guest OTP CSRF rejection pauses submission for an explicit session refresh', () => {
   const join = fs.readFileSync(path.join(__dirname, '../src/pages/JoinQueuePage.tsx'), 'utf8');
   assert.match(join, /enableGuestCsrfRecovery && !user && !canSkipOtp[\s\S]*?submitError\.status === 403 && submitError\.code === "CSRF_VALIDATION_FAILED"/);
-  assert.match(join, /if \(csrfRecovery \|\| !shouldUseTurnstile/);
+  assert.match(join, /if \(csrfRecovery \|\| guestSessionBlocked \|\| !shouldUseTurnstile/);
   const recovery = join.slice(join.indexOf('async function restoreSecuritySession'), join.indexOf('async function requestOtp'));
   assert.match(recovery, /csrfRecovery !== "required"/);
-  assert.match(recovery, /apiRequest<\{ csrfToken\?: string \}>\("\/auth\/csrf", \{ signal: controller\.signal \}\)/);
+  assert.match(recovery, /await readJoinCsrfToken\(controller\.signal\)/);
   assert.match(recovery, /retryTurnstile\(\);\s*setCsrfRecoveryState\(null\)/);
   assert.match(recovery, /status: "refresh-required"/);
   assert.doesNotMatch(recovery, /requestOtp|handleSubmit|credentials:|method:/);
@@ -234,4 +234,19 @@ test('Confirm and Details use distinct controls so continuing cannot send a pref
   const submit = drawer.match(/<Button key="([^"]+)" form="customer-join-details" type="submit"/u);
   assert.ok(confirm && submit);
   assert.notEqual(confirm[1], submit[1]);
+});
+
+
+test('eligible guest QR joins check the session before rendering a challenge or sending OTP', () => {
+  const join = fs.readFileSync(path.join(__dirname, '../src/pages/JoinQueuePage.tsx'), 'utf8');
+  const drawer = fs.readFileSync(path.join(__dirname, '../src/customer/pages/CustomerQueueJoinPage.tsx'), 'utf8');
+  const effect = join.slice(join.indexOf('if (guestSessionCheck !=='), join.indexOf('const invalidateTurnstile'));
+  assert.match(join, /guestQrSession = enableGuestCsrfRecovery && joinSource === "qr" && !user/);
+  assert.match(join, /checkGuestSession = guestQrSession && !queueJoinUnavailable && !queueIntakePaused/);
+  assert.match(join, /apiRequest<\{ csrfToken\?: string \}>\("\/auth\/csrf", \{ signal \}\)/);
+  assert.match(effect, /error instanceof ApiError && error.status === 401 \? "ready" : "failed"/);
+  assert.match(effect, /if \(!controller.signal.aborted\)/);
+  assert.match(effect, /controller.abort\(\)/);
+  assert.doesNotMatch(effect, /requestOtp|handleSubmit|retryTurnstile/);
+  assert.match(drawer, /onClick=\{m.retryGuestSessionCheck\}>Retry session check/);
 });
