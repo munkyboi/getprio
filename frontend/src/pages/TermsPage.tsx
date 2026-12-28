@@ -1,4 +1,4 @@
-import { Alert, Container, List, Stack, Text } from "@mantine/core";
+import { Anchor, Container, List, Stack, Text } from "@mantine/core";
 import LegalArticleLayout from "../components/LegalArticleLayout";
 import LegalSection from "../components/LegalSection";
 
@@ -15,9 +15,8 @@ export default function TermsPage() {
           { id: "who-may-use", label: "Who may use GetPrio" },
           { id: "accounts-and-security", label: "Accounts and security" },
           { id: "role-based-access", label: "Role-based access" },
-          { id: "bookings-and-service-use", label: "Bookings and service use" },
+          { id: "bookings-and-service-use", label: "Bookings and queues" },
           { id: "payment-and-proof", label: "Payment and proof handling" },
-          { id: "organizer-campaigns", label: "Organizer-collected campaigns" },
           { id: "cancellations-and-refunds", label: "Cancellations and refunds" },
           { id: "user-conduct", label: "User content and conduct" },
           { id: "vendor-and-staff", label: "Vendor and staff obligations" },
@@ -32,16 +31,16 @@ export default function TermsPage() {
         <Text c="dimmed" lh={1.8}>
           These Terms of Service govern your use of GetPrio, which is owned and operated by
           MNK-Labs Software Development Services. They cover public browsing, account registration,
-          booking flows, vendor dashboards, queue tools, and related services. This is a
-          capstone-friendly draft and should be reviewed before any production use.
+          bookings, vendor dashboards, queues, and related services.
         </Text>
 
         <Stack gap="lg">
           <LegalSection id="acceptance" title="1. Acceptance of terms">
             <Text lh={1.8}>
               By accessing or using GetPrio, you agree to these Terms and to any additional policies
-              referenced in the app, including our Privacy Policy. If you do not agree, do not use
-              the service.
+              referenced in the app. Our <Anchor href="/privacy-policy">Privacy Policy</Anchor>{" "}
+              explains how we handle personal information. If you do not agree to these Terms,
+              do not use the service.
             </Text>
           </LegalSection>
 
@@ -71,7 +70,7 @@ export default function TermsPage() {
             </Text>
           </LegalSection>
 
-          <LegalSection id="bookings-and-service-use" title="5. Bookings and service use">
+          <LegalSection id="bookings-and-service-use" title="5. Bookings and queues">
             <List spacing="xs">
               <List.Item>Bookings are subject to vendor availability, operating hours, and service rules.</List.Item>
               <List.Item>Booking details must be accurate, including contact information and selected service.</List.Item>
@@ -79,64 +78,47 @@ export default function TermsPage() {
               <List.Item>Pending bookings may expire if required actions are not completed in time.</List.Item>
               <List.Item>Vendors may reschedule, reject, or cancel bookings according to their policies and platform rules.</List.Item>
             </List>
+            <Text lh={1.8} mt="sm">
+              Queue wait times are estimates. Follow your ticket status and the vendor’s
+              instructions for your turn. If you miss your call or need help with a queue at
+              the location, contact the vendor. See the{" "}
+              <Anchor href="/help?topic=queues">queue Help Center guide</Anchor> for help using
+              your ticket.
+            </Text>
           </LegalSection>
 
           <LegalSection id="payment-and-proof" title="6. Payment and proof handling">
             <Text lh={1.8}>
-              Where GetPrio supports manual payment, you are responsible for sending proof that is
-              accurate and legible. Payment references, screenshots, and related records may be
+              When your booking requires manual payment, follow the payment instructions for that
+              booking and submit accurate, legible proof if requested. GetPrio provides the proof
+              upload and booking status tools. The vendor reviews the proof and verifies payment
+              for the booking. Payment references, screenshots, and related records may be
               retained for verification, dispute handling, and audit purposes. GetPrio does not
               guarantee the outcome of external payment transactions.
             </Text>
           </LegalSection>
 
-          <LegalSection id="organizer-campaigns" title="Organizer-collected campaigns">
-            <Text lh={1.8}>A campaign may be created only from the organizer&apos;s paid, vendor-confirmed booking. Contributors pay the organizer directly using instructions supplied by that organizer. GetPrio only records campaign activity: it does not receive, hold, route, settle, guarantee, or automatically refund contribution money, and it does not charge a transfer-based contribution fee.</Text>
-            <List spacing="xs">
-              <List.Item>The organizer sets the fixed contribution fee, contributor count, deadline, and payment instructions and is solely responsible for reviewing proof.</List.Item>
-              <List.Item>A campaign deadline or funding shortfall does not cancel or change the organizer&apos;s underlying booking.</List.Item>
-              <List.Item>If an accepted contribution must be returned, the organizer records reimbursement evidence and the contributor confirms receipt. A campaign remains refund-pending until every required contributor confirms.</List.Item>
-              <List.Item>Users may report campaigns, reimbursement disputes, and qualifying ratings. GetPrio may freeze a campaign or hide disputed content while it is reviewed.</List.Item>
-              <List.Item>Campaigns must not offer profit, interest, ownership, lending, investment returns, or other securities-like benefits.</List.Item>
-            </List>
-            <Alert color="yellow" variant="light">Contributors should independently verify the organizer and payment instructions. GetPrio is not an escrow service or payment processor for campaign contributions.</Alert>
-          </LegalSection>
-
           <LegalSection id="cancellations-and-refunds" title="7. Cancellations and refunds">
-            <Text lh={1.8}>
-              Booking cancellation rules depend on the booking status at the time you cancel and on
-              who initiates the cancellation. The current policy is designed for booking-only use
-              and does not create a platform-managed refund processor.
-            </Text>
             <List spacing="xs">
               <List.Item>
-                Customers may cancel a booking before check-in while the booking is still pending
-                vendor acceptance or confirmation.
+                You can cancel a pending, confirmed, or rescheduled booking in GetPrio before
+                check-in, as long as the booking has no linked queue ticket.
               </List.Item>
               <List.Item>
-                If a customer cancels after the vendor has already accepted or confirmed the
-                booking, any collected payment is forfeited to cover financial losses.
-              </List.Item>
-              <List.Item>
-                Late check-in and no-show bookings are non-refundable.
+                If you cancel, check in late, miss the booking, or receive only part of the
+                service, refund eligibility depends on the terms disclosed for your booking
+                and your rights under applicable law.
               </List.Item>
               <List.Item>
                 If a vendor cancels before service delivery, the vendor is responsible for issuing
-                a full refund of any collected booking payment.
+                a full refund of any booking payment it collected.
               </List.Item>
               <List.Item>
-                Refunds are handled by the vendor, not by GetPrio, and any manual refund timing or
-                payment-method details must be confirmed directly with the vendor.
-              </List.Item>
-              <List.Item>
-                If service has already started or if a cancellation involves partial performance,
-                the outcome is handled case by case.
+                Contact the vendor for a refund of a booking payment it collected and to confirm
+                the refund timing and method. For issues with GetPrio or for help escalating an
+                unresolved concern, use our <Anchor href="/contact">contact page</Anchor>.
               </List.Item>
             </List>
-            <Alert color="yellow" variant="light">
-              Customers should expect to lose the booking payment once they cancel after vendor
-              acceptance or confirmation.
-            </Alert>
           </LegalSection>
 
           <LegalSection id="user-conduct" title="8. User content and conduct">
@@ -205,15 +187,12 @@ export default function TermsPage() {
 
           <LegalSection id="contact" title="15. Contact">
             <Text lh={1.8}>
-              If you have questions about these Terms, contact the GetPrio team through the support
-              channels in the app or the public contact page.
+              For questions about these Terms, issues with GetPrio, or help escalating an unresolved
+              booking or payment concern, use our <Anchor href="/contact">contact page</Anchor>.
+              Include your booking reference or queue ticket if applicable and describe any steps
+              you have already taken with the vendor.
             </Text>
           </LegalSection>
-
-          <Text c="dimmed" lh={1.75} size="sm">
-            This page is a generic draft aligned with the GetPrio capstone architecture and is not
-            legal advice.
-          </Text>
         </Stack>
       </LegalArticleLayout>
     </Container>
