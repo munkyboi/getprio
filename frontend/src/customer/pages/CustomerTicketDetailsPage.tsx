@@ -112,7 +112,8 @@ function TicketQueueStatus({ snapshot, displayWait, peopleAhead }: Readonly<{
   displayWait: number | null | undefined;
   peopleAhead: number | null;
 }>) {
-  return <section className="ticket-native-status" aria-label="Current queue"><div><dl><div><dt>Estimated wait</dt><dd>{displayWait != null ? `${displayWait} min` : "Unavailable"}</dd></div><div><dt>People ahead</dt><dd>{peopleAhead ?? "Unavailable"}</dd></div></dl><p>Currently serving <strong>{snapshot.current?.ticketNumber || snapshot.stats.currentTicketNumber || "--"}</strong></p></div></section>;
+  const peopleAheadLabel = peopleAhead === 0 ? "You're next in line" : peopleAhead ?? "Unavailable";
+  return <section className="ticket-native-status" aria-label="Current queue"><div><dl><div><dt>Estimated wait</dt><dd>{displayWait != null ? `${displayWait} min` : "Unavailable"}</dd></div><div><dt>People ahead</dt><dd>{peopleAheadLabel}</dd></div></dl><p>Currently serving <strong>{snapshot.current?.ticketNumber || snapshot.stats.currentTicketNumber || "--"}</strong></p></div></section>;
 }
 
 function TicketPassCard({ model: m, snapshot: s, ticket: t, status, onContact }: Readonly<{

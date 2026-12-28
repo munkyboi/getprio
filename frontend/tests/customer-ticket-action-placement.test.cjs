@@ -125,7 +125,7 @@ function ticketDetails(html) {
 }
 
 test('ticket details show total waiting and the Current queue card shows people ahead', () => {
-  for (const [position, waitingCount, peopleAhead] of [[2, 2, 1], [2, 4, 1], [4, 4, 3], [1, 4, 0]]) {
+  for (const [position, waitingCount, peopleAhead] of [[2, 2, 1], [2, 4, 1], [4, 4, 3], [1, 4, 'You&#x27;re next in line']]) {
     const html = render({ status: 'waiting', position }, { waitingCount });
     const details = Object.fromEntries(ticketDetails(html));
     assert.equal(details.Position, `#${position}`);
@@ -143,9 +143,9 @@ test('people ahead is unavailable without a valid active waiting position', () =
     assert.match(html, /<dt>People ahead<\/dt><dd>Unavailable<\/dd>/);
   }
   for (const ticket of [
-    { status: 'called', position: 4 },
-    { status: 'waiting', position: 4, serviceStartedAt: '2026-12-28T04:02:00Z' },
-    { status: 'pending_carry_over', position: 4 },
+    { status: 'called', position: 1 },
+    { status: 'waiting', position: 1, serviceStartedAt: '2026-12-28T04:02:00Z' },
+    { status: 'pending_carry_over', position: 1 },
   ]) {
     assert.match(render(ticket), /<dt>People ahead<\/dt><dd>Unavailable<\/dd>/);
   }
