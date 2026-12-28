@@ -41,9 +41,9 @@ function JoinView({ model: m, issued }: { model: JoinQueuePresentationModel; iss
   ) : m.otp ? (
     <><Button form="customer-join-otp" type="submit" disabled={m.submitting || m.queueJoinUnavailable || m.otpCode.length !== 6}>{m.submitting ? "Verifying…" : "Verify and join queue"}</Button><Button variant="outline" disabled={m.submitting} onClick={close}>Cancel and return</Button></>
   ) : step === "confirm" ? (
-    <><Button disabled={!snapshot || m.submitting || m.queueJoinUnavailable} onClick={() => setStep("details")}>Continue</Button><Button variant="outline" disabled={m.submitting} onClick={close}>Cancel and return</Button></>
+    <><Button key="confirm-queue" type="button" disabled={!snapshot || m.submitting || m.queueJoinUnavailable} onClick={() => setStep("details")}>Continue</Button><Button variant="outline" disabled={m.submitting} onClick={close}>Cancel and return</Button></>
   ) : (
-    <><Button form="customer-join-details" type="submit" disabled={blocked}>{joinButtonLabel}</Button><Button variant="outline" disabled={m.submitting} onClick={close}>Cancel and return</Button></>
+    <><Button key="submit-join-details" form="customer-join-details" type="submit" disabled={blocked}>{joinButtonLabel}</Button><Button variant="outline" disabled={m.submitting} onClick={close}>Cancel and return</Button></>
   );
 
   return <>

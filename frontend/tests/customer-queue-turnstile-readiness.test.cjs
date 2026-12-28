@@ -189,3 +189,11 @@ test('QR security and queue gates still prevent form submission while blocked', 
   assert.match(drawer, /<form id="customer-join-details"[\s\S]*Email me when I’m almost next[\s\S]*ref=\{m\.turnstileContainerRef\}[\s\S]*<\/form>/);
   assert.match(drawer, /m\.submissionError && !issued/);
 });
+
+test('Confirm and Details use distinct controls so continuing cannot send a prefilled form', () => {
+  const drawer = fs.readFileSync(path.join(__dirname, '../src/customer/pages/CustomerQueueJoinPage.tsx'), 'utf8');
+  const confirm = drawer.match(/<Button key="([^"]+)" type="button"[^\n]*>Continue<\/Button>/u);
+  const submit = drawer.match(/<Button key="([^"]+)" form="customer-join-details" type="submit"/u);
+  assert.ok(confirm && submit);
+  assert.notEqual(confirm[1], submit[1]);
+});
