@@ -1,9 +1,9 @@
 /* eslint-disable react-hooks/refs -- Presentation models forward ref objects to JSX without reading their current values. */
 import { useEffect, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { Info } from "lucide-react";
 import { useCustomerTheme } from "../CustomerTheme";
-import JoinQueuePage, { type JoinQueuePresentationModel } from "../../pages/JoinQueuePage";
+import JoinQueuePage, { alternateQueueEntryMessage, type JoinQueuePresentationModel } from "../../pages/JoinQueuePage";
 import PaymentReturnPage from "../../pages/PaymentReturnPage";
 import { formatDisplayTime } from "../../utils/dates";
 import { showCustomerError } from "../../utils/customerNotifications";
@@ -59,9 +59,15 @@ function JoinView({ model: m, issued }: { model: JoinQueuePresentationModel; iss
   } else if (securityError && m.turnstileConfigured) {
     detailsAction = <Button key="retry-join-security" type="button" onClick={m.retryTurnstile}>Retry security check</Button>;
   }
-  const title = issued ? "You’re in the queue" : m.otp ? "Verify your email" : step === "confirm" ? "Join queue" : "Your details";
+  const alternateEntry = m.alternateEntry && !issued;
+  const title = issued ? "You’re in the queue" : alternateEntry ? "Visit this location" : m.otp ? "Verify your email" : step === "confirm" ? "Join queue" : "Your details";
   const footer = issued ? (
     <Button onClick={() => navigate(issued.path, { replace: true, state: issued.state })}>View issued ticket</Button>
+  ) : alternateEntry ? (
+    <>
+      {m.bookingPath ? <Button render={<Link to={m.bookingPath} replace />}>Book services</Button> : null}
+      <Button variant={m.bookingPath ? "outline" : "default"} render={<Link to={m.back} replace />}>View vendor</Button>
+    </>
   ) : m.otp ? (
     <><Button form="customer-join-otp" type="submit" disabled={m.submitting || m.queueJoinUnavailable || m.otpCode.length !== 6}>{m.submitting ? "Verifying…" : "Verify and join queue"}</Button><Button variant="outline" disabled={m.submitting} onClick={close}>Cancel and return</Button></>
   ) : step === "confirm" ? (
@@ -84,9 +90,11 @@ function JoinView({ model: m, issued }: { model: JoinQueuePresentationModel; iss
           )}
           <div className="customer-join-metrics"><div><span>Waiting</span><strong>{snapshot.stats.waitingCount ?? "Not available"}</strong></div><div><span>Estimated wait</span><strong>{snapshot.stats.estimatedWaitMinutes != null ? `${snapshot.stats.estimatedWaitMinutes} min` : "Not available"}</strong></div>{snapshot.stats.currentTicketNumber ? <div><span>Now serving</span><strong>{snapshot.stats.currentTicketNumber}</strong></div> : null}</div>
         </section>
-        {m.queueJoinUnavailable && !issued ? <Alert data-intent={m.queueIntakePaused ? "warning" : "error"}><Info /><span>{m.queueStateBadge.message}</span></Alert> : null}
-        {m.requiresQueuePayment && !issued ? <Alert data-intent="info"><Info /><div><strong>Queue fee: {m.tenantInfo.queueFee.displayAmount}</strong><p>We’ll verify your contact details before opening checkout. Your ticket is issued after payment is confirmed.</p></div></Alert> : null}
-        {issued ? <p role="status">Your ticket has been issued. You can view it now.</p> : m.otp ? <form id="customer-join-otp" className="customer-page-stack" onSubmit={m.handleVerifyOtp}>
+        {m.queueJoinUnavailable && !issued && !alternateEntry ? <Alert data-intent={m.queueIntakePaused ? "warning" : "error"}><Info /><span>{m.queueStateBadge.message}</span></Alert> : null}
+        {m.requiresQueuePayment && !issued && !alternateEntry ? <Alert data-intent="info"><Info /><div><strong>Queue fee: {m.tenantInfo.queueFee.displayAmount}</strong><p>We’ll verify your contact details before opening checkout. Your ticket is issued after payment is confirmed.</p></div></Alert> : null}
+        {issued ? <p role="status">Your ticket has been issued. You can view it now.</p> : alternateEntry
+          ? <Alert data-intent="info" role="status"><Info /><span>{alternateQueueEntryMessage}</span></Alert>
+          : m.otp ? <form id="customer-join-otp" className="customer-page-stack" onSubmit={m.handleVerifyOtp}>
           <p>Enter the code sent to your {m.otp.deliveryChannel} {m.maskedDeliveryTarget}.</p><p>Expires at {formatDisplayTime(m.otp.expiresAt)}.</p>
           <CustomerOtpField label="Verification code" name="otpCode" value={m.otpCode} onChange={m.setOtpCode} onVerify={() => m.handleVerifyOtp()} verificationKey={m.otp.otpId} autoFocus disabled={m.submitting || m.queueJoinUnavailable} required />
           <Button type="button" variant="link" disabled={m.submitting || m.resendSecondsRemaining > 0} onClick={() => void m.resendOtp()}>{m.resendLabel}</Button>

@@ -182,7 +182,7 @@ test('QR security and queue gates still prevent form submission while blocked', 
   const join = fs.readFileSync(path.join(__dirname, '../src/pages/JoinQueuePage.tsx'), 'utf8');
   const drawer = fs.readFileSync(path.join(__dirname, '../src/customer/pages/CustomerQueueJoinPage.tsx'), 'utf8');
   assert.match(join, /!authLoading && \(joinSource === "qr" \|\| !user\)/);
-  assert.match(join, /if \(authLoading \|\| submitting \|\| joinRequestPending\.current \|\| otp \|\| csrfRecovery\) return/);
+  assert.match(join, /if \(authLoading \|\| submitting \|\| joinRequestPending\.current \|\| otp \|\| csrfRecovery \|\| alternateEntry\) return/);
   assert.match(join, /if \(shouldUseTurnstile && !turnstileToken\)/);
   assert.match(drawer, /m\.queueJoinUnavailable \|\| \(m\.shouldUseTurnstile && !m\.turnstileReady\)/);
   assert.match(drawer, /securityError && m\.turnstileConfigured[\s\S]*?onClick=\{m\.retryTurnstile\}>Retry security check/);
@@ -203,7 +203,7 @@ test('Customer join errors use the shared toast and keep retry actions in the dr
 test('queue stream reconnects preserve an existing load error until a snapshot succeeds', () => {
   const join = fs.readFileSync(path.join(__dirname, '../src/pages/JoinQueuePage.tsx'), 'utf8');
   assert.match(join, /eventSource\.onerror = \(\) => \{\s*setError\(\(current\) => current \|\| "Live queue updates interrupted\. Reconnecting…"/);
-  assert.match(join, /eventSource\.onmessage = .*?=> \{[\s\S]*?setQueueSnapshot\(data\);[\s\S]*?setError\(""\)/);
+  assert.match(join, /eventSource\.onmessage = .*?=> \{[\s\S]*?setQueueContext\(\{ apiBase: publicApiBase, snapshot: data \}\);[\s\S]*?setError\(""\)/);
 });
 
 test('only exact guest OTP CSRF rejection pauses submission for an explicit session refresh', () => {
@@ -216,6 +216,16 @@ test('only exact guest OTP CSRF rejection pauses submission for an explicit sess
   assert.match(recovery, /retryTurnstile\(\);\s*setCsrfRecoveryState\(null\)/);
   assert.match(recovery, /status: "refresh-required"/);
   assert.doesNotMatch(recovery, /requestOtp|handleSubmit|credentials:|method:/);
+});
+
+test('typed queue admission is guarded in both presentations and after a conflict', () => {
+  const join = fs.readFileSync(path.join(__dirname, '../src/pages/JoinQueuePage.tsx'), 'utf8');
+  const drawer = fs.readFileSync(path.join(__dirname, '../src/customer/pages/CustomerQueueJoinPage.tsx'), 'utf8');
+  assert.match(join, /queueSnapshot\?\.location\?\.queueType \|\| "simple"/u);
+  assert.match(join, /submitError\.code === "QUEUE_TYPE_ADMISSION_REQUIRED"\) \{\s*setRejectedAdmissionApiBase\(publicApiBase\)/u);
+  assert.match(join, /if \(alternateEntry \|\| !queueSnapshot\) \{/u);
+  assert.match(drawer, /alternateEntry\s*\? <Alert[^>]*><Info \/><span>\{alternateQueueEntryMessage\}/u);
+  assert.match(join, /vendorProfile\.vendor\.locations\?\.some\(\(location\) => location\.slug === resolvedLocationSlug\)/u);
 });
 
 test('Confirm and Details use distinct controls so continuing cannot send a prefilled form', () => {
