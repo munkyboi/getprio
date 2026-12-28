@@ -363,9 +363,14 @@ export default function PublicQueuePage({ initialSnapshot }: { initialSnapshot?:
                     <div>{ticket.position}</div>
                     <span>
                       <strong>{ticket.ticketNumber}</strong>
-                      <em>Waiting</em>
+                      {isVendorBoard ? (
+                        <span className="vendor-board-ticket-meta">
+                          <em>Waiting</em>
+                          <b>{getEtaLabel(ticket, averageServiceMinutes)}</b>
+                        </span>
+                      ) : <em>Waiting</em>}
                     </span>
-                    <b>{getEtaLabel(ticket, averageServiceMinutes)}</b>
+                    {!isVendorBoard ? <b>{getEtaLabel(ticket, averageServiceMinutes)}</b> : null}
                   </article>
                 ))}
               </div>

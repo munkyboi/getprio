@@ -87,8 +87,8 @@ import { Input as QueueInput } from "../vendor/components/ui/input";
 import { TaskDialog, QueueConfirmation } from "../vendor/TaskDialog";
 import { ManualGuestBookingDialog } from "../vendor/booking/ManualGuestBookingDialog";
 import { WalkInDialog } from "../vendor/WalkInDialog";
-import { QueueRecoveryTable } from "../vendor/QueueRecoveryTable";
-import { QueueCounterPicker, QueueViewPicker, QueueCopyField, QueueEmptyState, LiveQueueIntake, LiveQueueSummary, CounterTickets } from "../vendor/LiveQueueWidgets";
+import { QueueCurrentTable, QueueRecoveryTable } from "../vendor/QueueRecoveryTable";
+import { QueueCounterPicker, QueueCopyField, LiveQueueIntake, LiveQueueSummary, CounterTickets } from "../vendor/LiveQueueWidgets";
 import { Button as QueueButton, buttonVariants as queueButtonVariants } from "../vendor/components/ui/button";
 import { Badge as QueueBadge } from "../vendor/components/ui/badge";
 import { Card as QueueCard, CardHeader as QueueCardHeader, CardTitle as QueueCardTitle,
@@ -418,13 +418,14 @@ interface VendorWaitingTicketsProps {
   tickets: readonly QueueListTicket[];
   canManage: boolean;
   busy: boolean;
+  searching: boolean;
   onEdit: (ticketId: string) => void;
   onCancel: (ticket: QueueListTicket) => void;
 }
 
-function VendorWaitingTickets({ tickets, canManage, busy, onEdit, onCancel }: VendorWaitingTicketsProps) {
+function VendorWaitingTickets({ tickets, canManage, busy, searching, onEdit, onCancel }: VendorWaitingTicketsProps) {
   return (
-  <div className="queue-table-wrapper">
+  <div>
     <QueueTable aria-label="Waiting queue" role="table">
       <QueueTableHeader>
         <QueueTableRow>
@@ -444,10 +445,8 @@ function VendorWaitingTickets({ tickets, canManage, busy, onEdit, onCancel }: Ve
                 {ticket.id}
               </QueueTableCell>
               <QueueTableCell data-label="Ticket">
-                <p className="queue-text queue-strong">
-                  {ticket.ticketNumber}
-                </p>
-                <p className="queue-text queue-muted queue-small">
+                <strong>{ticket.ticketNumber}</strong>
+                <p className="ops-muted">
                   {getQueueCustomerFullNameLabel(
                     ticket.customerName,
                     ticket.customerDisplayName,
@@ -512,10 +511,8 @@ function VendorWaitingTickets({ tickets, canManage, busy, onEdit, onCancel }: Ve
         ) : (
           <QueueTableRow>
             <QueueTableCell colSpan={6}>
-              <QueueEmptyState
-                title="No one is waiting right now."
-                text="Fresh same-day joins will appear here once the carry-over backlog is cleared."
-              />
+              <p>{searching ? "No matching loaded tickets." : "No one is waiting right now."}</p>
+              <p className="ops-muted">{searching ? "Try another ticket number or customer name." : "Fresh same-day joins will appear here once the carry-over backlog is cleared."}</p>
             </QueueTableCell>
           </QueueTableRow>
         )}
@@ -2285,6 +2282,7 @@ function VendorDashboardContent() {
   const [profileThemeError, setProfileThemeError] = useState<unknown>(null);
   const [profileThemeRetry, setProfileThemeRetry] = useState(0);
   const [boardSettingsBusy, setBoardSettingsBusy] = useState(false);
+  const [boardSettingsRefresh, setBoardSettingsRefresh] = useState(0);
   const [accountTab, setAccountTab] = useState<AccountTab>(() => (currentSection === "account" ? initialContextTab(location.state, "account", "subscription") : "subscription") as AccountTab);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>(() => (currentSection === "settings" ? initialContextTab(location.state, "settings", "contact") : "contact") as SettingsTab);
   const [accountProfileForm, setAccountProfileForm] = useState({
@@ -6209,21 +6207,14 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
               <AccordionContent keepMounted className="queue-stack">
         {resourceManagementEnabled && selectedTenantSlug && selectedLocationSlug ? <SkippedQueueRequests key={`skipped:${selectedTenantSlug}:${selectedLocationSlug}`} token={token} tenant={selectedTenantSlug} location={selectedLocationSlug}/>:null}
             {!resourceQueueEnabled && queueView === "current" ? (
-              <QueueCard>
-                <QueueCardHeader><QueueCardTitle>Waiting and recovery</QueueCardTitle></QueueCardHeader>
-                <QueueCardContent className="queue-stack">
-                  <QueueViewPicker data={[{value:"current",label:"Current queue"},{value:"overflow",label:"Carried over"},{value:"recovery",label:"Missed recovery"}]} value={queueView} onChange={value => setQueueView(value as QueueView)} />
-
-                  <VendorWaitingTickets
-                    tickets={currentQueueTickets}
-                    canManage={Boolean(selectedTenantRole)}
-                    busy={queueActionBusy}
-                    onEdit={openQueueDetails}
-                    onCancel={openWaitingTicketCancellation}
-                  />
-
-                </QueueCardContent>
-              </QueueCard>
+              <QueueCurrentTable tickets={currentQueueTickets} onViewChange={value => setQueueView(value as QueueView)} renderTickets={(tickets, searching) => <VendorWaitingTickets
+                tickets={tickets}
+                searching={searching}
+                canManage={Boolean(selectedTenantRole)}
+                busy={queueActionBusy}
+                onEdit={openQueueDetails}
+                onCancel={openWaitingTicketCancellation}
+              />} />
             ) : (
               <QueueRecoveryTable
                 tickets={queueView === "recovery" ? recoverableTickets : overflowTickets}
@@ -9663,14 +9654,26 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
             selectedTenantSlug &&
             selectedLocationSlug &&
             (isOwner || isAdmin) ? (
-              <QueueBoardSettings
-                key={`${selectedTenantSlug}:${selectedLocationSlug}`}
-                token={token}
-                tenantSlug={selectedTenantSlug}
-                locationSlug={selectedLocationSlug}
-                onBusyChange={setBoardSettingsBusy}
-                onChanged={() => void reloadDashboardSnapshot()}
-              />
+              <div className="queue-stack">
+                <QueueBoardScanner
+                  key={`settings-scanner:${selectedTenantSlug}:${selectedLocationSlug}`}
+                  token={token}
+                  tenantSlug={selectedTenantSlug}
+                  locationSlug={selectedLocationSlug}
+                  onBusyChange={setBoardScannerBusy}
+                  onDiscard={() => unsavedForm.current.discardId("queue-board-pairing-form")}
+                  onApproved={() => setBoardSettingsRefresh(value => value + 1)}
+                />
+                <QueueBoardSettings
+                  key={`${selectedTenantSlug}:${selectedLocationSlug}`}
+                  token={token}
+                  tenantSlug={selectedTenantSlug}
+                  locationSlug={selectedLocationSlug}
+                  onBusyChange={setBoardSettingsBusy}
+                  refreshKey={boardSettingsRefresh}
+                  onChanged={() => void reloadDashboardSnapshot()}
+                />
+              </div>
             ) : (
               <OperationEmpty
                 title="Select a location"

@@ -2,6 +2,7 @@ import { coreApiBase, sandboxApiBase, marketingOrigin } from "./surfaceUrls";
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Badge, Button, Paper, PasswordInput, Select, Tabs, TextInput } from "@mantine/core";
 import QRCodeStyling from "qr-code-styling";
+import { squareQrAppearance } from "../../shared/qrAppearance";
 import { DeveloperPasswordField, PasswordRequirement } from "./components/DeveloperPasswordField";
 import { Progress } from "./components/ui/progress";
 import {
@@ -83,16 +84,13 @@ function MfaQrCode({ value }: { value: string }) {
   useEffect(() => {
     if (!containerRef.current) return;
     containerRef.current.replaceChildren();
+    const size = 220;
     const qrCode = new QRCodeStyling({
       type: "svg",
-      width: 220,
-      height: 220,
+      width: size,
+      height: size,
       data: value,
-      margin: 8,
-      dotsOptions: { color: "#101827", type: "rounded" },
-      cornersSquareOptions: { color: "#101827", type: "extra-rounded" },
-      cornersDotOptions: { color: "#101827", type: "dot" },
-      backgroundOptions: { color: "#ffffff" },
+      ...squareQrAppearance(size),
     });
     qrCode.append(containerRef.current);
     return () => containerRef.current?.replaceChildren();

@@ -27,6 +27,20 @@ export function resolveVendorProfileMedia(
   return resolved;
 }
 
+export function resolveCustomerBusinessMedia(
+  theme?: PublicBoardThemeSettings | null,
+  businessTheme?: PublicBoardThemeSettings | null
+): PublicBoardThemeSettings | null {
+  const resolved = resolveVendorProfileMedia(theme, businessTheme);
+  if (!resolved || !businessTheme?.backgroundImageUrl) return resolved;
+
+  return {
+    ...resolved,
+    backgroundImageUrl: businessTheme.backgroundImageUrl,
+    backgroundImageFit: businessTheme.backgroundImageFit,
+  };
+}
+
 export function getVendorLogoBackgroundColor(theme?: PublicBoardThemeSettings | null): string | undefined {
   return theme?.logoUrl && theme.logoBackgroundColor ? theme.logoBackgroundColor : undefined;
 }

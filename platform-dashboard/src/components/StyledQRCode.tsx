@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import QRCodeStyling from "qr-code-styling";
+import { squareQrAppearance } from "../../../shared/qrAppearance";
 
 type StyledQRCodeProps = {
   "aria-label"?: string;
@@ -22,19 +23,7 @@ export default function StyledQRCode({ "aria-label": ariaLabel, className, size 
       width: renderSize,
       height: renderSize,
       data: value,
-      image: "/logo.svg",
-      qrOptions: { errorCorrectionLevel: "H" },
-      dotsOptions: { color: "#087f5b", type: "dots" },
-      cornersSquareOptions: { color: "#087f5b", type: "extra-rounded" },
-      cornersDotOptions: { color: "#087f5b", type: "dot" },
-      backgroundOptions: { color: "#ffffff" },
-      imageOptions: {
-        crossOrigin: "anonymous",
-        hideBackgroundDots: true,
-        imageSize: 0.22,
-        margin: 8,
-        saveAsBlob: true
-      }
+      ...squareQrAppearance(renderSize),
     });
 
     containerRef.current.replaceChildren();

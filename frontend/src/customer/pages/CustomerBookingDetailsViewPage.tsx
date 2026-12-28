@@ -25,6 +25,7 @@ import {
 import { Button, Card, Input, Alert } from "../components/ui";
 import { CustomerPage, StatusBadge } from "../components/account/CustomerPage";
 import { BusinessMedia } from "../components/details/BusinessMedia";
+import { resolveCustomerBusinessMedia } from "../../utils/vendorTheme";
 import { ControlledDrawer } from "../components/details/ControlledDrawer";
 import { ResponsiveDrawer } from "../components/vendor/ResponsiveDrawer";
 type BookingSelectionDisplayV4 = NonNullable<CustomerBookingDetailPresentationModel["booking"]["resourceSelection"]>;
@@ -112,6 +113,7 @@ export function BookingDetailsView({
   model: CustomerBookingDetailPresentationModel;
 }) {
   const b = m.booking;
+  const media = resolveCustomerBusinessMedia(m.vendorTheme, m.vendorProfile?.businessProfileTheme?.theme);
   const submittedReview = m.ratingStatus?.rating;
   const [proofOpen, setProofOpen] = useState(false);
   const [contactFor, setContactFor] = useState("");
@@ -191,7 +193,7 @@ export function BookingDetailsView({
         </Alert>
       )}
       <Card className="booking-detail-pass"><div className="booking-detail-first">
-        <div className="customer-detail-hero-wrap"><BusinessMedia name={b.tenantName} theme={m.vendorTheme} /><div className="customer-detail-hero-actions"><Button variant="ghost" size="icon" aria-label="Contact vendor" onClick={() => setContactFor(`${generation}:${b.id}:${b.tenantSlug}:${b.locationSlug}`)}><Mail aria-hidden="true" /></Button><Button variant="ghost" render={<Link to={`/vendors/${encodeURIComponent(b.tenantSlug)}?location=${encodeURIComponent(b.locationSlug)}`} />}>View vendor</Button></div></div>
+        <div className="customer-detail-hero-wrap"><BusinessMedia name={b.tenantName} theme={media} /><div className="customer-detail-hero-actions"><Button variant="ghost" size="icon" aria-label="Contact vendor" onClick={() => setContactFor(`${generation}:${b.id}:${b.tenantSlug}:${b.locationSlug}`)}><Mail aria-hidden="true" /></Button><Button variant="ghost" render={<Link to={`/vendors/${encodeURIComponent(b.tenantSlug)}?location=${encodeURIComponent(b.locationSlug)}`} />}>View vendor</Button></div></div>
         <CardHeader data-slot="card-header">
           <h2>{b.reference}</h2>
           <div className="booking-detail-badges">

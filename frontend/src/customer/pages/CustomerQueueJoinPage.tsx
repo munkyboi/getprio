@@ -8,7 +8,7 @@ import { formatDisplayTime } from "../../utils/dates";
 import { Alert, Button, Input } from "../components/ui";
 import { CustomerError, StatusBadge } from "../components/account/CustomerPage";
 import { BusinessMedia } from "../components/details/BusinessMedia";
-import { resolveVendorProfileMedia } from "../../utils/vendorTheme";
+import { resolveCustomerBusinessMedia } from "../../utils/vendorTheme";
 import { ControlledDrawer } from "../components/details/ControlledDrawer";
 import { CustomerOtpField } from "../components/security/CustomerOtpField";
 import { Field, FieldLabel } from "../components/shadcn/field";
@@ -51,7 +51,7 @@ function JoinView({ model: m, issued }: { model: JoinQueuePresentationModel; iss
       {m.shouldUseTurnstile ? <div ref={m.turnstileContainerRef} /> : null}
       {securityFeedback}
       {!m.tenantInfo || !snapshot ? (m.error ? <CustomerError error={m.error} retry={() => window.location.reload()} /> : <p role="status">Loading queue…</p>) : <div className="customer-join-drawer-content">
-        <BusinessMedia variant="join" theme={resolveVendorProfileMedia(snapshot.publicBoardTheme?.theme, snapshot.businessProfileTheme?.theme)} name={m.pageTitle} />
+        <BusinessMedia variant="join" theme={resolveCustomerBusinessMedia(snapshot.publicBoardTheme?.theme, snapshot.businessProfileTheme?.theme)} name={m.pageTitle} />
         <section className="customer-join-context" aria-label="Selected queue">
           <h3>{m.pageTitle}</h3><p>{m.locationName}</p><StatusBadge status={m.queueStateBadge.label} />
           <div className="customer-join-metrics"><div><span>Waiting</span><strong>{snapshot.stats.waitingCount ?? "Not available"}</strong></div><div><span>Estimated wait</span><strong>{snapshot.stats.estimatedWaitMinutes != null ? `${snapshot.stats.estimatedWaitMinutes} min` : "Not available"}</strong></div>{snapshot.stats.currentTicketNumber ? <div><span>Now serving</span><strong>{snapshot.stats.currentTicketNumber}</strong></div> : null}</div>

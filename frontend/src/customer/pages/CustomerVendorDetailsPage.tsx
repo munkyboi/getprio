@@ -17,7 +17,7 @@ import {
   Star as IconStar,
 } from "lucide-react";
 import { useAuth } from "../../context/AuthContext";
-import { getVendorLogoBackgroundColor, resolveVendorProfileMedia } from "../../utils/vendorTheme";
+import { getVendorLogoBackgroundColor, resolveCustomerBusinessMedia } from "../../utils/vendorTheme";
 import { getErrorMessage } from "../../utils/errors";
 import {
   getQueueStateSummary,
@@ -259,7 +259,7 @@ export default function CustomerVendorDetailsPage() {
         />
       </>
     );
-  const media = resolveVendorProfileMedia(
+  const media = resolveCustomerBusinessMedia(
     vendor.publicBoardTheme?.theme,
     vendor.businessProfileTheme?.theme,
   );
@@ -291,6 +291,7 @@ export default function CustomerVendorDetailsPage() {
             cover === fallbackCover || failedCover === cover ? "is-default" : ""
           }
           src={failedCover === cover ? fallbackCover : cover}
+          style={cover !== fallbackCover && failedCover !== cover ? { objectFit: media?.backgroundImageFit } : undefined}
           alt=""
           onError={() => setFailedCover(cover)}
         />

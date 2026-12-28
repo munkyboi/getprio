@@ -24,7 +24,7 @@ import {
   StatusBadge,
 } from "../components/account/CustomerPage";
 import { BusinessMedia } from "../components/details/BusinessMedia";
-import { resolveVendorProfileMedia } from "../../utils/vendorTheme";
+import { resolveCustomerBusinessMedia } from "../../utils/vendorTheme";
 import { ControlledDrawer } from "../components/details/ControlledDrawer";
 
 type TicketModel = JoinedQueuePresentationModel;
@@ -84,7 +84,7 @@ function TicketPassCard({ model: m, snapshot: s, ticket: t, status, onContact }:
   const liveWait = t?.status === "pending_carry_over" || skipped ? null : t?.estimatedWaitMinutes;
   const displayWait = served ? null : liveWait;
   const rows = ticketRows(m, s, t, served, displayWait);
-  const theme = resolveVendorProfileMedia(
+  const theme = resolveCustomerBusinessMedia(
     s?.publicBoardTheme?.theme,
     s?.businessProfileTheme?.theme,
   );
