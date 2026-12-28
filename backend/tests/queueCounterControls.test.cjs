@@ -154,3 +154,15 @@ test('timing-off Simple Queue advertises start and then completion only for conf
   assert.equal(result.actions.start.command.action,'serve');
  }
 });
+
+test('legacy counter options use the admitted ticket type across configuration changes', async () => {
+ const f=fixture();
+ f.state.timingEnabled=false;
+ const guest={...ticket('27'),joinChannel:'online',userId:null,customerConfirmedAt:'2026-10-17T11:57:00Z'};
+ f.state.queueType='workflow';
+ f.state.current.set('1',{...guest,queueExecutionType:'simple'});
+ assert.equal((await f.read('one')).actions.start.command.action,'start');
+ f.state.queueType='simple';
+ f.state.current.set('1',{...guest,queueExecutionType:'resource'});
+ assert.equal((await f.read('one')).actions.start.command.action,'serve');
+});
