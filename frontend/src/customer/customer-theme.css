@@ -163,6 +163,7 @@ html[data-customer-theme] {
   --customer-hover: #ececec;
   --customer-ring: #0b5e58;
   --customer-error: #a53535;
+  --customer-field-surface: color-mix(in srgb, var(--line) 30%, transparent);
   --customer-font-display: Aleo, Georgia, serif;
 }
 html[data-customer-theme="dark"] {
@@ -3904,10 +3905,6 @@ html[data-customer-theme] [data-slot="field-label"].customer-field { align-items
 .customer-password-input > [data-slot="input-group-control"] { flex:1; min-width:0; height:46px; min-height:46px; padding-block:0; }
 .customer-password-input > [data-slot="input-group-addon"] { display:flex; flex:none; align-items:center; justify-content:center; width:44px; height:44px; padding:0; }
 .customer-password-input > [data-slot="input-group-addon"] > .customer-button { position:static; width:44px; min-width:44px; height:44px; min-height:44px; padding:0; }
-.customer-registration-form .customer-field > [data-slot="input"]:not(:disabled),
-.customer-registration-form .customer-password-input:not(:has(> input:disabled)) {
-  background-color: color-mix(in srgb, var(--line) 30%, transparent);
-}
 .customer-auth-reset-link { color: var(--customer-primary) !important; text-decoration: underline; text-underline-offset: 3px; }
 .booking-unit-stepper { width:auto; height:44px; }
 .booking-unit-stepper [data-slot="input-group-control"] { width:44px; min-width:44px; flex:none; text-align:center; padding:0; }
@@ -4322,4 +4319,22 @@ html[data-customer-theme] .customer-vendor-hero-tools > a:focus-visible {
   margin-left: auto;
   text-align: right;
   color: var(--muted);
+}
+
+/* Tint the visible field surface, including Customer fields mounted in portals. */
+html[data-customer-theme] :is(
+  input:not([type]),
+  input:is([type="text"], [type="search"], [type="email"], [type="tel"], [type="url"], [type="password"], [type="number"], [type="date"], [type="datetime-local"], [type="time"], [type="month"], [type="week"], [type="file"]),
+  textarea,
+  select
+):enabled:not([aria-disabled="true"], [data-input-otp], [data-slot="input-group-control"], [data-slot="combobox-chip-input"]),
+html[data-customer-theme] :is([data-slot="input-group"], [data-slot="combobox-chips"]):not([data-disabled], [aria-disabled="true"], :has(input:disabled, textarea:disabled)),
+html[data-customer-theme] :is([data-slot="select-trigger"], .customer-booking-date):not(:disabled, [data-disabled], [aria-disabled="true"]),
+html[data-customer-theme] [data-slot="checkbox"][aria-checked="false"]:not(:disabled, [data-disabled], [aria-disabled="true"]),
+html[data-customer-theme] .customer-otp-field:not([data-disabled="true"]) [data-slot="input-otp-slot"] {
+  background-color: var(--customer-field-surface);
+}
+
+html[data-customer-theme] [data-slot="combobox-chip-input"] {
+  background-color: transparent;
 }

@@ -96,7 +96,7 @@ export function CustomerRegistrationForm({ model: m, formId }: Readonly<{ model:
     return m.error ? <Notice error title="We couldn’t add this ticket to your account.">{m.error}</Notice>
       : <p role="status">{form.formState.isSubmitting ? "Adding this ticket to your account…" : "You’re signed in."}</p>;
   }
-  return <><form id={formId} className="customer-page-stack customer-registration-form" onSubmit={m.handleSubmit}>
+  return <><form id={formId} className="customer-page-stack" onSubmit={m.handleSubmit}>
     <AuthField label="Name" required error={form.formState.errors.name?.message} {...form.register('name')} />
     <AuthField label="Username" required error={form.formState.errors.username?.message || (m.username && m.usernameMessage && !m.usernameAvailable ? m.usernameMessage : undefined)} description={m.checkingUsername ? 'Checking username…' : m.usernameMessage} {...form.register('username',{onChange:e=>{m.setUsernameManuallyEdited(true);form.setValue('username',normalizeUsernameInput(e.target.value),{shouldValidate:true,shouldDirty:true});}})} />
     <AuthField label="Email" required type="email" error={form.formState.errors.email?.message} {...form.register('email')} />
