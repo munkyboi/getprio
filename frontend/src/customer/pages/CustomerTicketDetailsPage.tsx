@@ -16,7 +16,7 @@ import {
 import JoinedQueuePage, {
   type JoinedQueuePresentationModel,
 } from "../../pages/JoinedQueuePage";
-import { formatBookingScheduleDateTime } from "../../utils/dates";
+import { formatBookingScheduleDateTime, toTimestamp, type DateInput } from "../../utils/dates";
 import { Alert, Button, Card, Textarea, ToggleGroup, ToggleGroupItem } from "../components/ui";
 import {
   CustomerError,
@@ -52,7 +52,29 @@ function TicketNotices({ model: m, ticket, status, statusAnchor }: Readonly<{
   </>;
 }
 
+function formatRecordedDuration(start: DateInput, end: DateInput): string {
+  const elapsed = toTimestamp(end) - toTimestamp(start);
+  if (!Number.isFinite(elapsed) || elapsed < 0) return "Not available";
+
+  const totalMinutes = Math.floor(elapsed / 60_000);
+  const hours = Math.floor(totalMinutes / 60);
+  const minutes = totalMinutes % 60;
+  const hoursLabel = `${hours} ${hours === 1 ? "hour" : "hours"}`;
+  const minutesLabel = `${minutes} ${minutes === 1 ? "min" : "mins"}`;
+  if (!hours) return minutesLabel;
+  return minutes ? `${hoursLabel} ${minutesLabel}` : hoursLabel;
+}
+
 function ticketRows(model: TicketModel, snapshot: TicketSnapshot, ticket: FocusTicket, served: boolean, displayWait: number | null | undefined): [string, string][] {
+  const joined = formatBookingScheduleDateTime(ticket?.joinedAt) || "Not available";
+  if (ticket?.status === "served") {
+    return [
+      ["Joined", joined],
+      ["Served", formatBookingScheduleDateTime(ticket.servedAt) || formatBookingScheduleDateTime(ticket.serviceEndedAt) || "Not available"],
+      ["Queue waiting time", formatRecordedDuration(ticket.joinedAt, ticket.serviceStartedAt)],
+      ["Service time", formatRecordedDuration(ticket.serviceStartedAt, ticket.serviceEndedAt)],
+    ];
+  }
   let position = "Not available";
   if (served) position = "--";
   else if (ticket?.position != null) position = `#${ticket.position}`;
@@ -60,7 +82,7 @@ function ticketRows(model: TicketModel, snapshot: TicketSnapshot, ticket: FocusT
   if (served) queueLength = "--";
   else if (snapshot.stats.waitingCount != null) queueLength = `${snapshot.stats.waitingCount} waiting`;
   return [
-    ["Joined", ticket?.joinedAt ? formatBookingScheduleDateTime(ticket.joinedAt) : "Not available"],
+    ["Joined", joined],
     ["Position", position],
     ["Estimated wait", displayWait != null ? `${displayWait} min` : "Not available"],
     ["Queue length", queueLength],

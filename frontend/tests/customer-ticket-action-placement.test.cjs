@@ -11,6 +11,7 @@ global.React = React;
 const { renderToStaticMarkup } = require('react-dom/server');
 const { MemoryRouter } = require('react-router-dom');
 const { TicketView } = require('../src/customer/pages/CustomerTicketDetailsPage.tsx');
+const { formatBookingScheduleDateTime } = require('../src/utils/dates.ts');
 
 function render(ticket, { canJoinAgain = false, canCancelTicket = false, customerAuthenticated = true, linkedBookingReference = null } = {}) {
   const snapshot = {
@@ -61,6 +62,55 @@ test('gray queue summary has no information icon or horizontal divider', () => {
   assert.match(html, /<section class="ticket-native-status" aria-label="Current queue"><div><dl>/);
   assert.doesNotMatch(html, /ticket-native-service/);
   assert.match(html, /customer-ticket-secondary-actions[^>]*>.*Refresh ticket/s);
+});
+
+function ticketDetails(html) {
+  const fields = html.match(/<dl class="ticket-native-fields">([\s\S]*?)<\/dl>/);
+  assert.ok(fields, 'ticket details must render');
+  return Array.from(fields[1].matchAll(/<dt>([^<]*)<\/dt><dd[^>]*>([^<]*)<\/dd>/g),
+    ([, label, value]) => [label, value]);
+}
+
+test('served details report actual waiting and service time in order', () => {
+  const joinedAt = '2026-12-28T02:36:00Z';
+  const serviceStartedAt = '2026-12-28T04:00:00Z';
+  const serviceEndedAt = '2026-12-28T04:24:00Z';
+  const servedAt = '2026-12-28T04:25:00Z';
+  const html = render({ status: 'served', joinedAt, serviceStartedAt, serviceEndedAt, servedAt });
+  assert.deepEqual(ticketDetails(html), [
+    ['Joined', formatBookingScheduleDateTime(joinedAt)],
+    ['Served', formatBookingScheduleDateTime(servedAt)],
+    ['Queue waiting time', '1 hour 24 mins'],
+    ['Service time', '24 mins'],
+  ]);
+  assert.match(html, /class="ticket-served-watermark"/);
+});
+
+test('served details handle old and invalid timing without inventing durations', () => {
+  const serviceStartedAt = '2026-12-28T04:00:00Z';
+  const serviceEndedAt = '2026-12-28T04:01:00Z';
+  assert.deepEqual(ticketDetails(render({
+    status: 'served', joinedAt: '2026-12-28T04:02:00Z', serviceStartedAt, serviceEndedAt, servedAt: 'invalid',
+  })).slice(1), [
+    ['Served', formatBookingScheduleDateTime(serviceEndedAt)],
+    ['Queue waiting time', 'Not available'],
+    ['Service time', '1 min'],
+  ]);
+  assert.deepEqual(ticketDetails(render({
+    status: 'served', joinedAt: '2026-12-28T04:00:00Z', servedAt: serviceEndedAt,
+  })).slice(1), [
+    ['Served', formatBookingScheduleDateTime(serviceEndedAt)],
+    ['Queue waiting time', 'Not available'],
+    ['Service time', 'Not available'],
+  ]);
+});
+
+test('a completed outcome on a called ticket keeps the existing queue details', () => {
+  const html = render({ status: 'called', serviceOutcome: 'completed' });
+  assert.deepEqual(ticketDetails(html).map(([label]) => label), [
+    'Joined', 'Position', 'Estimated wait', 'Queue length', 'Location',
+  ]);
+  assert.doesNotMatch(html, /class="ticket-served-watermark"/);
 });
 
 function actionTag(html, label) {
