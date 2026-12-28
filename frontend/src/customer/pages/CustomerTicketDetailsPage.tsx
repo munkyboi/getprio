@@ -32,6 +32,7 @@ type TicketModel = JoinedQueuePresentationModel;
 type TicketSnapshot = NonNullable<TicketModel["snapshot"]>;
 type FocusTicket = TicketSnapshot["focusTicket"] | undefined;
 type TicketStatus = ReturnType<typeof customerTicketStatus>;
+type InServiceTiming = { servicedLabel: string; durationLabel: string };
 
 function ticketAlertIntent(status: TicketStatus) {
   if (status.key === "served") return "success";
@@ -72,10 +73,12 @@ function ticketRows(model: TicketModel, ticket: FocusTicket, served: boolean, {
   waitingPosition,
   displayWait,
   showServiceEstimate,
+  inService,
 }: {
   waitingPosition: number | null;
   displayWait: number | null | undefined;
   showServiceEstimate: boolean;
+  inService: boolean;
 }): [string, string][] {
   const joined = formatBookingScheduleDateTime(ticket?.joinedAt) || "Not available";
   if (ticket?.status === "served") {
@@ -91,11 +94,10 @@ function ticketRows(model: TicketModel, ticket: FocusTicket, served: boolean, {
   else if (ticket?.position != null) position = `#${ticket.position}`;
   const waitingCount = model.snapshot?.stats.waitingCount;
   const waitingNow = waitingCount != null ? String(waitingCount) : "Not available";
-  const rows: [string, string][] = [
-    ["Joined", joined],
-    ["Position", position],
-    ["Estimated wait", displayWait != null ? `${displayWait} min` : "Not available"],
-  ];
+  const rows: [string, string][] = [["Joined", joined]];
+  if (!inService) {
+    rows.push(["Position", position], ["Estimated wait", displayWait != null ? `${displayWait} min` : "Not available"]);
+  }
   if (showServiceEstimate) {
     const minutes = waitingPosition === null ? null : ticket?.estimatedServiceMinutes;
     const serviceEstimate = typeof minutes === "number" && Number.isFinite(minutes) && minutes >= 0
@@ -107,13 +109,28 @@ function ticketRows(model: TicketModel, ticket: FocusTicket, served: boolean, {
   return rows;
 }
 
-function TicketQueueStatus({ snapshot, displayWait, peopleAhead }: Readonly<{
+function TicketQueueStatus({ snapshot, displayWait, peopleAhead, inServiceTiming }: Readonly<{
   snapshot: TicketSnapshot;
   displayWait: number | null | undefined;
   peopleAhead: number | null;
+  inServiceTiming: InServiceTiming | null;
 }>) {
   const peopleAheadLabel = peopleAhead === 0 ? "You're next in line" : peopleAhead ?? "Unavailable";
-  return <section className="ticket-native-status" aria-label="Current queue"><div><dl><div><dt>Estimated wait</dt><dd>{displayWait != null ? `${displayWait} min` : "Unavailable"}</dd></div><div><dt>People ahead</dt><dd>{peopleAheadLabel}</dd></div></dl><p>Currently serving <strong>{snapshot.current?.ticketNumber || snapshot.stats.currentTicketNumber || "--"}</strong></p></div></section>;
+  return <section className="ticket-native-status" aria-label="Current queue">
+    <div>{inServiceTiming ? <>
+      <dl>
+        <div><dt>Serviced</dt><dd>{inServiceTiming.servicedLabel}</dd></div>
+        <div><dt>Service duration</dt><dd>{inServiceTiming.durationLabel}</dd></div>
+      </dl>
+      <p>You are currently being served.</p>
+    </> : <>
+      <dl>
+        <div><dt>Estimated wait</dt><dd>{displayWait != null ? `${displayWait} min` : "Unavailable"}</dd></div>
+        <div><dt>People ahead</dt><dd>{peopleAheadLabel}</dd></div>
+      </dl>
+      <p>Currently serving <strong>{snapshot.current?.ticketNumber || snapshot.stats.currentTicketNumber || "--"}</strong></p>
+    </>}</div>
+  </section>;
 }
 
 function TicketPassCard({ model: m, snapshot: s, ticket: t, status, onContact }: Readonly<{
@@ -134,7 +151,26 @@ function TicketPassCard({ model: m, snapshot: s, ticket: t, status, onContact }:
   const showServiceEstimate = status.key === "waiting" && !t?.journey && (s.location?.queueType || "simple") === "simple";
   const hideWaitEstimate = served || t?.status === "pending_carry_over" || (showServiceEstimate && waitingPosition === null);
   const displayWait = hideWaitEstimate ? null : t?.estimatedWaitMinutes;
-  const rows = ticketRows(m, t, served, { waitingPosition, displayWait, showServiceEstimate });
+  const inService = status.key === "in_service";
+  const startedAt = toTimestamp(t?.serviceStartedAt);
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    if (!inService || !Number.isFinite(startedAt)) return;
+
+    const observedAt = Date.now();
+    setNow(observedAt);
+    if (startedAt > observedAt) return;
+
+    const interval = window.setInterval(() => setNow(Date.now()), 1_000);
+    return () => window.clearInterval(interval);
+  }, [inService, startedAt]);
+
+  const validStart = Number.isFinite(startedAt) && startedAt <= now;
+  const inServiceTiming = inService ? {
+    servicedLabel: (validStart && formatBookingScheduleDateTime(startedAt)) || "Not available",
+    durationLabel: formatRecordedDuration(startedAt, now),
+  } : null;
+  const rows = ticketRows(m, t, served, { waitingPosition, displayWait, showServiceEstimate, inService });
   const theme = resolveCustomerBusinessMedia(
     s?.publicBoardTheme?.theme,
     s?.businessProfileTheme?.theme,
@@ -151,7 +187,8 @@ function TicketPassCard({ model: m, snapshot: s, ticket: t, status, onContact }:
       {t?.status === "served" ? <img className="ticket-served-watermark" src={servedWatermark} alt="" aria-hidden="true" /> : null}
       <dl className="ticket-native-fields">{rows.map(([label,value]) => <div key={label}><dt>{label}</dt><dd className={served && (label === "Position" || label === "Waiting now") ? "customer-ticket-muted-value" : undefined}>{value}</dd></div>)}
       {m.linkedBookingReference ? <div><dt>Booking reference</dt><dd>{m.customerAuthenticated && t?.linkedBookingId ? <Link to={`/account/bookings/${encodeURIComponent(t.linkedBookingId)}`}>{m.linkedBookingReference}</Link> : m.linkedBookingReference}</dd></div> : null}</dl>
-      {!completed && !skipped ? <TicketQueueStatus snapshot={s} displayWait={displayWait} peopleAhead={peopleAhead} /> : null}
+      {!skipped && (!completed || inServiceTiming) ? <TicketQueueStatus snapshot={s} displayWait={displayWait}
+        peopleAhead={peopleAhead} inServiceTiming={inServiceTiming} /> : null}
     </section>
   </Card>;
 }
