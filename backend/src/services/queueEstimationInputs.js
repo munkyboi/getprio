@@ -1,5 +1,4 @@
-// Schedule context is collected for the next predictor; it does not represent
-// resource occupancy or change the currently deployed estimate.
+// Schedule context also feeds prediction samples and does not represent resource occupancy.
 function scheduleDurationMinutes(schedule) {
   if (!schedule?.scheduledStartAt || !schedule?.scheduledEndAt) return null;
   const start = new Date(schedule.scheduledStartAt).getTime();
@@ -51,4 +50,24 @@ function buildServiceTimeContext({ ticket, position, waitingTickets, currentTick
   };
 }
 
-module.exports = { scheduleDurationMinutes, describeTicketServiceTime, buildServiceTimeContext };
+function remainingServiceMinutes(currentTicket, durationMinutes, serviceTimingEnabled, observedAt) {
+  if (!currentTicket || currentTicket.serviceEndedAt || !Number.isFinite(durationMinutes) || durationMinutes <= 0) return 0;
+
+  const startedAt = currentTicket.serviceStartedAt || (!serviceTimingEnabled ? currentTicket.calledAt : null);
+  if (!startedAt) return durationMinutes;
+
+  const elapsed = (observedAt.getTime() - new Date(startedAt).getTime()) / 60_000;
+  return Number.isFinite(elapsed) ? Math.max(0, durationMinutes - Math.max(0, elapsed)) : durationMinutes;
+}
+
+function estimateLinearWaitingTicket({ serviceTimeContext, currentTicket, serviceTimingEnabled, observedAt }) {
+  const { ahead, current, own } = serviceTimeContext;
+  const remaining = remainingServiceMinutes(currentTicket, current?.durationMinutes, serviceTimingEnabled, observedAt);
+  const ownDuration = own?.durationMinutes;
+  return {
+    estimatedWaitMinutes: Math.round(ahead.totalDurationMinutes + remaining),
+    estimatedServiceMinutes: Number.isFinite(ownDuration) && ownDuration > 0 ? Math.round(ownDuration) : null
+  };
+}
+
+module.exports = { scheduleDurationMinutes, describeTicketServiceTime, buildServiceTimeContext, estimateLinearWaitingTicket };

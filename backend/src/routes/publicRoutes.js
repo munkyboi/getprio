@@ -38,7 +38,7 @@ const {
 const { normalizePhilippineMobileNumber } = require("../utils/phone");
 const entitlementAdmissionService = require("../services/entitlementAdmissionService");
 
-const { queueMetadata, trackingSnapshot } = require("../services/queueBoardProjection");
+const { discoverySnapshot, trackingSnapshot } = require("../services/queueBoardProjection");
 const { assertPublicJoinFlowSupported } = require("../services/publicQueueAdmission");
 const router = express.Router();
 router.get('/maintenance', asyncHandler(async (_req, res) => {
@@ -546,8 +546,38 @@ function withoutStaffServiceTiming(snapshot) {
   return trackingSnapshot(snapshot);
 }
 
-function formatPublicQueueSnapshot(snapshot) {
-  return queueMetadata(snapshot);
+async function readCurrentQueueScope(tenant, location) {
+  const currentTenant = await getTenantOrThrow(tenant.slug);
+  if (String(currentTenant._id) !== String(tenant._id)) {
+    const error = new Error("Tenant not found.");
+    error.statusCode = 404;
+    throw error;
+  }
+  const currentLocation = await storeLocationRepository.findLocationByTenantAndSlug(
+    currentTenant._id,
+    location.slug
+  );
+  if (!currentLocation || !currentLocation.isActive
+    || String(currentLocation._id) !== String(location._id)) {
+    const error = new Error("Location not found.");
+    error.statusCode = 404;
+    throw error;
+  }
+  return { currentTenant, currentLocation };
+}
+
+async function formatTrackingReadSnapshot(snapshot, ticket, tenantId, locationId = ticket.locationId) {
+  const ticketSnapshot = await queueJourneyProjection.attach(snapshot, ticket);
+  if (!snapshot.stats?.currentTicketNumber || !locationId
+    || String(ticket.tenantId) !== String(tenantId)
+    || String(ticket.locationId) !== String(locationId)
+    || String(snapshot.focusTicket?.id) !== String(ticket._id)
+    || snapshot.location?.id !== String(locationId)) {
+    return trackingSnapshot(ticketSnapshot);
+  }
+
+  const location = await storeLocationRepository.findLocationById(locationId);
+  return trackingSnapshot(ticketSnapshot, String(location?.tenantId) === String(tenantId) ? location : null);
 }
 
 router.get(
@@ -584,7 +614,20 @@ router.get(
       throw error;
     }
 
-    res.json(lookupCode ? await queueJourneyProjection.attach(withoutStaffServiceTiming(snapshot),authorizedJourneyTicket) : formatPublicQueueSnapshot(snapshot));
+    if (lookupCode) {
+      res.setHeader("Cache-Control", "no-store");
+      res.json(await formatTrackingReadSnapshot(
+        snapshot,
+        authorizedJourneyTicket,
+        tenant._id,
+        req.params.locationSlug ? location._id : undefined
+      ));
+      return;
+    }
+
+    const { currentLocation } = await readCurrentQueueScope(tenant, location);
+    res.setHeader("Cache-Control", "no-store");
+    res.json(discoverySnapshot(snapshot, currentLocation));
   })
 );
 
@@ -973,25 +1016,6 @@ router.get(
       ? String(req.query.lookupCode).trim().toUpperCase()
       : "";
     const authenticatedAtOpen = Boolean(req.user);
-    const readCurrentTicketScope = async () => {
-      const currentTenant = await getTenantOrThrow(tenant.slug);
-      if (String(currentTenant._id) !== String(tenant._id)) {
-        const error = new Error("Tenant not found.");
-        error.statusCode = 404;
-        throw error;
-      }
-      const currentLocation = await storeLocationRepository.findLocationByTenantAndSlug(
-        currentTenant._id,
-        location.slug
-      );
-      if (!currentLocation || !currentLocation.isActive
-        || String(currentLocation._id) !== String(location._id)) {
-        const error = new Error("Location not found.");
-        error.statusCode = 404;
-        throw error;
-      }
-      return { currentTenant, currentLocation };
-    };
     const readAuthorizedTicket = async () => {
       const ticket = await ticketRepository.findTicketByTenantAndLookupCode(tenant._id, lookupCode);
       if (!ticket || String(ticket.locationId) !== String(location._id)) {
@@ -1009,7 +1033,7 @@ router.get(
     if (lookupCode) await readAuthorizedTicket();
 
     res.setHeader("Content-Type", "text/event-stream");
-    res.setHeader("Cache-Control", "no-cache");
+    res.setHeader("Cache-Control", lookupCode ? "no-cache" : "no-store");
     res.setHeader("Connection", "keep-alive");
     res.flushHeaders();
 
@@ -1034,21 +1058,22 @@ router.get(
       try {
         let payload;
         if (lookupCode) {
-          const { currentTenant, currentLocation } = await readCurrentTicketScope();
-          payload = await queueJourneyProjection.attach(
-            withoutStaffServiceTiming(await getQueueSnapshot(currentTenant, {
-              lookupCode,
-              location: currentLocation
-            })),
-            await readAuthorizedTicket()
+          const { currentTenant, currentLocation } = await readCurrentQueueScope(tenant, location);
+          payload = await formatTrackingReadSnapshot(
+            await getQueueSnapshot(currentTenant, { lookupCode, location: currentLocation }),
+            await readAuthorizedTicket(),
+            currentTenant._id,
+            currentLocation._id
           );
         } else {
-          payload = formatPublicQueueSnapshot(await getQueueSnapshot(tenant, { location }));
+          const snapshot = await getQueueSnapshot(tenant, { location });
+          const { currentLocation } = await readCurrentQueueScope(tenant, location);
+          payload = discoverySnapshot(snapshot, currentLocation);
         }
         if (lookupCode) await readAuthorizedTicket();
         if (!closed) res.write(`data: ${JSON.stringify(payload)}\n\n`);
       } catch (error) {
-        if (lookupCode && [401, 403, 404].includes(error.statusCode)) cleanup();
+        if ([401, 403, 404].includes(error.statusCode)) cleanup();
         else console.error(error);
       } finally {
         sending = false;

@@ -20,12 +20,14 @@ function render(ticket, {
   linkedBookingReference = null,
   queueState = { label: 'Open', message: '' },
   emailDeliveryFallback = false,
+  waitingCount = 2,
+  queueType,
 } = {}) {
   const snapshot = {
-    focusTicket: { id: 'ticket-1', ticketNumber: 'A1', customerName: 'A Customer', lookupCode: 'LOOKUP', ...ticket },
-    stats: { waitingCount: 2 },
+    focusTicket: ticket && { id: 'ticket-1', ticketNumber: 'A1', customerName: 'A Customer', lookupCode: 'LOOKUP', ...ticket },
+    stats: { waitingCount },
     tenant: { name: 'A Vendor' },
-    location: { name: 'Main location' },
+    location: { name: 'Main location', queueType },
   };
   const model = {
     snapshot,
@@ -80,16 +82,39 @@ test('served tickets hide the current queue notice and keep the served confirmat
   assert.match(html, /Email updates are not confirmed for this ticket/);
 });
 
-test('waiting and called tickets keep the current queue notice', () => {
+test('active tickets keep the current queue notice', () => {
   const queueState = { label: 'Not open yet', message: 'Staff have not opened today’s queue.' };
-  for (const ticket of [
-    { status: 'waiting' },
-    { status: 'called' },
-    { status: 'called', serviceOutcome: 'completed' },
+  for (const [ticket, label] of [
+    [{ status: 'waiting' }, 'Waiting'],
+    [{ status: 'called' }, 'Called'],
+    [{ status: 'called', serviceOutcome: 'completed' }, 'Called'],
+    [{ status: 'called', customerConfirmedAt: '2026-12-28T04:00:00Z' }, 'On site'],
+    [{ status: 'called', serviceStartedAt: '2026-12-28T04:02:00Z' }, 'In service'],
   ]) {
     const html = render(ticket, { queueState });
+    assert.ok(html.includes(`<strong>${label}</strong>`));
     assert.match(html, /<strong>Not open yet<\/strong><p>Staff have not opened today’s queue\.<\/p>/);
   }
+});
+
+test('inactive tickets keep their own status and hide the current queue notice', () => {
+  const queueState = { label: 'Not open yet', message: 'Staff have not opened today’s queue.' };
+  const serviceEndedAt = '2026-12-28T04:24:00Z';
+  for (const [ticket, label] of [
+    [{ status: 'cancelled' }, 'Cancelled'],
+    [{ status: 'skipped' }, 'Skipped'],
+    [{ status: 'expired' }, 'Expired'],
+    [{ status: 'pending_carry_over' }, 'Saved for carry-over'],
+    [{ status: 'unserved' }, 'Unserved'],
+    [{ status: 'called', serviceEndedAt, serviceOutcome: 'interrupted' }, 'Service interrupted'],
+    [{ status: 'called', serviceEndedAt, serviceOutcome: 'completed' }, 'Served'],
+    [{ status: 'unknown' }, 'Status unavailable'],
+  ]) {
+    const html = render(ticket, { queueState });
+    assert.ok(html.includes(`<strong>${label}</strong>`));
+    assert.doesNotMatch(html, /Not open yet|Staff have not opened/);
+  }
+  assert.doesNotMatch(render(null, { queueState }), /Not open yet|Staff have not opened/);
 });
 
 function ticketDetails(html) {
@@ -98,6 +123,60 @@ function ticketDetails(html) {
   return Array.from(fields[1].matchAll(/<dt>([^<]*)<\/dt><dd[^>]*>([^<]*)<\/dd>/g),
     ([, label, value]) => [label, value]);
 }
+
+test('people ahead excludes the current ticket and waiting now stays an aggregate', () => {
+  for (const [position, peopleAhead] of [[4, '3'], [1, '0']]) {
+    const html = render({ status: 'waiting', position }, { waitingCount: 4 });
+    const details = Object.fromEntries(ticketDetails(html));
+    assert.equal(details.Position, `#${position}`);
+    assert.equal(details['People ahead'], peopleAhead);
+    assert.match(html, /<dt>Waiting now<\/dt><dd>4<\/dd>/);
+  }
+});
+
+test('people ahead is unavailable without a valid active waiting position', () => {
+  for (const position of [undefined, null, 0, -1, 1.5, '4', Number.MAX_SAFE_INTEGER + 1]) {
+    const html = render({ status: 'waiting', position });
+    assert.equal(Object.fromEntries(ticketDetails(html))['People ahead'], 'Not available');
+  }
+  for (const ticket of [
+    { status: 'called', position: 4 },
+    { status: 'waiting', position: 4, serviceStartedAt: '2026-12-28T04:02:00Z' },
+    { status: 'pending_carry_over', position: 4 },
+  ]) {
+    assert.equal(Object.fromEntries(ticketDetails(render(ticket)))['People ahead'], 'Not available');
+  }
+  assert.match(render({ status: 'skipped', position: 4 }), /<dt>People ahead<\/dt><dd class="customer-ticket-muted-value">--<\/dd>/);
+});
+
+test('simple waiting tickets display the wait and own service estimates separately', () => {
+  const html = render({ status: 'waiting', position: 4, estimatedWaitMinutes: 50, estimatedServiceMinutes: 25 });
+  const details = Object.fromEntries(ticketDetails(html));
+  assert.equal(details['Estimated wait'], '50 min');
+  assert.equal(details['Estimated service time'], '25 min');
+
+  const first = Object.fromEntries(ticketDetails(render({ status: 'waiting', position: 1, estimatedWaitMinutes: 0 })));
+  assert.equal(first['Estimated wait'], '0 min');
+  assert.equal(first['Estimated service time'], 'Not available');
+});
+
+test('unpositioned simple tickets show unavailable estimates and other queue types keep their existing details', () => {
+  const unpositioned = render({
+    status: 'waiting', position: null, estimatedWaitMinutes: 0, estimatedServiceMinutes: Number.NaN,
+  });
+  const details = Object.fromEntries(ticketDetails(unpositioned));
+  assert.equal(details['Estimated wait'], 'Not available');
+  assert.equal(details['Estimated service time'], 'Not available');
+  assert.match(unpositioned, /<dt>Estimated wait<\/dt><dd>Unavailable<\/dd>/);
+
+  for (const queueType of ['resource', 'workflow']) {
+    const existing = Object.fromEntries(ticketDetails(render({
+      status: 'waiting', position: 4, estimatedWaitMinutes: 60, estimatedServiceMinutes: 25,
+    }, { queueType })));
+    assert.equal(existing['Estimated wait'], '60 min');
+    assert.equal(Object.hasOwn(existing, 'Estimated service time'), false);
+  }
+});
 
 test('served details report actual waiting and service time in order', () => {
   const joinedAt = '2026-12-28T02:36:00Z';
@@ -136,7 +215,7 @@ test('served details handle old and invalid timing without inventing durations',
 test('a completed outcome on a called ticket keeps the existing queue details', () => {
   const html = render({ status: 'called', serviceOutcome: 'completed' });
   assert.deepEqual(ticketDetails(html).map(([label]) => label), [
-    'Joined', 'Position', 'Estimated wait', 'Queue length', 'Location',
+    'Joined', 'Position', 'Estimated wait', 'People ahead', 'Location',
   ]);
   assert.doesNotMatch(html, /class="ticket-served-watermark"/);
 });

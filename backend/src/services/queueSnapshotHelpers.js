@@ -15,7 +15,7 @@ const waitTimePredictionRepository = require("../repositories/waitTimePrediction
 const queueFeeService = require("./queueFeeService");
 const storeHoursService = require("./storeHoursService");
 const { predictWaitTime } = require("./waitTimePredictor");
-const { buildServiceTimeContext } = require("./queueEstimationInputs");
+const { buildServiceTimeContext, estimateLinearWaitingTicket } = require("./queueEstimationInputs");
 const {
   getDateKey,
   getQueueIntakeState,
@@ -233,6 +233,13 @@ async function buildQueueSnapshot(tenant, options = {}, getTenantUsage) {
           predictionDateKey
         );
 
+    const serviceTimeContext = buildServiceTimeContext({
+      ticket: lookupTicket,
+      position: position || 0,
+      waitingTickets: predictionWaitingTickets,
+      currentTicket: predictionCurrent,
+      averageServiceMinutes: tenant.averageServiceMinutes
+    });
     const prediction = predictWaitTime({
       position: position || 0,
       waitingCount: predictionWaitingTickets.length,
@@ -240,13 +247,7 @@ async function buildQueueSnapshot(tenant, options = {}, getTenantUsage) {
       priorityBand: lookupTicket.servicePriorityBand || "normal",
       currentTicketCalledAt: predictionCurrent?.calledAt || null,
       queuePaused: Boolean(predictionPause),
-      serviceTimeContext: buildServiceTimeContext({
-        ticket: lookupTicket,
-        position: position || 0,
-        waitingTickets: predictionWaitingTickets,
-        currentTicket: predictionCurrent,
-        averageServiceMinutes: tenant.averageServiceMinutes
-      })
+      serviceTimeContext
     });
 
     if (
@@ -269,6 +270,18 @@ async function buildQueueSnapshot(tenant, options = {}, getTenantUsage) {
         console.error("Wait-time prediction sample capture failed.", error);
       });
     }
+
+    const useLinearEstimate = lookupTicket.status === "waiting" && position > 0
+      && locationId && String(lookupTicket.locationId) === String(locationId)
+      && (locationToUse?.queueType || "simple") === "simple";
+    const customerEstimates = useLinearEstimate
+      ? estimateLinearWaitingTicket({
+          serviceTimeContext,
+          currentTicket: predictionCurrent,
+          serviceTimingEnabled: locationToUse?.serviceTimingEnabled === true,
+          observedAt: prediction.observedAt
+        })
+      : { estimatedWaitMinutes: prediction.estimatedWaitMinutes };
 
     focusTicket = {
       id: String(lookupTicket._id),
@@ -300,7 +313,7 @@ async function buildQueueSnapshot(tenant, options = {}, getTenantUsage) {
       notifyByEmail: Boolean(lookupTicket.notifyByEmail && lookupTicket.customerEmail),
       emailJourneyMode: lookupTicket.emailJourneyMode || "not_eligible",
       position: position || null,
-      estimatedWaitMinutes: prediction.estimatedWaitMinutes,
+      ...customerEstimates,
       joinedAt: lookupTicket.createdAt
     };
   }
