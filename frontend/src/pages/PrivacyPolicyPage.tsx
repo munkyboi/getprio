@@ -2,7 +2,7 @@ import { Anchor, Container, List, Stack, Text } from "@mantine/core";
 import LegalArticleLayout from "../components/LegalArticleLayout";
 import LegalSection from "../components/LegalSection";
 
-const lastUpdated = "September 30, 2026";
+const lastUpdated = "December 28, 2026";
 
 export default function PrivacyPolicyPage() {
   return (
