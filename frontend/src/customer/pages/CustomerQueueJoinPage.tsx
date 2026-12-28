@@ -25,8 +25,10 @@ function JoinView({ model: m, issued }: { model: JoinQueuePresentationModel; iss
   const [step, setStep] = useState<"confirm" | "details">("confirm");
   const snapshot = m.queueSnapshot;
   const close = () => navigate(m.back, { replace: true, state: { restoreJoinFocus: true } });
-  const blocked = m.submitting || m.authLoading || m.queueJoinUnavailable || (m.shouldUseTurnstile && !m.turnstileReady) || Boolean(m.csrfRecovery);
-  const waitingForSecurity = m.shouldUseTurnstile && !m.turnstileReady && !m.queueJoinUnavailable && !m.csrfRecovery;
+  const checkingGuestSession = m.guestSessionCheck === "checking";
+  const guestSessionFailed = m.guestSessionCheck === "failed";
+  const blocked = m.submitting || m.authLoading || m.queueJoinUnavailable || (m.shouldUseTurnstile && !m.turnstileReady) || Boolean(m.csrfRecovery) || checkingGuestSession || guestSessionFailed;
+  const waitingForSecurity = m.shouldUseTurnstile && !m.turnstileReady && !m.queueJoinUnavailable && !m.csrfRecovery && !checkingGuestSession && !guestSessionFailed;
   const actionableLoadError = m.error === "Live queue updates interrupted. Reconnecting…" ? "" : m.error;
   const detailsOpen = step === "details" && !m.otp && !issued;
   const securityError = detailsOpen && waitingForSecurity ? m.turnstileError : "";
@@ -43,9 +45,13 @@ function JoinView({ model: m, issued }: { model: JoinQueuePresentationModel; iss
   useEffect(() => {
     if (submissionError) showCustomerError(submissionError);
   }, [submissionError]);
+  useEffect(() => {
+    if (guestSessionFailed) showCustomerError("The security session check could not finish. Please try again.", "Security check");
+  }, [guestSessionFailed]);
+
   let joinButtonLabel = m.canSkipOtp ? "Get priority number" : "Send verification code";
   if (m.submitting) joinButtonLabel = m.canSkipOtp ? "Joining…" : "Sending code…";
-  else if (m.authLoading) joinButtonLabel = "Checking your session…";
+  else if (m.authLoading || checkingGuestSession) joinButtonLabel = "Checking your session…";
   const reloadPage = () => window.location.reload();
   let detailsAction = <Button key="submit-join-details" form="customer-join-details" type="submit" disabled={blocked}>{joinButtonLabel}</Button>;
   if (m.csrfRecovery === "required" || m.csrfRecovery === "restoring") {
@@ -56,6 +62,8 @@ function JoinView({ model: m, issued }: { model: JoinQueuePresentationModel; iss
     );
   } else if (m.csrfRecovery === "refresh-required" || (securityError && !m.turnstileConfigured)) {
     detailsAction = <Button key="refresh-join-page" type="button" onClick={reloadPage}>Refresh page</Button>;
+  } else if (guestSessionFailed) {
+    detailsAction = <Button key="retry-guest-session" type="button" onClick={m.retryGuestSessionCheck}>Retry session check</Button>;
   } else if (securityError && m.turnstileConfigured) {
     detailsAction = <Button key="retry-join-security" type="button" onClick={m.retryTurnstile}>Retry security check</Button>;
   }
