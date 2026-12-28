@@ -21,7 +21,6 @@ import {
 import { useMediaQuery } from "@mantine/hooks";
 import { notifications } from "@mantine/notifications";
 import { IconArrowLeft, IconBuildingStore, IconCalendar, IconCheck, IconClock, IconInfoCircle, IconMessageDots, IconStar, IconTicket, IconX } from "@tabler/icons-react";
-import "jsbarcode/dist/barcodes/JsBarcode.code128.min.js";
 import { Link, Navigate, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import type { CancelQueueTicketRequest, CustomerVisitReviewStatus, PublicVendorProfileResponse, QueueJoinPaymentSyncResponse, QueueSnapshot, StoreHourSummary } from "@shared";
 import { ApiError, apiRequest, runtimeApiBaseUrl } from "../api/client";
@@ -163,41 +162,14 @@ function normalizeHours(hours: StoreHourSummary[] = []): StoreHourSummary[][] {
   });
 }
 
-function TicketBarcode({ value }: { value: string }) {
-  const barcodeRef = useRef<SVGSVGElement | null>(null);
-
-  useEffect(() => {
-    if (!barcodeRef.current || !value) {
-      return;
-    }
-
-    window.JsBarcode(barcodeRef.current, value, {
-      background: "#ffffff",
-      displayValue: false,
-      format: "CODE128",
-      height: 56,
-      lineColor: "#17202a",
-      margin: 0,
-      marginLeft: 20,
-      marginRight: 20,
-      marginTop: 4,
-      marginBottom: 4,
-      width: 2
-    });
-  }, [value]);
-
+function StaticArrivalPass({ value }: Readonly<{ value: string }>) {
   return (
-    <div className="ticket-page-barcode" aria-label={`Ticket ID ${value}`}>
-      <svg
-        ref={barcodeRef}
-        aria-label={`Ticket code for ticket ID ${value}`}
-        preserveAspectRatio="none"
-        role="img"
-      />
-      <Text className="ticket-page-barcode-value" c="dimmed" size="sm">
+    <Stack gap="xs" className="ticket-page-barcode customer-arrival-pass">
+      <ArrivalQRCode value={value} />
+      <Text className="ticket-page-barcode-value customer-arrival-pass-code" c="dimmed" size="sm">
         {value}
       </Text>
-    </div>
+    </Stack>
   );
 }
 
@@ -844,7 +816,7 @@ export default function JoinedQueuePage({renderPresentation,renderUnavailable,re
   if (focusTicket && !customerArrivalPassAvailable(focusTicket)) {
     ticketBarcode = renderArrivalStatus ? renderArrivalStatus("Your arrival pass is no longer needed.") : <Text ta="center" c="dimmed" size="sm">Your arrival pass is no longer needed.</Text>;
   }
-  if (focusTicket && customerArrivalPassAvailable(focusTicket) && !focusTicket.barcodeRotationRequired) ticketBarcode = <TicketBarcode value={focusTicket.lookupCode} />;
+  if (focusTicket && customerArrivalPassAvailable(focusTicket) && !focusTicket.barcodeRotationRequired) ticketBarcode = <StaticArrivalPass value={focusTicket.lookupCode} />;
   if (focusTicket?.barcodeRotationRequired && customerArrivalPassAvailable(focusTicket)) {
     ticketBarcode = token ? <RotatingTicketBarcode key={`${focusTicket.id}:${token}`} ticketId={focusTicket.id} token={token} renderPresentation={renderArrivalCode} /> :
       renderArrivalStatus ? renderArrivalStatus("Sign in to the ticket owner’s account to display its current arrival QR code.") : <Text ta="center" size="sm">Sign in to the ticket owner’s account to display its current arrival QR code.</Text>;
