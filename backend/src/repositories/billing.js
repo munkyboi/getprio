@@ -1,4 +1,5 @@
 const db = require("../config/db");
+const { monthlyAllowancePeriod } = require("../services/entitlementResolver");
 const { findPlanBySlug } = require("../services/subscriptionPlans");
 
 function buildQueryClient(client) {
@@ -318,6 +319,18 @@ async function renewManualSubscription(current, data, options) {
       keepCurrentPeriod ? previous.currentPeriodStart : confirmedAt, extensionEnd,
       JSON.stringify(data.metadata || {}), String(data.tenantId)]
   );
+  if (keepCurrentPeriod) {
+    const priorWindow = monthlyAllowancePeriod(previous, confirmedAt);
+    const nextWindow = monthlyAllowancePeriod({ ...previous, currentPeriodEnd: extensionEnd }, confirmedAt);
+    if (priorWindow.start && nextWindow.start?.getTime() === priorWindow.start.getTime() && nextWindow.end > priorWindow.end) {
+      await queryClient.query(
+        `UPDATE subscription_allowance_periods SET period_end = $3
+         WHERE subscription_id = $1 AND date_trunc('milliseconds', period_start) = $2::timestamptz
+           AND period_end < $3`,
+        [previous._id, priorWindow.start, nextWindow.end]
+      );
+    }
+  }
   await queryClient.query(
     `INSERT INTO subscription_transitions
        (tenant_id, from_subscription_id, from_plan_slug, to_plan_slug, transition_type, status,

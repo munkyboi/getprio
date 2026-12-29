@@ -317,6 +317,46 @@ test('subscription entrypoints serialize before child writes in PostgreSQL', { s
       const [transition] = (await pool.query("SELECT status, effective_at FROM subscription_transitions")).rows;
       assert.deepEqual(transition, { status: "scheduled", effective_at: through });
     });
+    await t.test("renewing a truncated allowance bucket preserves usage across a competing stale-boundary write", async () => {
+      await reset();
+      await pool.query(`
+        CREATE TABLE subscription_allowance_periods(id bigint PRIMARY KEY, subscription_id bigint, period_start timestamptz, period_end timestamptz);
+        CREATE TABLE usage_accounts(id bigint PRIMARY KEY, tenant_id bigint, resource_key text);
+        CREATE TABLE allowance_operations(id bigint PRIMARY KEY, usage_account_id bigint, allowance_period_id bigint, signed_units integer);
+        CREATE TABLE allowance_allocations(operation_id bigint, allowance_period_id bigint, source_type text, units integer);
+        CREATE TABLE usage_credit_lots(tenant_id bigint, resource_key text, granted_units integer, revoked_units integer, frozen_units integer, expires_at timestamptz, status text);
+        CREATE TABLE allowance_warning_claims(usage_account_id bigint, allowance_period_id bigint, threshold_percent integer, claimed_at timestamptz, delivered_at timestamptz);
+        INSERT INTO tenant_subscriptions(id,tenant_id,plan_slug,status,current_period_start,current_period_end)
+          VALUES(10,1,'economical','active','2026-01-31T10:00:00Z','2026-03-28T10:00:00Z');
+        INSERT INTO subscription_allowance_periods VALUES(1,10,'2026-02-28T10:00:00Z','2026-03-28T10:00:00Z');
+        INSERT INTO usage_accounts VALUES(1,1,'queueTickets');
+        INSERT INTO allowance_operations VALUES(1,1,1,1);
+        INSERT INTO allowance_allocations VALUES(1,1,'base',5);
+        INSERT INTO allowance_warning_claims VALUES(1,1,100,NOW(),NOW());
+      `);
+      const ledger = loadModuleWithMocks(require.resolve("../src/repositories/allowanceLedger"), { "../config/db": db });
+      const oldWindow = { subscriptionId: "10", periodStart: "2026-02-28T10:00:00Z", periodEnd: "2026-03-28T10:00:00Z" };
+      const renewed = { ...oldWindow, periodEnd: "2026-03-31T10:00:00Z" };
+      assert.equal((await ledger.getCapacity("1", oldWindow)).usage[0].base_used, 5);
+      let staleWrite;
+      await db.withTransaction(async client => {
+        await repository.activateTenantSubscription({
+          tenantId: "1", expectedSubscriptionId: "10", expectedPlanSlug: "economical",
+          expectedSubscriptionPeriodEnd: new Date(oldWindow.periodEnd).toISOString(), currentPeriodStart: new Date("2026-03-20T10:00:00Z"),
+          planSlug: "economical", billingInterval: "monthly", provider: "paymongo", providerCheckoutSessionId: "provider-fixture",
+          manualRenewal: true
+        }, { client, forUpdateNowait: true });
+        const bucket = (await client.query("SELECT id, period_end FROM subscription_allowance_periods")).rows[0];
+        assert.equal(bucket.id, "1");
+        assert.equal(bucket.period_end.toISOString(), new Date(renewed.periodEnd).toISOString());
+        staleWrite = pool.query("UPDATE subscription_allowance_periods SET period_end=$1 WHERE id=1 /* stale-boundary */", [oldWindow.periodEnd]);
+        await waitForLock("stale-boundary");
+      });
+      await staleWrite;
+      const capacity = await ledger.getCapacity("1", renewed);
+      assert.equal(capacity.usage[0].base_used, 5);
+      assert.equal(capacity.warnings[0].threshold_percent, 100);
+    });
     await t.test('missing checkout, missing plan and duplicate missing event retain outcomes', async () => {
       await reset();
       assert.equal((await webhook('404', 'missing')).missingCheckout, true);
