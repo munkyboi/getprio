@@ -1,6 +1,8 @@
 import { BookingTableToolbar, defaultColumns, columnLabels, type BookingColumn } from "../vendor/booking/BookingTableToolbar";
 import { defaultBookingTableFilters, readBookingTableFilters, writeBookingTableFilters, type BookingTableFilters } from "../vendor/booking/bookingTableFilters";
 import "../vendor/historyClientsLayout.css";
+import { VendorRecordsTable } from "../vendor/VendorRecordsTable";
+import { HistoryExportDialog } from "../vendor/HistoryExportDialog";
 import { bookingActionAvailability } from "../vendor/booking/bookingActionAvailability";
 import {WorkflowQueuePanel} from "../vendor/WorkflowQueuePanel";
 import {QueueTypeSettings} from "../vendor/QueueTypeSettings";
@@ -72,7 +74,6 @@ import {
   OperationScope,
   OperationPanel,
   OperationMetric,
-  OperationInput,
   OperationTextarea,
   OperationSelect,
   OperationButton,
@@ -163,7 +164,6 @@ import type {
   SaveServiceCounterRequest,
   VendorStaffSummary,
   AddVendorStaffRequest,
-  HistoryExportRange,
   SubscriptionPlanSlug,
   TicketMutationResponse,
   UpdateTenantSettingsRequest,
@@ -203,7 +203,6 @@ import * as vendorDashboardCatalog from "../api/vendorDashboardCatalog";
 import * as vendorDashboardOperations from "../api/vendorDashboardOperations";
 import * as vendorDashboardBilling from "../api/vendorDashboardBilling";
 import * as vendorDashboardBootstrap from "../api/vendorDashboardBootstrap";
-import * as vendorDashboardExport from "../api/vendorDashboardExport";
 import { useAuth } from "../context/AuthContext";
 import EmailChangePanel from "../components/EmailChangePanel";
 import PhoneChangePanel from "../components/PhoneChangePanel";
@@ -2426,8 +2425,6 @@ function VendorDashboardContent() {
     email: "",
     role: "staff"
   });
-  const [historyExportFormat, setHistoryExportFormat] = useState<"csv" | "pdf" | null>(null);
-  const [historyExportRange, setHistoryExportRange] = useState<HistoryExportRange | null>(null);
   const [queueView, setQueueView] = useState<QueueView>("current");
   const [ticketScannerOpen, setTicketScannerOpen] = useState(false);
   const [ticketScannerError, setTicketScannerError] = useState("");
@@ -3144,29 +3141,6 @@ function VendorDashboardContent() {
       active = false;
     };
   }, [currentSection, hasActiveSubscription, locationQuery, selectedLocationSlug, selectedTenantSlug, token]);
-
-  useEffect(() => {
-    if (!effectiveEntitlements) {
-      setHistoryExportFormat(null);
-      setHistoryExportRange(null);
-      return;
-    }
-
-    const availableFormats = [
-      effectiveEntitlements.csvExport ? "csv" : null,
-      effectiveEntitlements.pdfExport ? "pdf" : null
-    ].filter(Boolean) as Array<"csv" | "pdf">;
-    const allowedHistoryExportRanges = getAllowedHistoryExportRanges(effectiveEntitlements);
-
-    setHistoryExportFormat((current) =>
-      current && availableFormats.includes(current) ? current : availableFormats[0] || null
-    );
-    setHistoryExportRange((current) =>
-      current && allowedHistoryExportRanges.includes(current)
-        ? current
-        : allowedHistoryExportRanges[0] || null
-    );
-  }, [effectiveEntitlements]);
 
   useEffect(() => {
     setBookingAlertIds([]);
@@ -4990,35 +4964,6 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
       window.location.href = data.checkoutSession.checkoutUrl;
     } catch (checkoutError) {
       setError(getErrorMessage(checkoutError));
-      setBusyAction("");
-    }
-  }
-
-  async function handleHistoryExport(range: string, format: "csv" | "pdf") {
-    if (busyAction) return;
-    setBusyAction("history-export");
-    setError("");
-    try {
-      const response = await vendorDashboardExport.exportHistory(
-        token,
-        selectedTenantSlug,
-        selectedLocationSlug,
-        range,
-        format,
-      );
-      if (!response.ok) {
-        throw new Error("Unable to export history.");
-      }
-      const blob = await response.blob();
-      const url = URL.createObjectURL(blob);
-      const anchor = document.createElement("a");
-      anchor.href = url;
-      anchor.download = `${selectedTenantSlug}-${range}-history.${format}`;
-      anchor.click();
-      URL.revokeObjectURL(url);
-    } catch (exportError) {
-      setError(getErrorMessage(exportError));
-    } finally {
       setBusyAction("");
     }
   }
@@ -8374,127 +8319,66 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
   }
 
   function renderClientsPage() {
-    if (clientsQuery.isError || clientsQuery.isPending)
-      return (
-        <OperationScope>
-          <OperationQueryState
-            loading={clientsQuery.isPending}
-            error={clientsQuery.error}
-            onRetry={() => void clientsQuery.refetch()}
-          />
-        </OperationScope>
-      );
+    if (clientsQuery.isError || clientsQuery.isPending) {
+      return <OperationScope><OperationQueryState
+        loading={clientsQuery.isPending}
+        error={clientsQuery.error}
+        onRetry={() => void clientsQuery.refetch()}
+      /></OperationScope>;
+    }
     return (
       <OperationScope busy={Boolean(busyAction)}>
         <OperationPanel>
           <div className="ops-stack history-clients-layout">
-            <div className="ops-row ops-between">
+            <div className="ops-row ops-between history-clients-heading">
               <div>
-                <p className="vendor-eyebrow">Clients</p>
-                <h2 className="ops-heading">Customer history</h2><p className="ops-muted">Search and sort cover the records loaded within this history window.</p>
+                <h2 className="ops-heading">Customer history</h2>
+                <p className="ops-muted">Search and sort cover the records loaded within this history window.</p>
               </div>
-              <QueueBadge variant="outline">
-                {clients?.historyLabel || "History window"}
-              </QueueBadge>
+              <QueueBadge variant="outline">{clients?.historyLabel || "History window"}</QueueBadge>
             </div>
-            <div className="ops-row">
-              <OperationInput
-                label="Search loaded clients"
-                placeholder="Name, contact, ticket, status"
-                value={clientsSearch}
-                onChange={(event) => {
-                  setClientsSearch(event.currentTarget.value);
-                  setClientsPage(1);
-                }}
-              />
-              <OperationSelect
-                label="Sort by"
-                data={[
-                  { value: "latestVisitDesc", label: "Latest visit newest" },
-                  { value: "latestVisitAsc", label: "Latest visit oldest" },
-                  { value: "nameAsc", label: "Name A-Z" },
-                  { value: "nameDesc", label: "Name Z-A" },
-                  { value: "visitsDesc", label: "Most visits" },
-                  { value: "visitsAsc", label: "Fewest visits" },
-                ]}
-                value={clientsSort}
-                onChange={(value) =>
-                  setClientsSort((value as ClientSort) || "latestVisitDesc")
-                }
-              />
-            </div>
-            <div className="ops-table">
-              <QueueTable role="table" className="ops-data-table">
-                <QueueTableHeader role="rowgroup">
-                  <QueueTableRow role="row">
-                    <QueueTableHead role="columnheader" scope="col">ID</QueueTableHead>
-                    <QueueTableHead role="columnheader" scope="col">Customer</QueueTableHead>
-                    <QueueTableHead role="columnheader" scope="col">Contact</QueueTableHead>
-                    <QueueTableHead role="columnheader" scope="col">Visits</QueueTableHead>
-                    <QueueTableHead role="columnheader" scope="col">Latest ticket</QueueTableHead>
-                    <QueueTableHead role="columnheader" scope="col">Latest visit</QueueTableHead>
-                  </QueueTableRow>
-                </QueueTableHeader>
-                <QueueTableBody role="rowgroup">
-                  {paginatedClients.length ? (
-                    paginatedClients.map((client) => (
-                      <QueueTableRow role="row" key={client.id}>
-                        <QueueTableCell role="cell" data-label="ID">{client.id}</QueueTableCell>
-                        <QueueTableCell role="cell" data-label="Customer">{client.customerName}</QueueTableCell>
-                        <QueueTableCell role="cell" data-label="Contact">
-                          {[client.customerEmail, client.customerPhone]
-                            .filter(Boolean)
-                            .join(" | ") || "—"}
-                        </QueueTableCell>
-                        <QueueTableCell role="cell" data-label="Visits">{client.visitCount}</QueueTableCell>
-                        <QueueTableCell role="cell" data-label="Latest ticket">
-                          {client.latestTicketNumber}
-                        </QueueTableCell>
-                        <QueueTableCell role="cell" data-label="Latest visit">
-                          {formatDateTime(client.latestVisitAt)}
-                        </QueueTableCell>
-                      </QueueTableRow>
-                    ))
-                  ) : (
-                    <QueueTableRow role="row">
-                      <QueueTableCell role="cell" colSpan={6}>
-                        <OperationEmpty
-                          title={
-                            clientsSearch
-                              ? "No matching clients."
-                              : "No client history yet."
-                          }
-                          text={
-                            clientsSearch
-                              ? "Try a different search term or reset the sort."
-                              : "Client records appear after tickets are created."
-                          }
-                        />
-                      </QueueTableCell>
-                    </QueueTableRow>
-                  )}
-                </QueueTableBody>
-              </QueueTable>
-            </div>
-            <div className="ops-row ops-between">
-              <p className="ops-muted">
-                Showing{" "}
-                {paginatedClients.length
-                  ? (clientsVisiblePage - 1) * CLIENTS_PAGE_SIZE + 1
-                  : 0}
-                -
-                {Math.min(
-                  clientsVisiblePage * CLIENTS_PAGE_SIZE,
-                  filteredClients.length,
-                )}{" "}
-                of {filteredClients.length}
-              </p>
-              <OperationPagination
-                total={clientsTotalPages}
-                value={clientsVisiblePage}
-                onChange={setClientsPage}
-              />
-            </div>
+            <VendorRecordsTable
+              key="clients"
+              name="Clients"
+              noun="client"
+              search={clientsSearch}
+              placeholder="Name, contact, ticket or status"
+              onSearch={setClientsSearch}
+              sort={clientsSort}
+              sortOptions={[
+                { value: "latestVisitDesc", label: "Latest visit newest" },
+                { value: "latestVisitAsc", label: "Latest visit oldest" },
+                { value: "nameAsc", label: "Name A-Z" },
+                { value: "nameDesc", label: "Name Z-A" },
+                { value: "visitsDesc", label: "Most visits" },
+                { value: "visitsAsc", label: "Fewest visits" },
+              ]}
+              onSort={setClientsSort}
+              columns={[
+                { label: "ID", cell: client => client.id },
+                { label: "Customer", required: true, cell: client => <strong>{client.customerName}</strong> },
+                {
+                  label: "Contact",
+                  cell: client => client.customerEmail || client.customerPhone ? (
+                    <div className="records-contact">
+                      {client.customerEmail && <span>{client.customerEmail}</span>}
+                      {client.customerPhone && <span>{client.customerPhone}</span>}
+                    </div>
+                  ) : "—",
+                },
+                { label: "Visits", cell: client => client.visitCount },
+                { label: "Latest ticket", cell: client => client.latestTicketNumber },
+                { label: "Latest visit", cell: client => formatDateTime(client.latestVisitAt) },
+              ]}
+              rows={paginatedClients}
+              count={filteredClients.length}
+              page={clientsVisiblePage}
+              pageSize={CLIENTS_PAGE_SIZE}
+              totalPages={clientsTotalPages}
+              onPage={setClientsPage}
+              emptyTitle={clientsSearch.trim() ? "No matching clients." : "No client history yet."}
+              emptyText={clientsSearch.trim() ? "Try a different search term." : "Client records appear after tickets are created."}
+            />
           </div>
         </OperationPanel>
       </OperationScope>
@@ -8502,177 +8386,75 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
   }
 
   function renderHistoryPage() {
-    const exportTypeOptions = [
-      effectiveEntitlements?.csvExport ? { value: "csv", label: "CSV" } : null,
-      effectiveEntitlements?.pdfExport ? { value: "pdf", label: "PDF" } : null,
-    ].filter(Boolean) as Array<{
-      value: "csv" | "pdf";
-      label: string;
-    }>;
-    const historyRangeOptions =
-      effectiveEntitlements?.allowedHistoryExportRanges?.map((range) => ({
-        value: range,
-        label:
-          range === "today"
-            ? "Today"
-            : range === "week"
-              ? "1 Week"
-              : range === "month"
-                ? "1 Month"
-                : range === "quarter"
-                  ? "3 Months"
-                  : "1 Year",
-      })) || [];
-    if (historyQuery.isError || historyQuery.isPending)
-      return (
-        <OperationScope>
-          <OperationQueryState
-            loading={historyQuery.isPending}
-            error={historyQuery.error}
-            onRetry={() => void historyQuery.refetch()}
-          />
-        </OperationScope>
-      );
+    if (historyQuery.isError || historyQuery.isPending) {
+      return <OperationScope><OperationQueryState
+        loading={historyQuery.isPending}
+        error={historyQuery.error}
+        onRetry={() => void historyQuery.refetch()}
+      /></OperationScope>;
+    }
+    const formats: Array<"csv" | "pdf"> = [];
+    if (effectiveEntitlements?.csvExport) formats.push("csv");
+    if (effectiveEntitlements?.pdfExport) formats.push("pdf");
+    const ranges = getAllowedHistoryExportRanges(effectiveEntitlements);
+
     return (
       <OperationScope busy={Boolean(busyAction)}>
         <OperationPanel>
           <div className="ops-stack history-clients-layout">
-            <div className="ops-row ops-between">
+            <div className="ops-row ops-between history-clients-heading">
               <div>
-                <p className="vendor-eyebrow">History</p>
-                <h2 className="ops-heading">Completed queue activity</h2><p className="ops-muted">Search covers up to 50 loaded records. Export periods are separate from this list.</p>
+                <h2 className="ops-heading">Completed queue activity</h2>
+                <p className="ops-muted">Search covers up to 50 loaded records. Export periods are separate from this list.</p>
               </div>
-              <QueueBadge variant="outline">
-                {history?.historyLabel || "Recent history"}
-              </QueueBadge>
-            </div>
-            {canExportHistory &&
-            exportTypeOptions.length &&
-            historyRangeOptions.length ? (
               <div className="ops-row">
-                <OperationSelect
-                  data={exportTypeOptions}
-                  label="Export type"
-                  value={historyExportFormat}
-                  onChange={(value) =>
-                    setHistoryExportFormat(value as "csv" | "pdf" | null)
-                  }
-                />
-                <OperationSelect
-                  data={historyRangeOptions}
-                  label="Export period"
-                  value={historyExportRange}
-                  onChange={(value) =>
-                    setHistoryExportRange(value as HistoryExportRange | null)
-                  }
-                />
-                <OperationButton
-                  disabled={!historyExportFormat || !historyExportRange}
-                  onClick={() =>
-                    historyExportFormat &&
-                    historyExportRange &&
-                    handleHistoryExport(historyExportRange, historyExportFormat)
-                  }
-                  variant="outline"
-                >
-                  Export
-                </OperationButton>
+                <QueueBadge variant="outline">{history?.historyLabel || "Recent history"}</QueueBadge>
+                {canExportHistory && formats.length > 0 && ranges.length > 0 && token && selectedLocationSlug ? (
+                  <HistoryExportDialog
+                    key={`${selectedTenantSlug}:${selectedLocationSlug}`}
+                    token={token}
+                    tenantSlug={selectedTenantSlug}
+                    locationSlug={selectedLocationSlug}
+                    formats={formats}
+                    ranges={ranges}
+                    disabled={Boolean(busyAction)}
+                  />
+                ) : null}
               </div>
-            ) : null}
-            <div className="ops-row">
-              <OperationInput
-                label="Search loaded history"
-                placeholder="Ticket, customer, status, lookup code"
-                value={historySearch}
-                onChange={(event) => {
-                  setHistorySearch(event.currentTarget.value);
-                  setHistoryPage(1);
-                }}
-              />
-              <OperationSelect
-                label="Sort by"
-                data={[
-                  { value: "updatedDesc", label: "Updated newest" },
-                  { value: "updatedAsc", label: "Updated oldest" },
-                  { value: "ticketAsc", label: "Ticket A-Z" },
-                  { value: "ticketDesc", label: "Ticket Z-A" },
-                  { value: "customerAsc", label: "Customer A-Z" },
-                  { value: "customerDesc", label: "Customer Z-A" },
-                ]}
-                value={historySort}
-                onChange={(value) =>
-                  setHistorySort((value as HistorySort) || "updatedDesc")
-                }
-              />
             </div>
-            <div className="ops-table">
-              <QueueTable role="table" className="ops-data-table">
-                <QueueTableHeader role="rowgroup">
-                  <QueueTableRow role="row">
-                    <QueueTableHead role="columnheader" scope="col">ID</QueueTableHead>
-                    <QueueTableHead role="columnheader" scope="col">Ticket</QueueTableHead>
-                    <QueueTableHead role="columnheader" scope="col">Customer</QueueTableHead>
-                    <QueueTableHead role="columnheader" scope="col">Status</QueueTableHead>
-                    <QueueTableHead role="columnheader" scope="col">Updated</QueueTableHead>
-                  </QueueTableRow>
-                </QueueTableHeader>
-                <QueueTableBody role="rowgroup">
-                  {paginatedHistoryTickets.length ? (
-                    paginatedHistoryTickets.map((ticket) => (
-                      <QueueTableRow role="row" key={ticket.id}>
-                        <QueueTableCell role="cell" data-label="ID">{ticket.id}</QueueTableCell>
-                        <QueueTableCell role="cell" data-label="Ticket">{ticket.ticketNumber}</QueueTableCell>
-                        <QueueTableCell role="cell" data-label="Customer">{ticket.customerName}</QueueTableCell>
-                        <QueueTableCell role="cell" data-label="Status">
-                          <QueueBadge variant="outline">
-                            {ticket.status}
-                          </QueueBadge>
-                        </QueueTableCell>
-                        <QueueTableCell role="cell" data-label="Updated">
-                          {formatDateTime(ticket.updatedAt)}
-                        </QueueTableCell>
-                      </QueueTableRow>
-                    ))
-                  ) : (
-                    <QueueTableRow role="row">
-                      <QueueTableCell role="cell" colSpan={5}>
-                        <OperationEmpty
-                          title={
-                            historySearch
-                              ? "No matching history records."
-                              : "No completed queue activity yet."
-                          }
-                          text={
-                            historySearch
-                              ? "Try a different search term or reset the sort."
-                              : "Completed queue records appear here within your plan’s history window."
-                          }
-                        />
-                      </QueueTableCell>
-                    </QueueTableRow>
-                  )}
-                </QueueTableBody>
-              </QueueTable>
-            </div>
-            <div className="ops-row ops-between">
-              <p className="ops-muted">
-                Showing{" "}
-                {paginatedHistoryTickets.length
-                  ? (historyVisiblePage - 1) * HISTORY_PAGE_SIZE + 1
-                  : 0}
-                -
-                {Math.min(
-                  historyVisiblePage * HISTORY_PAGE_SIZE,
-                  filteredHistoryTickets.length,
-                )}{" "}
-                of {filteredHistoryTickets.length}
-              </p>
-              <OperationPagination
-                total={historyTotalPages}
-                value={historyVisiblePage}
-                onChange={setHistoryPage}
-              />
-            </div>
+            <VendorRecordsTable
+              key="history"
+              name="History"
+              noun="record"
+              search={historySearch}
+              placeholder="Ticket, customer, status or lookup code"
+              onSearch={setHistorySearch}
+              sort={historySort}
+              sortOptions={[
+                { value: "updatedDesc", label: "Updated newest" },
+                { value: "updatedAsc", label: "Updated oldest" },
+                { value: "ticketAsc", label: "Ticket A-Z" },
+                { value: "ticketDesc", label: "Ticket Z-A" },
+                { value: "customerAsc", label: "Customer A-Z" },
+                { value: "customerDesc", label: "Customer Z-A" },
+              ]}
+              onSort={setHistorySort}
+              columns={[
+                { label: "ID", cell: ticket => ticket.id },
+                { label: "Ticket", required: true, cell: ticket => <strong>{ticket.ticketNumber}</strong> },
+                { label: "Customer", cell: ticket => ticket.customerName },
+                { label: "Status", cell: ticket => <QueueBadge variant="outline">{ticket.status}</QueueBadge> },
+                { label: "Updated", cell: ticket => formatDateTime(ticket.updatedAt) },
+              ]}
+              rows={paginatedHistoryTickets}
+              count={filteredHistoryTickets.length}
+              page={historyVisiblePage}
+              pageSize={HISTORY_PAGE_SIZE}
+              totalPages={historyTotalPages}
+              onPage={setHistoryPage}
+              emptyTitle={historySearch.trim() ? "No matching history records." : "No completed queue activity yet."}
+              emptyText={historySearch.trim() ? "Try a different search term." : "Completed queue records appear here within your plan’s history window."}
+            />
           </div>
         </OperationPanel>
       </OperationScope>
