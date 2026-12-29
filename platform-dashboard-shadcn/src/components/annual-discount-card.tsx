@@ -32,12 +32,12 @@ function priceChangeText(amount: number, current: number, currency: string) {
     : `Annual price decreases by ${formatAmount(Math.abs(difference), currency)}.`
 }
 
-export function AnnualDiscountCard({ name, pricing, canPublish, onPublished }: {
+export function AnnualDiscountCard({ name, pricing, canPublish, onPublished }: Readonly<{
   name: string
   pricing: PlatformAnnualPricing
   canPublish: boolean
   onPublished: (pricing: PlatformAnnualPricing) => void
-}) {
+}>) {
   const [input, setInput] = useState(pricing.discountBasisPoints === null ? "" : String(pricing.discountBasisPoints / 100))
   const [reason, setReason] = useState("")
   const [pending, setPending] = useState<{ change: AnnualDiscountChange; preview: AnnualDiscountPreview } | null>(null)
@@ -46,8 +46,12 @@ export function AnnualDiscountCard({ name, pricing, canPublish, onPublished }: {
   const basisPoints = parseDiscount(input)
   const monthlyTotal = pricing.monthlyAmountCents * 12
   const estimate = basisPoints == null ? pricing.standardAnnualAmountCents : Math.round(monthlyTotal * (10_000 - basisPoints) / 10_000)
-  const inputError = basisPoints === undefined ? "Enter a percentage from 0 to 99.99, with up to two decimal places."
-    : estimate < 100 ? "The annual amount must be at least PHP 1.00." : ""
+  let inputError = ""
+  if (basisPoints === undefined) {
+    inputError = "Enter a percentage from 0 to 99.99, with up to two decimal places."
+  } else if (estimate < 100) {
+    inputError = "The annual amount must be at least PHP 1.00."
+  }
   const disabled = busy || !canPublish || !pricing.checkoutEnabled
   const hasChange = basisPoints !== undefined && pricing.discountBasisPoints !== basisPoints
   const format = (amount: number) => formatAmount(amount, pricing.currency)
