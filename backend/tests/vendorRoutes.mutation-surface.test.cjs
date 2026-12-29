@@ -407,13 +407,20 @@ test("vendor routes queue mutations invoke the queue service helpers", async () 
 
 test("review endpoints block unpaid vendors before accessing reviews", async () => {
   let paid = false;
+  let settingsAllowed = true;
+  const summaryCalls = [];
   let reviewCalls = 0;
+  const listedScopes = [];
   const router = requireWithMocks("../src/routes/vendorRoutes.js", {
     "../middleware/auth": {
       authenticate: (req, _res, next) => { req.user = { _id: "1" }; next(); },
       maybeAuthenticate: (_req, _res, next) => next(),
       userHasTenantAccess: () => true,
-      assertTenantPermission: () => {}
+      assertTenantPermission: (_user, tenantId, permission) => {
+        assert.equal(tenantId, "2");
+        assert.equal(permission, "tenant.settings.manage");
+        if (!settingsAllowed) throw Object.assign(new Error("Settings permission required"), { statusCode: 403 });
+      }
     },
     "../repositories/tenants": { findTenantBySlug: async () => ({ _id: "2", slug: "demo" }) },
     "../services/billingService": { assertPaidReviewAccess: async tenantId => {
@@ -421,7 +428,8 @@ test("review endpoints block unpaid vendors before accessing reviews", async () 
       if (!paid) throw Object.assign(new Error("Paid plan required"), { statusCode: 403 });
     } },
     "../repositories/ratings": {
-      listVendorReviews: async () => { reviewCalls++; return []; },
+      getVendorAggregate: async (...scope) => { summaryCalls.push(scope); return { average: 4.3, count: 11 }; },
+      listVendorReviews: async (...scope) => { reviewCalls++; listedScopes.push(scope); return []; },
       setReviewVisibility: async () => { reviewCalls++; return { id: "1", public_visible: false }; }
     },
     "../services/ratingService": { replyToVendorReview: async () => { reviewCalls++; return { id: "1" }; } }
@@ -430,6 +438,7 @@ test("review endpoints block unpaid vendors before accessing reviews", async () 
   try {
     const requests = [
       ["GET", "/tenant/demo/ratings", undefined],
+      ["GET", "/tenant/demo/ratings/summary", undefined],
       ["PATCH", "/tenant/demo/ratings/1", { visible: false }],
       ["POST", "/tenant/demo/vendor-reviews/1/reply", { reply: "Thank you" }]
     ];
@@ -438,12 +447,30 @@ test("review endpoints block unpaid vendors before accessing reviews", async () 
       assert.equal(response.status, 403);
     }
     assert.equal(reviewCalls, 0);
+    assert.deepEqual(summaryCalls, []);
     paid = true;
+    settingsAllowed = false;
+    assert.equal((await fetch(baseUrl + "/tenant/demo/ratings/summary")).status, 403);
+    assert.deepEqual(summaryCalls, []);
+    settingsAllowed = true;
     for (const [method, route, body] of requests) {
       const response = await fetch(baseUrl + route, { method, headers: { "Content-Type": "application/json" }, body: body && JSON.stringify(body) });
       assert.equal(response.status, 200);
     }
     assert.equal(reviewCalls, 3);
+    const overall = await fetch(baseUrl + "/tenant/demo/ratings/summary?q=absent&stars=1&visibility=hidden&page=9");
+    assert.equal(overall.status, 200);
+    assert.deepEqual(await overall.json(), { rating: { average: 4.3, count: 11 } });
+    assert.deepEqual(summaryCalls, [["2"], ["2"]]);
+    const scoped = await fetch(baseUrl + "/tenant/demo/ratings?page=2&pageSize=12&q=%20Mesa%20&stars=5&visibility=moderated&sort=oldest");
+    assert.equal(scoped.status, 200);
+    assert.deepEqual(await scoped.json(), { reviews: [], page: 2, hasMore: false });
+    assert.deepEqual(listedScopes.at(-1), ["2", 13, 12, { search: "Mesa", stars: 5, visibility: "moderated", sort: "oldest" }]);
+    for (const query of ["stars=0", "stars=2&stars=3", "visibility=private", "sort=latest", "q=a&q=b", "q=" + "a".repeat(121)]) {
+      const invalid = await fetch(baseUrl + "/tenant/demo/ratings?" + query);
+      assert.equal(invalid.status, 400, query);
+    }
+    assert.equal(reviewCalls, 4);
   } finally { await new Promise(resolve => server.close(resolve)); }
 });
 

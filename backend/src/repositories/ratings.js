@@ -111,8 +111,31 @@ async function countPublicVendorReviews(tenantId) {
     WHERE visit_rank = 1 AND moderation_status = 'active' AND public_visible = TRUE`, [Number(tenantId)]);
   return rows[0].count;
 }
-async function listVendorReviews(tenantId, limit, offset) {
-  const { rows } = await db.pool.query(`SELECT id, stars, comment, created_at, moderation_status, public_visible FROM vendor_reviews WHERE tenant_id = $1 ORDER BY created_at DESC, id DESC LIMIT $2 OFFSET $3`, [Number(tenantId), limit, offset]);
+async function listVendorReviews(tenantId, limit, offset, { search, stars, visibility, sort } = {}) {
+  const values = [Number(tenantId), limit, offset];
+  const filters = [];
+  if (search) {
+    const parameter = values.push(search);
+    filters.push(`(STRPOS(LOWER(COALESCE(reviewer_display_name, '')), LOWER($${parameter})) > 0
+      OR STRPOS(LOWER(COALESCE(comment, '')), LOWER($${parameter})) > 0)`);
+  }
+  if (stars !== undefined) filters.push(`stars = $${values.push(stars)}`);
+  if (visibility === "public") filters.push("moderation_status = 'active' AND public_visible = TRUE");
+  if (visibility === "hidden") filters.push("moderation_status = 'active' AND public_visible = FALSE");
+  if (visibility === "moderated") filters.push("moderation_status <> 'active'");
+  const filterClause = filters.length ? `WHERE ${filters.join(" AND ")}` : "";
+  const order = sort === "oldest" ? "ASC" : "DESC";
+
+  const { rows } = await db.pool.query(`WITH tenant_reviews AS (
+    SELECT reviews.id, reviews.stars, reviews.comment, reviews.created_at, reviews.moderation_status, reviews.public_visible,
+      COALESCE(NULLIF(BTRIM(reviewer.display_name), ''), NULLIF(BTRIM(reviewer.name), '')) AS reviewer_display_name
+    FROM vendor_reviews reviews
+    LEFT JOIN users reviewer ON reviewer.id = reviews.customer_user_id AND reviewer.deletion_requested_at IS NULL
+    WHERE reviews.tenant_id = $1
+  )
+  SELECT id, stars, comment, created_at, moderation_status, public_visible, reviewer_display_name
+  FROM tenant_reviews ${filterClause}
+  ORDER BY created_at ${order}, id ${order} LIMIT $2 OFFSET $3`, values);
   return rows;
 }
 async function setReviewVisibility(tenantId, reviewId, visible) {

@@ -112,7 +112,7 @@ import { BookingTableRow } from "../components/BookingTableRow";
 import { BookingCheckInNotice } from "../components/BookingCheckInNotice";
 import { getBookingCheckInState } from "../utils/bookingCheckIn";
 import { VendorResourceConfiguration } from "../components/VendorResourceConfiguration";
-import { VendorRatingsPanel } from "../components/VendorRatingsPanel";
+import { VendorRatingsPanel, VendorRatingSummary } from "../components/VendorRatingsPanel";
 import { useCallback, useContext, useEffect, useMemo, useRef, useState, type CSSProperties, type ElementType, type FormEvent, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Tooltip, TooltipTrigger, TooltipContent } from "../vendor/components/ui/tooltip";
@@ -10319,6 +10319,7 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
       {...buildVendorShellProps({ workspace, canAdmin: canSwitchWorkspace, items: workspaceNavItems, businessName: activeTenants.find((tenant) => tenant.slug === selectedTenantSlug)?.name || "Your business", locationName: selectedLocation?.name || "", publicVendorUrl: selectedTenantSlug ? appUrl("customer", `/vendors/${selectedTenantSlug}`) : undefined, title: pageTitle, eyebrow: routeServiceSlug && !requiresMfaEnrollment ? "SERVICE EDITOR" : bookingId ? "BOOKING DETAILS" : undefined, description: pageDescription })}
       breadcrumbs={getVendorDashboardBreadcrumbs(routeServiceSlug, locationSlug, bookingId, requiresMfaEnrollment, pageTitle, location.search)}
       headerAction={getVendorDashboardHeaderAction({ routeServiceSlug, locationSlug, bookingId, requiresMfaEnrollment, busyAction, canLeaveFeature, requestServiceLeave, requestLocationLeave, navigate, search: location.search })}
+      headerAside={currentSection === "ratings" && token && selectedTenantSlug ? <VendorRatingSummary token={token} tenantSlug={selectedTenantSlug} /> : undefined}
       name={user.name || "Vendor"} role={selectedTenantRole || "Vendor"} plan={activeSubscription?.planName || tenantPlan?.planName || "No active plan"}
       onBeforeNavigate={canLeaveFeature} onEdit={(form) => unsavedForm.current.mark(form)}
       onWorkspace={switchWorkspace} onLogout={() => handleVendorLogout(canLeaveFeature, logout)} search={location.search} hash={location.hash}

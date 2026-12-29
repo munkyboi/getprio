@@ -1010,8 +1010,26 @@ router.get("/tenant/:tenantSlug/ratings", asyncHandler(async (req, res) => {
   await billingService.assertPaidReviewAccess(tenant._id);
   const { parsePaginationParams } = require("../utils/pagination");
   const { page, pageSize, offset } = parsePaginationParams(req.query);
-  const rows = await ratingRepository.listVendorReviews(tenant._id, pageSize + 1, offset);
+  const { q, stars, visibility, sort } = req.query;
+  if ((q !== undefined && (typeof q !== "string" || q.trim().length > 120))
+    || (stars !== undefined && (typeof stars !== "string" || !/^[1-5]$/u.test(stars)))
+    || (visibility !== undefined && !["public", "hidden", "moderated"].includes(visibility))
+    || (sort !== undefined && !["newest", "oldest"].includes(sort))) {
+    return res.status(400).json({ message: "Choose valid review filters." });
+  }
+  const rows = await ratingRepository.listVendorReviews(tenant._id, pageSize + 1, offset, {
+    search: q?.trim(),
+    stars: stars === undefined ? undefined : Number(stars),
+    visibility,
+    sort
+  });
   res.json({ reviews: rows.slice(0, pageSize), page, hasMore: rows.length > pageSize });
+}));
+router.get("/tenant/:tenantSlug/ratings/summary", asyncHandler(async (req, res) => {
+  const tenant = await getAuthorizedTenant(req.user, req.params.tenantSlug);
+  assertTenantPermission(req.user, tenant._id, "tenant.settings.manage");
+  await billingService.assertPaidReviewAccess(tenant._id);
+  res.json({ rating: await ratingRepository.getVendorAggregate(tenant._id) });
 }));
 router.patch("/tenant/:tenantSlug/ratings/:reviewId", asyncHandler(async (req, res) => {
   const tenant = await getAuthorizedTenant(req.user, req.params.tenantSlug);

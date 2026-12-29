@@ -17,7 +17,7 @@ type Props = {
   workspace: Workspace; canAdmin: boolean; items: Item[]; title: string; eyebrow?: string; description: string;
   name: string; role: string; plan: string; context: ReactNode; children: ReactNode; dialogs: ReactNode;
   businessName: string; locationName: string; publicVendorUrl?: string;
-  breadcrumbs?: { label: string; href?: string }[]; headerAction?: ReactNode;
+  breadcrumbs?: { label: string; href?: string }[]; headerAction?: ReactNode; headerAside?: ReactNode;
   onBeforeNavigate?: () => boolean; onEdit?: (form: HTMLFormElement) => void;
   onWorkspace: (workspace: Workspace) => void; onLogout: () => void; search: string; hash: string;
 };
@@ -106,7 +106,7 @@ export function VendorWorkspaceShell(props: Props) {
         </div>
       </header>
       <main className="vendor-feature-content">
-        <VendorPageHeader eyebrow={props.eyebrow} title={props.title} description={props.description} action={props.headerAction}
+        <VendorPageHeader eyebrow={props.eyebrow} title={props.title} description={props.description} action={props.headerAction} aside={props.headerAside}
           breadcrumbs={props.breadcrumbs || [{label: workspaceLabel, href: workspacePath(props.items.find(item => item.section !== "account")?.section || "account", props.workspace, props.search, props.hash)}, {label: props.title}]}
           onNavigate={guardNavigation} />
         {props.children}
