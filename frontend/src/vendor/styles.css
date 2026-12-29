@@ -428,6 +428,30 @@
 
 .vendor-workspace .rating-comment { white-space: pre-wrap; overflow-wrap: anywhere; }
 
+/* Ratings respond to the workspace content width, including a collapsed sidebar. */
+.vendor-ratings { container: vendor-ratings / inline-size; min-width: 0; }
+.vendor-ratings-filters,
+.vendor-ratings-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+.vendor-ratings-filters > *,
+.vendor-ratings-grid > * { min-width: 0; }
+.vendor-rating-card { display: flex; flex-direction: column; }
+.vendor-rating-card > .ops-panel-content,
+.vendor-rating-content { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+.vendor-rating-heading { display: grid; gap: 4px; }
+.vendor-rating-reviewer { overflow-wrap: anywhere; }
+.vendor-rating-stars { align-self: flex-start; }
+.vendor-rating-actions { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 12px; margin-top: auto; }
+@container vendor-ratings (min-width: 496px) {
+  .vendor-ratings-filters, .vendor-ratings-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@container vendor-ratings (min-width: 752px) {
+  .vendor-ratings-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .vendor-ratings-filters { grid-template-columns: minmax(0, 2fr) repeat(3, minmax(0, 1fr)); }
+}
+@container vendor-ratings (min-width: 1008px) {
+  .vendor-ratings-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+
 .vendor-workspace.vendor-auth { display: block; min-height: 0; border-radius: 16px; padding: 20px; }
 .vendor-auth-layout { display: flex; flex-direction: column; gap: 24px; }
 .vendor-auth h1 { font-size: 1.75rem; line-height: 1.2; margin-block: 12px; }
