@@ -14,3 +14,11 @@ test('routed page header has navigable ancestors, current breadcrumb, one actual
  assert.match(html,/role="separator"/);assert.doesNotMatch(html,/<h2/);
  assert.equal((html.match(/Branch details and hours/g)||[]).length,1);
 });
+
+test("optional header aside follows the title and description above the separator",()=>{
+ const html=renderToStaticMarkup(React.createElement(MemoryRouter,null,
+ React.createElement(VendorPageHeader,{title:'Ratings',description:'Manage your ratings',breadcrumbs:[{label:'Ratings'}],
+ aside:React.createElement('span',{role:'status'},'Fixture rating summary')})));
+ assert.match(html,/<h1>Ratings<\/h1>[\s\S]*Manage your ratings[\s\S]*class="vendor-page-heading-aside"[^>]*><span role="status">Fixture rating summary[\s\S]*role="separator"/);
+ assert.equal((html.match(/<h1/g)||[]).length,1);
+});

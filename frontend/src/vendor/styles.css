@@ -67,6 +67,9 @@
 .vendor-page-heading { margin-bottom: 24px; color: var(--foreground); }
 .vendor-page-heading h1 { font-family: inherit; margin: 6px 0 0; font-size: clamp(1.5rem, 2vw, 1.875rem); letter-spacing: -.025em; font-weight: 650; line-height: 1.3; overflow-wrap: anywhere; }
 .vendor-page-description { margin: 8px 0 0; color: var(--muted-foreground); max-width: 72ch; }
+.vendor-page-heading-row { display: flex; align-items: flex-end; justify-content: space-between; flex-wrap: wrap; gap: 12px 24px; }
+.vendor-page-heading-copy { min-width: 0; flex: 1 1 16rem; }
+.vendor-page-heading-aside { margin-inline-start: auto; }
 .vendor-context { display: flex; flex-direction: column; gap: 12px; }
 .vendor-context > * { min-width: 0; width: 100%; }
 .vendor-feature-content { color: #171b22; padding: 24px 16px 32px; min-width: 0; max-width: 1560px; margin: 0 auto; }
@@ -427,6 +430,10 @@
 .vendor-workspace .report-intervals progress { width: 100%; accent-color: var(--primary); }
 
 .vendor-workspace .rating-comment { white-space: pre-wrap; overflow-wrap: anywhere; }
+.vendor-rating-summary { text-align: end; }
+.vendor-rating-summary-value { display: flex; align-items: center; justify-content: flex-end; gap: 8px; margin: 0; font-size: clamp(1.5rem, 2vw, 1.875rem); line-height: 1.3; font-weight: 650; }
+.vendor-rating-summary-value > svg { width: .86em; height: .86em; color: #e68116; }
+.vendor-rating-summary-caption { margin: 4px 0 0; color: var(--muted-foreground); }
 
 /* Ratings respond to the workspace content width, including a collapsed sidebar. */
 .vendor-ratings { container: vendor-ratings / inline-size; min-width: 0; }

@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { IconStarFilled } from "@tabler/icons-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { OperationAlert, OperationEmpty, OperationInput, OperationPanel, OperationSelect } from "../vendor/OperationsUi";
 import { Badge } from "../vendor/components/ui/badge";
@@ -36,6 +37,31 @@ function reviewVisibility(review: Review) {
   if (review.moderation_status === "disputed") return "Disputed";
   if (review.moderation_status === "hidden" || review.moderation_status === "removed") return "Hidden by moderation";
   return "Moderated";
+}
+
+export function VendorRatingSummary({ token, tenantSlug }: { token: string; tenantSlug: string }) {
+  const query = useQuery({
+    queryKey: ["vendor-ratings-summary", tenantSlug, token],
+    queryFn: ({ signal }) => apiRequest<{ rating: { average: number; count: number } }>(
+      `/vendor/tenant/${encodeURIComponent(tenantSlug)}/ratings/summary`, { token, signal },
+    ),
+  });
+  const rating = query.data?.rating;
+  const available = rating && Number.isFinite(rating.average) && Number.isSafeInteger(rating.count) && rating.count >= 0;
+  return (
+    <div className="vendor-rating-summary" role="status" aria-label="Overall rating">
+      {query.isPending ? <p className="vendor-rating-summary-caption">Loading overall rating…</p>
+        : query.isError || !available ? <p className="vendor-rating-summary-caption">Overall rating unavailable</p>
+        : rating.count === 0 ? <p className="vendor-rating-summary-caption">Not yet rated</p>
+        : <>
+          <p className="vendor-rating-summary-value">
+            <IconStarFilled aria-hidden="true" />
+            <span>{rating.average.toFixed(1)}<span className="v:sr-only"> out of 5 stars</span></span>
+          </p>
+          <p className="vendor-rating-summary-caption">{rating.count === 1 ? "1 rating" : `${rating.count} ratings`}</p>
+        </>}
+    </div>
+  );
 }
 
 export function VendorRatingsPanel({ token, tenantSlug }: { token: string; tenantSlug: string }) {

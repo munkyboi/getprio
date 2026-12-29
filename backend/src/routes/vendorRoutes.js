@@ -1025,6 +1025,12 @@ router.get("/tenant/:tenantSlug/ratings", asyncHandler(async (req, res) => {
   });
   res.json({ reviews: rows.slice(0, pageSize), page, hasMore: rows.length > pageSize });
 }));
+router.get("/tenant/:tenantSlug/ratings/summary", asyncHandler(async (req, res) => {
+  const tenant = await getAuthorizedTenant(req.user, req.params.tenantSlug);
+  assertTenantPermission(req.user, tenant._id, "tenant.settings.manage");
+  await billingService.assertPaidReviewAccess(tenant._id);
+  res.json({ rating: await ratingRepository.getVendorAggregate(tenant._id) });
+}));
 router.patch("/tenant/:tenantSlug/ratings/:reviewId", asyncHandler(async (req, res) => {
   const tenant = await getAuthorizedTenant(req.user, req.params.tenantSlug);
   assertTenantPermission(req.user, tenant._id, "tenant.settings.manage");

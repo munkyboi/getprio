@@ -3,10 +3,15 @@ import { Link } from "react-router-dom";
 import { Breadcrumb, BreadcrumbList, BreadcrumbItem, BreadcrumbLink, BreadcrumbPage, BreadcrumbSeparator } from "./components/ui/breadcrumb";
 import { Separator } from "./components/ui/separator";
 
-export function VendorPageHeader({ title, eyebrow, description, breadcrumbs, action, onNavigate }: {
+export function VendorPageHeader({ title, eyebrow, description, breadcrumbs, action, aside, onNavigate }: {
   title: string; eyebrow?: string; description: string; breadcrumbs: { label: string; href?: string }[];
-  action?: ReactNode; onNavigate?: MouseEventHandler<HTMLAnchorElement>;
+  action?: ReactNode; aside?: ReactNode; onNavigate?: MouseEventHandler<HTMLAnchorElement>;
 }) {
+  const heading = <>
+    {eyebrow ? <p className="vendor-eyebrow">{eyebrow}</p> : null}
+    <h1>{title}</h1>
+    <p className="vendor-page-description">{description}</p>
+  </>;
   return <div className="vendor-page-heading">
     <Breadcrumb aria-label="Page breadcrumb"><BreadcrumbList>
       {breadcrumbs.map((item, index) => <Fragment key={`${index}:${item.label}`}>
@@ -15,9 +20,12 @@ export function VendorPageHeader({ title, eyebrow, description, breadcrumbs, act
       </Fragment>)}
     </BreadcrumbList></Breadcrumb>
     {action}
-    {eyebrow ? <p className="vendor-eyebrow">{eyebrow}</p> : null}
-    <h1>{title}</h1>
-    <p className="vendor-page-description">{description}</p>
+    {aside ? (
+      <div className="vendor-page-heading-row">
+        <div className="vendor-page-heading-copy">{heading}</div>
+        <div className="vendor-page-heading-aside">{aside}</div>
+      </div>
+    ) : heading}
     <Separator className="vendor-page-separator" />
   </div>;
 }
