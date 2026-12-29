@@ -104,9 +104,18 @@ test("vendor management handler lists history and invites staff", async () => {
     assertTenantPermission: () => {},
     getLocationForTenant: async () => ({ _id: 2 }),
     billingService: { getTenantEntitlements: async () => ({ historyDays: 30, historyLabel: "30 days" }) },
-    ticketRepository: { listHistoryTickets: async () => [{ _id: 7, ticketNumber: "A001", customerName: "Jane", status: "served", updatedAt: "2026-07-01" }] }
+    ticketRepository: { listVendorHistoryTickets: async (tenantId, options) => {
+      assert.equal(tenantId, 1);
+      assert.deepEqual(options, { limit: 5, historyDays: 30, locationId: 2 });
+      return [{
+        _id: 7, ticketNumber: "A001", customerName: "Jane", status: "served", updatedAt: "2026-07-01",
+        servedAt: "2026-07-01T00:12:00.000Z", serviceDurationSeconds: null
+      }];
+    } }
   });
   assert.equal(historyResponse.body.tickets[0].ticketNumber, "A001");
+  assert.equal(historyResponse.body.tickets[0].servedAt, "2026-07-01T00:12:00.000Z");
+  assert.equal(historyResponse.body.tickets[0].serviceDurationSeconds, null);
 
   const inviteResponse = { statusCode: null, body: null, status(code) { this.statusCode = code; return this; }, json(payload) { this.body = payload; } };
   await handleInviteStaff({
