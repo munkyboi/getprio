@@ -277,27 +277,31 @@ test('subscription entrypoints serialize before child writes in PostgreSQL', { s
       await assert.rejects(webhook(), { code: 'SUBSCRIPTION_AMBIGUOUS' });
       assert.deepEqual(await counts(), { active: 2, transitions: 0, events: 0, paid: 0 });
     });
-    await t.test("duplicate returns and webhooks extend the same manual term once and reject stale checkouts", async () => {
-      await reset();
-      const nextYear = new Date().getUTCFullYear() + 1;
-      const paidThrough = new Date(Date.UTC(nextYear, 0, 31, 10));
-      const originalStart = new Date(Date.UTC(nextYear - 1, 11, 31, 10));
-      await pool.query(`INSERT INTO tenant_subscriptions
-        (id,tenant_id,plan_slug,status,current_period_start,current_period_end,metadata,entitlements)
-        VALUES(10,1,'economical','active',$1,$2,'{"billingMode":"manual"}','{"staffSeats":8}')`, [originalStart, paidThrough]);
-      const metadata = { expectedSubscriptionId: "10", expectedPlanSlug: "economical",
-        expectedSubscriptionPeriodEnd: paidThrough.toISOString(), billingMode: "manual", paymentMethod: "qrph" };
-      await pool.query("UPDATE billing_checkout_sessions SET metadata=$1::jsonb", [JSON.stringify(metadata)]);
-      await assert.rejects(sync("1", "2"), { statusCode: 404 });
-      await Promise.all([sync(), webhook()]);
-      const [subscription] = (await pool.query("SELECT * FROM tenant_subscriptions")).rows;
-      assert.equal(subscription.id, "10");
-      assert.deepEqual(subscription.current_period_start, originalStart);
-      assert.deepEqual(subscription.current_period_end, new Date(Date.UTC(nextYear, 2, 0, 10)));
-      assert.deepEqual(subscription.entitlements, { staffSeats: 8 });
-      await assert.rejects(webhook("2"), { code: "SUBSCRIPTION_REVISION_CONFLICT" });
-      assert.deepEqual(await counts(), { active: 1, transitions: 1, events: 1, paid: 1 });
-    });
+    for (const paymentMethod of ["qrph", "gcash", "grab_pay", "paymaya"]) {
+      await t.test(`${paymentMethod} duplicate returns and webhooks extend the same manual term once and reject stale checkouts`, async () => {
+        await reset();
+        const nextYear = new Date().getUTCFullYear() + 1;
+        const paidThrough = new Date(Date.UTC(nextYear, 0, 31, 10));
+        const originalStart = new Date(Date.UTC(nextYear - 1, 11, 31, 10));
+        await pool.query(`INSERT INTO tenant_subscriptions
+          (id,tenant_id,plan_slug,status,current_period_start,current_period_end,metadata,entitlements)
+          VALUES(10,1,'economical','active',$1,$2,'{"billingMode":"manual"}','{"staffSeats":8}')`, [originalStart, paidThrough]);
+        const metadata = { expectedSubscriptionId: "10", expectedPlanSlug: "economical",
+          expectedSubscriptionPeriodEnd: paidThrough.toISOString(), billingMode: "manual", paymentMethod };
+        await pool.query("UPDATE billing_checkout_sessions SET metadata=$1::jsonb", [JSON.stringify(metadata)]);
+        await assert.rejects(sync("1", "2"), { statusCode: 404 });
+        await Promise.all([sync(), webhook()]);
+        const [subscription] = (await pool.query("SELECT * FROM tenant_subscriptions")).rows;
+        assert.equal(subscription.id, "10");
+        assert.deepEqual(subscription.current_period_start, originalStart);
+        assert.deepEqual(subscription.current_period_end, new Date(Date.UTC(nextYear, 2, 0, 10)));
+        assert.equal(subscription.metadata.paymentMethod, paymentMethod);
+        assert.deepEqual(subscription.entitlements, { staffSeats: 8 });
+        await assert.rejects(webhook("2"), { code: "SUBSCRIPTION_REVISION_CONFLICT" });
+        assert.deepEqual(await counts(), { active: 1, transitions: 1, events: 1, paid: 1 });
+      });
+
+    }
 
     await t.test("a scheduled plan change prevents a paid manual renewal from silently replacing it", async () => {
       await reset();

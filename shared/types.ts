@@ -1,3 +1,4 @@
+import type manualSubscriptionPayments from "./manualSubscriptionPayments.json";
 import type { BookingServiceSelectionV4, BookingSelectionDisplayV4 } from "./bookingSelectionV4";
 export type OAuthProviderId = "google" | "facebook" | "apple";
 export type AuthIntent = "login" | "register_customer" | "register_vendor";
@@ -19,7 +20,8 @@ export type PaidSubscriptionPlanSlug = Exclude<SubscriptionPlanSlug, "free">;
 export type SubscriptionStatus = "active" | "unpaid" | "past_due" | "suspended" | "canceled" | "expired";
 export type BillingInterval = "monthly" | "annual" | "custom";
 export type SubscriptionBillingMode = "manual" | "automatic" | "legacy";
-export type SubscriptionPaymentMethod = "qrph" | "card" | "maya";
+export type ManualSubscriptionPaymentMethod = keyof typeof manualSubscriptionPayments;
+export type SubscriptionPaymentMethod = ManualSubscriptionPaymentMethod | "card" | "maya";
 export type SmsBundleType = "none" | "fixed" | "custom";
 export type SupportLevel = "self_serve" | "standard" | "sla";
 export type HistoryExportRange = "today" | "week" | "month" | "quarter" | "year";

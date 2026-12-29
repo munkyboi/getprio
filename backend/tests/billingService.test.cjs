@@ -154,7 +154,7 @@ test("billing service creates checkout, syncs payment, and handles non-subscript
   assert.equal(fetchCalls.length >= 1, true);
 });
 
-test("billing service creates a QRPh-only checkout for manual subscription payments", async () => {
+test("manual checkout sends only the selected supported PayMongo method, defaulting to QR Ph", async () => {
   let checkoutRequest;
   global.fetch = async (_url, options = {}) => {
     checkoutRequest = JSON.parse(options.body);
@@ -170,21 +170,30 @@ test("billing service creates a QRPh-only checkout for manual subscription payme
   };
 
   const service = buildService();
-  const checkout = await service.createPayMongoCheckout({
-    tenant: { _id: "tenant-1", slug: "demo", name: "Demo" },
-    user: { _id: "user-1" },
-    planSlug: "economical",
-    billingInterval: "annual",
-    billingMode: "manual",
-    paymentMethod: "qrph",
-    requestOrigin: "https://client.example.test"
-  });
+  for (const [selected, expected] of [[undefined, "qrph"], ["qrph", "qrph"], ["gcash", "gcash"],
+    ["grab_pay", "grab_pay"], ["paymaya", "paymaya"]]) {
+    const checkout = await service.createPayMongoCheckout({
+      tenant: { _id: "tenant-1", slug: "demo", name: "Demo" },
+      user: { _id: "user-1" },
+      planSlug: "economical",
+      billingInterval: "annual",
+      billingMode: "manual",
+      paymentMethod: selected,
+      requestOrigin: "https://client.example.test"
+    });
+    assert.deepEqual(checkoutRequest.data.attributes.payment_method_types, [expected]);
+    assert.equal(checkoutRequest.data.attributes.metadata.billingMode, "manual");
+    assert.equal(checkoutRequest.data.attributes.metadata.paymentMethod, expected);
+    assert.equal(checkout.checkoutSession.billingMode, "manual");
+    assert.equal(checkout.checkoutSession.paymentMethod, expected);
+  }
 
-  assert.deepEqual(checkoutRequest.data.attributes.payment_method_types, ["qrph"]);
-  assert.equal(checkoutRequest.data.attributes.metadata.billingMode, "manual");
-  assert.equal(checkoutRequest.data.attributes.metadata.paymentMethod, "qrph");
-  assert.equal(checkout.checkoutSession.billingMode, "manual");
-  assert.equal(checkout.checkoutSession.paymentMethod, "qrph");
+  for (const invalid of ["card", "maya", "grabpay", ["gcash"]]) {
+    await assert.rejects(service.createPayMongoCheckout({
+      tenant: { _id: "tenant-1", slug: "demo" }, user: { _id: "user-1" }, planSlug: "economical",
+      billingInterval: "monthly", billingMode: "manual", paymentMethod: invalid
+    }), { statusCode: 400, code: "PAYMENT_METHOD_INVALID" });
+  }
 });
 
 test("billing service rejects automatic recurring checkout until PayMongo subscriptions are enabled", async () => {

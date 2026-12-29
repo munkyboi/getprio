@@ -335,7 +335,7 @@ async function renewManualSubscription(current, data, options) {
     `INSERT INTO subscription_transitions
        (tenant_id, from_subscription_id, from_plan_slug, to_plan_slug, transition_type, status,
         reason, effective_at, completed_at, metadata)
-     VALUES ($1,$2,$3,$3,'admin_resolution','effective','Provider-confirmed manual QR Ph renewal',NOW(),NOW(),$4::jsonb)`,
+     VALUES ($1,$2,$3,$3,'admin_resolution','effective','Provider-confirmed one-time renewal',NOW(),NOW(),$4::jsonb)`,
     [String(data.tenantId), previous._id, previous.planSlug, JSON.stringify({
       kind: "manual_renewal", toSubscriptionId: previous._id, provider: data.provider,
       providerCheckoutSessionId: data.providerCheckoutSessionId,
