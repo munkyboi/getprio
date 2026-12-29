@@ -5579,22 +5579,24 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
 
               </ConfigTabsContent>
               <ConfigTabsContent value="queue" keepMounted data-location-tab="queue" className="ops-stack">
-            <ConfigurationSection
-              title="Booking arrival"
-              description="Choose how customers join the live queue for their scheduled booking."
-            >
-              <ConfigurationCheck
-                checked={locationForm.customerSelfCheckInEnabled}
-                label="Allow customers to mark their arrival"
-                description="Customers can tap I’ve arrived within 15 minutes of their booked start. This accepts their declaration without verifying they are on site. Staff check-in remains available. Booking tickets cannot be called before their scheduled start."
-                onChange={(event) =>
-                  setLocationForm((current) => ({
-                    ...current,
-                    customerSelfCheckInEnabled: event.currentTarget.checked,
-                  }))
-                }
-              />
-            </ConfigurationSection>
+            {bookingSettingsAllowed && (
+              <ConfigurationSection
+                title="Booking arrival"
+                description="Choose how customers join the live queue for their scheduled booking."
+              >
+                <ConfigurationCheck
+                  checked={locationForm.customerSelfCheckInEnabled}
+                  label="Allow customers to mark their arrival"
+                  description="Customers can tap I’ve arrived within 15 minutes of their booked start. This accepts their declaration without verifying they are on site. Staff check-in remains available. Booking tickets cannot be called before their scheduled start."
+                  onChange={(event) =>
+                    setLocationForm((current) => ({
+                      ...current,
+                      customerSelfCheckInEnabled: event.currentTarget.checked,
+                    }))
+                  }
+                />
+              </ConfigurationSection>
+            )}
             <ConfigurationSection
               title="Service timing"
               description="Record when staff actually start and finish serving a customer."
@@ -6630,7 +6632,7 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
         paymentAccountIdentifierDisplay: locationForm.paymentAccountIdentifierDisplay,
         paymentQrImageUrl: locationForm.paymentQrImageUrl,
         paymentQrActive: locationForm.paymentQrActive,
-        customerSelfCheckInEnabled: locationForm.customerSelfCheckInEnabled,
+        ...(bookingSettingsAllowed ? { customerSelfCheckInEnabled: locationForm.customerSelfCheckInEnabled } : {}),
         serviceTimingEnabled: locationForm.serviceTimingEnabled,
         isPrimary: locationForm.isPrimary,
         isActive: locationForm.isActive
