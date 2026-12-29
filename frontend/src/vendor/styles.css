@@ -158,7 +158,6 @@
 .queue-type-option-copy strong { font-weight: 600; }
 .queue-type-option-copy > span { color: var(--muted-foreground); line-height: 1.45; }
 .queue-type-option-copy .queue-type-reason { color: var(--foreground); font-size: .8125rem; }
-.queue-type-actions, .queue-workflow-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
 .queue-type-confirm { display: flex; align-items: flex-start; gap: 10px; min-height: 44px; padding-block: 10px; }
 .queue-type-confirm input { flex: none; width: 16px; height: 16px; margin: 2px 0 0; }
 .queue-settings-error { margin: 0; color: var(--destructive); }
@@ -168,8 +167,6 @@
 .queue-workflow-choice-group legend { padding-inline: 4px; font-weight: 600; }
 @media (max-width: 48em) {
   .queue-settings-panel { padding: 16px; }
-  .queue-type-actions, .queue-workflow-actions { align-items: stretch; flex-direction: column; }
-  .queue-type-actions > button, .queue-workflow-actions > button { width: 100%; min-height: 44px; height: auto; white-space: normal; }
 }
 .queue-full-width { width: 100%; }
 .queue-copy-field { display: flex; gap: 8px; min-width: 0; }
@@ -483,12 +480,8 @@
 .collection-view { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
 .collection-toolbar { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; align-items: end; }
 .collection-toolbar > button { min-height: 44px; }
-.config-persistent-actions { position: sticky; top: 0; z-index: 20; display: flex; flex-direction: column; gap: 12px; padding: 0 0 16px; margin: 0 0 16px; background: var(--background); border-top: 0; border-bottom: 1px solid var(--border); }
-.config-persistent-actions h2 { margin: 0; font-size: 1.125rem; font-weight: 600; }
-.config-persistent-actions p { margin: 0; }
 @media (min-width: 48.0625em) {
   .collection-toolbar { grid-template-columns: minmax(0, 1fr) minmax(160px, 220px) auto; }
-  .config-persistent-actions { flex-direction: row; align-items: center; justify-content: space-between; }
 }
 .report-detail-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-items: start; }
 .reports-history { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
@@ -546,7 +539,32 @@
 .location-editor-page { display:flex;flex-direction:column;gap:24px;min-width:0; }
 .location-editor-page > header { display:flex;flex-direction:column;align-items:flex-start;gap:12px; }
 .location-editor-content { min-width:0; }
-.location-editor-footer { position:sticky;bottom:0;display:flex;flex-wrap:wrap;justify-content:flex-end;gap:12px;padding:16px;background:var(--background);border-top:1px solid var(--border); }
+/* Keep each action bar inside its own editor so independent forms never share a Save. */
+.location-editor-footer {
+  position: sticky;
+  bottom: 0;
+  z-index: 10;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 12px;
+  min-width: 0;
+  padding: 16px;
+  background: var(--background);
+  border-top: 1px solid var(--border);
+}
+.location-editor-footer[data-surface="card"] { background: var(--card); }
+.vendor-sticky-form > .location-editor-footer { margin-block-start: 16px; }
+@media (max-width: 48em) {
+  .location-editor-footer { padding-block-end: max(16px, env(safe-area-inset-bottom)); }
+  .location-editor-footer > button {
+    flex: 1 1 min(100%, 9rem);
+    min-width: 0;
+    min-height: 44px;
+    height: auto;
+    white-space: normal;
+  }
+}
 
 
 .vendor-workspace .location-editor-tabs { min-height:52px; }
@@ -1149,9 +1167,9 @@
 .vendor-account-menu [role=menuitem] { display:flex; align-items:center; gap:8px; min-height:44px; padding:8px 10px; border-radius:6px; color:var(--foreground); text-decoration:none; cursor:pointer; outline:none; }
 .vendor-account-menu [role=menuitem]:focus, .vendor-account-menu [role=menuitem]:hover { background:var(--secondary); }
 
-/* Business profile keeps its sticky actions flush with the card boundary. */
+/* Keep the Business profile footer flush with the card boundary. */
 .vendor-workspace .business-profile-tab { padding-top: 12px; }
 .vendor-workspace .business-profile-card { padding-block: 0; }
 .vendor-workspace .business-profile-card .ops-panel-content { padding: 0; }
-.vendor-workspace .business-profile-card .config-persistent-actions { padding: 16px 20px; margin: 0; background: var(--card); }
+.vendor-workspace .business-profile-card .location-editor-footer { padding-inline: 20px; }
 .vendor-workspace .business-profile-card #vendor-business-profile > [data-slot=field-group] { padding: 20px; }

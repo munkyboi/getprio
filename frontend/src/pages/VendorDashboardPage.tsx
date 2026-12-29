@@ -86,6 +86,7 @@ import {
 import { Separator as QueueSeparator } from "../vendor/components/ui/separator";
 import { Input as QueueInput } from "../vendor/components/ui/input";
 import { TaskDialog, QueueConfirmation } from "../vendor/TaskDialog";
+import { VendorFormFooter } from "../vendor/VendorFormFooter";
 import { ManualGuestBookingDialog } from "../vendor/booking/ManualGuestBookingDialog";
 import { WalkInDialog } from "../vendor/WalkInDialog";
 import { QueueCurrentTable, QueueRecoveryTable } from "../vendor/QueueRecoveryTable";
@@ -8487,7 +8488,7 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
 
     return (
       <AccountStack gap="md">
-        {!requiresMfaEnrollment ? <AccountCard className="neura-card vendor-security-card" padding="lg">
+        {!requiresMfaEnrollment ? <AccountCard className="neura-card vendor-security-card config-long-form" padding="lg">
           <AccountStack gap="md">
             <div>
               <AccountText className="neura-label">Account access</AccountText>
@@ -8496,7 +8497,7 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
                 Changing your password closes this session and all other active sessions.
               </AccountText>
             </div>
-            <form onSubmit={handlePasswordChange}>
+            <form id="vendor-change-password" className="vendor-sticky-form" onSubmit={handlePasswordChange}>
               <AccountStack gap="md">
                 <ConfigurationPassword
                   autoComplete="current-password"
@@ -8516,15 +8517,10 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
                   onChange={(event) => setPasswordForm((current) => ({ ...current, newPassword: event.target.value }))}
                 />
                 <PasswordGuidance id="vendor-new-password-guidance" value={passwordForm.newPassword} />
-                <AccountButton
-                  className="neura-primary-button"
-                  loading={passwordBusy}
-                  type="submit"
-                  w={{ base: "100%", sm: "fit-content" }}
-                >
-                  Change password
-                </AccountButton>
               </AccountStack>
+              <VendorFormFooter surface="card">
+                <OperationButton type="submit" loading={passwordBusy}>Change password</OperationButton>
+              </VendorFormFooter>
             </form>
           </AccountStack>
         </AccountCard> : null}
@@ -8856,43 +8852,40 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
             ) : null}
 
             <ConfigTabsContent className="queue-stack" value="profile">
-              <OperationPanel><form onSubmit={handleAccountProfileSave}>
-                <AccountStack gap="md">
-                  <div>
-                    <AccountText className="neura-label">Vendor account</AccountText>
-                    <AccountTitle order={3}>Account details</AccountTitle>
-                    <AccountText c="dimmed" size="sm">
-                      These details belong to your user account and follow you across vendor workspaces.
-                    </AccountText>
-                  </div>
-                  <AccountGrid cols={{ base: 1, md: 2 }}>
-                    <AccountInput
-                      label="Full name"
-                      required
-                      value={accountProfileForm.name}
-                      onChange={(event) => setAccountProfileForm((current) => ({ ...current, name: event.target.value }))}
-                    />
-                    <AccountInput
-                      label="Display name"
-                      description="Shown to teammates and customers where your account is identified."
-                      value={accountProfileForm.displayName}
-                      onChange={(event) => setAccountProfileForm((current) => ({ ...current, displayName: event.target.value }))}
-                    />
-                    <AccountInput disabled label="Username" value={user?.username || "Not set"} />
-                    <AccountInput disabled label="Email" value={user?.email || "Not set"} />
-                    <AccountInput disabled label="Phone" value={user?.phone || "Not set"} />
-                    <AccountInput disabled label="Workspace role" value={selectedTenantRole || "No active role"} />
-                  </AccountGrid>
-                  <AccountButton
-                    className="neura-primary-button"
-                    loading={accountProfileBusy}
-                    type="submit"
-                    w={{ base: "100%", sm: "fit-content" }}
-                  >
-                    Save account details
-                  </AccountButton>
-                </AccountStack>
-              </form></OperationPanel>
+              <OperationPanel className="config-long-form">
+                <form id="vendor-account-profile" className="vendor-sticky-form" onSubmit={handleAccountProfileSave}>
+                  <AccountStack gap="md">
+                    <div>
+                      <AccountText className="neura-label">Vendor account</AccountText>
+                      <AccountTitle order={3}>Account details</AccountTitle>
+                      <AccountText c="dimmed" size="sm">
+                        These details belong to your user account and follow you across vendor workspaces.
+                      </AccountText>
+                    </div>
+                    <AccountGrid cols={{ base: 1, md: 2 }}>
+                      <AccountInput
+                        label="Full name"
+                        required
+                        value={accountProfileForm.name}
+                        onChange={(event) => setAccountProfileForm((current) => ({ ...current, name: event.target.value }))}
+                      />
+                      <AccountInput
+                        label="Display name"
+                        description="Shown to teammates and customers where your account is identified."
+                        value={accountProfileForm.displayName}
+                        onChange={(event) => setAccountProfileForm((current) => ({ ...current, displayName: event.target.value }))}
+                      />
+                      <AccountInput disabled label="Username" value={user?.username || "Not set"} />
+                      <AccountInput disabled label="Email" value={user?.email || "Not set"} />
+                      <AccountInput disabled label="Phone" value={user?.phone || "Not set"} />
+                      <AccountInput disabled label="Workspace role" value={selectedTenantRole || "No active role"} />
+                    </AccountGrid>
+                  </AccountStack>
+                  <VendorFormFooter surface="card">
+                    <OperationButton type="submit" loading={accountProfileBusy}>Save account details</OperationButton>
+                  </VendorFormFooter>
+                </form>
+              </OperationPanel>
               <EmailChangePanel
                 currentEmail={user?.email || ""}
                 onCompleted={async () => { await refreshUser(); }}
@@ -9020,17 +9013,8 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
                 id="vendor-business-profile"
                 onSubmit={handleSaveBusinessProfile}
               >
-                  <div className="config-persistent-actions">
-                    <h2>Business profile</h2>
-                  <OperationButton
-                    type="submit"
-                    disabled={profileDisabled}
-                    loading={settingsBusy}
-                  >
-                    Save business profile
-                  </OperationButton>
-                  </div>
                 <FieldGroup>
+                  <div className="ops-list-heading"><h2>Business profile</h2></div>
                   {!canManageContactSettings ? (
                     <OperationAlert>
                       Only the business owner can change these details and default
@@ -9153,6 +9137,11 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
                   </ConfigurationSection>
 
                 </FieldGroup>
+                <VendorFormFooter surface="card">
+                  <OperationButton type="submit" disabled={profileDisabled} loading={settingsBusy}>
+                    Save business profile
+                  </OperationButton>
+                </VendorFormFooter>
               </form>
             </OperationPanel>
           </ConfigTabsContent>
@@ -9167,15 +9156,13 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
             }}/>
 
             <OperationPanel className="config-long-form">
-              <form id="vendor-queue-settings" onSubmit={handleSaveSettings}>
-                <div className="config-persistent-actions"><p className="ops-muted">Changes apply to queue preferences at this business.</p><OperationButton type="submit" loading={settingsBusy}>Save queue settings</OperationButton></div>
+              <form id="vendor-queue-settings" className="vendor-sticky-form" onSubmit={handleSaveSettings}>
                 <FieldGroup>
                   <div className="ops-list-heading">
                     <h2>Queue preferences</h2>
                     <p className="ops-muted">
                       Manage ticket numbering, notifications and automatic intake
-                      controls. Queue Day closure remains a separate server-owned
-                      schedule.
+                      for this business. Queue Day closure follows its own schedule.
                     </p>
                   </div>
                   {error ? (
@@ -9323,6 +9310,9 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
                   </ConfigurationSection>
 
                 </FieldGroup>
+                <VendorFormFooter surface="card">
+                  <OperationButton type="submit" loading={settingsBusy}>Save queue settings</OperationButton>
+                </VendorFormFooter>
               </form>
             </OperationPanel>
           </ConfigTabsContent>
