@@ -37,7 +37,9 @@ test("vendor directory syncs browser history and debounces search updates", () =
   assert.match(source, /window\.setTimeout\([\s\S]*?350/);
   assert.match(source, /setSearch\(query\)/);
   assert.match(source, /queryFn: async \(\{ pageParam, signal \}\)/);
-  assert.match(source, /\{ root: viewport,/);
+  assert.match(source, /\{ root: null,/);
+  assert.match(source, /window\.scrollTo\(\{ top: 0, behavior: "instant" \}\)/);
+  assert.doesNotMatch(source, /ScrollArea|scroll-area-viewport/);
 });
 
 test("vendor directory appends unique vendors in page order, including after an empty page", () => {

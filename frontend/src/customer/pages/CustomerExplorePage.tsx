@@ -2,7 +2,6 @@ import { VendorCategoryFilter } from "../components/vendor/VendorCategoryFilter"
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../components/shadcn/input-group";
 import { FieldLabel } from "../components/shadcn/field";
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ScrollArea } from "../components/shadcn/scroll-area";
 import type { VendorRatings } from "../components/vendor/useVendorDetails";
 import { CustomerPage } from "../components/account/CustomerPage";
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
@@ -182,7 +181,6 @@ export default function CustomerExplorePage() {
   const joinIntent = searchParams.get("intent") === "join";
   const [search, setSearch] = useState(query);
   const queryClient = useQueryClient();
-  const scrollAreaRef = useRef<HTMLDivElement>(null);
   const sentinelRef = useRef<HTMLDivElement>(null);
   const requestQuery = buildVendorFilterParams(new URLSearchParams(), query, categories).toString();
   const directoryKey = ["customer-vendor-directory", requestQuery] as const;
@@ -227,26 +225,25 @@ export default function CustomerExplorePage() {
     return () => window.clearTimeout(timer);
   }, [query, search, searchParams, setSearchParams, categories]);
   useEffect(() => {
-    scrollAreaRef.current?.querySelector('[data-slot="scroll-area-viewport"]')?.scrollTo(0, 0);
+    window.scrollTo({ top: 0, behavior: "instant" });
   }, [requestQuery]);
   useEffect(() => {
     if (!vendors.length) return;
     setKnownCategories((previous) => [...new Set([...previous, ...vendors.map((vendor) => vendor.category).filter(Boolean)])]);
   }, [vendors]);
   useEffect(() => {
-    const viewport = scrollAreaRef.current?.querySelector('[data-slot="scroll-area-viewport"]');
     const sentinel = sentinelRef.current;
-    if (!viewport || !sentinel || !hasNextPage || isFetching || isFetchNextPageError || typeof IntersectionObserver === "undefined") return;
+    if (!sentinel || !hasNextPage || isFetching || isFetchNextPageError || typeof IntersectionObserver === "undefined") return;
 
     const observer = new IntersectionObserver(([entry]) => {
       if (entry?.isIntersecting) void fetchNextPage({ cancelRefetch: false });
-    }, { root: viewport, rootMargin: "0px 0px 96px" });
+    }, { root: null, rootMargin: "0px 0px 96px" });
     observer.observe(sentinel);
     return () => observer.disconnect();
   }, [data, fetchNextPage, hasNextPage, isFetching, isFetchNextPageError]);
 
   function refreshVendors() {
-    scrollAreaRef.current?.querySelector('[data-slot="scroll-area-viewport"]')?.scrollTo(0, 0);
+    window.scrollTo({ top: 0, behavior: "instant" });
     void queryClient.resetQueries({ queryKey: directoryKey, exact: true });
   }
 
@@ -337,30 +334,26 @@ export default function CustomerExplorePage() {
               : `${vendors.length} ${vendors.length === 1 ? "vendor" : "vendors"} loaded`}
       </p>
       {loading || (!firstError && (vendors.length > 0 || hasNextPage)) ? (
-        <div ref={scrollAreaRef}>
-          <ScrollArea className="customer-directory-scroll" role="region" aria-label="Vendor results">
-            <div className="customer-directory-scroll-content">
-              <div className="customer-directory-grid" aria-busy={loading || isFetchingNextPage}>
-                {vendors.map((vendor) => <VendorCard vendor={vendor} key={vendor.slug} />)}
-                {loading || isFetchingNextPage ? [0, 1, 2].map((item) => (
-                  <Skeleton key={item} className="customer-directory-skeleton" aria-hidden="true" />
-                )) : null}
-              </div>
-              {hasNextPage ? (
-                <div className="customer-directory-pagination" ref={sentinelRef}>
-                  {isFetchNextPageError ? <p role="alert">{getErrorMessage(directory.error)}</p> : null}
-                  <Button
-                    variant="outline"
-                    disabled={isFetching}
-                    onClick={() => void fetchNextPage({ cancelRefetch: false })}
-                  >
-                    {isFetchingNextPage ? "Loading more vendors…" : isFetchNextPageError ? "Retry loading vendors" : "Load more vendors"}
-                  </Button>
-                </div>
-              ) : null}
+        <section className="customer-directory-results" aria-label="Vendor results">
+          <div className="customer-directory-grid" aria-busy={loading || isFetchingNextPage}>
+            {vendors.map((vendor) => <VendorCard vendor={vendor} key={vendor.slug} />)}
+            {loading || isFetchingNextPage ? [0, 1, 2].map((item) => (
+              <Skeleton key={item} className="customer-directory-skeleton" aria-hidden="true" />
+            )) : null}
+          </div>
+          {hasNextPage ? (
+            <div className="customer-directory-pagination" ref={sentinelRef}>
+              {isFetchNextPageError ? <p role="alert">{getErrorMessage(directory.error)}</p> : null}
+              <Button
+                variant="outline"
+                disabled={isFetching}
+                onClick={() => void fetchNextPage({ cancelRefetch: false })}
+              >
+                {isFetchingNextPage ? "Loading more vendors…" : isFetchNextPageError ? "Retry loading vendors" : "Load more vendors"}
+              </Button>
             </div>
-          </ScrollArea>
-        </div>
+          ) : null}
+        </section>
       ) : firstError ? null : (
         <Card>
           <CardHeader>

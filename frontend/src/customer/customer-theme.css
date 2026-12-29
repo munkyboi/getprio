@@ -3948,16 +3948,8 @@ html[data-customer-theme] [data-slot="field-label"].customer-field { align-items
 .customer-directory-card > [data-slot="card-content"] { margin-bottom:auto; }
 .customer-directory-card > [data-slot="card-footer"] { padding-block:16px; }
 .customer-directory-status { display:flex; align-items:center; justify-content:space-between; gap:12px; }
-.customer-directory-scroll {
-  min-width: 0;
-  margin-inline: -12px;
-}
-.customer-directory-scroll > [data-slot="scroll-area-viewport"] {
-  max-height: clamp(22rem, 66dvh, 54rem);
-  overflow-x: hidden;
-}
-.customer-directory-scroll-content { padding: 12px 12px 24px; }
-.customer-directory-pagination { display: grid; justify-items: center; gap: 8px; margin-top: 20px; }
+.customer-directory-results { min-width: 0; padding-block: 12px 24px; }
+.customer-directory-pagination { display: grid; justify-items: center; gap: 8px; margin-top: 20px; overflow-anchor: none; }
 .customer-directory-pagination > p { margin: 0; text-align: center; }
 .customer-join-entry-card > [data-slot="card-header"] { padding:24px 24px 0; }
 .customer-join-entry-card > [data-slot="card-content"] { padding:0 24px; }
