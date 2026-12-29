@@ -67,3 +67,43 @@ test("saved settings snapshots preserve explicit disabled intake state and exist
   assert.equal(settings.publicProfileDisplayName, "");
   assert.equal(settings.businessCategoryId, null);
 });
+
+test("Business profile and Queue preferences capture control values before deferred state updates", () => {
+  const { readFileSync } = require("node:fs");
+  const { join } = require("node:path");
+  const { runInNewContext } = require("node:vm");
+  const ts = require("typescript");
+  const path = join(__dirname, "../src/pages/VendorDashboardPage.tsx");
+  const ast = ts.createSourceFile(path, readFileSync(path, "utf8"), ts.ScriptTarget.Latest, true);
+  const handlers = new Map();
+
+  function visit(node) {
+    if (ts.isJsxSelfClosingElement(node) && ["ConfigurationInput", "ConfigurationCheck"].includes(node.tagName.getText(ast))) {
+      const attributes = node.attributes.properties.filter(ts.isJsxAttribute);
+      const name = attributes.find((attribute) => attribute.name.getText(ast) === "name")?.initializer;
+      const change = attributes.find((attribute) => attribute.name.getText(ast) === "onChange")?.initializer;
+      if (name && ts.isStringLiteral(name) && change && ts.isJsxExpression(change)) {
+        handlers.set(name.text, change.expression?.getText(ast));
+      }
+    }
+    ts.forEachChild(node, visit);
+  }
+  visit(ast);
+
+  for (const [name, input, expected] of [
+    ["businessName", { value: "New name" }, { name: "New name" }],
+    ["publicProfileDisplayName", { value: "Public name" }, { publicProfileDisplayName: "Public name" }],
+    ["queuePrefix", { value: "abc" }, { queuePrefix: "ABC" }],
+    ["autoPauseEnabled", { checked: false }, { autoPauseEnabled: false, autoPauseThreshold: "", autoResumeEnabled: false, autoResumeVacancyPercent: "" }],
+    ["autoResumeEnabled", { checked: true }, { autoResumeEnabled: true, autoResumeVacancyPercent: 20 }],
+  ]) {
+    assert.ok(handlers.get(name), `Missing change handler for ${name}`);
+    let applyUpdate;
+    const handler = runInNewContext(handlers.get(name), { setSettings: (update) => { applyUpdate = update; } });
+    const event = { currentTarget: input };
+    handler(event);
+    event.currentTarget = null;
+
+    assert.deepEqual({ ...applyUpdate({ name: "Original name" }) }, { name: "Original name", ...expected });
+  }
+});

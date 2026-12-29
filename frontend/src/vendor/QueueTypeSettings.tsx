@@ -1,6 +1,7 @@
 import {useEffect,useState} from 'react';
 import type {QueueType,QueueTypeConfiguration} from '../../../shared/queueTypes';
 import {OperationButton} from './OperationsUi';
+import {VendorFormFooter} from './VendorFormFooter';
 
 const labels:Record<QueueType,{name:string;description:string}>={simple:{name:'Simple queue',description:'Call customers in order. You can include a service without reserving resources.'},resource:{name:'Resource-based queue',description:'Manage requests that share limited people, rooms or equipment.'},workflow:{name:'Queue workflow',description:'Guide one customer journey through sequential service stations.'}};
 
@@ -26,10 +27,10 @@ export function QueueTypeSettings({configuration,canEdit,busy,onSave}:{configura
     })}
    </div>
   </fieldset>
-  <div className="queue-type-actions">
-   <label className="queue-type-confirm"><input type="checkbox" checked={confirmed} disabled={!canEdit||busy||selected===configuration.type} onChange={event=>setConfirmed(event.target.checked)}/><span>Apply this change to future requests only.</span></label>
-   <OperationButton type="button" disabled={!canEdit||busy||!confirmed||selected===configuration.type} onClick={()=>{setError('');void onSave(selected).catch(reason=>setError(reason instanceof Error?reason.message:'The queue type could not be saved.'));}}>{busy?'Saving…':'Save queue type'}</OperationButton>
-  </div>
+  <label className="queue-type-confirm"><input type="checkbox" checked={confirmed} disabled={!canEdit||busy||selected===configuration.type} onChange={event=>setConfirmed(event.target.checked)}/><span>Apply this change to future requests only.</span></label>
   {error?<p role="alert" className="queue-settings-error">{error}</p>:null}
+  <VendorFormFooter surface="card">
+   <OperationButton type="button" disabled={!canEdit||busy||!confirmed||selected===configuration.type} onClick={()=>{setError('');void onSave(selected).catch(reason=>setError(reason instanceof Error?reason.message:'The queue type could not be saved.'));}}>{busy?'Saving…':'Save queue type'}</OperationButton>
+  </VendorFormFooter>
  </section>;
 }

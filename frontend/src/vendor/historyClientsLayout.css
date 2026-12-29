@@ -4,3 +4,59 @@
 .history-clients-layout [data-slot="empty"] {
   box-sizing: border-box;
 }
+
+.history-clients-layout {
+  min-width: 0;
+}
+
+.history-clients-heading {
+  padding-bottom: .75rem;
+  border-bottom: 1px solid var(--border);
+}
+
+.vendor-records-options {
+  box-sizing: border-box;
+  max-width: calc(100vw - 2rem);
+}
+
+.vendor-records-options fieldset {
+  display: grid;
+  gap: 0;
+  margin: 0;
+  border: 0;
+  padding: 0;
+}
+
+.vendor-records-options label {
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+  min-height: 2.75rem;
+}
+
+.vendor-records-options input {
+  accent-color: var(--primary);
+}
+
+.vendor-records-table .ops-data-table td {
+  vertical-align: middle;
+}
+
+.vendor-records-table .ops-data-table .records-contact {
+  display: grid;
+  gap: .125rem;
+  min-width: 0;
+}
+
+@container operations-list (min-width: 901px) {
+  .vendor-records-table [data-slot="table-container"] {
+    overflow: hidden;
+    border: 1px solid var(--border);
+    border-radius: .5rem;
+    background: var(--request-surface, var(--card));
+  }
+
+  .vendor-records-table .ops-data-table tbody tr:last-child td {
+    border-bottom: 0;
+  }
+}
