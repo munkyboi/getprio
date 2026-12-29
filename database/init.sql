@@ -1835,6 +1835,7 @@ CREATE TABLE subscription_plans (
   checkout_enabled BOOLEAN NOT NULL DEFAULT TRUE,
   monthly_amount_cents INTEGER NOT NULL CHECK (monthly_amount_cents >= 0),
   annual_amount_cents INTEGER NOT NULL CHECK (annual_amount_cents >= 0),
+  annual_discount_basis_points INTEGER,
   currency TEXT NOT NULL DEFAULT 'PHP',
   entitlements JSONB NOT NULL DEFAULT '{}'::JSONB,
   included JSONB NOT NULL DEFAULT '[]'::JSONB,
@@ -1843,7 +1844,14 @@ CREATE TABLE subscription_plans (
   system_managed BOOLEAN NOT NULL DEFAULT FALSE,
   updated_by_user_id BIGINT REFERENCES users(id) ON DELETE SET NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  CONSTRAINT subscription_plans_annual_discount_check CHECK (
+    annual_discount_basis_points IS NULL OR (
+      slug IN ('economical', 'pro')
+      AND annual_discount_basis_points BETWEEN 0 AND 9999
+      AND ROUND(monthly_amount_cents::numeric * 12 * (10000 - annual_discount_basis_points) / 10000) >= 100
+    )
+  )
 );
 
 INSERT INTO queue_fee_settings (plan_slug, enabled, amount_cents, currency)

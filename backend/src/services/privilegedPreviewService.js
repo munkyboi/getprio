@@ -1,6 +1,7 @@
 const db = require("../config/db");
 const { buildPayloadDigest } = require("./privilegedTransactionService");
 const suspensionRepository = require("../repositories/subscriptionSuspension");
+const subscriptionPlanRepository = require("../repositories/subscriptionPlans");
 
 async function queryRows(client, statement, params = []) {
   const result = await client.query(statement, params);
@@ -75,6 +76,12 @@ async function queryState(action, target, options = {}) {
 }
 
 async function resolvePreview({ action, target, payload }, options = {}) {
+  if (action === "plan.annual_discount.publish") {
+    const change = await subscriptionPlanRepository.readAnnualDiscountChange(target, payload, options);
+    const state = change.before;
+    const revision = `server-${buildPayloadDigest({ action, target, state }).slice(0, 32)}`;
+    return { action, target, payload, state, revision, annualPricing: change };
+  }
   const state = await queryState(String(action), String(target), options);
   const revision = `server-${buildPayloadDigest({ action: String(action), target: String(target), state }).slice(0, 32)}`;
   return { action: String(action), target: String(target), payload: payload || {}, state, revision };

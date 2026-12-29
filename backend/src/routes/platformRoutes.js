@@ -673,7 +673,7 @@ router.get("/capabilities", requirePlatformPermission("platform.plan_policy.read
 const PRIVILEGED_ACTIONS = new Set([
   "credit.pack.publish", "credit.grant", "credit.revoke",
   "credit.refund.resolve", "credit.dispute.open", "credit.dispute.resolve",
-  "plan.defaults.publish", "queue.fees.publish", "subscription.transition", "subscription.suspend"
+  "plan.defaults.publish", "plan.annual_discount.publish", "queue.fees.publish", "subscription.transition", "subscription.suspend"
   , "moderation.rating_dispute.resolve", "platform.user_sessions.revoke", "platform.user.password_reset.send", "platform.user.roles.update", "platform.user.tenant_membership.update", "platform.user.mfa.reset", "platform.user.access.suspend", "platform.user.access.reactivate", "platform.account_deletion.cleanup.begin", "platform.account_deletion.report.send", "entitlement.override.publish", "entitlement.override.revoke", "allowance.reverse", "allowance.reconcile"
 ]);
 
@@ -685,6 +685,7 @@ const PRIVILEGED_ACTION_CONTROLS = Object.freeze({
   "credit.dispute.open": "usageCreditDisputes",
   "credit.dispute.resolve": "usageCreditDisputes",
   "plan.defaults.publish": "planPolicyMutations",
+  "plan.annual_discount.publish": "planPolicyMutations",
   "queue.fees.publish": "planPolicyMutations",
   "subscription.transition": "subscriptionLifecycle",
   "subscription.suspend": "subscriptionLifecycle",
@@ -708,6 +709,7 @@ router.post(
     const permissionByAction = {
       "credit.pack.publish": "platform.credit_catalog.manage", "credit.grant": "platform.credit_grants.manage", "credit.revoke": "platform.credit_revocations.manage",
       "credit.refund.resolve": "platform.credit_adjustments.manage", "credit.dispute.open": "platform.credit_disputes.manage", "credit.dispute.resolve": "platform.credit_disputes.manage",
+      "plan.annual_discount.publish": "platform.plans.manage",
       "plan.defaults.publish": "platform.plans.manage", "queue.fees.publish": "platform.queue_fees.manage", "subscription.transition": "platform.subscription_lifecycle.manage", "subscription.suspend": "platform.subscription_lifecycle.manage", "moderation.rating_dispute.resolve": "platform.settings.manage", "platform.user_sessions.revoke": "platform.user_sessions.revoke"
       , "platform.user.password_reset.send": "platform.user_password_reset.send", "platform.user.roles.update": "platform.user_roles.manage", "platform.user.tenant_membership.update": "platform.user_roles.manage", "platform.user.mfa.reset": "platform.user_mfa.reset", "platform.user.access.suspend": "platform.user_access.manage", "platform.user.access.reactivate": "platform.user_access.manage", "platform.account_deletion.cleanup.begin": "platform.account_deletion.manage", "platform.account_deletion.report.send": "platform.account_deletion.manage", "entitlement.override.publish": "platform.entitlement_overrides.manage", "entitlement.override.revoke": "platform.entitlement_overrides.manage", "allowance.reverse": "platform.credit_adjustments.manage", "allowance.reconcile": "platform.credit_reconcile"
     };
@@ -1361,9 +1363,10 @@ router.get(
   "/plans",
   requirePlatformPermission("platform.billing.read"),
   asyncHandler(async (_req, res) => {
-    res.json({
-      plans: await subscriptionPlanRepository.listPlans()
-    });
+    const rows = await subscriptionPlanRepository.listPlans({ platformView: true });
+    const annualPricing = rows.flatMap((plan) => plan.annualPricing ? [plan.annualPricing] : []);
+    const plans = rows.map(({ annualPricing: _annualPricing, ...plan }) => plan);
+    res.json({ plans, annualPricing });
   })
 );
 
@@ -1388,7 +1391,7 @@ router.patch(
         payload: { plan: req.body.plan }, previewRevision: req.body.previewRevision,
         currentPreviewRevision: preview.revision
       }, { client });
-      const beforeState = await subscriptionPlanRepository.findPlanBySlug(req.params.planSlug, { client });
+      const beforeState = await subscriptionPlanRepository.findPlanBySlug(req.params.planSlug, { client, platformView: true });
       const updatedPlan = await subscriptionPlanRepository.updatePlan(req.body.plan, req.user?._id, { client });
       if (!updatedPlan) {
         const error = new Error("Plan not found.");
@@ -1410,6 +1413,41 @@ router.patch(
       return updatedPlan;
     });
     res.json({ plan });
+  })
+);
+
+router.patch(
+  "/plans/:planSlug/annual-discount",
+  requirePlatformPermission("platform.plans.manage"),
+  requireReleaseControl("planPolicyMutations"),
+  requireIdempotency("platform.plan.annual_discount.publish"),
+  asyncHandler(async (req, res) => {
+    const { discountBasisPoints, expectedPolicyRevision, previewRevision, reason } = req.body;
+    const action = "plan.annual_discount.publish";
+    const target = req.params.planSlug;
+    const payload = { discountBasisPoints, expectedPolicyRevision };
+    const annualPricing = await db.withTransaction(async (client) => {
+      const preview = await privilegedPreviewService.resolvePreview({ action, target, payload }, { client, lock: true });
+      await privilegedTransactionService.consumeConfirmation({
+        token: req.get("x-transaction-confirmation"), actorId: req.user._id, session: req.auth.session,
+        action, target, reason, payload, previewRevision, currentPreviewRevision: preview.revision
+      }, { client });
+      const published = await subscriptionPlanRepository.publishAnnualDiscount(target, payload, req.user._id, { client });
+      await securityAuditService.record({
+        actorId: req.user._id,
+        actorRole: "platform_admin",
+        sessionId: req.auth.sessionId,
+        action: "platform.plan.annual_discount.publish",
+        resourceType: "subscription_plan",
+        resourceId: target,
+        reason,
+        outcome: "success",
+        beforeState: preview.annualPricing.before,
+        afterState: published
+      }, { client });
+      return published;
+    });
+    res.json({ annualPricing });
   })
 );
 
