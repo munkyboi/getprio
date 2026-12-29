@@ -38,7 +38,6 @@ export interface QueueCounterTargetV1 {
   customerName: string;
   state: string;
   serviceStartedAt: string | null;
-  requiresGuestServiceStart?: boolean;
   joinChannel?: string | null;
   customerConfirmedAt?: string | null;
   planId?: string;

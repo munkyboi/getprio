@@ -543,9 +543,7 @@ interface VendorQueueCurrentActionsProps {
 
 function VendorQueueCurrentActions(props: Readonly<VendorQueueCurrentActionsProps>) {
   const {ticket, locked} = props;
-  const serviceLabel = ticket?.serviceStartedAt
-    ? ticket.requiresGuestServiceStart ? "Serve customer" : "Complete service"
-    : props.timingEnabled || ticket?.requiresGuestServiceStart ? "Start service" : "Serve customer";
+  const serviceLabel = props.timingEnabled && !ticket?.serviceStartedAt ? "Start service" : "Complete service";
   return (
     <ButtonGroup className="vendor-queue-primary-actions" aria-label="Ticket actions" data-disabled={props.busy}>
       <ButtonGroupSeparator className="queue-walkin-separator" aria-hidden="true" />
@@ -615,7 +613,7 @@ function VendorQueueActiveTicketStatus({
   activeTicket,
   snapshot,
 }: Pick<VendorQueueStatusColumnsProps, "activeTicket" | "snapshot">) {
-  const timingEnabled = snapshot?.location?.serviceTimingEnabled || activeTicket?.requiresGuestServiceStart;
+  const timingEnabled = snapshot?.location?.serviceTimingEnabled;
   const label = activeTicket?.serviceStartedAt ? "In service" : timingEnabled ? "Called ticket" : "Now serving";
   return (
     <div className="vendor-queue-status-column">
@@ -5867,7 +5865,6 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
   async function serveSelectedTicket(activeTicket: QueueCurrentTicket) {
     const tracking =
       snapshot?.location?.serviceTimingEnabled ||
-      activeTicket.requiresGuestServiceStart ||
       Boolean(activeTicket.serviceStartedAt);
     const action = activeTicket.serviceStartedAt
       ? "complete"
@@ -5904,11 +5901,10 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
       }
     };
     if (activeTicket.serviceStartedAt) {
-      const label = activeTicket.requiresGuestServiceStart ? "Serve customer" : "Complete service";
       setConfirmAction({
-        title: `${label}?`,
+        title: "Complete service?",
         description: `Mark ticket ${activeTicket.ticketNumber} as served and record the service end time.`,
-        confirmLabel: label,
+        confirmLabel: "Complete service",
         confirmColor: "blue",
         onConfirm: execute,
       });
@@ -6179,7 +6175,7 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
             setConfirmAction({
               title:
                 action === "complete"
-                  ? `${ticket.requiresGuestServiceStart ? "Serve customer" : "Complete service"} for ${ticket.ticketNumber}?`
+                  ? `Complete service for ${ticket.ticketNumber}?`
                   : `Interrupt service for ${ticket.ticketNumber}?`,
               description:
                 action === "complete"
@@ -6187,7 +6183,7 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
                   : "Record that service ended without completion and mark this ticket unserved.",
               confirmLabel:
                 action === "complete"
-                  ? ticket.requiresGuestServiceStart ? "Serve customer" : "Complete service"
+                  ? "Complete service"
                   : "Record interruption",
               confirmColor: action === "complete" ? "blue" : "orange",
               onConfirm: async () => {

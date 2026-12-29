@@ -74,8 +74,7 @@ export function CounterQueueControls({token,tenant,location,counterSlug,busy,onS
  const backendNextPlan=counterServerCandidate(data?.next,exactPlans.find(plan=>plan.id===backendNextPlanId));
  const displayNextPlan=counterCardPlan(selectedRequestPlan,backendNextPlan);
  const actions=counterToolbarActions(data?.current,data?.actions.confirm.command?.kind==='scan');
- const actionLabel=(action:QueueCounterActionNameV1)=>action==='complete'&&data?.current?.requiresGuestServiceStart?'Serve customer'
-  :action==='start'&&data?.actions.start.command?.kind==='legacy'&&data.actions.start.command.action==='serve'?'Serve customer':labels[action];
+ const actionLabel=(action:QueueCounterActionNameV1)=>action==='start'&&data?.actions.start.command?.kind==='legacy'&&data.actions.start.command.action==='serve'?labels.complete:labels[action];
  const cardCallCommand=counterSelectedCall(displayNextPlan,counterSlug,data?.scope.counterId,!dispatchCurrent&&Boolean(data?.actions.callNextEligible.enabled)&&counterReadReady(query)&&counterReadReady(activePlans)&&(!(currentPlanId||backendNextPlanId)||counterReadReady(nextPlanQuery)));
  const currentStartCommand=counterCurrentStart(data?.current,data?.actions.start,counterSlug,data?.scope.counterId);
  const eligible=Boolean(counterSelectedCall(displayNextPlan,counterSlug,data?.scope.counterId,true));

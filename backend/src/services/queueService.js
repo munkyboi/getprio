@@ -8,7 +8,6 @@ const storeHoursService = require("./storeHoursService");
 const { withVendorQueueTransaction, readAuthorizedVendorQueueActor } = require("./vendorQueueTransactionService");
 const { withCustomerTicketCancellation } = require("./customerTicketCancellationService");
 const { withCustomerQueueIssuance } = require("./customerQueueIssuanceService");
-const { requiresGuestServiceStart } = require("./guestQueueServicePolicy");
 const ticketResourceOutcomeService = require("./ticketResourceOutcomeService");
 const resourceLedger = require("../repositories/resourceLedger");
 const db = require("../config/db");
@@ -805,12 +804,9 @@ async function updateCurrentTicketStatus(tenant, status, options = {}) {
       throw Object.assign(new Error("Ticket not found."), { statusCode: 404 });
     }
 
-    const branch = await client.query(`SELECT service_timing_enabled, queue_type FROM store_locations
+    const branch = await client.query(`SELECT service_timing_enabled FROM store_locations
       WHERE id = $1 AND tenant_id = $2`, [location._id, tenant._id]);
     await ticketResourceOutcomeService.assertLegacyOutcome(client, currentTicket, status, branch.rows[0]?.service_timing_enabled);
-    if (status === "served" && requiresGuestServiceStart(currentTicket, branch.rows[0]?.queue_type)) {
-      throw Object.assign(new Error("Start service before serving this customer."), { statusCode: 409 });
-    }
 
     if (status === "served" && !currentTicket.customerConfirmedAt && currentTicket.joinChannel !== "vendor") {
       const error = new Error("Confirm the called ticket before serving this customer.");
