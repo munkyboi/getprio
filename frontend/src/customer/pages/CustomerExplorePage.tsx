@@ -150,7 +150,7 @@ function VendorCard({ vendor }: { vendor: PublicVendorProfile }) {
             {location || vendor.location.country}
           </p>
           <p className="customer-directory-location">
-            {vendor.locations.length > 1 ? <Store aria-hidden="true" /> : null}
+            <Store aria-hidden="true" />
             {vendor.locations.length}{" "}
             {vendor.locations.length === 1 ? "location" : "locations"}
           </p>
