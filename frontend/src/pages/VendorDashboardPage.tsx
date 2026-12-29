@@ -9045,12 +9045,13 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
                       maxLength={120}
                       disabled={profileDisabled}
                       value={settings.name}
-                      onChange={(event) =>
+                      onChange={(event) => {
+                        const value = event.currentTarget.value;
                         setSettings((current) => ({
                           ...current,
-                          name: event.currentTarget.value,
-                        }))
-                      }
+                          name: value,
+                        }));
+                      }}
                     />
                     <BusinessCategorySelect
                       disabled={profileDisabled}
@@ -9070,12 +9071,13 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
                       maxLength={120}
                       disabled={profileDisabled}
                       value={settings.publicProfileDisplayName || ""}
-                      onChange={(event) =>
+                      onChange={(event) => {
+                        const value = event.currentTarget.value;
                         setSettings((current) => ({
                           ...current,
-                          publicProfileDisplayName: event.currentTarget.value,
-                        }))
-                      }
+                          publicProfileDisplayName: value,
+                        }));
+                      }}
                     />
                     <div className="queue-stack">
                       <p className="ops-strong">Business description</p>
@@ -9184,12 +9186,13 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
                       maxLength={4}
                       required
                       value={settings.queuePrefix}
-                      onChange={(event) =>
+                      onChange={(event) => {
+                        const value = event.currentTarget.value.toUpperCase();
                         setSettings((current) => ({
                           ...current,
-                          queuePrefix: event.currentTarget.value.toUpperCase(),
-                        }))
-                      }
+                          queuePrefix: value,
+                        }));
+                      }}
                     />
                     <ConfigurationNumber
                       name="averageServiceMinutes"
@@ -9227,21 +9230,22 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
                       name="autoPauseEnabled"
                       label="Enable auto-pause intake"
                       checked={settings.autoPauseEnabled}
-                      onChange={(event) =>
+                      onChange={(event) => {
+                        const checked = event.currentTarget.checked;
                         setSettings((current) => ({
                           ...current,
-                          autoPauseEnabled: event.currentTarget.checked,
-                          autoPauseThreshold: event.currentTarget.checked
+                          autoPauseEnabled: checked,
+                          autoPauseThreshold: checked
                             ? Number(current.autoPauseThreshold) || 20
                             : "",
-                          autoResumeEnabled: event.currentTarget.checked
+                          autoResumeEnabled: checked
                             ? current.autoResumeEnabled
                             : false,
-                          autoResumeVacancyPercent: event.currentTarget.checked
+                          autoResumeVacancyPercent: checked
                             ? Number(current.autoResumeVacancyPercent) || 20
                             : "",
-                        }))
-                      }
+                        }));
+                      }}
                     />
                     <ConfigurationNumber
                       name="autoPauseThreshold"
@@ -9268,15 +9272,16 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
                       label="Enable auto-resume intake"
                       checked={settings.autoResumeEnabled}
                       disabled={!settings.autoPauseEnabled}
-                      onChange={(event) =>
+                      onChange={(event) => {
+                        const checked = event.currentTarget.checked;
                         setSettings((current) => ({
                           ...current,
-                          autoResumeEnabled: event.currentTarget.checked,
-                          autoResumeVacancyPercent: event.currentTarget.checked
+                          autoResumeEnabled: checked,
+                          autoResumeVacancyPercent: checked
                             ? Number(current.autoResumeVacancyPercent) || 20
                             : "",
-                        }))
-                      }
+                        }));
+                      }}
                     />
                     <ConfigurationNumber
                       name="autoResumeVacancyPercent"

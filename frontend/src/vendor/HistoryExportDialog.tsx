@@ -90,6 +90,7 @@ export function HistoryExportDialog({ token, tenantSlug, locationSlug, formats, 
         opened={open}
         onClose={close}
         busy={busy}
+        headingEyebrow="QUEUE REPORTS"
         title="Export history"
         description="Download completed queue activity for the selected period at this location."
         footer={
