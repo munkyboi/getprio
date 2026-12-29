@@ -254,20 +254,40 @@ router.get(
     if (rawCategories.length > 20 || rawCategories.some((value) => typeof value !== "string" || !value.trim() || value.trim().length > 100)) {
       return res.status(400).json({ message: "Choose valid categories." });
     }
+    const paginate = req.query.paginate === "1";
+    const rawCursor = req.query.cursor;
+    const maxPageOffset = 2_147_483_647;
+    if (paginate && rawCursor !== undefined && (
+      typeof rawCursor !== "string" || !/^(0|[1-9][0-9]{0,9})$/.test(rawCursor) || Number(rawCursor) > maxPageOffset
+    )) {
+      return res.status(400).json({ message: "Choose a valid vendor page." });
+    }
+    const pageOffset = paginate && typeof rawCursor === "string" ? Number(rawCursor) : 0;
+    const requestedLimit = paginate ? Number(req.query.limit) : 0;
+    const pageLimit = Number.isSafeInteger(requestedLimit) && requestedLimit > 0 ? Math.min(requestedLimit, 50) : 24;
     const vendors = await tenantRepository.listPublicVendorProfiles({
       search: req.query.search,
-      limit: req.query.limit,
-      categories: rawCategories.map((value) => value.trim().toLowerCase())
+      limit: paginate ? pageLimit : req.query.limit,
+      categories: rawCategories.map((value) => value.trim().toLowerCase()),
+      ...(paginate ? { pageOffset } : {})
     });
+    const scanned = paginate ? vendors.slice(0, pageLimit) : vendors;
     const discoverableVendors = (
-      await Promise.all(vendors.map(async (vendor) =>
-        (await entitlementAdmissionService.canDiscover(vendor._id)) ? vendor : null
+      await Promise.all(scanned.map(async ({ _id, ...vendor }) =>
+        (await entitlementAdmissionService.canDiscover(_id)) ? vendor : null
       ))
     ).filter(Boolean);
     const vendorsWithDetails = await Promise.all(
       discoverableVendors.map((vendor) => attachPublicVendorDetails(vendor))
     );
-
+    if (paginate) {
+      // Advance past scanned candidates even if no entry in this window can be shown.
+      const nextOffset = pageOffset + scanned.length;
+      return res.json({
+        vendors: vendorsWithDetails,
+        nextCursor: vendors.length > pageLimit && nextOffset <= maxPageOffset ? String(nextOffset) : null
+      });
+    }
     res.json({ vendors: vendorsWithDetails });
   })
 );

@@ -1,17 +1,20 @@
 import { VendorCategoryFilter } from "../components/vendor/VendorCategoryFilter";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../components/shadcn/input-group";
 import { FieldLabel } from "../components/shadcn/field";
-import { useQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
+import { ScrollArea } from "../components/shadcn/scroll-area";
 import type { VendorRatings } from "../components/vendor/useVendorDetails";
 import { CustomerPage } from "../components/account/CustomerPage";
-import { RefreshCw, Star } from "lucide-react";
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import {
   CircleAlert as IconAlertCircle,
   ChevronRight as IconChevronRight,
   MapPin as IconMapPin,
   Search as IconSearch,
+  RefreshCw,
+  Star,
+  Store,
 } from "lucide-react";
 import type { PublicVendorListResponse, PublicVendorProfile } from "@shared";
 import { apiRequest } from "../../api/client";
@@ -60,6 +63,23 @@ export function filterVendorProfiles(vendors: PublicVendorProfile[], categories:
   return vendors.filter((vendor) => selected.has(vendor.category.trim().toLocaleLowerCase()));
 }
 
+const directoryPageSize = "12";
+
+export function collectDirectoryVendors(pages: PublicVendorListResponse[]) {
+  const bySlug = new Map<string, PublicVendorProfile>();
+  for (const { vendors } of pages) {
+    for (const vendor of vendors) {
+      if (!bySlug.has(vendor.slug)) bySlug.set(vendor.slug, vendor);
+    }
+  }
+  return [...bySlug.values()];
+}
+
+export function getDirectoryNextCursor(page: PublicVendorListResponse, previousCursors: (string | null)[]) {
+  const cursor = page.nextCursor;
+  return typeof cursor === "string" && cursor && !previousCursors.includes(cursor) ? cursor : undefined;
+}
+
 function VendorCard({ vendor }: { vendor: PublicVendorProfile }) {
   const ratings = useQuery({
     queryKey: ["customer-directory-rating", vendor.slug],
@@ -70,6 +90,7 @@ function VendorCard({ vendor }: { vendor: PublicVendorProfile }) {
       ),
     staleTime: 60000,
   });
+  const hasRating = (ratings.data?.rating?.count ?? 0) > 0;
   const media = resolveCustomerBusinessMedia(
     vendor.publicBoardTheme?.theme,
     vendor.businessProfileTheme?.theme,
@@ -129,12 +150,13 @@ function VendorCard({ vendor }: { vendor: PublicVendorProfile }) {
             <IconMapPin aria-hidden="true" />
             {location || vendor.location.country}
           </p>
-          <p>
+          <p className="customer-directory-location">
+            {vendor.locations.length > 1 ? <Store aria-hidden="true" /> : null}
             {vendor.locations.length}{" "}
             {vendor.locations.length === 1 ? "location" : "locations"}
           </p>
           <p className="customer-directory-rating">
-            <Star aria-hidden="true" />
+            <Star aria-hidden="true" data-rated={hasRating || undefined} />
             {ratings.data?.rating
               ? ratings.data.rating.count > 0
                 ? `${ratings.data.rating.average.toFixed(1)} · ${ratings.data.rating.count} reviews`
@@ -159,10 +181,33 @@ export default function CustomerExplorePage() {
   const categories: string[] = useMemo(() => JSON.parse(categoryKey), [categoryKey]);
   const joinIntent = searchParams.get("intent") === "join";
   const [search, setSearch] = useState(query);
-  const [vendors, setVendors] = useState<PublicVendorProfile[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
-  const [retry, setRetry] = useState(0);
+  const queryClient = useQueryClient();
+  const scrollAreaRef = useRef<HTMLDivElement>(null);
+  const sentinelRef = useRef<HTMLDivElement>(null);
+  const requestQuery = buildVendorFilterParams(new URLSearchParams(), query, categories).toString();
+  const directoryKey = ["customer-vendor-directory", requestQuery] as const;
+  const directory = useInfiniteQuery({
+    queryKey: directoryKey,
+    initialPageParam: null as string | null,
+    queryFn: async ({ pageParam, signal }) => {
+      const params = new URLSearchParams(requestQuery);
+      params.set("paginate", "1");
+      params.set("limit", directoryPageSize);
+      if (pageParam !== null) params.set("cursor", pageParam);
+      const data = await apiRequest<PublicVendorListResponse>(`/public/vendors?${params}`, { signal });
+      if (!Array.isArray(data?.vendors)) throw new Error("The vendor list could not be read. Please try again.");
+      return data;
+    },
+    getNextPageParam: (lastPage, _pages, _lastPageParam, pageParams) => getDirectoryNextCursor(lastPage, pageParams),
+    retry: false,
+    gcTime: 0,
+    staleTime: Infinity,
+  });
+  const { data, fetchNextPage, hasNextPage, isFetching, isFetchingNextPage, isFetchNextPageError } = directory;
+  const vendors = useMemo(() => collectDirectoryVendors(data?.pages ?? []), [data]);
+  const loading = directory.isPending;
+  const firstError = directory.isError && !data;
+  const error = firstError ? getErrorMessage(directory.error) : "";
   const [knownCategories, setKnownCategories] = useState<string[]>([]);
   const catalog = useQuery({
     queryKey: ["public-business-categories"],
@@ -182,34 +227,29 @@ export default function CustomerExplorePage() {
     return () => window.clearTimeout(timer);
   }, [query, search, searchParams, setSearchParams, categories]);
   useEffect(() => {
-    const controller = new AbortController();
-    setLoading(true);
-    setError("");
-    setVendors([]);
-    const requestParams = buildVendorFilterParams(new URLSearchParams(), query, categories);
-    const requestQuery = requestParams.toString();
-    apiRequest<PublicVendorListResponse>(
-      `/public/vendors${requestQuery ? "?" + requestQuery : ""}`,
-      { signal: controller.signal },
-    )
-      .then((data) => {
-        if (!Array.isArray(data.vendors))
-          throw new Error(
-            "The vendor list could not be read. Please try again.",
-          );
-        if (!controller.signal.aborted) {
-          setVendors(data.vendors);
-          setKnownCategories((previous) => [...new Set([...previous, ...data.vendors.map((vendor) => vendor.category).filter(Boolean)])]);
-        }
-      })
-      .catch((reason) => {
-        if (!controller.signal.aborted) setError(getErrorMessage(reason));
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setLoading(false);
-      });
-    return () => controller.abort();
-  }, [query, retry, categories]);
+    scrollAreaRef.current?.querySelector('[data-slot="scroll-area-viewport"]')?.scrollTo(0, 0);
+  }, [requestQuery]);
+  useEffect(() => {
+    if (!vendors.length) return;
+    setKnownCategories((previous) => [...new Set([...previous, ...vendors.map((vendor) => vendor.category).filter(Boolean)])]);
+  }, [vendors]);
+  useEffect(() => {
+    const viewport = scrollAreaRef.current?.querySelector('[data-slot="scroll-area-viewport"]');
+    const sentinel = sentinelRef.current;
+    if (!viewport || !sentinel || !hasNextPage || isFetching || isFetchNextPageError || typeof IntersectionObserver === "undefined") return;
+
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry?.isIntersecting) void fetchNextPage({ cancelRefetch: false });
+    }, { root: viewport, rootMargin: "0px 0px 96px" });
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [data, fetchNextPage, hasNextPage, isFetching, isFetchNextPageError]);
+
+  function refreshVendors() {
+    scrollAreaRef.current?.querySelector('[data-slot="scroll-area-viewport"]')?.scrollTo(0, 0);
+    void queryClient.resetQueries({ queryKey: directoryKey, exact: true });
+  }
+
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const params = buildVendorFilterParams(searchParams, search, categories);
@@ -264,7 +304,7 @@ export default function CustomerExplorePage() {
         <Button
           variant="ghost"
           aria-label="Refresh vendors"
-          onClick={() => setRetry((v) => v + 1)}
+          onClick={refreshVendors}
         >
           <RefreshCw />
           Refresh vendors
@@ -279,7 +319,7 @@ export default function CustomerExplorePage() {
               <p>{error}</p>
               <Button
                 variant="outline"
-                onClick={() => setRetry((value) => value + 1)}
+                onClick={refreshVendors}
               >
                 Try again
               </Button>
@@ -292,21 +332,36 @@ export default function CustomerExplorePage() {
           ? "Loading vendors…"
           : error
             ? "Vendors are temporarily unavailable."
-            : `${vendors.length} ${vendors.length === 1 ? "vendor" : "vendors"} found`}
+            : isFetchingNextPage
+              ? "Loading more vendors…"
+              : `${vendors.length} ${vendors.length === 1 ? "vendor" : "vendors"} loaded`}
       </p>
-      {loading ? (
-        <div className="customer-directory-grid" aria-label="Loading vendors">
-          {[0, 1, 2, 3].map((item) => (
-            <Skeleton key={item} className="customer-directory-skeleton" />
-          ))}
+      {loading || (!firstError && (vendors.length > 0 || hasNextPage)) ? (
+        <div ref={scrollAreaRef}>
+          <ScrollArea className="customer-directory-scroll" role="region" aria-label="Vendor results">
+            <div className="customer-directory-scroll-content">
+              <div className="customer-directory-grid" aria-busy={loading || isFetchingNextPage}>
+                {vendors.map((vendor) => <VendorCard vendor={vendor} key={vendor.slug} />)}
+                {loading || isFetchingNextPage ? [0, 1, 2].map((item) => (
+                  <Skeleton key={item} className="customer-directory-skeleton" aria-hidden="true" />
+                )) : null}
+              </div>
+              {hasNextPage ? (
+                <div className="customer-directory-pagination" ref={sentinelRef}>
+                  {isFetchNextPageError ? <p role="alert">{getErrorMessage(directory.error)}</p> : null}
+                  <Button
+                    variant="outline"
+                    disabled={isFetching}
+                    onClick={() => void fetchNextPage({ cancelRefetch: false })}
+                  >
+                    {isFetchingNextPage ? "Loading more vendors…" : isFetchNextPageError ? "Retry loading vendors" : "Load more vendors"}
+                  </Button>
+                </div>
+              ) : null}
+            </div>
+          </ScrollArea>
         </div>
-      ) : error ? null : vendors.length ? (
-        <div className="customer-directory-grid">
-          {vendors.map((vendor) => (
-              <VendorCard vendor={vendor} key={vendor.slug} />
-            ))}
-        </div>
-      ) : (
+      ) : firstError ? null : (
         <Card>
           <CardHeader>
             <CardTitle>No vendors found</CardTitle>
