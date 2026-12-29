@@ -5588,12 +5588,13 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
                   checked={locationForm.customerSelfCheckInEnabled}
                   label="Allow customers to mark their arrival"
                   description="Customers can tap I’ve arrived within 15 minutes of their booked start. This accepts their declaration without verifying they are on site. Staff check-in remains available. Booking tickets cannot be called before their scheduled start."
-                  onChange={(event) =>
+                  onChange={(event) => {
+                    const checked = event.currentTarget.checked;
                     setLocationForm((current) => ({
                       ...current,
-                      customerSelfCheckInEnabled: event.currentTarget.checked,
-                    }))
-                  }
+                      customerSelfCheckInEnabled: checked,
+                    }));
+                  }}
                 />
               </ConfigurationSection>
             )}
@@ -5605,12 +5606,13 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
                 checked={locationForm.serviceTimingEnabled}
                 label="Track service start and completion"
                 description="Use Call next, Start service, then Complete service. This records actual service time; it does not reserve resources or change wait estimates. Turning this off keeps unfinished records available for staff to resolve."
-                onChange={(event) =>
+                onChange={(event) => {
+                  const checked = event.currentTarget.checked;
                   setLocationForm((current) => ({
                     ...current,
-                    serviceTimingEnabled: event.currentTarget.checked,
-                  }))
-                }
+                    serviceTimingEnabled: checked,
+                  }));
+                }}
               />
             </ConfigurationSection>
             <ConfigurationSection

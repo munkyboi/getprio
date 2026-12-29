@@ -27,6 +27,9 @@ test('location Booking arrival shares the matched booking entitlement for displa
  assert.match(source,/const bookingSettingsAllowed = effectiveEntitlementsQuery\.isSuccess && !effectiveEntitlementsQuery\.isPlaceholderData && effectiveEntitlementsQuery\.data\?\.clientTenantSlug === selectedTenantSlug && effectiveEntitlementsQuery\.data\?\.entitlements\?\.serviceBookingAccess === true/);
  const editor=source.slice(source.indexOf('data-location-tab="queue"'),source.indexOf('title="Operating hours"'));
  assert.match(editor,/\{bookingSettingsAllowed && \(\s*<ConfigurationSection\s+title="Booking arrival"[\s\S]*?<\/ConfigurationSection>\s*\)\}\s*<ConfigurationSection\s+title="Service timing"/);
+ for (const field of ['customerSelfCheckInEnabled', 'serviceTimingEnabled']) {
+  assert.match(editor,new RegExp(String.raw`const checked = event\.currentTarget\.checked;\s*setLocationForm\(\(current\) => \(\{\s*\.\.\.current,\s*${field}: checked`));
+ }
  const save=source.slice(source.indexOf('async function saveLocation()'),source.indexOf('const locationResponse = await vendorDashboardOperations.saveLocation('));
  assert.match(save,/\.\.\.\(bookingSettingsAllowed \? \{ customerSelfCheckInEnabled: locationForm\.customerSelfCheckInEnabled \} : \{\}\),\s*serviceTimingEnabled: locationForm\.serviceTimingEnabled/);
 });
