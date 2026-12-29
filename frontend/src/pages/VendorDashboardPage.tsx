@@ -9021,7 +9021,10 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
                           detail={subscription.billingMode === "manual" ? "Manual payment" : "Period end"}
                         />
                       </AccountGrid>
-                      <VendorCapacityPanel key={selectedTenantSlug} tenantSlug={selectedTenantSlug} token={token || ""} />
+                      <VendorCapacityPanel
+                        key={`${selectedTenantSlug}:${subscription.id}:${subscription.status}:${toTimestamp(subscription.currentPeriodEnd)}`}
+                        tenantSlug={selectedTenantSlug} token={token || ""}
+                      />
                     </>
                   ) : (
                     <AccountAlert color="blue" variant="light">
