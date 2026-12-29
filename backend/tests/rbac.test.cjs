@@ -891,7 +891,7 @@ test("vendor staff is denied owner-only settings route but can operate queue and
       })
     },
     "../repositories/tickets": {
-      listHistoryTickets: async () => [],
+      listVendorHistoryTickets: async () => [],
       listClientTickets: async () => []
     },
     "../repositories/publicBoardThemes": {
@@ -981,6 +981,7 @@ test("vendor staff is denied owner-only settings route but can operate queue and
       }
     });
     assert.equal(historyResponse.status, 200);
+    assert.deepEqual((await historyResponse.json()).tickets, []);
   } finally {
     await stopServer(server);
   }

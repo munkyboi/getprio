@@ -50,6 +50,7 @@ const { recordTicketService } = require("../services/ticketServiceTimingService"
 const entitlementAdmissionService = require("../services/entitlementAdmissionService");
 const ratingService = require("../services/ratingService");
 const PDFDocument = require("pdfkit");
+const { parseHistoryExportColumns, buildHistoryCsv, writeHistoryPdf } = require("../services/vendorHistoryDetails");
 const {
   createTicket,
   getQueueSnapshot,
@@ -1855,10 +1856,6 @@ const HISTORY_RANGE_DAYS = {
   year: 365
 };
 
-function toCsvValue(value) {
-  return `"${String(value ?? "").replace(/"/g, '""')}"`;
-}
-
 router.get(
   "/tenant/:tenantSlug/history/export",
   asyncHandler(async (req, res) => {
@@ -1875,14 +1872,24 @@ router.get(
       throw error;
     }
 
+    if (format !== "csv" && format !== "pdf") {
+      const error = new Error("Choose CSV or PDF.");
+      error.statusCode = 400;
+      throw error;
+    }
+
     if ((format === "csv" && !entitlements.csvExport) || (format === "pdf" && !entitlements.pdfExport)) {
       const error = new Error("This export format is not available for your plan.");
       error.statusCode = 403;
       throw error;
     }
 
+    const columns = parseHistoryExportColumns(req.query.columns);
     const historyDays = HISTORY_RANGE_DAYS[range];
-    const tickets = await ticketRepository.listHistoryTickets(tenant._id, {
+    const listTickets = req.query.columns === undefined
+      ? ticketRepository.listHistoryTickets
+      : ticketRepository.listVendorHistoryTickets;
+    const tickets = await listTickets(tenant._id, {
       limit: 500,
       historyDays: historyDays || undefined,
       dateKey: range === "today" ? new Date().toISOString().slice(0, 10).replace(/-/g, "") : undefined,
@@ -1894,32 +1901,14 @@ router.get(
       res.setHeader("Content-Disposition", `attachment; filename="${tenant.slug}-${range}-history.pdf"`);
       const doc = new PDFDocument({ margin: 48 });
       doc.pipe(res);
-      doc.fontSize(18).text(`${tenant.name} history export`, { underline: true });
-      doc.moveDown(0.5);
-      doc.fontSize(10).fillColor("#555").text(`Range: ${range}`);
-      doc.moveDown();
-      tickets.forEach((ticket) => {
-        doc
-          .fillColor("#111")
-          .fontSize(11)
-          .text(`${ticket.ticketNumber} | ${ticket.customerName} | ${ticket.status} | ${new Date(ticket.updatedAt).toLocaleString()}`);
-      });
+      writeHistoryPdf(doc, { tenantName: tenant.name, range, tickets, timezone: location?.timezone, columns });
       doc.end();
       return;
     }
 
-    const rows = [
-      ["Ticket", "Customer", "Status", "Updated"],
-      ...tickets.map((ticket) => [
-        ticket.ticketNumber,
-        ticket.customerName,
-        ticket.status,
-        ticket.updatedAt
-      ])
-    ];
     res.type("text/csv");
     res.setHeader("Content-Disposition", `attachment; filename="${tenant.slug}-${range}-history.csv"`);
-    res.send(rows.map((row) => row.map(toCsvValue).join(",")).join("\n"));
+    res.send(buildHistoryCsv(tickets, columns));
   })
 );
 

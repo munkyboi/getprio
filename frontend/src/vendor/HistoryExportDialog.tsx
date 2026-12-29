@@ -1,11 +1,13 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { IconDownload } from "@tabler/icons-react";
 import type { HistoryExportRange } from "@shared";
 
-import { exportHistory } from "../api/vendorDashboardExport";
+import { exportHistory, HISTORY_EXPORT_COLUMNS, HISTORY_EXPORT_COLUMN_LABELS, type HistoryExportColumn } from "../api/vendorDashboardExport";
 import { getErrorMessage } from "../utils/errors";
 import { OperationButton, OperationSelect } from "./OperationsUi";
 import { TaskDialog } from "./TaskDialog";
+import { Checkbox } from "./components/ui/checkbox";
+import { Field, FieldGroup, FieldLabel, FieldLegend, FieldSet } from "./components/ui/field";
 
 type Format = "csv" | "pdf";
 
@@ -30,6 +32,10 @@ export function HistoryExportDialog({ token, tenantSlug, locationSlug, formats, 
   const [open, setOpen] = useState(false);
   const [chosenFormat, setChosenFormat] = useState<Format | null>(null);
   const [chosenRange, setChosenRange] = useState<HistoryExportRange | null>(null);
+  const [columns, setColumns] = useState<HistoryExportColumn[]>(HISTORY_EXPORT_COLUMNS);
+  const columnsId = useId();
+  const hasColumns = columns.length > 0;
+  const allColumns = columns.length === HISTORY_EXPORT_COLUMNS.length;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const request = useRef<AbortController | null>(null);
@@ -39,13 +45,13 @@ export function HistoryExportDialog({ token, tenantSlug, locationSlug, formats, 
   useEffect(() => () => request.current?.abort(), []);
 
   async function download() {
-    if (request.current || disabled || !format || !range) return;
+    if (request.current || disabled || !format || !range || !hasColumns) return;
     const controller = new AbortController();
     request.current = controller;
     setError("");
     setBusy(true);
     try {
-      const response = await exportHistory(token, tenantSlug, locationSlug, range, format, controller.signal);
+      const response = await exportHistory(token, tenantSlug, locationSlug, range, format, controller.signal, columns);
       if (!response.ok) throw new Error("Unable to export history. Try again.");
       const blob = await response.blob();
       if (controller.signal.aborted) return;
@@ -80,6 +86,7 @@ export function HistoryExportDialog({ token, tenantSlug, locationSlug, formats, 
         onClick={event => {
           event.currentTarget.focus();
           setError("");
+          setColumns(HISTORY_EXPORT_COLUMNS);
           setOpen(true);
         }}
       >
@@ -93,10 +100,11 @@ export function HistoryExportDialog({ token, tenantSlug, locationSlug, formats, 
         headingEyebrow="QUEUE REPORTS"
         title="Export history"
         description="Download completed queue activity for the selected period at this location."
+        className="history-export-dialog"
         footer={
           <>
             <OperationButton variant="outline" disabled={busy} onClick={close}>Cancel</OperationButton>
-            <OperationButton disabled={busy || disabled || !format || !range} loading={busy} onClick={() => void download()}>
+            <OperationButton disabled={busy || disabled || !format || !range || !hasColumns} loading={busy} onClick={() => void download()}>
               Download
             </OperationButton>
           </>
@@ -117,6 +125,39 @@ export function HistoryExportDialog({ token, tenantSlug, locationSlug, formats, 
             disabled={busy}
             onChange={value => setChosenRange(ranges.find(item => item === value) ?? null)}
           />
+          <FieldSet className="history-export-columns" disabled={busy}>
+            <FieldLegend variant="label">Columns to export</FieldLegend>
+            <Field orientation="horizontal">
+              <Checkbox
+                id={columnsId}
+                className="history-export-select-all"
+                checked={allColumns}
+                indeterminate={hasColumns && !allColumns}
+                disabled={busy}
+                onCheckedChange={() => setColumns(allColumns ? [] : HISTORY_EXPORT_COLUMNS)}
+              />
+              <FieldLabel htmlFor={columnsId}>Select all</FieldLabel>
+            </Field>
+            <FieldGroup className="history-export-column-options">
+              {HISTORY_EXPORT_COLUMNS.map(column => {
+                const id = `${columnsId}-${column}`;
+                return (
+                  <Field key={column} orientation="horizontal">
+                    <Checkbox
+                      id={id}
+                      checked={columns.includes(column)}
+                      disabled={busy}
+                      onCheckedChange={checked => setColumns(current => checked
+                        ? HISTORY_EXPORT_COLUMNS.filter(key => key === column || current.includes(key))
+                        : current.filter(key => key !== column))}
+                    />
+                    <FieldLabel htmlFor={id}>{HISTORY_EXPORT_COLUMN_LABELS[column]}</FieldLabel>
+                  </Field>
+                );
+              })}
+            </FieldGroup>
+            {!hasColumns ? <p role="status" className="ops-muted">Select at least one column to download.</p> : null}
+          </FieldSet>
           {error ? <p role="alert">{error}</p> : null}
         </div>
       </TaskDialog>

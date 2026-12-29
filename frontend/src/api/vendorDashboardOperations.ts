@@ -3,6 +3,7 @@ import type {
   CheckoutSyncResponse,
   CustomerProfileUpdateRequest,
   CustomerProfileUpdateResponse,
+  QueueHistoryTicket,
   SavePublicBoardThemeRequest,
   StoreLocationWithHours,
   StoreHourSummary,
@@ -13,10 +14,21 @@ import type {
 } from "@shared";
 import { apiRequest, apiUpload } from "./client";
 
-type VendorDashboardHistoryResponse = {
+export type VendorHistoryTicket = QueueHistoryTicket & {
+  joinedAt?: string | null;
+  serviceStartedAt?: string | null;
+  servedAt?: string | null;
+  queueWaitSeconds?: number | null;
+  serviceDurationSeconds?: number | null;
+  assignedStaffNames?: string[];
+  startedByName?: string | null;
+  completedByName?: string | null;
+};
+
+export type VendorDashboardHistoryResponse = {
   historyDays?: number;
   historyLabel?: string;
-  tickets: import("@shared").QueueHistoryTicket[];
+  tickets: VendorHistoryTicket[];
 };
 
 export function startMfaEnrollment(token: string, currentCode?: string) {
