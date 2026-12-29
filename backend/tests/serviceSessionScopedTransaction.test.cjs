@@ -33,6 +33,7 @@ test('explicit service sessions under scoped PostgreSQL transaction', {skip:!dat
     const r=(await client.query('SELECT * FROM tickets WHERE id=$1',[id])).rows[0];
     return r && {_id:String(r.id),tenantId:String(r.tenant_id),locationId:String(r.location_id),
       status:r.status,joinChannel:r.join_channel,customerConfirmedAt:r.customer_confirmed_at,
+      queueExecutionType:r.queue_execution_type,
       serviceStartedAt:r.service_started_at,serviceEndedAt:r.service_ended_at,serviceOutcome:r.service_outcome,
       calledAt:r.called_at,serviceCounterId:r.service_counter_id==null?null:String(r.service_counter_id),
       userId:r.user_id && String(r.user_id),customerEmail:r.customer_email,customerPhone:r.customer_phone,
@@ -979,6 +980,52 @@ test('explicit service sessions under scoped PostgreSQL transaction', {skip:!dat
       await assert.rejects(transact((_client,capability)=>capability.executeCommand({command:'cancelReservation',payload:{reservationId:binding},operationKey:`booking:1:reservation:${binding}:expiry:cancel`})),{statusCode:403});
       await assert.rejects(transact((_client,capability)=>capability.executeCommand({command:'cancelReservation',payload:{reservationId:binding},operationKey:`ticket:1:reservation:${binding}:customer-cancel`})),{statusCode:403});
       assert.equal((await pool.query('SELECT state FROM resource_ledger_reservations')).rows[0].state,'protected'); assert.equal(await count('resource_ledger_commands'),1);
+    });
+    await t.test('timing-off confirmed self-service guests must explicitly start and complete', async () => {
+      for (const channel of ['online','qr']) {
+        await reset(4,false);
+        await ticket('1',{plan:false,channel});
+        await pool.query('UPDATE store_locations SET service_timing_enabled=FALSE WHERE id=10');
+        await assert.rejects(legacy('served'),{statusCode:409});
+        assert.ok((await confirm()).ticket.customerConfirmedAt);
+        await assert.rejects(legacy('served'),{statusCode:409,message:'Start service before serving this customer.'});
+        assert.equal((await readTicket('1')).serviceStartedAt,null);
+        const {ticket:started}=await record('1','start');
+        assert.equal(started.status,'called');
+        assert.ok(started.serviceStartedAt);
+        assert.equal(started.serviceEndedAt,null);
+        await assert.rejects(legacy('served'),{statusCode:409});
+        const {ticket:served}=await record('1','complete');
+        assert.equal(served.status,'served');
+        assert.equal(served.serviceOutcome,'completed');
+        assert.ok(served.serviceEndedAt >= started.serviceStartedAt);
+        assert.equal((await pool.query('SELECT service_timing_enabled FROM store_locations WHERE id=10')).rows[0].service_timing_enabled,false);
+      }
+      for (const {channel,userId} of [{channel:'vendor',userId:null},{channel:'online',userId:'2'}]) {
+        await reset(4,false);
+        await ticket('1',{plan:false,channel});
+        await pool.query('UPDATE store_locations SET service_timing_enabled=FALSE WHERE id=10');
+        await pool.query('UPDATE tickets SET customer_confirmed_at=clock_timestamp(),user_id=$1 WHERE id=1',[userId]);
+        await assert.rejects(record('1','start'),{statusCode:409});
+        assert.equal((await legacy('served')).ticket.status,'served');
+        assert.equal((await readTicket('1')).serviceStartedAt,null);
+      }
+    });
+    await t.test('admitted guest queue type preserves service timing across branch changes', async () => {
+      await reset(4,false);
+      await ticket('1',{plan:false,channel:'qr'});
+      await pool.query("UPDATE store_locations SET service_timing_enabled=FALSE,queue_type='workflow' WHERE id=10");
+      await pool.query("UPDATE tickets SET customer_confirmed_at=clock_timestamp(),queue_execution_type='simple' WHERE id=1");
+      await assert.rejects(legacy('served'),{statusCode:409,message:'Start service before serving this customer.'});
+      assert.ok((await record('1','start')).ticket.serviceStartedAt);
+      assert.equal((await record('1','complete')).ticket.serviceOutcome,'completed');
+
+      await reset(4,false);
+      await ticket('1',{plan:false,channel:'online'});
+      await pool.query("UPDATE store_locations SET service_timing_enabled=FALSE,queue_type='simple' WHERE id=10");
+      await pool.query("UPDATE tickets SET customer_confirmed_at=clock_timestamp(),queue_execution_type='resource' WHERE id=1");
+      await assert.rejects(record('1','start'),{statusCode:409});
+      assert.equal((await legacy('served')).ticket.status,'served');
     });
     await t.test('overnight legacy call blocks its counter and confirmation and Serve retain original ticket day',async () => {
       await reset(4,false); await ticket('1'); await ticket('2');

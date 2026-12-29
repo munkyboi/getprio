@@ -2,9 +2,9 @@ const test=require('node:test'),assert=require('node:assert/strict');
 const {loadModuleWithMocks}=require('./helpers/loadModuleWithMocks.cjs');
 const at=new Date('2026-10-17T12:00:00Z'),scope={tenantId:'1',locationId:'10',actorUserId:'1'},context={tenant:{_id:'1'},location:{_id:'10'},actorUserId:'1'},actor={roles:[],tenantMemberships:[{tenantId:'1',role:'owner',isActive:true}]};
 function fixture(){
- const state={current:new Map(),next:new Map(),versions:new Map(),plans:new Map(),queries:[],peeks:[],currentReads:[],liveAllocations:new Set(),waiting:new Map(),active:true,open:true,authorized:true};
+ const state={current:new Map(),next:new Map(),versions:new Map(),plans:new Map(),queries:[],peeks:[],currentReads:[],liveAllocations:new Set(),waiting:new Map(),active:true,open:true,authorized:true,timingEnabled:true,queueType:"simple"};
  const client={query:async(sql,args=[])=>{state.queries.push(sql);
-  if(sql.includes('SELECT l.*'))return {rows:[{id:'10',is_active:state.active,tenant_active:true,queue_lifecycle_mode:'enforced',service_timing_enabled:true,timezone:'Asia/Manila'}]};
+  if(sql.includes('SELECT l.*'))return {rows:[{id:'10',is_active:state.active,tenant_active:true,queue_lifecycle_mode:'enforced',service_timing_enabled:state.timingEnabled,queue_type:state.queueType,timezone:'Asia/Manila'}]};
   if(sql.includes('FOR SHARE OF l,t'))return {rows:[{id:'10'}]};
   if(sql.includes('FROM service_counters'))return {rows:['one','two'].includes(args[2])?[{id:args[2]==='one'?'1':'2',slug:args[2],name:args[2],is_active:true}]:[]};
   if(sql.includes('clock_timestamp()'))return {rows:[{at}]};
@@ -121,4 +121,48 @@ test('Next eligible excludes tagged hours-blocked/unknown while legacy keeps pri
  const result=await f.read('one');assert.equal(result.next.planId,'plan-43');assert.equal(result.actions.callNext.enabled,false);assert.equal(result.actions.callNext.blockReason.code,'SERVICE_DURATION_EXCEEDS_STORE_HOURS');assert.equal(result.actions.callNextEligible.command.planId,'plan-43');assert.equal(result.fifoNext.serviceHoursEligibility.status,'does_not_fit');
  f.state.waiting.set('1',[...waiting.slice(0,2),{...ticket('44'),status:'waiting'}]);
  const legacy=await f.read('one');assert.equal(legacy.next.ticketId,'44');assert.equal(legacy.next.serviceHoursEligibility.status,'not_enforced');
+});
+
+test('timing-off Simple Queue advertises start and then completion only for confirmed guests', async () => {
+ const f=fixture();
+ f.state.timingEnabled=false;
+ const confirmedAt='2026-10-17T11:57:00Z';
+ for(const joinChannel of ['online','qr']){
+  const guest={...ticket('27'),joinChannel,userId:null,customerConfirmedAt:confirmedAt};
+  f.state.current.set('1',guest);
+  let result=await f.read('one');
+  assert.equal(result.current.requiresGuestServiceStart,true);
+  assert.equal(result.actions.start.command.action,'start');
+  assert.equal(result.actions.complete.enabled,false);
+  f.state.current.set('1',{...guest,serviceStartedAt:'2026-10-17T11:58:00Z'});
+  result=await f.read('one');
+  assert.equal(result.actions.start.enabled,false);
+  assert.equal(result.actions.complete.command.action,'complete');
+ }
+ const guest={...ticket('27'),joinChannel:'online',userId:null,customerConfirmedAt:confirmedAt};
+ for(const ordinary of [{...guest,userId:'42'},{...guest,joinChannel:'vendor'},{...guest,servicePriorityBand:'checked_in_booking'},{...guest,developerProjectId:'app'}]){
+  f.state.current.set('1',ordinary);
+  const result=await f.read('one');
+  assert.equal(result.current.requiresGuestServiceStart,false);
+  assert.equal(result.actions.start.command.action,'serve');
+ }
+ f.state.current.set('1',guest);
+ for(const queueType of ['resource','workflow']){
+  f.state.queueType=queueType;
+  const result=await f.read('one');
+  assert.equal(result.current.requiresGuestServiceStart,false);
+  assert.equal(result.actions.start.command.action,'serve');
+ }
+});
+
+test('legacy counter options use the admitted ticket type across configuration changes', async () => {
+ const f=fixture();
+ f.state.timingEnabled=false;
+ const guest={...ticket('27'),joinChannel:'online',userId:null,customerConfirmedAt:'2026-10-17T11:57:00Z'};
+ f.state.queueType='workflow';
+ f.state.current.set('1',{...guest,queueExecutionType:'simple'});
+ assert.equal((await f.read('one')).actions.start.command.action,'start');
+ f.state.queueType='simple';
+ f.state.current.set('1',{...guest,queueExecutionType:'resource'});
+ assert.equal((await f.read('one')).actions.start.command.action,'serve');
 });
