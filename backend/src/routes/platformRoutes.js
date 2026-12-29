@@ -1422,7 +1422,11 @@ router.patch(
   requireReleaseControl("planPolicyMutations"),
   requireIdempotency("platform.plan.annual_discount.publish"),
   asyncHandler(async (req, res) => {
-    const { discountBasisPoints, expectedPolicyRevision, previewRevision, reason } = req.body;
+    const { discountBasisPoints, expectedPolicyRevision, previewRevision } = req.body || {};
+    const reason = String(req.body?.reason || "").trim().replace(/\s+/g, " ");
+    if (reason.length < 8 || reason.length > 500) {
+      return res.status(400).json({ message: "Enter an audit reason between 8 and 500 characters." });
+    }
     const action = "plan.annual_discount.publish";
     const target = req.params.planSlug;
     const payload = { discountBasisPoints, expectedPolicyRevision };

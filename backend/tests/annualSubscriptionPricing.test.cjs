@@ -95,7 +95,11 @@ test("Platform pricing preview and publish enforce the plan permission, rollout 
     user: { _id: "9", roles: [role] }, get: () => "test-token",
   });
   let result;
-  const response = { json: (body) => { result = body; } };
+  let status;
+  const response = {
+    status: (code) => { status = code; return response; },
+    json: (body) => { result = body; }
+  };
   for (const role of ["vendor_admin", "platform_release_observer"]) {
     const request = requestFor(role);
     await assert.rejects(preview(request, response), { statusCode: 403 });
@@ -103,6 +107,9 @@ test("Platform pricing preview and publish enforce the plan permission, rollout 
   }
   assert.deepEqual(calls.map(([name]) => name), ["releaseControl", "releaseControl"]);
   const admin = requestFor("platform_admin");
+  await publish({ ...admin, body: undefined }, response);
+  assert.equal(status, 400);
+  assert.deepEqual(calls.map(([name]) => name), ["releaseControl", "releaseControl"]);
   await preview(admin, response);
   assert.equal(result.preview.annualPricing.after.annualAmountCents, 524_908);
   assert.equal(result.confirmation.token, "test-token");
