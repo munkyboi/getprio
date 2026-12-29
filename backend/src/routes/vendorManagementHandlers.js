@@ -126,8 +126,26 @@ async function handleListHistory({ req, res, getAuthorizedTenant, assertTenantPe
   const location = await getLocationForTenant(tenant, req.query.location);
   const limit = Math.min(Number(req.query.limit || 20), 50);
   const entitlements = await billingService.getTenantEntitlements(tenant._id);
-  const tickets = await ticketRepository.listHistoryTickets(tenant._id, { limit, historyDays: entitlements.historyDays, locationId: location?._id });
-  res.json({ historyDays: entitlements.historyDays, historyLabel: entitlements.historyLabel, tickets: tickets.map((ticket) => ({ id: String(ticket._id), lookupCode: ticket.lookupCode, ticketNumber: ticket.ticketNumber, customerName: ticket.customerName, status: ticket.status, updatedAt: ticket.updatedAt, rejoinDeadlineAt: ticket.rejoinDeadlineAt || null, servicePriorityBand: ticket.servicePriorityBand || "normal" })) });
+  const tickets = await ticketRepository.listVendorHistoryTickets(tenant._id, { limit, historyDays: entitlements.historyDays, locationId: location?._id });
+  res.json({ historyDays: entitlements.historyDays, historyLabel: entitlements.historyLabel, tickets: tickets.map(ticket => ({
+    id: String(ticket._id),
+    lookupCode: ticket.lookupCode,
+    ticketNumber: ticket.ticketNumber,
+    customerName: ticket.customerName,
+    status: ticket.status,
+    createdAt: ticket.createdAt,
+    updatedAt: ticket.updatedAt,
+    rejoinDeadlineAt: ticket.rejoinDeadlineAt || null,
+    servicePriorityBand: ticket.servicePriorityBand || "normal",
+    joinedAt: ticket.joinedAt,
+    serviceStartedAt: ticket.serviceStartedAt,
+    servedAt: ticket.servedAt,
+    queueWaitSeconds: ticket.queueWaitSeconds,
+    serviceDurationSeconds: ticket.serviceDurationSeconds,
+    assignedStaffNames: ticket.assignedStaffNames,
+    startedByName: ticket.startedByName,
+    completedByName: ticket.completedByName
+  })) });
 }
 
 async function handleListClients({ req, res, getAuthorizedTenant, assertTenantPermission, getLocationForTenant, billingService, ticketRepository }) {

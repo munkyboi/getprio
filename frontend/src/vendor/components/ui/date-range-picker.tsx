@@ -28,11 +28,13 @@ export function DateRangePicker({
   value,
   onChange,
   disabled = false,
+  dateLabel = "Booking date",
   className,
 }: {
   value: DateRange;
   onChange: (value: DateRange) => void;
   disabled?: boolean;
+  dateLabel?: string;
   className?: string;
 }) {
   const [open, setOpen] = useState(false);
@@ -58,13 +60,13 @@ export function DateRangePicker({
       <PopoverTrigger
         render={<Button type="button" variant="outline" disabled={disabled} />}
         className={cn("date-range-trigger", className)}
-        aria-label="Filter by booking date range"
+        aria-label={`Filter by ${dateLabel.toLowerCase()} range`}
       >
         <IconCalendar aria-hidden="true" data-icon="inline-start" />
         <span>{rangeLabel(value)}</span>
       </PopoverTrigger>
       <PopoverContent align="end" className="date-range-popover">
-        <PopoverTitle className="vendor-visually-hidden">Booking date</PopoverTitle>
+        <PopoverTitle className="vendor-visually-hidden">{dateLabel}</PopoverTitle>
         <Calendar
           mode="range"
           required={false}

@@ -1,0 +1,14 @@
+{
+  "ticket": "Ticket",
+  "customer": "Customer",
+  "status": "Status",
+  "updated": "Updated",
+  "joined": "Joined",
+  "serviceStarted": "Service started",
+  "served": "Served",
+  "queueWait": "Total wait",
+  "serviceDuration": "Service duration",
+  "assignedStaff": "Assigned staff",
+  "startedBy": "Started by",
+  "completedBy": "Completed by"
+}

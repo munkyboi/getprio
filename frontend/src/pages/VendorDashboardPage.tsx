@@ -2,6 +2,10 @@ import { BookingTableToolbar, defaultColumns, columnLabels, type BookingColumn }
 import { defaultBookingTableFilters, readBookingTableFilters, writeBookingTableFilters, type BookingTableFilters } from "../vendor/booking/bookingTableFilters";
 import "../vendor/historyClientsLayout.css";
 import { VendorRecordsTable } from "../vendor/VendorRecordsTable";
+import {
+  CLIENT_FILTER_STATUSES, HISTORY_FILTER_STATUSES, clientVisitRangePredicate, getHistoryPeriodOptions,
+  historyActivityPeriodPredicate, recordStatusLabel, type HistoryPeriod, type RecordsDateRange
+} from "../vendor/vendorRecordsFilters";
 import { HistoryExportDialog } from "../vendor/HistoryExportDialog";
 import { bookingActionAvailability } from "../vendor/booking/bookingActionAvailability";
 import {WorkflowQueuePanel} from "../vendor/WorkflowQueuePanel";
@@ -154,7 +158,6 @@ import { GuestPaymentProofForm } from "../vendor/booking/GuestPaymentProofForm";
 import type {
   BillingOverviewResponse,
   CreateWalkInTicketRequest,
-  QueueHistoryTicket,
   QueueCurrentTicket,
   QueueListTicket,
   PublicBoardThemeSettings,
@@ -167,6 +170,7 @@ import type {
   AddVendorStaffRequest,
   SubscriptionPlanSlug,
   TicketMutationResponse,
+  TicketStatus,
   UpdateTenantSettingsRequest,
   SaveVendorAvailabilityBlockRequest,
   SaveVendorAvailabilityExceptionRequest,
@@ -1550,11 +1554,34 @@ type DashboardActionResponse = Partial<TicketMutationResponse> & {
   message?: string;
   snapshot?: QueueSnapshot;
 };
-type VendorHistoryResponse = {
-  historyDays?: number;
-  historyLabel?: string;
-  tickets: QueueHistoryTicket[];
-};
+const historyValueMissing = "Not recorded";
+
+function recordStatusBadge(status: TicketStatus) {
+  if (status === "served") return "success";
+  if (status === "cancelled" || status === "expired" || status === "unserved") return "destructive";
+  if (status === "skipped" || status === "pending_carry_over") return "warning";
+  return "secondary";
+}
+
+function formatHistoryElapsed(seconds?: number | null): string {
+  if (typeof seconds !== "number" || !Number.isSafeInteger(seconds) || seconds < 0) return historyValueMissing;
+  const hours = Math.floor(seconds / 3600);
+  const minutes = Math.floor((seconds % 3600) / 60);
+  return [hours && `${hours}h`, minutes && `${minutes}m`, `${seconds % 60}s`].filter(Boolean).join(" ");
+}
+
+function HistoryRecordDetails({ values }: { values: ReadonlyArray<readonly [string, string]> }) {
+  return (
+    <dl className="history-record-details">
+      {values.map(([label, value]) => (
+        <div key={label}>
+          <dt>{label}</dt>
+          <dd>{value || historyValueMissing}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
 
 const navItems = [
   { section: "overview", label: "Dashboard", icon: IconChartBar },
@@ -2327,7 +2354,7 @@ function VendorDashboardContent() {
     setWalkInForm((current) => ({ ...current, serviceId: "" }));
   }, [selectedTenantSlug, selectedLocationSlug]);
   const [billing, setBilling] = useState<BillingOverviewResponse | null>(null);
-  const [history, setHistory] = useState<VendorHistoryResponse | null>(null);
+  const [history, setHistory] = useState<vendorDashboardOperations.VendorDashboardHistoryResponse | null>(null);
   const [clients, setClients] = useState<VendorClientsResponse | null>(null);
   const [vendorBookings, setVendorBookings] = useState<VendorBookingSummary[]>([]);
   const [manualBookingOpen, setManualBookingOpen] = useState(false);
@@ -2433,9 +2460,13 @@ function VendorDashboardContent() {
   const [clientsSearch, setClientsSearch] = useState("");
   const [clientsSort, setClientsSort] = useState<ClientSort>("latestVisitDesc");
   const [clientsPage, setClientsPage] = useState(1);
+  const [clientsDates, setClientsDates] = useState<RecordsDateRange>([null, null]);
+  const [clientsStatuses, setClientsStatuses] = useState<TicketStatus[]>([]);
   const [historySearch, setHistorySearch] = useState("");
   const [historySort, setHistorySort] = useState<HistorySort>("updatedDesc");
   const [historyPage, setHistoryPage] = useState(1);
+  const [historyPeriod, setHistoryPeriod] = useState<HistoryPeriod>("all");
+  const [historyStatuses, setHistoryStatuses] = useState<TicketStatus[]>([]);
   const initialBookingListRoute = useRef(readBookingListRoute(location.search)).current;
   const [bookingTableFilters, setBookingTableFilters] = useState(() => {
     const value = readBookingTableFilters(location.search);
@@ -3568,7 +3599,10 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
   };
   const periodTicketMetric = getPeriodTicketMetric(periodUsageQuery.data?.usage, periodUsageQuery.isError);
   const ticketUsage = getServedToday(snapshot, selectedTenantSlug, selectedLocationSlug, Boolean(dashboardBootstrapQuery.error));
-  const historyTickets = useMemo(() => history?.tickets || snapshot?.history || [], [history, snapshot]);
+  const historyTickets = useMemo<vendorDashboardOperations.VendorHistoryTicket[]>(
+    () => history?.tickets || snapshot?.history || [],
+    [history, snapshot]
+  );
   const recordedIntervals = useMemo(() => servedTicketIntervals(snapshot?.history || [], RECORDED_INTERVAL_TICKET_LIMIT), [snapshot?.history]);
   const averageRecordedInterval = averageIntervalMinutes(recordedIntervals);
   const intervalMaximum = Math.max(...recordedIntervals.map(bar=>bar.minutes),averageRecordedInterval,1);
@@ -3587,7 +3621,9 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
   );
   const filteredClients = useMemo(() => {
     const query = clientsSearch.trim().toLowerCase();
+    const matchesVisitDate = clientVisitRangePredicate(clientsDates);
     const items = [...(clients?.clients || [])].filter((client) => {
+      if (!matchesVisitDate(client.latestVisitAt) || (clientsStatuses.length && !clientsStatuses.includes(client.latestStatus))) return false;
       if (!query) {
         return true;
       }
@@ -3622,7 +3658,7 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
     });
 
     return items;
-  }, [clients, clientsSearch, clientsSort]);
+  }, [clients, clientsDates, clientsSearch, clientsSort, clientsStatuses]);
   const clientsTotalPages = Math.max(1, Math.ceil(filteredClients.length / CLIENTS_PAGE_SIZE));
   const clientsVisiblePage = boundedPage(clientsPage, clientsTotalPages);
   const paginatedClients = useMemo(() => {
@@ -3630,14 +3666,20 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
     return filteredClients.slice(start, start + CLIENTS_PAGE_SIZE);
   }, [clientsVisiblePage, filteredClients]);
 
+  const historyPeriodOptions = getHistoryPeriodOptions(history?.historyDays ?? effectiveEntitlements?.historyDays);
+  const visibleHistoryPeriod = historyPeriodOptions.some(option => option.value === historyPeriod) ? historyPeriod : "all";
+  const historyTimezone = selectedLocation?.timezone || platformDefaultTimezone;
   const filteredHistoryTickets = useMemo(() => {
     const query = historySearch.trim().toLowerCase();
+    const matchesPeriod = historyActivityPeriodPredicate(visibleHistoryPeriod, historyTimezone);
     const items = [...historyTickets].filter((ticket) => {
+      if (!matchesPeriod(ticket.updatedAt) || (historyStatuses.length && !historyStatuses.includes(ticket.status))) return false;
       if (!query) {
         return true;
       }
 
-      return [ticket.ticketNumber, ticket.customerName, ticket.status, ticket.lookupCode]
+      return [ticket.ticketNumber, ticket.customerName, ticket.status, ticket.lookupCode,
+        ticket.startedByName, ticket.completedByName, ...(ticket.assignedStaffNames || [])]
         .filter(Boolean)
         .some((value) => String(value).toLowerCase().includes(query));
     });
@@ -3661,7 +3703,7 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
     });
 
     return items;
-  }, [historySearch, historySort, historyTickets]);
+  }, [historySearch, historySort, historyStatuses, historyTickets, historyTimezone, visibleHistoryPeriod]);
   const historyTotalPages = Math.max(1, Math.ceil(filteredHistoryTickets.length / HISTORY_PAGE_SIZE));
   const historyVisiblePage = boundedPage(historyPage, historyTotalPages);
   const paginatedHistoryTickets = useMemo(() => {
@@ -3714,11 +3756,11 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
 
   useEffect(() => {
     setClientsPage(1);
-  }, [clientsSearch, clientsSort, clients]);
+  }, [clientsDates, clientsSearch, clientsSort, clientsStatuses, clients]);
 
   useEffect(() => {
     setHistoryPage(1);
-  }, [historySearch, historySort, history]);
+  }, [historySearch, historySort, historyStatuses, history, visibleHistoryPeriod]);
 
   const bookingFiltersMounted = useRef(false);
   useEffect(() => {
@@ -8327,16 +8369,17 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
         onRetry={() => void clientsQuery.refetch()}
       /></OperationScope>;
     }
+    const filtersActive = Boolean(clientsSearch.trim() || clientsDates[0] || clientsDates[1] || clientsStatuses.length);
     return (
       <OperationScope busy={Boolean(busyAction)}>
-        <OperationPanel>
-          <div className="ops-stack history-clients-layout">
-            <div className="ops-row ops-between history-clients-heading">
+        <section className="request-data-table booking-request-data-table history-clients-layout" aria-label="Customer history">
+            <div className="ops-list-heading request-card-heading">
               <div>
+                <p className="vendor-eyebrow">{selectedLocation?.name || "Selected location"}</p>
                 <h2 className="ops-heading">Customer history</h2>
-                <p className="ops-muted">Search and sort cover the records loaded within this history window.</p>
+                <p className="ops-muted">Filters use each client’s latest visit and ticket status within the loaded records.</p>
               </div>
-              <QueueBadge variant="outline">{clients?.historyLabel || "History window"}</QueueBadge>
+              <div className="request-card-actions"><QueueBadge variant="outline">{clients?.historyLabel || "History window"}</QueueBadge></div>
             </div>
             <VendorRecordsTable
               key="clients"
@@ -8345,6 +8388,15 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
               search={clientsSearch}
               placeholder="Name, contact, ticket or status"
               onSearch={setClientsSearch}
+              statuses={clientsStatuses}
+              statusOptions={CLIENT_FILTER_STATUSES}
+              onStatuses={setClientsStatuses}
+              timeFilter={{ kind: "dates", value: clientsDates, onChange: setClientsDates }}
+              onClearFilters={() => {
+                setClientsSearch("");
+                setClientsDates([null, null]);
+                setClientsStatuses([]);
+              }}
               sort={clientsSort}
               sortOptions={[
                 { value: "latestVisitDesc", label: "Latest visit newest" },
@@ -8357,7 +8409,7 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
               onSort={setClientsSort}
               columns={[
                 { label: "ID", cell: client => client.id },
-                { label: "Customer", required: true, cell: client => <strong>{client.customerName}</strong> },
+                { label: "Customer", required: true, sort: { ascending: "nameAsc", descending: "nameDesc" }, cell: client => <strong>{client.customerName}</strong> },
                 {
                   label: "Contact",
                   cell: client => client.customerEmail || client.customerPhone ? (
@@ -8367,9 +8419,12 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
                     </div>
                   ) : "—",
                 },
-                { label: "Visits", cell: client => client.visitCount },
-                { label: "Latest ticket", cell: client => client.latestTicketNumber },
-                { label: "Latest visit", cell: client => formatDateTime(client.latestVisitAt) },
+                { label: "Visits", sort: { ascending: "visitsAsc", descending: "visitsDesc" }, cell: client => client.visitCount },
+                { label: "Latest ticket", cell: client => <div className="records-contact">
+                  <span>{client.latestTicketNumber}</span>
+                  <QueueBadge variant={recordStatusBadge(client.latestStatus)}>{recordStatusLabel(client.latestStatus)}</QueueBadge>
+                </div> },
+                { label: "Latest visit", sort: { ascending: "latestVisitAsc", descending: "latestVisitDesc" }, cell: client => formatDateTime(client.latestVisitAt) },
               ]}
               rows={paginatedClients}
               count={filteredClients.length}
@@ -8377,11 +8432,10 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
               pageSize={CLIENTS_PAGE_SIZE}
               totalPages={clientsTotalPages}
               onPage={setClientsPage}
-              emptyTitle={clientsSearch.trim() ? "No matching clients." : "No client history yet."}
-              emptyText={clientsSearch.trim() ? "Try a different search term." : "Client records appear after tickets are created."}
+              emptyTitle={filtersActive ? "No matching clients." : "No client history yet."}
+              emptyText={filtersActive ? "Try a different search or filter." : "Client records appear after tickets are created."}
             />
-          </div>
-        </OperationPanel>
+        </section>
       </OperationScope>
     );
   }
@@ -8399,16 +8453,18 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
     if (effectiveEntitlements?.pdfExport) formats.push("pdf");
     const ranges = getAllowedHistoryExportRanges(effectiveEntitlements);
 
+    const filtersActive = Boolean(historySearch.trim() || visibleHistoryPeriod !== "all" || historyStatuses.length);
+
     return (
       <OperationScope busy={Boolean(busyAction)}>
-        <OperationPanel>
-          <div className="ops-stack history-clients-layout">
-            <div className="ops-row ops-between history-clients-heading">
+        <section className="request-data-table booking-request-data-table history-clients-layout" aria-label="Queue history">
+            <div className="ops-list-heading request-card-heading">
               <div>
+                <p className="vendor-eyebrow">{selectedLocation?.name || "Selected location"}</p>
                 <h2 className="ops-heading">Completed queue activity</h2>
-                <p className="ops-muted">Search covers up to 50 loaded records. Export periods are separate from this list.</p>
+                <p className="ops-muted">Search and filters cover up to 50 loaded records. History periods use the record’s updated date.</p>
               </div>
-              <div className="ops-row">
+              <div className="request-card-actions">
                 <QueueBadge variant="outline">{history?.historyLabel || "Recent history"}</QueueBadge>
                 {canExportHistory && formats.length > 0 && ranges.length > 0 && token && selectedLocationSlug ? (
                   <HistoryExportDialog
@@ -8428,8 +8484,17 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
               name="History"
               noun="record"
               search={historySearch}
-              placeholder="Ticket, customer, status or lookup code"
+              placeholder="Ticket, customer, staff, status or lookup code"
               onSearch={setHistorySearch}
+              statuses={historyStatuses}
+              statusOptions={HISTORY_FILTER_STATUSES}
+              onStatuses={setHistoryStatuses}
+              timeFilter={{ kind: "period", value: visibleHistoryPeriod, options: historyPeriodOptions, onChange: setHistoryPeriod }}
+              onClearFilters={() => {
+                setHistorySearch("");
+                setHistoryStatuses([]);
+                setHistoryPeriod("all");
+              }}
               sort={historySort}
               sortOptions={[
                 { value: "updatedDesc", label: "Updated newest" },
@@ -8442,10 +8507,24 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
               onSort={setHistorySort}
               columns={[
                 { label: "ID", cell: ticket => ticket.id },
-                { label: "Ticket", required: true, cell: ticket => <strong>{ticket.ticketNumber}</strong> },
-                { label: "Customer", cell: ticket => ticket.customerName },
-                { label: "Status", cell: ticket => <QueueBadge variant="outline">{ticket.status}</QueueBadge> },
-                { label: "Updated", cell: ticket => formatDateTime(ticket.updatedAt) },
+                { label: "Ticket", required: true, sort: { ascending: "ticketAsc", descending: "ticketDesc" }, cell: ticket => <strong>{ticket.ticketNumber}</strong> },
+                { label: "Customer", sort: { ascending: "customerAsc", descending: "customerDesc" }, cell: ticket => <strong>{ticket.customerName}</strong> },
+                { label: "Status", cell: ticket => <QueueBadge variant={recordStatusBadge(ticket.status)}>{recordStatusLabel(ticket.status)}</QueueBadge> },
+                { label: "Updated", sort: { ascending: "updatedAsc", descending: "updatedDesc" }, cell: ticket => formatDateTime(ticket.updatedAt) },
+                { label: "Service timestamps", cell: ticket => <HistoryRecordDetails values={[
+                  ["Joined", formatDateTime(ticket.joinedAt)],
+                  ["Service started", formatDateTime(ticket.serviceStartedAt)],
+                  ["Served", formatDateTime(ticket.servedAt)]
+                ]} /> },
+                { label: "Timing", cell: ticket => <HistoryRecordDetails values={[
+                  ["Total wait", formatHistoryElapsed(ticket.queueWaitSeconds)],
+                  ["Service duration", formatHistoryElapsed(ticket.serviceDurationSeconds)]
+                ]} /> },
+                { label: "Staff", cell: ticket => <HistoryRecordDetails values={[
+                  ["Assigned staff", ticket.assignedStaffNames?.join(", ") || ""],
+                  ["Started by", ticket.startedByName || ""],
+                  ["Completed by", ticket.completedByName || ""]
+                ]} /> }
               ]}
               rows={paginatedHistoryTickets}
               count={filteredHistoryTickets.length}
@@ -8453,11 +8532,10 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
               pageSize={HISTORY_PAGE_SIZE}
               totalPages={historyTotalPages}
               onPage={setHistoryPage}
-              emptyTitle={historySearch.trim() ? "No matching history records." : "No completed queue activity yet."}
-              emptyText={historySearch.trim() ? "Try a different search term." : "Completed queue records appear here within your plan’s history window."}
+              emptyTitle={filtersActive ? "No matching history records." : "No completed queue activity yet."}
+              emptyText={filtersActive ? "Try a different search or filter." : "Completed queue records appear here within your plan’s history window."}
             />
-          </div>
-        </OperationPanel>
+        </section>
       </OperationScope>
     );
   }

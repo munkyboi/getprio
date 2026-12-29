@@ -780,7 +780,7 @@ test("Vendor History exports keep the cookie session, exact scope, abort signal 
       const target = new URL(url);
       assert.equal(target.pathname, "/api/vendor/tenant/fixture%20tenant/history/export");
       assert.deepEqual(Object.fromEntries(target.searchParams), {
-        location: "branch & station", range: item.range, format: item.format,
+        location: "branch & station", range: item.range, format: item.format, columns: "ticket,status",
       });
       assert.equal(options.method, "GET");
       assert.equal(options.credentials, "include");
@@ -788,7 +788,7 @@ test("Vendor History exports keep the cookie session, exact scope, abort signal 
       assert.equal(options.signal, signal);
       return new Response(item.output, { headers: { "Content-Type": item.contentType } });
     }, async () => {
-      const response = await exportHistory("cookie-session", "fixture tenant", "branch & station", item.range, item.format, signal);
+      const response = await exportHistory("cookie-session", "fixture tenant", "branch & station", item.range, item.format, signal, ["ticket", "status"]);
       assert.equal(response.bodyUsed, false);
       assert.equal(response.headers.get("Content-Type"), item.contentType);
       assert.equal(await response.text(), item.output);

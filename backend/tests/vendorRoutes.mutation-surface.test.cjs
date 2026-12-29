@@ -499,3 +499,88 @@ test("staff deletion delegates server-owned scope and preserves 204 and access e
     assert.equal(calls.length,3);
   } finally {server.close();}
 });
+
+test("History and both downloads preserve tenant reports permission, branch scope and export entitlements", async () => {
+  let permitted = false;
+  let csvExport = false;
+  const reads = [];
+  const fixture = {
+    _id: "9", ticketNumber: "FIX009", customerName: "Fixture customer", status: "served",
+    joinedAt: "2026-12-28T03:00:00.000Z", serviceStartedAt: "2026-12-28T03:30:00.000Z",
+    servedAt: "2026-12-28T04:00:00.000Z", updatedAt: "2026-12-28T04:00:00.000Z",
+    queueWaitSeconds: 1800, serviceDurationSeconds: 1800, completedByName: "Fixture Staff", serviceEndedByUserId: "private-id"
+  };
+  const router = requireWithMocks("../src/routes/vendorRoutes.js", {
+    "../middleware/auth": {
+      authenticate: (req, _res, next) => { req.user = { _id: "1" }; next(); },
+      maybeAuthenticate: (_req, _res, next) => next(),
+      userHasTenantAccess: () => true,
+      assertTenantPermission: (_user, tenantId, permission) => {
+        assert.equal(tenantId, "2");
+        assert.equal(permission, "tenant.reports.read");
+        if (!permitted) throw Object.assign(new Error("Reports permission required"), { statusCode: 403 });
+      }
+    },
+    "../repositories/tenants": { findTenantBySlug: async () => ({ _id: "2", slug: "demo", name: "Fixture business" }) },
+    "./vendorRouteHelpers": { ...require("../src/routes/vendorRouteHelpers"), getLocationForTenant: async (tenant, slug) => {
+      assert.equal(tenant._id, "2");
+      assert.equal(slug, "branch");
+      return { _id: "7", slug, timezone: "Asia/Manila" };
+    } },
+    "../repositories/tickets": {
+      listVendorHistoryTickets: async (...args) => { reads.push(["detail", ...args]); return [fixture]; },
+      listHistoryTickets: async (...args) => { reads.push(["legacy", ...args]); return [fixture]; }
+    },
+    "../services/billingService": {
+      getTenantEntitlements: async () => ({
+        historyDays: 30, historyLabel: "Last 30 days", csvExport, pdfExport: true,
+        allowedHistoryExportRanges: ["today", "week"]
+      })
+    }
+  });
+
+  const { server, baseUrl } = await startServer(router);
+  const getHistory = (suffix = "") => fetch(`${baseUrl}/tenant/demo/history${suffix}`);
+  try {
+    assert.equal((await getHistory("?location=branch")).status, 403);
+    const download = (format, range = "week", columns = "") =>
+      getHistory(`/export?location=branch&range=${range}&format=${format}${columns}`);
+    assert.equal((await download("pdf")).status, 403);
+    permitted = true;
+    assert.equal((await download("csv")).status, 403);
+    assert.equal((await download("pdf", "month")).status, 403);
+    assert.equal((await download("unknown")).status, 400);
+    for (const invalid of ["", "ticket,ticket", "foo", "ticket,"]) {
+      assert.equal((await download("pdf", "week", `&columns=${invalid}`)).status, 400);
+    }
+    assert.equal((await download("pdf", "week", "&columns=ticket&columns=updated")).status, 400);
+    assert.equal(reads.length, 0);
+
+    const listed = await getHistory("?location=branch&limit=75");
+    assert.equal(listed.status, 200);
+    const { historyDays, tickets: [ticket] } = await listed.json();
+    assert.equal(historyDays, 30);
+    assert.equal(ticket.queueWaitSeconds, 1800);
+    assert.equal(ticket.completedByName, "Fixture Staff");
+    assert.equal(Object.hasOwn(ticket, "serviceEndedByUserId"), false);
+    assert.deepEqual(reads[0], ["detail", "2", { limit: 50, historyDays: 30, locationId: "7" }]);
+    csvExport = true;
+    const legacy = await download("csv");
+    assert.equal(legacy.status, 200);
+    assert.equal((await legacy.text()).split("\n")[0], '"Ticket","Customer","Status","Updated"');
+    const csv = await download("csv", "week", "&columns=ticket,serviceDuration,completedBy");
+    assert.equal(csv.status, 200);
+    assert.match(csv.headers.get("content-type"), /^text\/csv/);
+    assert.equal(csv.headers.get("content-disposition"), 'attachment; filename="demo-week-history.csv"');
+    assert.equal(await csv.text(), '"Ticket","Service duration (seconds)","Completed by"\n"FIX009","1800","Fixture Staff"');
+    const pdf = await download("pdf", "week", "&columns=completedBy");
+    assert.equal(pdf.status, 200);
+    assert.equal(pdf.headers.get("content-type"), "application/pdf");
+    assert.equal(pdf.headers.get("content-disposition"), 'attachment; filename="demo-week-history.pdf"');
+    assert.equal(Buffer.from(await pdf.arrayBuffer()).subarray(0, 5).toString(), "%PDF-");
+    const exportRead = { limit: 500, historyDays: 7, dateKey: undefined, locationId: "7" };
+    assert.deepEqual(reads.slice(1), [["legacy", "2", exportRead], ["detail", "2", exportRead], ["detail", "2", exportRead]]);
+  } finally {
+    await new Promise(resolve => server.close(resolve));
+  }
+});

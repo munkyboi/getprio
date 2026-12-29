@@ -1,5 +1,6 @@
 const db = require("../config/db");
 const queueLifecycle = require("../services/queueLifecycle");
+const { historyServiceDetails } = require("../services/vendorHistoryDetails");
 
 const TICKET_COLUMNS = `
   id,
@@ -512,7 +513,43 @@ async function listPendingCarryOverTickets(tenantId, options = {}) {
   return result.rows.map(mapTicket);
 }
 
-async function listHistoryTickets(tenantId, options = {}) {
+// This projection is only used by the authorized Vendor report and export.
+const VENDOR_HISTORY_COLUMNS = `,
+  CASE
+    WHEN EXISTS (SELECT 1 FROM bookings WHERE bookings.queue_ticket_id = tickets.id)
+      OR tickets.service_priority_band = 'checked_in_booking'
+      OR EXISTS (SELECT 1 FROM ticket_service_plans plan WHERE plan.ticket_id = tickets.id
+        AND plan.tenant_id = tickets.tenant_id AND plan.location_id = tickets.location_id AND plan.source = 'booking')
+    THEN (SELECT CASE WHEN count(*) = 1 THEN max(bookings.checked_in_at) END
+      FROM bookings WHERE bookings.queue_ticket_id = tickets.id
+        AND bookings.tenant_id = tickets.tenant_id AND bookings.location_id = tickets.location_id)
+    ELSE tickets.created_at
+  END AS history_joined_at,
+  EXISTS (SELECT 1 FROM ticket_service_plans plan WHERE plan.ticket_id = tickets.id
+    AND plan.tenant_id = tickets.tenant_id AND plan.location_id = tickets.location_id
+    AND plan.workflow_mode = 'multi_station') AS history_multi_station,
+  (SELECT COALESCE(NULLIF(BTRIM(actor.display_name), ''), NULLIF(BTRIM(actor.name), ''))
+    FROM users actor WHERE actor.id = tickets.service_started_by_user_id AND actor.deletion_requested_at IS NULL) AS started_by_name,
+  (SELECT COALESCE(NULLIF(BTRIM(actor.display_name), ''), NULLIF(BTRIM(actor.name), ''))
+    FROM users actor WHERE actor.deletion_requested_at IS NULL AND actor.id = CASE
+      WHEN tickets.service_outcome = 'completed' AND tickets.service_ended_at IS NOT NULL THEN tickets.service_ended_by_user_id
+      WHEN tickets.status = 'served' AND tickets.served_at IS NOT NULL AND tickets.service_ended_at IS NULL THEN (
+        SELECT event.actor_user_id FROM queue_events event
+        WHERE event.ticket_id = tickets.id AND event.tenant_id = tickets.tenant_id AND event.location_id = tickets.location_id
+          AND event.event_type = 'ticket_served' AND event.to_status = 'served'
+          AND event.source = 'vendor' AND event.actor_role = 'vendor'
+        ORDER BY event.created_at DESC, event.id DESC LIMIT 1
+      )
+    END) AS completed_by_name,
+  ARRAY(SELECT DISTINCT COALESCE(NULLIF(BTRIM(assignee.display_name), ''), NULLIF(BTRIM(assignee.name), '')) AS name
+    FROM queue_stage_attempts attempt JOIN users assignee ON assignee.id = attempt.assigned_user_id
+    WHERE attempt.ticket_id = tickets.id AND attempt.tenant_id = tickets.tenant_id AND attempt.location_id = tickets.location_id
+      AND attempt.started_at IS NOT NULL AND attempt.ended_at IS NOT NULL AND assignee.deletion_requested_at IS NULL
+      AND (NULLIF(BTRIM(assignee.display_name), '') IS NOT NULL OR NULLIF(BTRIM(assignee.name), '') IS NOT NULL)
+    ORDER BY name) AS assigned_staff_names
+`;
+
+async function readHistoryTickets(tenantId, options, includeVendorDetails) {
   const queryClient = buildQueryClient(options.client);
   const limit = Number(options.limit || 10);
   const values = [Number(tenantId), ["served", "skipped", "cancelled", "unserved", "expired"], limit];
@@ -536,7 +573,7 @@ async function listHistoryTickets(tenantId, options = {}) {
 
   const result = await queryClient.query(
     `
-      SELECT ${TICKET_COLUMNS}
+      SELECT ${TICKET_COLUMNS}${includeVendorDetails ? VENDOR_HISTORY_COLUMNS : ""}
       FROM tickets
       WHERE tenant_id = $1 AND status = ANY($2::text[])
       ${locationFilter}
@@ -547,7 +584,17 @@ async function listHistoryTickets(tenantId, options = {}) {
     values
   );
 
-  return result.rows.map(mapTicket);
+  return result.rows.map(row => includeVendorDetails
+    ? { ...mapTicket(row), ...historyServiceDetails(row) }
+    : mapTicket(row));
+}
+
+function listHistoryTickets(tenantId, options = {}) {
+  return readHistoryTickets(tenantId, options, false);
+}
+
+function listVendorHistoryTickets(tenantId, options = {}) {
+  return readHistoryTickets(tenantId, options, true);
 }
 
 async function listSkippedTickets(tenantId, options = {}) {
@@ -1221,6 +1268,7 @@ module.exports = {
   listWaitingTickets,
   listPendingCarryOverTickets,
   listHistoryTickets,
+  listVendorHistoryTickets,
   listSkippedTickets,
   listClientTickets,
   listTicketsByUserId,
