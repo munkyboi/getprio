@@ -43,7 +43,7 @@ export function counterCurrentStart(current:QueueCounterTargetV1|null|undefined,
   const command=action?.command;
   if(!current||current.kind==='unknown'||current.state!=='called'||current.serviceStartedAt||!action?.enabled||!command||(command.kind!=='plan'&&command.kind!=='legacy')||command.body.counterSlug!==counterSlug||command.body.expectedCounterId!==counterId)return null;
   if(command.kind==='plan')return command.action==='start'&&current.kind==='plan'&&current.planId&&command.planId===current.planId?command:null;
-  return current.kind==='legacy'&&(command.action==='start'||(command.action==='serve'&&!current.requiresGuestServiceStart))
+  return current.kind==='legacy'&&(command.action==='start'||command.action==='serve')
   &&(command.ticketId||command.body.ticketId)===current.ticketId?command:null;
 }
 export function counterPlanSummary(plan:CounterCardPlan|undefined|null) {

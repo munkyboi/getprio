@@ -38,13 +38,18 @@ test('toolbar Start uses the same validated current command and locks as the Cur
  const vm=require('node:vm'),source=fs.readFileSync(path.join(__dirname,'../src/vendor/CounterQueueControls.tsx'),'utf8'),ast=ts.createSourceFile('controls.tsx',source,ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX);let callback,actionLabel;
  function visit(n){if(ts.isCallExpression(n)&&n.expression.getText(ast)==='actions.map')callback=n.arguments[0];if(ts.isVariableDeclaration(n)&&n.name.getText(ast)==='actionLabel')actionLabel=n.initializer;ts.forEachChild(n,visit);}visit(ast);assert.ok(callback&&actionLabel);
  const valid={kind:'plan',planId:'actual-current',action:'start',body:{counterSlug:'dispatch',expectedCounterId:'one'}},events=[];
- const context={require,exports:{},data:{actions:{start:{enabled:true,command:{...valid,planId:'WRONG-RAW-COMMAND'}}}},currentStartCommand:valid,disabled:false,working:false,OperationButton:'button',IconListNumbers:'svg',IconPlayerTrackNext:'svg',IconPlayerPlay:'svg',IconPlayerSkipForward:'svg',labels:{start:'Start service'},send:(command,name)=>events.push([command,name])};vm.createContext(context);vm.runInContext(ts.transpileModule('const actionLabel='+actionLabel.getText(ast)+'; exports.make='+callback.getText(ast),{compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX}}).outputText,context);
+ const context={require,exports:{},data:{actions:{start:{enabled:true,command:{...valid,planId:'WRONG-RAW-COMMAND'}}}},currentStartCommand:valid,disabled:false,working:false,OperationButton:'button',IconListNumbers:'svg',IconPlayerTrackNext:'svg',IconPlayerPlay:'svg',IconPlayerSkipForward:'svg',labels:{start:'Start service',complete:'Complete service'},send:(command,name)=>events.push([command,name])};vm.createContext(context);vm.runInContext(ts.transpileModule('const actionLabel='+actionLabel.getText(ast)+'; exports.make='+callback.getText(ast),{compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX}}).outputText,context);
  const button=context.exports.make('start');assert.equal(button.props.disabled,false);button.props.onClick();assert.equal(events[0][0],valid);assert.equal(events[0][1],'start');
  context.currentStartCommand=null;const invalid=context.exports.make('start');assert.equal(invalid.props.disabled,true);invalid.props.onClick();assert.equal(events.length,1);
  context.currentStartCommand=valid;for(const key of ['disabled','working']){context[key]=true;assert.equal(context.exports.make('start').props.disabled,true);context[key]=false;}
  const card=CounterRequestCards({...props,startEnabled:true,onStart:()=>context.send(valid,'start')});elements(card,e=>typeof e.props.onClick==='function'&&text(e)==='Start service')[0].props.onClick();assert.equal(events[1][0],valid);
- assert.match(text(CounterRequestCards({...props,startEnabled:true,startLabel:'Serve customer'})),/Serve customer/);
- context.data.actions.start.command={kind:'legacy',action:'serve'};assert.match(text(context.exports.make('start')),/Serve customer/);
+ assert.match(text(CounterRequestCards({...props,startEnabled:true,startLabel:'Complete service'})),/Complete service/);
+ const oneStep={kind:'legacy',action:'serve',ticketId:'guest',body:{counterSlug:'dispatch',expectedCounterId:'one'}};
+ context.data.actions.start.command=oneStep;
+ context.currentStartCommand=oneStep;
+ const complete=context.exports.make('start');assert.match(text(complete),/Complete service/);complete.props.onClick();
+ assert.equal(events[2][0],oneStep);
+ assert.match(text(context.exports.make('complete')),/Complete service/);
 });
 // Retired source-shape check: canonical queue controls are composed from focused vendor components.
 test.skip('New service request is in the Serving from row with original intake locks and click handler; cards have bounded widths',()=>{
@@ -52,10 +57,11 @@ test.skip('New service request is in the Serving from row with original intake l
  const css=fs.readFileSync(path.join(__dirname,'../src/vendor/styles.css'),'utf8');assert.match(css,/queue-counter-cards \{[^}]*width:min\(100%,400px\)/);assert.match(css,/data-has-current="true"\] \{[^}]*repeat\(2,minmax\(0,400px\)\)/);assert.match(css,/queue-counter-cards \.queue-counter-card-actions \{ margin-block-start:auto/);
 });
 
-test('timing-off legacy Serve stays available except for guests requiring Start', () => {
+test('timing-off legacy completion remains scoped to the called ticket and selected counter', () => {
  const legacy={...current,kind:'legacy',planId:undefined};
  const command={kind:'legacy',action:'serve',ticketId:legacy.ticketId,body:{counterSlug:'dispatch',expectedCounterId:'counter-1'}};
  const capability={enabled:true,command};
  assert.equal(counterCurrentStart(legacy,capability,'dispatch','counter-1'),command);
- assert.equal(counterCurrentStart({...legacy,requiresGuestServiceStart:true},capability,'dispatch','counter-1'),null);
+ assert.equal(counterCurrentStart({...legacy,serviceStartedAt:'2026-10-17T11:58:00Z'},capability,'dispatch','counter-1'),null);
+ assert.equal(counterCurrentStart(legacy,capability,'another-counter','counter-2'),null);
 });

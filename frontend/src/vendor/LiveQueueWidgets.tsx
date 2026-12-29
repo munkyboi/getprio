@@ -304,7 +304,7 @@ export function CounterTickets({
                     Manage ticket
                   </Button>
                   {!started && onEdit ? <Button variant="outline" disabled={disabled} onClick={()=>onEdit(ticket.id)}>Edit queue details<span className="v:sr-only"> for {ticket.ticketNumber}</span></Button> : null}
-                  {!started && (snapshot?.location?.serviceTimingEnabled || ticket.requiresGuestServiceStart) ? (
+                  {!started && snapshot?.location?.serviceTimingEnabled ? (
                     <Button disabled={disabled || !(ticket.customerConfirmedAt || ticket.joinChannel === "vendor")} onClick={() => onStart(ticket)}>
                       Start service<span className="v:sr-only"> for {ticket.ticketNumber}</span>
                     </Button>
@@ -315,7 +315,7 @@ export function CounterTickets({
                         disabled={disabled}
                         onClick={() => onEnd(ticket, "complete")}
                       >
-                        {ticket.requiresGuestServiceStart ? "Serve customer" : "Complete service"}
+                        Complete service
                         <span className="v:sr-only">
                           {" "}
                           for {ticket.ticketNumber}

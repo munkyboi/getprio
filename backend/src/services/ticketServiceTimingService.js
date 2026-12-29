@@ -1,4 +1,3 @@
-const { requiresGuestServiceStart } = require("./guestQueueServicePolicy");
 const db = require("../config/db");
 const tickets = require("../repositories/tickets");
 const timing = require("../repositories/serviceTiming");
@@ -30,14 +29,13 @@ async function recordEvent(client, ticket, eventType, options, previousStatus) {
   await developerWebhookService.enqueueQueueEvent({ event, ticket }, { client });
 }
 
-async function startService(current, branch, options, client, ledger, state) {
+async function startService(current, enabled, options, client, ledger, state) {
   if (current.serviceStartedAt && !current.serviceEndedAt) {
     resources.assertStarted(state);
     return false;
   }
   if (current.serviceEndedAt) reject("This ticket already has a finished service record. Issue a new ticket for another service.");
-  if (!branch.service_timing_enabled && ![2,3,4].includes(state.contractVersion)
-    && !requiresGuestServiceStart(current, branch.queue_type)) reject("Service timing is not enabled for this location.");
+  if (!enabled && ![2,3,4].includes(state.contractVersion)) reject("Service timing is not enabled for this location.");
   if (current.status !== "called") reject("Call the ticket before starting service.");
   if (!current.customerConfirmedAt && current.joinChannel !== "vendor") reject("Confirm the ticket before starting service.");
   const allocationId = await resources.allocate(ledger, current, state);
@@ -104,7 +102,7 @@ async function applyTicketService(client,ledger,tenant,ticketId,action,options) 
     const location=options.location;
     const eventTypes={start:'service_started',complete:'service_completed',interrupt:'service_interrupted'};
     if(!Object.hasOwn(eventTypes,action))reject('Unknown service action.',400);
-    const branch = await client.query(`SELECT l.service_timing_enabled,l.is_active,t.is_active AS tenant_active,l.queue_type
+    const branch = await client.query(`SELECT l.service_timing_enabled,l.is_active,t.is_active AS tenant_active
       FROM store_locations l JOIN tenants t ON t.id=l.tenant_id WHERE l.id=$1 AND l.tenant_id=$2`, [location._id, tenant._id]);
     if (!branch.rows[0]) reject("Location not found.", 404);
     const current = await tickets.findTicketByIdForUpdate(ticketId, { client });
@@ -113,7 +111,7 @@ async function applyTicketService(client,ledger,tenant,ticketId,action,options) 
     if (action === "start" && (!branch.rows[0].is_active || !branch.rows[0].tenant_active)) reject("This business or location is inactive.");
     const state = await resources.readState(client, current);
     const changed = action === "start"
-      ? await startService(current, branch.rows[0], options, client, ledger, state)
+      ? await startService(current, branch.rows[0].service_timing_enabled, options, client, ledger, state)
       : await endService(current, action === "complete" ? "completed" : "interrupted", options, client, ledger, state);
     if (!changed) return { ticket: current };
     const updated = await tickets.findTicketById(ticketId, { client });

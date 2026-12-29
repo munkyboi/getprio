@@ -92,7 +92,6 @@ function mapTicket(row) {
     notifyByEmail: row.notify_by_email,
     notifyBySms: row.notify_by_sms,
     joinChannel: row.join_channel,
-    ...(row.queue_execution_type ? { queueExecutionType: row.queue_execution_type } : {}),
     status: row.status,
     notes: row.notes,
     notifiedAlmostThereAt: row.notified_almost_there_at,
@@ -406,8 +405,7 @@ async function findDeveloperTicketForUser(ticketId, userId, options = {}) {
 async function findTicketByIdForUpdate(ticketId, options = {}) {
   const queryClient = buildQueryClient(options.client);
   const result = await queryClient.query(
-    `SELECT ${TICKET_COLUMNS}, to_jsonb(tickets)->>'queue_execution_type' AS queue_execution_type
-      FROM tickets WHERE id = $1 LIMIT 1 FOR UPDATE`,
+    `SELECT ${TICKET_COLUMNS} FROM tickets WHERE id = $1 LIMIT 1 FOR UPDATE`,
     [Number(ticketId)]
   );
 
@@ -809,7 +807,7 @@ async function listCalledTickets(tenantId, options = {}) {
     filters.push(`NOT ${startedResourceServicePredicate()}`);
   }
   const result = await buildQueryClient(options.client).query(`
-    SELECT ${withLinkedBookingReferenceSelect()}, to_jsonb(tickets)->>'queue_execution_type' AS queue_execution_type FROM tickets
+    SELECT ${withLinkedBookingReferenceSelect()} FROM tickets
     WHERE ${filters.join(" AND ")}
     ORDER BY called_at ASC NULLS LAST, created_at ASC, id ASC
     ${options.limit === 1 ? "LIMIT 1" : ""} ${options.forUpdate ? "FOR UPDATE" : ""}`, values);
