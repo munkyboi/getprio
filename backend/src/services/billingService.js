@@ -47,14 +47,19 @@ function getTenantBillingUrl(path, requestOrigin) {
   return `${resolveReturnOrigin(requestOrigin)}${path}`;
 }
 
-function buildCheckoutReturnUrl(checkout, plan, status, requestOrigin) {
+function buildCheckoutReturnUrl(checkout, plan, status, requestOrigin, renewalTenantSlug) {
   const params = new URLSearchParams({
     billing: status,
     plan: plan.slug,
     checkout: checkout._id
   });
 
-  return getTenantBillingUrl(`/dashboard?${params.toString()}`, requestOrigin);
+  if (renewalTenantSlug) {
+    params.set("business", renewalTenantSlug);
+    params.set("workspace", "administration");
+  }
+  const path = renewalTenantSlug ? "/dashboard/account" : "/dashboard";
+  return getTenantBillingUrl(`${path}?${params.toString()}`, requestOrigin);
 }
 
 function formatPlanResponse(plan) {
@@ -196,10 +201,13 @@ async function createPayMongoCheckout({
     error.statusCode = 400;
     throw error;
   }
-  if (currentSubscription?.status === "active") {
+  const isManualQrPh = billingOptions.billingMode === "manual" && billingOptions.paymentMethod === "qrph";
+  const isActive = currentSubscription?.status === "active";
+  const isSameManualPlan = isManualQrPh && plan.slug !== "free" && plan.slug === currentSubscription?.planSlug
+    && (isActive || currentSubscription?.status === "expired");
+  if (isActive) {
     const currentPlan = await findPlanBySlug(currentSubscription.planSlug);
-    const isManualRenewal = billingOptions.billingMode === "manual" && plan.slug === currentSubscription.planSlug;
-    if (currentPlan && Number(plan.sortOrder) <= Number(currentPlan.sortOrder) && !isManualRenewal) throw Object.assign(new Error("Use a scheduled plan transition for a downgrade or paid-plan exit."), { statusCode: 409, code: "SUBSCRIPTION_TRANSITION_REQUIRED" });
+    if (currentPlan && Number(plan.sortOrder) <= Number(currentPlan.sortOrder) && !isSameManualPlan) throw Object.assign(new Error("Use a scheduled plan transition for a downgrade or paid-plan exit."), { statusCode: 409, code: "SUBSCRIPTION_TRANSITION_REQUIRED" });
   }
 
   if (!plan.checkoutEnabled) {
@@ -220,6 +228,8 @@ async function createPayMongoCheckout({
     throw error;
   }
 
+  if (isSameManualPlan) await billingRepository.assertManualRenewalAvailable(tenant._id, currentSubscription);
+
   const amountCents =
     billingInterval === "annual"
       ? plan.price.annualAmountCents
@@ -239,13 +249,17 @@ async function createPayMongoCheckout({
       billingInterval,
       billingMode: billingOptions.billingMode,
       paymentMethod: billingOptions.paymentMethod,
-      expectedSubscriptionId: currentSubscription?._id || null,
-      expectedPlanSlug: currentSubscription?.planSlug || null
+      expectedSubscriptionId: (isManualQrPh && !isActive ? null : currentSubscription?._id) || null,
+      expectedPlanSlug: (isManualQrPh && !isActive ? null : currentSubscription?.planSlug) || null,
+      ...(isManualQrPh && isActive ? {
+        expectedSubscriptionPeriodEnd: normalizeProviderTimestamp(currentSubscription.currentPeriodEnd)?.toISOString() || null
+      } : {})
     }
   });
 
-  const successUrl = buildCheckoutReturnUrl(checkout, plan, "success", requestOrigin);
-  const cancelUrl = buildCheckoutReturnUrl(checkout, plan, "cancelled", requestOrigin);
+  const renewalTenantSlug = isSameManualPlan ? tenant.slug : null;
+  const successUrl = buildCheckoutReturnUrl(checkout, plan, "success", requestOrigin, renewalTenantSlug);
+  const cancelUrl = buildCheckoutReturnUrl(checkout, plan, "cancelled", requestOrigin, renewalTenantSlug);
   const payload = {
     data: {
       attributes: {
@@ -473,7 +487,10 @@ async function activateCheckoutSession(checkout, providerCheckoutSessionId, paym
         currency: paymentAttributes.currency || checkout.currency
       },
       expectedSubscriptionId: checkout.metadata?.expectedSubscriptionId || null,
-      expectedPlanSlug: checkout.metadata?.expectedPlanSlug || null
+      expectedPlanSlug: checkout.metadata?.expectedPlanSlug || null,
+      expectedSubscriptionPeriodEnd: checkout.metadata?.expectedSubscriptionPeriodEnd,
+      manualRenewal: checkout.metadata?.billingMode === "manual" && checkout.metadata?.paymentMethod === "qrph"
+        && plan.slug !== "free" && checkout.metadata?.expectedPlanSlug === plan.slug
     },
     { ...options, forUpdateNowait: true }
   );

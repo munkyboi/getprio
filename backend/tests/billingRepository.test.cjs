@@ -236,3 +236,47 @@ test("billing repository normalizes metadata, maps defaults, and activates subsc
 
   assert.equal(calls.length >= 6, true);
 });
+
+test("same-plan QR Ph renewal preserves the prepaid period and allowance identity", async () => {
+  const cases = [
+    { from: "2025-12-31T10:00:00.000Z", through: "2026-01-31T10:00:00.000Z", confirmed: "2026-01-20T10:00:00.000Z",
+      expectedFrom: "2025-12-31T10:00:00.000Z", expectedThrough: "2026-02-28T10:00:00.000Z", interval: "monthly" },
+    { from: "2025-12-31T10:00:00.000Z", through: "2026-01-31T10:00:00.000Z", confirmed: "2026-02-03T10:00:00.000Z",
+      expectedFrom: "2026-02-03T10:00:00.000Z", expectedThrough: "2026-03-03T10:00:00.000Z", interval: "monthly" },
+    { from: "2027-02-28T10:00:00.000Z", through: "2028-02-29T10:00:00.000Z", confirmed: "2028-02-29T09:00:00.000Z",
+      expectedFrom: "2027-02-28T10:00:00.000Z", expectedThrough: "2029-02-28T10:00:00.000Z", interval: "annual" }
+  ];
+  for (const fixture of cases) {
+    const calls = [];
+    const current = {
+      id: 14, tenant_id: 5, status: "active", plan_slug: "pro", provider: "paymongo",
+      current_period_start: new Date(fixture.from), current_period_end: new Date(fixture.through),
+      entitlements: { staffSeats: 8 }, metadata: { billingMode: "manual" }
+    };
+    const client = { query: async (sql, params) => {
+      calls.push(sql);
+      if (sql.includes("FROM tenant_subscriptions")) return { rows: [current] };
+      if (sql.includes("UPDATE tenant_subscriptions SET provider")) {
+        assert.equal(params[0], "14");
+        assert.equal(params[7], "5");
+        assert.equal(params[3], fixture.interval);
+        assert.equal(params[4].toISOString(), fixture.expectedFrom);
+        assert.equal(params[5].toISOString(), fixture.expectedThrough);
+        return { rows: [{ ...current, current_period_start: params[4], current_period_end: params[5] }] };
+      }
+      if (sql.includes("INSERT INTO subscription_transitions")) assert.equal(JSON.parse(params[3]).kind, "manual_renewal");
+      return { rows: [] };
+    } };
+    const repository = requireWithMocks("../src/repositories/billing.js", { "../config/db": { pool: client } });
+    const updated = await repository.activateTenantSubscription({
+      tenantId: "5", expectedSubscriptionId: "14", expectedPlanSlug: "pro",
+      expectedSubscriptionPeriodEnd: fixture.through, currentPeriodStart: new Date(fixture.confirmed),
+      planSlug: "pro", billingInterval: fixture.interval, provider: "paymongo", providerCheckoutSessionId: "fixture-new",
+      manualRenewal: true
+    }, { client, forUpdateNowait: true });
+    assert.equal(updated.id, "14");
+    assert.deepEqual(updated.entitlements, { staffSeats: 8 });
+    assert.match(calls[0], /FOR UPDATE NOWAIT/);
+    assert.equal(calls.some(sql => sql.includes("INSERT INTO tenant_subscriptions")), false);
+  }
+});

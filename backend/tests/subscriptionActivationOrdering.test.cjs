@@ -277,6 +277,46 @@ test('subscription entrypoints serialize before child writes in PostgreSQL', { s
       await assert.rejects(webhook(), { code: 'SUBSCRIPTION_AMBIGUOUS' });
       assert.deepEqual(await counts(), { active: 2, transitions: 0, events: 0, paid: 0 });
     });
+    await t.test("duplicate returns and webhooks extend the same manual term once and reject stale checkouts", async () => {
+      await reset();
+      const nextYear = new Date().getUTCFullYear() + 1;
+      const paidThrough = new Date(Date.UTC(nextYear, 0, 31, 10));
+      const originalStart = new Date(Date.UTC(nextYear - 1, 11, 31, 10));
+      await pool.query(`INSERT INTO tenant_subscriptions
+        (id,tenant_id,plan_slug,status,current_period_start,current_period_end,metadata,entitlements)
+        VALUES(10,1,'economical','active',$1,$2,'{"billingMode":"manual"}','{"staffSeats":8}')`, [originalStart, paidThrough]);
+      const metadata = { expectedSubscriptionId: "10", expectedPlanSlug: "economical",
+        expectedSubscriptionPeriodEnd: paidThrough.toISOString(), billingMode: "manual", paymentMethod: "qrph" };
+      await pool.query("UPDATE billing_checkout_sessions SET metadata=$1::jsonb", [JSON.stringify(metadata)]);
+      await assert.rejects(sync("1", "2"), { statusCode: 404 });
+      await Promise.all([sync(), webhook()]);
+      const [subscription] = (await pool.query("SELECT * FROM tenant_subscriptions")).rows;
+      assert.equal(subscription.id, "10");
+      assert.deepEqual(subscription.current_period_start, originalStart);
+      assert.deepEqual(subscription.current_period_end, new Date(Date.UTC(nextYear, 2, 0, 10)));
+      assert.deepEqual(subscription.entitlements, { staffSeats: 8 });
+      await assert.rejects(webhook("2"), { code: "SUBSCRIPTION_REVISION_CONFLICT" });
+      assert.deepEqual(await counts(), { active: 1, transitions: 1, events: 1, paid: 1 });
+    });
+
+    await t.test("a scheduled plan change prevents a paid manual renewal from silently replacing it", async () => {
+      await reset();
+      const through = new Date(Date.now() + 7 * 86400000);
+      await pool.query(`INSERT INTO tenant_subscriptions(id,tenant_id,plan_slug,status,current_period_end)
+        VALUES(10,1,'economical','active',$1)`, [through]);
+      await pool.query(`INSERT INTO subscription_transitions(tenant_id,from_subscription_id,from_plan_slug,to_plan_slug,
+        transition_type,status,reason,effective_at) VALUES(1,10,'economical','free','paid_exit','scheduled','Fixture',$1)`, [through]);
+      await pool.query("UPDATE billing_checkout_sessions SET metadata=$1::jsonb WHERE id=1",
+        [JSON.stringify({ expectedSubscriptionId: "10", expectedPlanSlug: "economical",
+          expectedSubscriptionPeriodEnd: through.toISOString(), billingMode: "manual", paymentMethod: "qrph" })]);
+      await assert.rejects(repository.assertManualRenewalAvailable("1", {
+        _id: "10", currentPeriodEnd: through, metadata: { billingMode: "manual" }
+      }), { code: "SUBSCRIPTION_TRANSITION_PENDING" });
+      await assert.rejects(webhook(), { code: "SUBSCRIPTION_TRANSITION_PENDING" });
+      assert.deepEqual(await counts(), { active: 1, transitions: 1, events: 0, paid: 0 });
+      const [transition] = (await pool.query("SELECT status, effective_at FROM subscription_transitions")).rows;
+      assert.deepEqual(transition, { status: "scheduled", effective_at: through });
+    });
     await t.test('missing checkout, missing plan and duplicate missing event retain outcomes', async () => {
       await reset();
       assert.equal((await webhook('404', 'missing')).missingCheckout, true);
