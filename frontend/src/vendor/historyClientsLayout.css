@@ -33,6 +33,10 @@
   accent-color: var(--primary);
 }
 
+.vendor-records-table .vendor-records-row:hover {
+  background: var(--secondary);
+}
+
 .vendor-records-table .ops-data-table .records-contact {
   display: grid;
   gap: .125rem;

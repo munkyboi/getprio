@@ -223,13 +223,13 @@ export function VendorRecordsTable<Row extends { id: string }, Sort extends stri
           </TableHeader>
           <TableBody role="rowgroup">
             {rows.map(row => (
-              <TableRow role="row" key={row.id}>
+              <tr role="row" className="vendor-records-row" key={row.id}>
                 {visibleColumns.map(column => (
                   <TableCell key={column.label} role="cell" data-label={column.label}>
                     {column.cell(row)}
                   </TableCell>
                 ))}
-              </TableRow>
+              </tr>
             ))}
           </TableBody>
         </Table>
