@@ -11,7 +11,7 @@ const { PasswordGuidance } = require('../src/components/PasswordGuidance.tsx');
 
 test('vendor change-password controls expose advisory guidance and password-manager semantics', () => {
   const page = fs.readFileSync(require.resolve('../src/pages/VendorDashboardPage.tsx'), 'utf8');
-  const form = page.slice(page.indexOf('<form onSubmit={handlePasswordChange}>'), page.indexOf('</form>', page.indexOf('<form onSubmit={handlePasswordChange}>')));
+  const form = page.match(/<form\b[^>]*\bonSubmit=\{handlePasswordChange\}[^>]*>([\s\S]*?)<\/form>/)?.[1] || '';
   assert.match(form, /aria-describedby="vendor-new-password-guidance"/);
   assert.match(form, /<PasswordGuidance id="vendor-new-password-guidance" value=\{passwordForm.newPassword\}/);
   const html = renderToStaticMarkup(React.createElement(React.Fragment, null,
