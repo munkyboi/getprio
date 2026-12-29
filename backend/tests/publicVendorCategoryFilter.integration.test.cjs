@@ -22,15 +22,23 @@ test("public category union applies before vendor limit and respects search and 
       INSERT INTO tenants SELECT n, 'A vendor ' || lpad(n::text, 2, '0'), 'a-' || n, '', '', 'Other', '', NULL, true, true, 'approved' FROM generate_series(1,30) n;
       INSERT INTO tenants VALUES (31,'Z Dental','dental','','','  DeNtAl  ','',NULL,true,true,'approved'),
         (32,'Z Salon','salon','','','Salon','',NULL,true,true,'approved'),
-        (33,'Z Hidden','hidden','','','Dental','',NULL,true,false,'approved');`);
+        (33,'Z Hidden','hidden','','','Dental','',NULL,true,false,'approved'),
+        (34,'Z Dental','dental-west','','','Dental','',NULL,true,true,'approved');`);
     const repo = require("../src/repositories/tenants");
     const unfiltered = await repo.listPublicVendorProfiles({ client });
     assert.equal(unfiltered.length, 24);
     assert.equal(unfiltered.some((vendor) => vendor.slug === "dental"), false);
     const union = await repo.listPublicVendorProfiles({ client, categories: ["dental", "salon"] });
-    assert.deepEqual(union.map((vendor) => vendor.slug), ["dental", "salon"]);
+    assert.deepEqual(union.map((vendor) => vendor.slug), ["dental", "dental-west", "salon"]);
     const search = await repo.listPublicVendorProfiles({ client, categories: ["dental", "salon"], search: "salon" });
     assert.deepEqual(search.map((vendor) => vendor.slug), ["salon"]);
+    const firstPage = await repo.listPublicVendorProfiles({ client, categories: ["dental", "salon"], limit: 1, pageOffset: 0 });
+    assert.deepEqual(firstPage.map(({ slug, _id }) => [slug, _id]), [["dental", "31"], ["dental-west", "34"]]);
+    const secondPage = await repo.listPublicVendorProfiles({ client, categories: ["dental", "salon"], limit: 1, pageOffset: 1 });
+    assert.deepEqual(secondPage.map((vendor) => vendor.slug), ["dental-west", "salon"]);
+    const finalPage = await repo.listPublicVendorProfiles({ client, categories: ["dental", "salon"], limit: 1, pageOffset: 2 });
+    assert.deepEqual(finalPage.map((vendor) => vendor.slug), ["salon"]);
+    assert.equal(Object.hasOwn(unfiltered[0], "_id"), false);
     assert.equal((await repo.listPublicVendorProfiles({ client, categories: ["x' OR true --"] })).length, 0);
   } finally { await client.query("ROLLBACK"); await client.end(); }
 });

@@ -180,12 +180,12 @@ function buildPublicRouter(ticket, cancelTicketMock, publicCapabilities = {
     "../middleware/auth": buildPublicAuthMock(),
     "../middleware/asyncHandler": buildAsyncHandlerMock(),
     "../repositories/tenants": {
-      listPublicVendorProfiles: async ({ search, categories = [] } = {}) => {
+      listPublicVendorProfiles: publicFlowMocks.listPublicVendorProfiles || (async ({ search, categories = [] } = {}) => {
         const discoveryProfiles = categories.length ? vendorProfiles.filter((vendor) => categories.includes(vendor.category.toLowerCase())) : vendorProfiles;
         return search && !JSON.stringify(discoveryProfiles).toLowerCase().includes(String(search).toLowerCase())
           ? []
           : discoveryProfiles;
-      },
+      }),
       findPublicVendorProfileBySlug: async (slug) =>
         slug === "demo" ? vendorProfiles[0] : null,
       findTenantBySlug: async () => ({
@@ -409,7 +409,7 @@ function buildPublicRouter(ticket, cancelTicketMock, publicCapabilities = {
     },
     "../services/entitlementAdmissionService": {
       admit: async () => ({ allowed: true, enforced: true }),
-      canDiscover: async () => true,
+      canDiscover: publicFlowMocks.canDiscover || (async () => true),
       resolvePublicCapabilities: async () => publicCapabilities
     },
     "../services/notificationService": {
@@ -548,6 +548,49 @@ test("public vendor discovery validates category filters and combines choices", 
     assert.equal(invalid.status, 400);
     const many = await fetch(`${baseUrl}/vendors?${new URLSearchParams(Array.from({ length: 21 }, () => ["category", "Clinic"]))}`);
     assert.equal(many.status, 400);
+  } finally { await stopServer(server); }
+});
+
+test("public vendor pages advance past filtered candidates without exposing their identifiers", async () => {
+  const profiles = ["hidden-a", "hidden-b", "visible-c"].map((slug, index) => ({
+    _id: index + 1, slug, name: slug, category: "Clinic", locations: [], location: {}
+  }));
+  const queries = [];
+  const entitlements = [];
+  const router = buildPublicRouter(null, async () => ({}), undefined, {
+    listPublicVendorProfiles: async (options) => {
+      queries.push(options);
+      if (options.pageOffset === undefined) return [];
+      return profiles.slice(options.pageOffset, options.pageOffset + options.limit + 1);
+    },
+    canDiscover: async (id) => {
+      entitlements.push(id);
+      return id === 3;
+    }
+  });
+  const { server, baseUrl } = await startServer(router, "/api/public");
+  try {
+    const url = `${baseUrl}/vendors?paginate=1&limit=2&search=clinic&category=Clinic`;
+    const first = await fetch(url);
+    assert.equal(first.status, 200);
+    assert.deepEqual(await first.json(), { vendors: [], nextCursor: "2" });
+    assert.deepEqual(queries[0], { pageOffset: 0, limit: 2, search: "clinic", categories: ["clinic"] });
+    assert.deepEqual(entitlements, [1, 2], "the lookahead candidate is evaluated on its own page");
+
+    const second = await fetch(`${url}&cursor=2`);
+    assert.equal(second.status, 200);
+    const finalPage = await second.json();
+    assert.equal(finalPage.nextCursor, null);
+    assert.deepEqual(finalPage.vendors.map((vendor) => vendor.slug), ["visible-c"]);
+    assert.equal(Object.hasOwn(finalPage.vendors[0], "_id"), false);
+    assert.deepEqual(entitlements, [1, 2, 3]);
+
+    for (const cursor of ["", "-1", "1.5", "2147483648", "1&cursor=2"]) {
+      assert.equal((await fetch(`${url}&cursor=${cursor}`)).status, 400);
+    }
+    assert.equal(queries.length, 2, "invalid offsets are rejected before repository access");
+    assert.deepEqual(await (await fetch(`${baseUrl}/vendors?limit=2`)).json(), { vendors: [] });
+    assert.equal(Object.hasOwn(queries[2], "pageOffset"), false);
   } finally { await stopServer(server); }
 });
 

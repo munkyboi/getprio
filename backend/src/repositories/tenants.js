@@ -284,6 +284,7 @@ async function listPublicVendorProfiles(options = {}) {
   const queryClient = buildQueryClient(options.client);
   const search = String(options.search || "").trim();
   const limit = Math.min(Math.max(Number(options.limit) || 24, 1), 50);
+  const paginated = options.pageOffset !== undefined;
   const values = [];
   let searchClause = "";
 
@@ -316,11 +317,13 @@ async function listPublicVendorProfiles(options = {}) {
     values.push(options.categories);
     categoryClause = ` AND LOWER(BTRIM(COALESCE(tenants.public_profile_category, ''))) = ANY($${values.length}::text[])`;
   }
-  values.push(limit);
+  const limitParameter = values.push(limit + (paginated ? 1 : 0));
+  const offsetClause = paginated ? `OFFSET $${values.push(options.pageOffset)}` : "";
 
   const result = await queryClient.query(
     `
       SELECT
+        tenants.id,
         tenants.name,
         tenants.public_profile_display_name,
         tenants.slug,
@@ -380,13 +383,17 @@ async function listPublicVendorProfiles(options = {}) {
         AND tenants.vendor_approval_status = 'approved'
         ${searchClause}
         ${categoryClause}
-      ORDER BY tenants.name ASC
-      LIMIT $${values.length}
+      ORDER BY tenants.name ASC, tenants.slug ASC
+      LIMIT $${limitParameter}
+      ${offsetClause}
     `,
     values
   );
 
-  return result.rows.map(mapPublicVendorProfile);
+  return result.rows.map((row) => {
+    const profile = mapPublicVendorProfile(row);
+    return paginated ? { ...profile, _id: row.id } : profile;
+  });
 }
 
 async function findPublicVendorProfileBySlug(slug, options = {}) {

@@ -4,7 +4,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 require.extensions[".css"] = () => {};
-const { buildVendorFilterParams, filterVendorProfiles } = require("../src/customer/pages/CustomerExplorePage.tsx");
+const { buildVendorFilterParams, filterVendorProfiles, collectDirectoryVendors, getDirectoryNextCursor } = require("../src/customer/pages/CustomerExplorePage.tsx");
 
 test("vendor search and category filters are bookmarkable and preserve unrelated query state", () => {
   const params = buildVendorFilterParams(new URLSearchParams("intent=join&search=old"), "  dental clinic  ", ["Dental", "Salon"]);
@@ -36,7 +36,27 @@ test("vendor directory syncs browser history and debounces search updates", () =
   assert.match(source, /setSearchParams\(params, \{ replace: true \}\)/);
   assert.match(source, /window\.setTimeout\([\s\S]*?350/);
   assert.match(source, /setSearch\(query\)/);
-  assert.match(source, /new AbortController\(\)/);
+  assert.match(source, /queryFn: async \(\{ pageParam, signal \}\)/);
+  assert.match(source, /\{ root: null,/);
+  assert.match(source, /window\.scrollTo\(\{ top: 0, behavior: "instant" \}\)/);
+  assert.doesNotMatch(source, /ScrollArea|scroll-area-viewport/);
+});
+
+test("vendor directory appends unique vendors in page order, including after an empty page", () => {
+  const vendors = collectDirectoryVendors([
+    { vendors: [{ slug: "a", name: "First" }, { slug: "b" }] },
+    { vendors: [] },
+    { vendors: [{ slug: "a", name: "Duplicate" }, { slug: "c" }] },
+  ]);
+  assert.deepEqual(vendors.map(({ slug }) => slug), ["a", "b", "c"]);
+  assert.equal(vendors[0].name, "First");
+});
+
+test("vendor directory follows empty continuation pages and stops on repeated, terminal, or legacy cursors", () => {
+  assert.equal(getDirectoryNextCursor({ vendors: [], nextCursor: "24" }, [null, "12"]), "24");
+  assert.equal(getDirectoryNextCursor({ vendors: [], nextCursor: "12" }, [null, "12"]), undefined);
+  assert.equal(getDirectoryNextCursor({ vendors: [], nextCursor: null }, [null]), undefined);
+  assert.equal(getDirectoryNextCursor({ vendors: [] }, [null]), undefined);
 });
 
 test("vendor cards keep metadata columns from collapsing or overflowing", () => {

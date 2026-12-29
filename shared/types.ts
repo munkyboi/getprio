@@ -1705,6 +1705,7 @@ export interface PublicVendorProfile {
 
 export interface PublicVendorListResponse {
   vendors: PublicVendorProfile[];
+  nextCursor?: string | null;
 }
 
 export interface PublicVendorProfileResponse {
