@@ -768,6 +768,100 @@ test("apiRequest handles auth refresh and errors", async () => {
   setAuthHandlers({ refreshToken: null, onAuthFailure: null });
 });
 
+test("Vendor History exports keep the cookie session, exact scope, abort signal and response bytes", async () => {
+  const { exportHistory } = require("../src/api/vendorDashboardExport.ts");
+  const signal = new AbortController().signal;
+  const cases = [
+    { format: "csv", range: "week", contentType: "text/csv", output: "Ticket,Status\nQ001,served" },
+    { format: "pdf", range: "month", contentType: "application/pdf", output: "%PDF-synthetic" },
+  ];
+  for (const item of cases) {
+    await withFetch(async (url, options) => {
+      const target = new URL(url);
+      assert.equal(target.pathname, "/api/vendor/tenant/fixture%20tenant/history/export");
+      assert.deepEqual(Object.fromEntries(target.searchParams), {
+        location: "branch & station", range: item.range, format: item.format,
+      });
+      assert.equal(options.method, "GET");
+      assert.equal(options.credentials, "include");
+      assert.equal(options.headers.Authorization, undefined);
+      assert.equal(options.signal, signal);
+      return new Response(item.output, { headers: { "Content-Type": item.contentType } });
+    }, async () => {
+      const response = await exportHistory("cookie-session", "fixture tenant", "branch & station", item.range, item.format, signal);
+      assert.equal(response.bodyUsed, false);
+      assert.equal(response.headers.get("Content-Type"), item.contentType);
+      assert.equal(await response.text(), item.output);
+    });
+  }
+});
+
+test("Vendor History exports use the shared session refresh for cookie and legacy Bearer auth", async () => {
+  const { exportHistory } = require("../src/api/vendorDashboardExport.ts");
+  for (const { initial, refreshed, headers } of [
+    { initial: "cookie-session", refreshed: "cookie-session", headers: [undefined, undefined] },
+    { initial: "old-test-token", refreshed: "new-test-token", headers: ["Bearer old-test-token", "Bearer new-test-token"] },
+  ]) {
+    const sent = [];
+    const signal = new AbortController().signal;
+    let refreshedCount = 0;
+    setAuthHandlers({ refreshToken: async () => { refreshedCount += 1; return refreshed; } });
+    try {
+      await withFetch(async (url, options) => {
+        assert.equal(options.signal, signal);
+        assert.equal(options.credentials, "include");
+        sent.push({ url, auth: options.headers.Authorization });
+        return sent.length === 1 ? new Response(null, { status: 401 }) : new Response("fixture export");
+      }, async () => {
+        assert.equal(await (await exportHistory(initial, "tenant", "branch", "today", "csv", signal)).text(), "fixture export");
+      });
+      assert.equal(refreshedCount, 1);
+      assert.deepEqual(sent.map((call) => call.auth), headers);
+      assert.equal(sent[0].url, sent[1].url);
+    } finally {
+      setAuthHandlers({ refreshToken: null, onAuthFailure: null });
+    }
+  }
+});
+
+test("Vendor History exports preserve denied responses and abort without replaying", async () => {
+  const { exportHistory } = require("../src/api/vendorDashboardExport.ts");
+  let refreshedCount = 0;
+  let failureCount = 0;
+  let calls = 0;
+  setAuthHandlers({
+    refreshToken: async () => { refreshedCount += 1; return null; },
+    onAuthFailure: () => { failureCount += 1; },
+  });
+  try {
+    for (const status of [403, 401]) {
+      await withFetch(async () => {
+        calls += 1;
+        return new Response(null, { status });
+      }, async () => {
+        assert.equal((await exportHistory("cookie-session", "tenant", "branch", "today", "pdf")).status, status);
+      });
+      assert.equal(refreshedCount, status === 401 ? 1 : 0);
+      assert.equal(failureCount, status === 401 ? 1 : 0);
+    }
+
+    const controller = new AbortController();
+    const abort = new DOMException("Export cancelled", "AbortError");
+    await withFetch(async (_url, options) => {
+      calls += 1;
+      assert.equal(options.signal, controller.signal);
+      controller.abort(abort);
+      options.signal.throwIfAborted();
+    }, async () => {
+      await assert.rejects(() => exportHistory("cookie-session", "tenant", "branch", "today", "pdf", controller.signal), abort);
+    });
+    assert.equal(calls, 3);
+    assert.equal(refreshedCount, 1);
+  } finally {
+    setAuthHandlers({ refreshToken: null, onAuthFailure: null });
+  }
+});
+
 test("apiUpload uses cookie authentication without sending cookie-session as a bearer token", async () => {
   let requestOptions;
 

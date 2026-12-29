@@ -98,10 +98,10 @@ export function setAuthHandlers(handlers: {
   authFailureHandler = handlers.onAuthFailure || null;
 }
 
-export async function apiRequest<TResponse, TBody = unknown>(
+async function requestApiResponse<TBody>(
   path: string,
-  options: ApiRequestOptions<TBody> = {}
-): Promise<TResponse> {
+  options: ApiRequestOptions<TBody>
+): Promise<Response> {
   const {
     method = "GET",
     body,
@@ -153,10 +153,18 @@ export async function apiRequest<TResponse, TBody = unknown>(
     }
   }
 
+  return response;
+}
+
+export async function apiRequest<TResponse, TBody = unknown>(
+  path: string,
+  options: ApiRequestOptions<TBody> = {}
+): Promise<TResponse> {
+  const response = await requestApiResponse(path, options);
   const data = (await response.json().catch(() => ({}))) as { message?: string; code?: string; retryAt?: number };
   rememberCsrfToken(data);
   if (!response.ok) {
-    if (response.status === 401 && authFailureHandler && skipAuthRefresh) {
+    if (response.status === 401 && authFailureHandler && options.skipAuthRefresh) {
       authFailureHandler();
     }
     throw new ApiError(data.message || "Request failed.", response.status, {
@@ -168,6 +176,11 @@ export async function apiRequest<TResponse, TBody = unknown>(
   }
 
   return data as TResponse;
+}
+
+/** Use the normal session transport while leaving a download response body unread. */
+export function apiDownload(path: string, options: Pick<ApiRequestOptions, "token" | "signal">): Promise<Response> {
+  return requestApiResponse(path, options);
 }
 
 /** Restrict credentialed public-site requests to the explicit universal-auth allowlist. */
