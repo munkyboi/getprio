@@ -20,5 +20,5 @@ export function getPeriodTicketMetric(usage, requestFailed = false, now = Date.n
 }
 
 export function shouldLoadPeriodUsage({ isOwner, isAdmin, section, accountTab }) {
-  return Boolean((isOwner || isAdmin) && (section === "reports" || (section === "account" && accountTab === "subscription")));
+  return Boolean((isOwner || isAdmin) && (section === "reports" || (section === "account" && accountTab === "billing")));
 }

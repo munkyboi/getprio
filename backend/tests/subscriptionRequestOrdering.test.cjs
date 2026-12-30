@@ -86,6 +86,19 @@ test('interactive transition preparation precedes previews and confirmation unde
         assert.equal(result.status, 'scheduled'); assert.equal(result.transition_type, 'paid_exit'); assert.equal(result.effective_at.toISOString(), before.subscriptions[0].current_period_end.toISOString()); assert.deepEqual((await state()).subscriptions, before.subscriptions); assert.equal((await state()).receipt, 1); assert.equal(previews, 1); assert.equal(audits, kind === 'vendor' ? 1 : 0);
       });
     }
+    await t.test('parallel vendor cancellation requests create one term-end transition', async () => {
+      await reset();
+      const before = await state();
+      const results = await Promise.allSettled([invoke('vendor', { actorId: '2' }), invoke('vendor', { actorId: '2' })]);
+      const successes = results.filter(result => result.status === 'fulfilled');
+      assert.equal(successes.length, 1);
+      assert.equal(results.find(result => result.status === 'rejected').reason.code, 'PLAN_CHANGE_ALREADY_PENDING');
+      assert.equal(successes[0].value.effective_at.toISOString(), before.subscriptions[0].current_period_end.toISOString());
+      const after = await state();
+      assert.equal(after.transitions.length, 1);
+      assert.equal(after.receipt, 1);
+      assert.deepEqual(after.subscriptions, before.subscriptions);
+    });
     for (const scenario of [
       { table: 'tenant_subscriptions', where: 'id=1', code: 'SUBSCRIPTION_BUSY' },
       { table: 'users', where: 'id=1', code: 'SUBSCRIPTION_ACTOR_BUSY' },

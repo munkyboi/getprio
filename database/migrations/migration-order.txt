@@ -168,3 +168,4 @@
 20261203_add_customer_booking_detail_notifications.sql
 20261204_customer_notification_destination.sql
 20261229_subscription_annual_discount.sql
+20261229_vendor_billing_profile.sql

@@ -41,13 +41,15 @@ export function initialServicesTab(state: unknown): ServicesTab {
 const validContextTabs: Record<string, readonly string[]> = {
   tenants: ["locations", "resources", "counters"],
   settings: ["contact", "queue", "notifications", "board"],
-  account: ["subscription", "billing", "profile", "security"]
+  account: ["billing", "profile", "security"]
 };
 
 export function initialContextTab(state: unknown, section: string, fallback: string): string {
   const value = state && typeof state === "object" && "vendorContextTab" in state ? state.vendorContextTab : null;
   if (!value || typeof value !== "object" || !("section" in value) || !("tab" in value)) return fallback;
-  return value.section === section && typeof value.tab === "string" && validContextTabs[section]?.includes(value.tab) ? value.tab : fallback;
+  if (value.section !== section || typeof value.tab !== "string") return fallback;
+  if (section === "account" && value.tab === "subscription") return "billing";
+  return validContextTabs[section]?.includes(value.tab) ? value.tab : fallback;
 }
 
 export function locationNavigationState(state: unknown, tab: ServicesTab, isServices: boolean, context?: { section: string; tab: string }): Record<string, unknown> {
@@ -62,4 +64,10 @@ export function selectedContextTab(section: string, locationsTab: string, settin
   if (section === "tenants") return locationsTab;
   if (section === "settings") return settingsTab;
   return accountTab;
+}
+
+export function isVendorCheckoutReturn(search: string): boolean {
+  const params = new URLSearchParams(search);
+  const status = params.get("billing");
+  return status === "cancelled" || (status === "success" && Boolean(params.get("checkout")));
 }

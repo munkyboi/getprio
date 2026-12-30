@@ -3,7 +3,8 @@ const assert = require("node:assert/strict");
 
 const {
   getAllowedHistoryExportRanges,
-  shouldEnableVendorDashboardBootstrap
+  shouldEnableVendorDashboardBootstrap,
+  shouldLoadPeriodUsage
 } = require("../src/lib/vendorDashboardBootstrap.js");
 
 test("vendor dashboard bootstrap does not require a location slug before it can load billing", () => {
@@ -23,4 +24,12 @@ test("missing history export ranges cannot crash the dashboard after MFA enrollm
     getAllowedHistoryExportRanges({ allowedHistoryExportRanges: ["today", "month"] }),
     ["today", "month"]
   );
+});
+
+test("period usage remains available in Billing and Reports for owners and admins", () => {
+  assert.equal(shouldLoadPeriodUsage({ isOwner: true, section: "account", accountTab: "billing" }), true);
+  assert.equal(shouldLoadPeriodUsage({ isAdmin: true, section: "reports", accountTab: "profile" }), true);
+  assert.equal(shouldLoadPeriodUsage({ isOwner: true, section: "account", accountTab: "profile" }), false);
+  assert.equal(shouldLoadPeriodUsage({ isOwner: true, section: "account", accountTab: "subscription" }), false);
+  assert.equal(shouldLoadPeriodUsage({ section: "account", accountTab: "billing" }), false);
 });

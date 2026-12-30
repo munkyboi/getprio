@@ -280,3 +280,49 @@ test("same-plan QR Ph renewal preserves the prepaid period and allowance identit
     assert.equal(calls.some(sql => sql.includes("INSERT INTO tenant_subscriptions")), false);
   }
 });
+
+const billingTestDatabase = process.env.RESOURCE_LEDGER_TEST_DATABASE_URL;
+test("billing profile and subscription transaction pages are private to their workspace", { skip: !billingTestDatabase }, async () => {
+  const { readFileSync } = require("node:fs");
+  const { randomUUID } = require("node:crypto");
+  const { Pool } = require("pg");
+  const url = new URL(billingTestDatabase);
+  assert.equal(url.hostname, "127.0.0.1");
+  assert.ok(["/getprio_test", "/getprio_ledger_test"].includes(url.pathname));
+  const schema = `billing_${randomUUID().replaceAll("-", "")}`;
+  const pool = new Pool({ connectionString: billingTestDatabase, options: `-c search_path=${schema}` });
+  const repository = requireWithMocks("../src/repositories/billing.js", { "../config/db": { pool } });
+  const migration = readFileSync(path.resolve(__dirname, "../../database/migrations/20261229_vendor_billing_profile.sql"), "utf8");
+  const baseline = readFileSync(path.resolve(__dirname, "../../database/init.sql"), "utf8");
+  try {
+    await pool.query(`CREATE SCHEMA ${schema}; CREATE TABLE tenants(id BIGINT PRIMARY KEY); INSERT INTO tenants VALUES (1), (2)`);
+    await pool.query(baseline.match(/CREATE TABLE billing_checkout_sessions \([\s\S]*?\n\);/)[0]);
+    await pool.query(migration);
+    await pool.query(migration);
+    assert.deepEqual(await repository.getBillingProfile("1"), {});
+    const profile = { name: "Example Business", email: "billing@example.test" };
+    assert.deepEqual(await repository.saveBillingProfile("1", profile), profile);
+    assert.deepEqual(await repository.getBillingProfile("1"), profile);
+    assert.deepEqual(await repository.getBillingProfile("2"), {});
+    await pool.query(`INSERT INTO billing_checkout_sessions (tenant_id, plan_slug, amount_cents, status, metadata, checkout_url, created_at)
+      SELECT 1, 'economical', 1000, 'pending', '{"billingInterval":"annual","paymentMethod":"paymaya","clientKey":"private"}', 'private', '2026-12-01'
+      FROM generate_series(1,21)`);
+    await pool.query(`INSERT INTO billing_checkout_sessions (tenant_id, plan_slug, amount_cents, status)
+      VALUES (1, 'pro', 5500, 'paid'), (2, 'pro', 9900, 'paid')`);
+    const first = await repository.listSubscriptionTransactions("1", { page: 1, status: "unpaid" });
+    assert.equal(first.items.length, 20);
+    assert.equal(first.hasMore, true);
+    assert.deepEqual(first.items[0], {
+      id: "21", planSlug: "economical", billingInterval: "annual", paymentMethod: "paymaya",
+      amountCents: 1000, currency: "PHP", status: "pending", createdAt: first.items[0].createdAt
+    });
+    const second = await repository.listSubscriptionTransactions("1", { page: 2, status: "unpaid" });
+    assert.deepEqual(second.items.map(item => item.id), ["1"]);
+    const paid = await repository.listSubscriptionTransactions("1", { page: 1, status: "paid" });
+    assert.deepEqual(paid.items.map(item => item.amountCents), [5500]);
+    assert.equal(paid.items[0].paymentMethod, null);
+  } finally {
+    await pool.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`);
+    await pool.end();
+  }
+});

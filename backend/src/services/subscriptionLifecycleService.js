@@ -117,6 +117,23 @@ async function requestTransition(input, options = {}) {
     const toOrder = PLAN_ORDER[input.toPlanSlug];
     const transitionType = !current ? "free_assignment" : input.toPlanSlug === "free" ? "paid_exit" : toOrder > fromOrder ? "upgrade" : toOrder < fromOrder ? "downgrade" : "admin_resolution";
     if (input.vendorRequested && ["upgrade", "admin_resolution", "free_assignment"].includes(transitionType)) throw Object.assign(new Error("Paid upgrades use verified checkout. Choose a lower plan to schedule a term-end change."), { statusCode: 409, code: "PAID_CHECKOUT_REQUIRED" });
+    if (input.vendorRequested && transitionType === "paid_exit") {
+      if (!current || current.plan_slug === "free" || current.status !== "active" ||
+          !current.current_period_end || new Date(current.current_period_end).getTime() <= Date.now()) {
+        throw Object.assign(new Error("An active paid term is required to schedule a move to Free."), { statusCode: 409, code: "ACTIVE_PAID_TERM_REQUIRED" });
+      }
+      // All transition requests hold the same tenant row lock before reading or inserting.
+      const pending = await client.query(
+        `SELECT id FROM subscription_transitions
+         WHERE tenant_id = $1 AND from_subscription_id = $2
+           AND status IN ('scheduled', 'pending_payment')
+         LIMIT 1`,
+        [scope.tenantId, String(current.id)]
+      );
+      if (pending.rows.length) {
+        throw Object.assign(new Error("A plan change is already pending for this subscription."), { statusCode: 409, code: "PLAN_CHANGE_ALREADY_PENDING" });
+      }
+    }
     if (transitionType === "upgrade") {
       const providerEvidence = input.metadata?.providerEvidence;
       if (providerEvidence?.status !== "confirmed" || !providerEvidence.provider || !providerEvidence.paymentId) {

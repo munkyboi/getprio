@@ -1,3 +1,4 @@
+import { isVendorCheckoutReturn } from "../vendor/locationContext";
 import { useRef, type ReactNode } from "react";
 import { Route, Routes, Navigate, useLocation } from "react-router-dom";
 import { readPreference, preferenceKey, workspacePath, activeMemberships } from "../vendor/workspace";
@@ -28,6 +29,10 @@ function DashboardRedirect() {
   const saved = user?.id && tenant?.slug ? readPreference(preferenceKey(user.id, tenant.slug)) : null;
   const workspace = (role === "owner" || role === "admin") && saved === "administration" ? "administration" : "operations";
   if (loading) return <VendorAuthLayout><p role="status">Loading vendor workspace...</p></VendorAuthLayout>;
+
+  if (isVendorCheckoutReturn(location.search)) {
+    return <Navigate replace to={workspacePath("account", "administration", location.search, location.hash)} />;
+  }
 
   return (
     <Navigate

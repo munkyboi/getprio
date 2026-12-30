@@ -7,6 +7,7 @@ const {
   userHasTenantAccess,
   assertTenantPermission
 } = require("../middleware/auth");
+const billingRepository = require("../repositories/billing");
 const billingService = require("../services/billingService");
 const usageCreditService = require("../services/usageCreditService");
 const usageCreditRepository = require("../repositories/usageCredits");
@@ -66,7 +67,7 @@ router.get(
 
 router.get("/credit-packs", authenticate, requireReleaseControl("usageCreditCatalog"), asyncHandler(async (_req, res) => res.json({ packs: await usageCreditService.listCatalog() })));
 router.get("/capabilities", authenticate, (_req, res) => {
-  res.json({ vendorCapacityExperience: releaseControls.vendorCapacityExperience });
+  res.json({ vendorCapacityExperience: releaseControls.vendorCapacityExperience, subscriptionLifecycle: releaseControls.subscriptionLifecycle });
 });
 
 function normalizeSubscriptionCheckoutPayload(payload = {}) {
@@ -186,6 +187,50 @@ router.get(
     const tenant = await getAuthorizedTenant(req.user, req.params.tenantSlug);
     assertTenantPermission(req.user, tenant._id, "tenant.billing.read");
     res.json(await billingService.getBillingOverview(tenant._id));
+  })
+);
+
+router.get("/tenant/:tenantSlug/transactions", authenticate, authorizeTenant("tenant.billing.read"),
+  asyncHandler(async (req, res) => {
+    const { page: rawPage = "1", status = "all" } = req.query;
+    const page = Number(rawPage);
+    if (typeof rawPage !== "string" || !/^[1-9][0-9]{0,5}$/.test(rawPage) || !["all", "paid", "unpaid"].includes(status)) {
+      throw Object.assign(new Error("Choose a valid billing history page and status."), { statusCode: 400 });
+    }
+    res.set("Cache-Control", "no-store").json(await billingRepository.listSubscriptionTransactions(req.authorizedTenant._id, { page, status }));
+  })
+);
+
+router.get("/tenant/:tenantSlug/profile", authenticate, authorizeTenant("tenant.billing.read"),
+  asyncHandler(async (req, res) => {
+    res.set("Cache-Control", "no-store").json({ profile: await billingRepository.getBillingProfile(req.authorizedTenant._id) });
+  })
+);
+
+const billingProfileLimits = { name: 160, email: 254, line1: 160, line2: 160, city: 100, state: 100, postalCode: 20, country: 2 };
+function validateBillingProfile(body) {
+  const invalid = message => Object.assign(new Error(message), { statusCode: 400 });
+  if (!body || typeof body !== "object" || Array.isArray(body) || Object.keys(body).some(key => !Object.hasOwn(billingProfileLimits, key))) {
+    throw invalid("Provide valid billing information.");
+  }
+  const profile = {};
+  for (const [field, limit] of Object.entries(billingProfileLimits)) {
+    if (!Object.hasOwn(body, field)) continue;
+    if (typeof body[field] !== "string" || body[field].length > limit || [...body[field]].some(character => character.charCodeAt(0) < 32 || character.charCodeAt(0) === 127)) {
+      throw invalid("One or more billing fields are invalid or too long.");
+    }
+    const value = body[field].trim();
+    if (value) profile[field] = field === "country" ? value.toUpperCase() : value;
+  }
+  if (profile.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(profile.email)) throw invalid("Enter a valid billing email.");
+  if (profile.country && !/^[A-Z]{2}$/.test(profile.country)) throw invalid("Enter a two-letter country code.");
+  return profile;
+}
+
+router.put("/tenant/:tenantSlug/profile", authenticate, authorizeTenant("tenant.billing.manage"),
+  asyncHandler(async (req, res) => {
+    const profile = validateBillingProfile(req.body);
+    res.set("Cache-Control", "no-store").json({ profile: await billingRepository.saveBillingProfile(req.authorizedTenant._id, profile) });
   })
 );
 

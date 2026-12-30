@@ -43,6 +43,7 @@ function buildService(overrides = {}) {
     },
     "../repositories/billing": {
       getActiveSubscriptionByTenantId: async () => null,
+      getBillingProfile: async () => ({}),
       createCheckoutSession: async (data) => ({ _id: "checkout-1", status: "pending", ...data }),
       updateCheckoutSessionProviderData: async (_id, data) => ({ _id: "checkout-1", status: "pending", planSlug: "economical", amountCents: 1000, currency: "PHP", ...data }),
       findCheckoutSessionById: async () => ({ _id: "checkout-1", tenantId: "tenant-1", status: "pending", planSlug: "economical", amountCents: 1000, currency: "PHP", providerCheckoutSessionId: "provider-checkout-1" }),
@@ -236,6 +237,10 @@ test("manual QRPh checkout can renew the currently active plan", async () => {
         _id: "subscription-1", planSlug: "economical", status: subscriptionStatus,
         currentPeriodEnd: new Date("2026-12-31T08:00:00.000Z")
       }),
+      getBillingProfile: async tenantId => {
+        assert.equal(tenantId, "tenant-1");
+        return { name: "Demo Company", email: "billing@example.test", line1: "1 Demo Street", postalCode: "6000", country: "PH" };
+      },
       assertManualRenewalAvailable: async (tenantId, subscription) => {
         assert.equal(tenantId, "tenant-1");
         assert.equal(subscription._id, "subscription-1");
@@ -261,6 +266,12 @@ test("manual QRPh checkout can renew the currently active plan", async () => {
   await createCheckout();
   const provider = checkoutRequest.data.attributes;
   assert.deepEqual(provider.payment_method_types, ["qrph"]);
+  assert.deepEqual(provider.billing, {
+    name: "Demo Company", email: "billing@example.test",
+    address: { line1: "1 Demo Street", postal_code: "6000", country: "PH" }
+  });
+  assert.equal(Object.hasOwn(provider.metadata, "email"), false);
+  assert.equal(Object.hasOwn(checkoutMetadata, "email"), false);
   const renewalReturn = new URL(provider.success_url);
   assert.equal(renewalReturn.pathname, "/dashboard/account");
   assert.equal(renewalReturn.searchParams.get("business"), "demo");
