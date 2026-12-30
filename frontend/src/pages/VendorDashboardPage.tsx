@@ -16,7 +16,7 @@ import { appUrl } from "../surfaces/surfaceConfig";
 import {apiRequest} from "../api/client";
 import { ResourceReadStatus } from '../vendor/ResourceReadStatus';
 import { initialQueueLocation } from '../vendor/queueReviewRoute';
-import { initialContextTab, initialServicesTab, locationNavigationState, readLocationPreference, requestedLocation, saveLocationPreference, selectedContextTab, withLocationContext } from '../vendor/locationContext';
+import { initialContextTab, initialServicesTab, isVendorCheckoutReturn, locationNavigationState, readLocationPreference, requestedLocation, saveLocationPreference, selectedContextTab, withLocationContext } from '../vendor/locationContext';
 import { SkippedQueueRequests } from "../vendor/SkippedQueueRequests";
 import { CounterQueueControls } from "../vendor/CounterQueueControls";
 import { queueReadCoolingDown, withQueueReadCooldown } from "../vendor/queueReadRequest";
@@ -120,7 +120,6 @@ import { VendorResourceConfiguration } from "../components/VendorResourceConfigu
 import { VendorRatingsPanel, VendorRatingSummary } from "../components/VendorRatingsPanel";
 import { useCallback, useContext, useEffect, useMemo, useRef, useState, type CSSProperties, type ElementType, type FormEvent, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Tooltip, TooltipTrigger, TooltipContent } from "../vendor/components/ui/tooltip";
 import {
   IconArrowsSort,
   IconBellRinging,
@@ -1545,7 +1544,7 @@ const publicBoardThemePresets: Record<string, PublicBoardThemeSettings> = {
 const defaultPublicBoardTheme = publicBoardThemePresets.generic;
 
 type DashboardSection = "overview" | "queue" | "tenants" | "services" | "bookings" | "group-funded" | "staff" | "clients" | "history" | "reports" | "ratings" | "settings" | "account";
-type AccountTab = "subscription" | "billing" | "profile" | "security";
+type AccountTab = "billing" | "profile" | "security";
 type SettingsTab = "contact" | "queue" | "notifications" | "board";
 type QueueView = "current" | "overflow" | "recovery";
 type ClientSort = "latestVisitDesc" | "latestVisitAsc" | "nameAsc" | "nameDesc" | "visitsDesc" | "visitsAsc";
@@ -1818,7 +1817,7 @@ function useVendorAccessQueries({
     effectiveEntitlementsQuery.data?.entitlements;
   const tenantPlan = effectiveEntitlementsQuery.data?.plan;
   const bookingSettingsAllowed = effectiveEntitlementsQuery.isSuccess && !effectiveEntitlementsQuery.isPlaceholderData && effectiveEntitlementsQuery.data?.clientTenantSlug === selectedTenantSlug && effectiveEntitlementsQuery.data?.entitlements?.serviceBookingAccess === true;
-  return { dashboardBootstrapQuery, billingOverviewQuery, periodUsageQuery, effectiveEntitlementsQuery, activeSubscription, currentPlan, effectiveEntitlements, tenantPlan, bookingSettingsAllowed };
+  return { dashboardBootstrapQuery, billingOverviewQuery, periodUsageQuery, effectiveEntitlementsQuery, activeSubscription, effectiveEntitlements, tenantPlan, bookingSettingsAllowed };
 }
 
 function useVendorQueueConfiguration({
@@ -2321,7 +2320,11 @@ function VendorDashboardContent() {
   const [profileThemeRetry, setProfileThemeRetry] = useState(0);
   const [boardSettingsBusy, setBoardSettingsBusy] = useState(false);
   const [boardSettingsRefresh, setBoardSettingsRefresh] = useState(0);
-  const [accountTab, setAccountTab] = useState<AccountTab>(() => (currentSection === "account" ? initialContextTab(location.state, "account", "subscription") : "subscription") as AccountTab);
+  const [accountTab, setAccountTab] = useState<AccountTab>(() =>
+    currentSection === "account" && !isVendorCheckoutReturn(location.search)
+      ? initialContextTab(location.state, "account", "billing") as AccountTab
+      : "billing"
+  );
   const [settingsTab, setSettingsTab] = useState<SettingsTab>(() => (currentSection === "settings" ? initialContextTab(location.state, "settings", "contact") : "contact") as SettingsTab);
   const [accountProfileForm, setAccountProfileForm] = useState({
     name: user?.name || "",
@@ -2574,7 +2577,7 @@ function VendorDashboardContent() {
     });
   }, [dashboardErrorMessage, notifications]);
 
-  const { dashboardBootstrapQuery, billingOverviewQuery, periodUsageQuery, effectiveEntitlementsQuery, activeSubscription, currentPlan, effectiveEntitlements, tenantPlan, bookingSettingsAllowed } = useVendorAccessQueries({
+  const { dashboardBootstrapQuery, billingOverviewQuery, periodUsageQuery, effectiveEntitlementsQuery, activeSubscription, effectiveEntitlements, tenantPlan, bookingSettingsAllowed } = useVendorAccessQueries({
     token, selectedTenantSlug, selectedLocationSlug, locationQuery: bootstrapLocationQuery, isOwner, isAdmin, requiresMfaEnrollment, selectedTenantRole, currentSection, accountTab, user,
   });
   const scopedBilling = billingOverviewQuery.data?.clientTenantSlug === selectedTenantSlug ? billingOverviewQuery.data : null;
@@ -2718,7 +2721,7 @@ function VendorDashboardContent() {
       return;
     }
 
-    if (selectedTenantRole === "staff" && (accountTab === "subscription" || accountTab === "billing")) {
+    if (selectedTenantRole === "staff" && accountTab === "billing") {
       setAccountTab("profile");
     }
   }, [accountTab, boardApprovalReturn, currentSection, navigate, requiresMfaEnrollment, selectedTenantRole]);
@@ -5906,34 +5909,6 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
     );
   }
 
-  function renderActivePlanName() {
-    if (!activeSubscription) {
-      return "No active plan";
-    }
-
-    return (
-      <Tooltip>
-        <TooltipTrigger className="neura-plan-trigger">{activeSubscription.planName}</TooltipTrigger>
-        <TooltipContent side="bottom" align="start">
-          <div className="v:flex v:flex-col v:gap-2" style={{ maxWidth: 300 }}>
-            <p className="v:font-bold">
-              {currentPlan ? getPlanPriceDisplay(currentPlan) : activeSubscription.planName}
-            </p>
-            <p className="v:text-sm">
-              {activeSubscription.status} via {activeSubscription.provider}
-              {activeSubscription.currentPeriodEnd
-                ? ` | Paid through ${formatDate(activeSubscription.currentPeriodEnd)}`
-                : ""}
-            </p>
-            {currentPlan?.included.slice(0, 6).map((item) => (
-              <p className="v:text-xs" key={item}>• {item}</p>
-            ))}
-          </div>
-        </TooltipContent>
-      </Tooltip>
-    );
-  }
-
   function renderRecordedIntervals() {
     return <OperationPanel><div className="queue-stack"><div><h2 className="account-panel-title">Recent ticket activity</h2><p className="ops-muted">Intervals between recorded update times for served tickets in the current location snapshot. Each point uses two recorded timestamps.</p></div>
       {recordedIntervals.length ? <><OperationMetric label="Average interval" value={`${averageRecordedInterval} min`} detail={`From ${recordedIntervals.length + 1} served-ticket records`} /><div className="report-intervals" tabIndex={0} role="region" aria-label="Recorded ticket intervals">{recordedIntervals.map((bar,index)=><div className="queue-stack" key={`${bar.label}:${index}`}><div className="ops-row ops-between"><span>{bar.label}</span><span>{bar.minutes} min</span></div><progress aria-label={`${bar.label}: ${bar.minutes} minute recorded interval`} max={intervalMaximum} value={bar.minutes} /></div>)}</div></> : <OperationEmpty title="More recorded activity needed" text="Intervals appear when this snapshot includes two served tickets with valid update times." />}
@@ -8925,7 +8900,7 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
             onValueChange={(value) => {
               if (!value || value === accountTab || !canLeaveFeature()) return;
               const nextTab = (value || "profile") as AccountTab;
-              if (!canAccessBillingTabs && (nextTab === "subscription" || nextTab === "billing")) {
+              if (!canAccessBillingTabs && nextTab === "billing") {
                 setAccountTab("profile");
                 return;
               }
@@ -8934,70 +8909,27 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
           >
             <ConfigTabsList className="config-tabs-list">
               {canAccessBillingTabs && !requiresMfaEnrollment ? (
-                <>
-                  <ConfigTabsTrigger value="subscription">Subscription</ConfigTabsTrigger>
-                  <ConfigTabsTrigger value="billing">Billing</ConfigTabsTrigger>
-                </>
+                <ConfigTabsTrigger value="billing">Billing</ConfigTabsTrigger>
               ) : null}
               {!requiresMfaEnrollment ? <ConfigTabsTrigger value="profile">Profile</ConfigTabsTrigger> : null}
               <ConfigTabsTrigger value="security">Security</ConfigTabsTrigger>
             </ConfigTabsList>
 
-            {canAccessBillingTabs ? (
-              <ConfigTabsContent className="queue-stack" value="subscription">
-                {billingUnavailable ? billingReadState : <AccountStack gap="md">
-                  <AccountGroup justify="space-between" align="flex-start">
-                    <div>
-                      <AccountText className="neura-label">Subscription</AccountText>
-                      <AccountTitle order={3}>{activeSubscription ? renderActivePlanName() : subscription?.planName || "No active plan"}</AccountTitle>
-                      <AccountText c="dimmed" size="sm">
-                        {subscription
-                          ? `${subscription.status} plan access for ${snapshot?.tenant.name || selectedTenantSlug}.`
-                          : "Choose a plan to unlock tenant entitlements."}
-                      </AccountText>
-                    </div>
-                    {isFreeSubscription ? (
-                      <AccountButton
-                        className="neura-primary-button"
-                        onClick={() => openPlanDialog(true)}
-                        w={{ base: "100%", sm: "fit-content" }}
-                      >
-                        Upgrade to paid plan
-                      </AccountButton>
-                    ) : subscription?.currentPeriodEnd ? (
-                      <AccountGroup gap="sm">
-                        <AccountBadge variant="light">Paid through {formatDate(subscription.currentPeriodEnd)}</AccountBadge>
-                        {canRenewManually ? (
-                          <AccountButton className="neura-primary-button" disabled={Boolean(busyAction)}
-                            onClick={() => openRenewalDialog()} w={{ base: "100%", sm: "fit-content" }}>
-                            Renew subscription
-                          </AccountButton>
-                        ) : null}
-                      </AccountGroup>
-                    ) : null}
-                  </AccountGroup>
-                  <AccountGrid cols={1}>
-                    {renderPeriodTicketUsage()}
-                  </AccountGrid>
-                  {!activeSubscription && !canRenewManually ? <div>{renderPlanCards()}</div> : !isFreeSubscription ? (
-                    <AccountButton onClick={() => openPlanDialog()} variant="light" w={{ base: "100%", sm: "fit-content" }}>
-                      Review available plans
-                    </AccountButton>
-                  ) : null}
-                </AccountStack>}
-              </ConfigTabsContent>
-            ) : null}
-
-            {canAccessBillingTabs ? (
+            {canAccessBillingTabs && !requiresMfaEnrollment ? (
               <ConfigTabsContent className="queue-stack" value="billing">
                 {billingUnavailable ? billingReadState : <AccountStack gap="md">
-                  <div>
-                    <AccountText className="neura-label">Billing</AccountText>
-                    <AccountTitle order={3}>Billing details</AccountTitle>
-                    <AccountText c="dimmed" size="sm">
-                      Manage subscription payments and billing information for this workspace.
-                    </AccountText>
-                  </div>
+                  <AccountGroup justify="space-between" align="start">
+                    <div>
+                      <AccountTitle order={3}>Billing details</AccountTitle>
+                      <AccountText c="dimmed" size="sm">
+                        Manage subscription payments and billing information for this workspace.
+                      </AccountText>
+                    </div>
+                    <AccountButton onClick={() => openPlanDialog(isFreeSubscription)} variant="light"
+                      disabled={Boolean(busyAction)} w={{ base: "100%", sm: "fit-content" }}>
+                      {isFreeSubscription ? "Upgrade to paid plan" : "Review available plans"}
+                    </AccountButton>
+                  </AccountGroup>
                   {isFreeSubscription ? (
                     <AccountGrid cols={{ base: 1, sm: 2, lg: 4 }}>
                       <OperationMetric
@@ -9022,16 +8954,22 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
                           detail={subscription.billingMode === "manual" ? "Manual payment" : "Period end"}
                         />
                       </AccountGrid>
+                    </>
+                  ) : (
+                    <AccountAlert color="blue" variant="light">
+                      This workspace has no billing record yet. Review the available plans to get started.
+                    </AccountAlert>
+                  )}
+                  <OperationPanel className="queue-stack">
+                    <h3 className="account-panel-title">Current period usage</h3>
+                    {renderPeriodTicketUsage()}
+                  </OperationPanel>
+                  {subscription && !isFreeSubscription ? (
                       <VendorCapacityPanel
                         key={`${selectedTenantSlug}:${subscription.id}:${subscription.status}:${toTimestamp(subscription.currentPeriodEnd)}`}
                         tenantSlug={selectedTenantSlug} token={token || ""}
                       />
-                    </>
-                  ) : (
-                    <AccountAlert color="blue" variant="light">
-                      This workspace has no billing record yet. Choose a plan from the Subscription tab to begin.
-                    </AccountAlert>
-                  )}
+                  ) : null}
                   <VendorBillingManagement
                     key={`${selectedTenantSlug}:${subscription?.id || "none"}`}
                     tenantSlug={selectedTenantSlug} token={token || ""}

@@ -1,3 +1,4 @@
+import { isVendorCheckoutReturn } from "./vendor/locationContext";
 import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
 import { Anchor, Avatar, Box, Burger, Button, Container, Divider, Drawer, Group, Menu, Stack, Text } from "@mantine/core";
 import { Link, Navigate, NavLink, Route, Routes, useLocation, useParams } from "react-router-dom";
@@ -239,7 +240,7 @@ function DashboardRedirect() {
   return (
     <Navigate
       replace
-      to={`/dashboard/queue${location.search}${location.hash}`}
+      to={`/dashboard/${isVendorCheckoutReturn(location.search) ? "account" : "queue"}${location.search}${location.hash}`}
     />
   );
 }

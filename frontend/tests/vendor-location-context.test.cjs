@@ -1,7 +1,7 @@
 require('tsx/cjs');
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { locationPreferenceKey, requestedLocation, withLocationContext, readLocationPreference, saveLocationPreference, locationNavigationState, initialContextTab, selectedContextTab } = require('../src/vendor/locationContext.ts');
+const { locationPreferenceKey, requestedLocation, withLocationContext, readLocationPreference, saveLocationPreference, locationNavigationState, initialContextTab, selectedContextTab, isVendorCheckoutReturn } = require('../src/vendor/locationContext.ts');
 const { initialQueueLocation } = require('../src/vendor/queueReviewRoute.ts');
 const locations = [{slug:'main',isPrimary:true},{slug:'seaside'}];
 
@@ -141,7 +141,7 @@ test('saving weekly availability to another branch retains its tab and clears th
 });
 
 test('sidebar branch changes restore only the current valid location, settings or account tab', () => {
-  for (const [section, tab, fallback] of [['tenants','resources','locations'], ['tenants','counters','locations'], ['settings','notifications','contact'], ['account','profile','subscription']]) {
+  for (const [section, tab, fallback] of [['tenants','resources','locations'], ['tenants','counters','locations'], ['settings','notifications','contact'], ['account','profile','billing']]) {
     const state = locationNavigationState({policyReviewTarget:{location:'old'}, other:'kept'}, 'catalog', false, {section, tab});
     assert.equal(initialContextTab(state, section, fallback), tab);
     assert.equal(state.other, 'kept');
@@ -156,4 +156,20 @@ test('active context tab is selected by the current section', () => {
   assert.equal(selectedContextTab('tenants', 'resources', 'notifications', 'profile'), 'resources');
   assert.equal(selectedContextTab('settings', 'resources', 'notifications', 'profile'), 'notifications');
   assert.equal(selectedContextTab('account', 'resources', 'notifications', 'profile'), 'profile');
+});
+
+test('Account restores old Subscription entries in Billing and preserves Security', () => {
+  const accountState = tab => ({ vendorContextTab: { section: 'account', tab } });
+  assert.equal(initialContextTab(accountState('subscription'), 'account', 'profile'), 'billing');
+  assert.equal(initialContextTab(accountState('security'), 'account', 'billing'), 'security');
+  assert.equal(initialContextTab(accountState('subscription'), 'settings', 'contact'), 'contact');
+  assert.deepEqual(locationNavigationState({}, 'catalog', false, accountState('billing').vendorContextTab), accountState('billing'));
+});
+
+test('only Vendor checkout completion and cancellation parameters identify return navigation', () => {
+  assert.equal(isVendorCheckoutReturn('?billing=success&checkout=321&business=salon'), true);
+  assert.equal(isVendorCheckoutReturn('?billing=cancelled&business=salon'), true);
+  assert.equal(isVendorCheckoutReturn('?billing=success&checkout='), false);
+  assert.equal(isVendorCheckoutReturn('?billing=unknown&checkout=321'), false);
+  assert.equal(isVendorCheckoutReturn('?business=salon'), false);
 });
