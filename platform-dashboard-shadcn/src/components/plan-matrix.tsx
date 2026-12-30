@@ -12,7 +12,8 @@ import { Label } from "@/components/ui/label"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Textarea } from "@/components/ui/textarea"
 import { platformApi } from "@/lib/platform-api"
-import type { PlanPolicyPreview, PlatformPlanMatrix } from "@/lib/platform-contracts"
+import { AnnualDiscountCard } from "@/components/annual-discount-card"
+import type { PlanPolicyPreview, PlatformAnnualPricing, PlatformPlanMatrix } from "@/lib/platform-contracts"
 import { planPolicyPayload, type PlanPolicyPublication } from "../../../shared/planPolicyPayload"
 
 const features = [
@@ -85,6 +86,7 @@ export function PlanMatrix() {
 
   const plan = plans.find((item) => item.slug === selectedSlug)
   const fee = queueFees.find((item) => item.planSlug === selectedSlug)
+  const annualPricing = matrix?.annualPricing?.find((item) => item.planSlug === selectedSlug)
   const canPublishPlan = Boolean(matrix?.planPolicyMutations && capabilities.includes("platform.plans.manage"))
   const canPublishFees = Boolean(matrix?.planPolicyMutations && capabilities.includes("platform.queue_fees.manage"))
   const changedPlans = useMemo(() => plans.filter((item) => JSON.stringify(item) !== JSON.stringify(initialPlans.find((initial) => initial.slug === item.slug))), [plans, initialPlans])
@@ -137,6 +139,12 @@ export function PlanMatrix() {
           // Only confirmed server responses become the saved baseline. Other tabs stay dirty.
           setPlans((current) => current.map((item) => item.slug === updated.slug ? updated : item))
           setInitialPlans((current) => current.map((item) => item.slug === updated.slug ? updated : item))
+          setMatrix((current) => current && ({
+            ...current,
+            annualPricing: current.annualPricing?.map((item) => item.planSlug === updated.slug
+              ? { ...item, policyRevision: updated.policyRevision ?? 1, checkoutEnabled: updated.checkoutEnabled }
+              : item),
+          }))
           publishedNames.push(updated.name)
         }
         setPlanReason("")
@@ -153,6 +161,18 @@ export function PlanMatrix() {
       setError(`${publishedNames.length ? `Published ${publishedNames.join(", ")}. ` : ""}${message} Remaining edits are unsaved; review and retry.`)
     }
     finally { setBusy(false) }
+  }
+
+  function handleAnnualPricingPublished(published: PlatformAnnualPricing) {
+    setMatrix((current) => current && ({
+      ...current,
+      annualPricing: current.annualPricing?.map((item) => item.planSlug === published.planSlug ? published : item),
+    }))
+    const updateRevision = (list: SubscriptionPlan[]) => list.map((item) => item.slug === published.planSlug
+      ? { ...item, policyRevision: published.policyRevision } : item)
+    setPlans(updateRevision)
+    setInitialPlans(updateRevision)
+    setNotice("Annual pricing published.")
   }
 
   if (loading) return <div className="flex min-h-48 items-center justify-center gap-2 text-sm text-muted-foreground"><LoaderCircle className="size-4 animate-spin" /> Loading Plan Matrix…</div>
@@ -192,6 +212,8 @@ export function PlanMatrix() {
         </div>
       </CardContent>
     </Card>
+    {annualPricing ? <AnnualDiscountCard key={`${annualPricing.planSlug}:${annualPricing.policyRevision}`}
+      name={plan.name} pricing={annualPricing} canPublish={canPublishPlan} onPublished={handleAnnualPricingPublished} /> : null}
     <Card>
       <CardHeader><CardTitle>Customer queue fees</CardTitle><CardDescription>Queue fees are published as a separate policy change and require their own permission, preview, and audit reason.</CardDescription></CardHeader>
       <CardContent className="space-y-4">

@@ -487,8 +487,30 @@ export interface PlatformHelpCenterAdminReadModel {
   revisions: PlatformHelpCenterRevision[]
 }
 
+export interface PlatformAnnualPricing {
+  planSlug: SubscriptionPlanSlug
+  checkoutEnabled: boolean
+  currency: string
+  monthlyAmountCents: number
+  standardAnnualAmountCents: number
+  annualAmountCents: number
+  discountBasisPoints: number | null
+  policyRevision: number
+}
+
+export interface AnnualDiscountChange {
+  discountBasisPoints: number | null
+  expectedPolicyRevision: number
+}
+
+export interface AnnualDiscountPreview extends PlanPolicyPreview {
+  before: PlatformAnnualPricing
+  after: PlatformAnnualPricing
+}
+
 export interface PlatformPlanMatrix {
   plans: SubscriptionPlan[]
+  annualPricing?: PlatformAnnualPricing[]
   queueFees: QueueFeeSetting[]
   activeSubscribersByPlan: Partial<Record<SubscriptionPlanSlug, number>>
   planPolicyMutations: boolean
@@ -655,6 +677,8 @@ export interface PlatformApi {
   getBilling(): Promise<ReadModelModule<PlatformBillingReadModel> & { meta: ReadModelMeta }>
   getPlanMatrix(): Promise<PlatformPlanMatrix>
   previewPlanPolicy(action: "plan.defaults.publish" | "queue.fees.publish", target: string, payload: Record<string, unknown>, reason: string, previewRevision: string): Promise<PlanPolicyPreview>
+  previewAnnualDiscount(planSlug: SubscriptionPlanSlug, change: AnnualDiscountChange, reason: string): Promise<AnnualDiscountPreview>
+  publishAnnualDiscount(planSlug: SubscriptionPlanSlug, change: AnnualDiscountChange, reason: string, preview: AnnualDiscountPreview): Promise<PlatformAnnualPricing>
   publishPlan(plan: import("../../../shared/planPolicyPayload").PlanPolicyPublication, reason: string, preview: PlanPolicyPreview): Promise<SubscriptionPlan>
   publishQueueFees(queueFees: Array<Pick<QueueFeeSetting, "planSlug" | "enabled" | "amountCents">>, reason: string, preview: PlanPolicyPreview): Promise<QueueFeeSetting[]>
   getModeration(): Promise<ReadModelModule<PlatformModerationReadModel> & { meta: ReadModelMeta }>

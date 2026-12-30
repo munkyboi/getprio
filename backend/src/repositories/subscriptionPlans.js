@@ -1,28 +1,34 @@
 const { activeAllowances, activeEntitlements, assertNoRetiredEmailQuotas } = require("../domain/activePlanQuotas");
 const db = require("../config/db");
+const { mapAnnualPricing, previewAnnualDiscount } = require("../domain/annualSubscriptionPricing");
 
 function buildQueryClient(client) {
   return client || db.pool;
 }
 
 function formatPhp(amountCents, suffix) {
-  return `PHP ${(Number(amountCents || 0) / 100).toLocaleString("en-PH")}${suffix}`;
+  const amount = Number(amountCents || 0) / 100;
+  const display = amount.toLocaleString("en-PH", { minimumFractionDigits: Number.isInteger(amount) ? 0 : 2 });
+  return `PHP ${display}${suffix}`;
 }
 
-function mapPlan(row) {
+function mapPlan(row, { platformView = false, baseAnnualPrice = platformView } = {}) {
   if (!row) {
     return null;
   }
 
+  const annualPricing = mapAnnualPricing(row);
+  const price = baseAnnualPrice ? row.annual_amount_cents : annualPricing?.annualAmountCents ?? row.annual_amount_cents;
   return {
     slug: row.slug,
+    ...(platformView && annualPricing ? { annualPricing } : {}),
     name: row.name,
     price: {
       currency: row.currency,
       monthlyAmountCents: row.monthly_amount_cents,
       monthlyDisplay: formatPhp(row.monthly_amount_cents, "/mo"),
-      annualAmountCents: row.annual_amount_cents,
-      annualDisplay: formatPhp(row.annual_amount_cents, "/yr")
+      annualAmountCents: price,
+      annualDisplay: formatPhp(price, "/yr")
     },
     bestFor: row.best_for,
     checkoutEnabled: row.checkout_enabled,
@@ -50,7 +56,7 @@ async function listPlans(options = {}) {
   const result = await buildQueryClient(options.client).query(
     `SELECT * FROM subscription_plans ORDER BY sort_order ASC, slug ASC`
   );
-  return result.rows.map(mapPlan);
+  return result.rows.map((row) => mapPlan(row, options));
 }
 
 async function findPlanBySlug(slug, options = {}) {
@@ -58,7 +64,31 @@ async function findPlanBySlug(slug, options = {}) {
     `SELECT * FROM subscription_plans WHERE slug = $1 LIMIT 1`,
     [slug]
   );
-  return mapPlan(result.rows[0]);
+  return mapPlan(result.rows[0], options);
+}
+
+async function readAnnualDiscountChange(planSlug, payload, options = {}) {
+  const lock = options.lock ? " FOR UPDATE" : "";
+  const result = await buildQueryClient(options.client).query(
+    `SELECT * FROM subscription_plans WHERE slug = $1${lock}`, [planSlug]
+  );
+  return previewAnnualDiscount(result.rows[0], payload);
+}
+
+async function publishAnnualDiscount(planSlug, payload, userId, { client }) {
+  const result = await client.query(
+    `UPDATE subscription_plans SET annual_discount_basis_points = $2,
+       policy_revision = policy_revision + 1, updated_by_user_id = $3, updated_at = NOW()
+     WHERE slug = $1 AND policy_revision = $4 RETURNING *`,
+    [planSlug, payload.discountBasisPoints, userId, payload.expectedPolicyRevision]
+  );
+  const pricing = mapAnnualPricing(result.rows[0]);
+  if (!pricing) {
+    throw Object.assign(new Error("The plan changed. Review the discount again."), {
+      statusCode: 409, code: "TRANSACTION_PREVIEW_STALE"
+    });
+  }
+  return pricing;
 }
 
 async function updatePlan(plan, userId, options = {}) {
@@ -137,11 +167,13 @@ async function updatePlan(plan, userId, options = {}) {
     );
   }
 
-  return mapPlan(result.rows[0]);
+  return mapPlan(result.rows[0], { baseAnnualPrice: true });
 }
 
 module.exports = {
   listPlans,
   findPlanBySlug,
+  readAnnualDiscountChange,
+  publishAnnualDiscount,
   updatePlan
 };

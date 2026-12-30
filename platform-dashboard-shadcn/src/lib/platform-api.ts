@@ -34,6 +34,8 @@ import type {
   PlatformDeveloperApiKeyReview,
   PlatformPlanMatrix,
   PlanPolicyPreview,
+  AnnualDiscountPreview,
+  PlatformAnnualPricing,
   PlatformHelpCenterContent,
   PlatformHelpCenterAdminReadModel,
 } from "@/lib/platform-contracts"
@@ -508,6 +510,12 @@ export const fixturePlatformApi: PlatformApi = {
   async previewPlanPolicy() {
     throw new Error("Plan policy mutations are disabled in fixture mode.")
   },
+  async previewAnnualDiscount() {
+    throw new Error("Plan pricing changes are disabled in fixture mode.")
+  },
+  async publishAnnualDiscount() {
+    throw new Error("Plan pricing changes are disabled in fixture mode.")
+  },
   async publishPlan() {
     throw new Error("Plan policy mutations are disabled in fixture mode.")
   },
@@ -820,18 +828,35 @@ function createHttpPlatformApi(baseUrl = API_BASE_URL): PlatformApi {
         return payload
       }
       const [plans, queueFees, capabilities] = await Promise.all([
-        getJson<{ plans: SubscriptionPlan[] }>("/platform/plans"),
+        getJson<{ plans: SubscriptionPlan[]; annualPricing?: PlatformAnnualPricing[] }>("/platform/plans"),
         getJson<{ queueFees: QueueFeeSetting[] }>("/platform/queue-fees"),
         getJson<{ planMatrix: boolean; planPolicyMutations: boolean; queueEmailQuotaRetired?: boolean }>("/platform/capabilities"),
       ])
       if (!capabilities.planMatrix) throw new Error("Plan Matrix access is disabled by the server.")
       const overview = await getJson<{ analytics?: { subscriptionsByPlan?: Array<{ planSlug: SubscriptionPlan["slug"]; count: number }> } }>("/platform/overview")
       const activeSubscribersByPlan = Object.fromEntries((overview.analytics?.subscriptionsByPlan || []).map((item) => [item.planSlug, item.count]))
-      return { plans: plans.plans, queueFees: queueFees.queueFees, activeSubscribersByPlan, planPolicyMutations: capabilities.planPolicyMutations, queueEmailQuotaRetired: capabilities.queueEmailQuotaRetired === true }
+      return { plans: plans.plans, annualPricing: plans.annualPricing, queueFees: queueFees.queueFees, activeSubscribersByPlan, planPolicyMutations: capabilities.planPolicyMutations, queueEmailQuotaRetired: capabilities.queueEmailQuotaRetired === true }
     },
     previewPlanPolicy: async (action, target, payload, reason, previewRevision): Promise<PlanPolicyPreview> => {
       const response = await writePlatform<{ preview: { revision: string }; confirmation: { token: string } }>(baseUrl, "/platform/privileged-actions/preview", { action, target, payload, reason, previewRevision }, crypto.randomUUID())
       return { revision: response.preview.revision, confirmationToken: response.confirmation.token }
+    },
+    previewAnnualDiscount: async (planSlug, change, reason) => {
+      const response = await writePlatform<{
+        preview: { revision: string; annualPricing: Pick<AnnualDiscountPreview, "before" | "after"> }
+        confirmation: { token: string }
+      }>(baseUrl, "/platform/privileged-actions/preview", {
+        action: "plan.annual_discount.publish", target: planSlug, payload: change, reason,
+      }, crypto.randomUUID())
+      return { ...response.preview.annualPricing, revision: response.preview.revision, confirmationToken: response.confirmation.token }
+    },
+    publishAnnualDiscount: async (planSlug, change, reason, preview) => {
+      const response = await writePlatform<{ annualPricing: PlatformAnnualPricing }>(
+        baseUrl, `/platform/plans/${encodeURIComponent(planSlug)}/annual-discount`,
+        { ...change, reason, previewRevision: preview.revision }, crypto.randomUUID(), "PATCH",
+        { "X-Transaction-Confirmation": preview.confirmationToken }
+      )
+      return response.annualPricing
     },
     publishPlan: async (plan, reason, preview): Promise<SubscriptionPlan> => {
       const response = await writePlatform<{ plan: SubscriptionPlan }>(baseUrl, `/platform/plans/${encodeURIComponent(plan.slug)}`, { plan, reason, previewRevision: preview.revision }, crypto.randomUUID(), "PATCH", { "X-Transaction-Confirmation": preview.confirmationToken })
