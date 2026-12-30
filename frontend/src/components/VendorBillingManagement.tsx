@@ -3,11 +3,12 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import manualMethods from "../../../shared/manualSubscriptionPayments.json";
 import type { ManualSubscriptionPaymentMethod } from "../../../shared/types";
 import { apiRequest } from "../api/client";
+import { useAccountTask } from "../vendor/AccountPresentation";
 import { ConfigurationInput, ConfigurationSelect } from "../vendor/ConfigurationUi";
 import { OperationAlert, OperationButton, OperationPanel } from "../vendor/OperationsUi";
 import { Badge } from "../vendor/components/ui/badge";
 import { ScrollArea } from "../vendor/components/ui/scroll-area";
-import { TaskDialog } from "../vendor/TaskDialog";
+import { QueueConfirmation, TaskDialog } from "../vendor/TaskDialog";
 
 type Props = {
   tenantSlug: string;
@@ -139,8 +140,12 @@ function BillingInformation({ path, token }: Readonly<{ path: string; token: str
 function BillingProfileForm({ path, token, initialProfile }: Readonly<{ path: string; token: string; initialProfile: BillingProfile }>) {
   const queryClient = useQueryClient();
   const [profile, setProfile] = useState(initialProfile);
+  const [savedProfile, setSavedProfile] = useState(initialProfile);
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<{ error: boolean; message: string } | null>(null);
+  const edited = (Object.keys(billingFields) as Array<keyof BillingProfile>)
+    .some(field => (profile[field] || "") !== (savedProfile[field] || ""));
+  useAccountTask(busy, edited);
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (busy) return;
@@ -150,6 +155,7 @@ function BillingProfileForm({ path, token, initialProfile }: Readonly<{ path: st
       const response = await apiRequest<{ profile: BillingProfile }>(`${path}/profile`, { token, method: "PUT", body: profile });
       queryClient.setQueryData(["vendor", "billing-profile", path, token], response);
       setProfile(response.profile);
+      setSavedProfile(response.profile);
       setFeedback({ error: false, message: "Billing information saved." });
     } catch (error) {
       setFeedback({ error: true, message: errorMessage(error, "Billing information could not be saved.") });
@@ -157,7 +163,7 @@ function BillingProfileForm({ path, token, initialProfile }: Readonly<{ path: st
       setBusy(false);
     }
   }
-  return <form className="queue-stack" onSubmit={save}>
+  return <form className="queue-stack" data-vendor-draft-ignore onSubmit={save}>
     <div className="v:grid v:gap-4 v:sm:grid-cols-2">
       {(Object.keys(billingFields) as Array<keyof BillingProfile>).map(field => <ConfigurationInput key={field}
         label={billingFields[field].label} maxLength={billingFields[field].limit} type={field === "email" ? "email" : "text"}
@@ -175,6 +181,7 @@ function BillingProfileForm({ path, token, initialProfile }: Readonly<{ path: st
 function Cancellation({ path, token, activePaidTerm, subscriptionId, paidThrough }: Readonly<Pick<Props, "token" | "activePaidTerm" | "subscriptionId" | "paidThrough"> & { path: string }>) {
   const [reason, setReason] = useState("");
   const [opened, setOpened] = useState(false);
+  const [discardOpen, setDiscardOpen] = useState(false);
   const [preview, setPreview] = useState<TransitionPreview | null>(null);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState("");
@@ -195,15 +202,22 @@ function Cancellation({ path, token, activePaidTerm, subscriptionId, paidThrough
   const pending = created || transitions.data?.items.find(item =>
     String(item.from_subscription_id) === subscriptionId && ["scheduled", "pending_payment"].includes(item.status));
   const previewDate = preview?.preview.state.find(item => String(item.id) === subscriptionId)?.current_period_end;
-  function close() {
-    if (busy) return;
+  const hasDraft = reason.length > 0 || Boolean(preview);
+  useAccountTask(busy, opened && hasDraft);
+  function resetCancellation() {
+    setDiscardOpen(false);
     setOpened(false);
     setReason("");
     setPreview(null);
     setFailure("");
   }
+  function requestClose() {
+    if (busy) return;
+    if (hasDraft) setDiscardOpen(true);
+    else resetCancellation();
+  }
   async function next() {
-    if (busy || reason.trim().length < 8 || pending) return;
+    if (busy || discardOpen || reason.trim().length < 8 || pending) return;
     setBusy(true);
     setFailure("");
     const body = { toPlanSlug: "free", reason: reason.trim() };
@@ -221,9 +235,7 @@ function Cancellation({ path, token, activePaidTerm, subscriptionId, paidThrough
         body: { ...body, previewRevision: preview.preview.revision }
       });
       setCreated(result.transition);
-      setOpened(false);
-      setReason("");
-      setPreview(null);
+      resetCancellation();
       void transitions.refetch();
     } catch (error) {
       setFailure(errorMessage(error, "The plan change could not be scheduled."));
@@ -243,10 +255,10 @@ function Cancellation({ path, token, activePaidTerm, subscriptionId, paidThrough
       : capabilities.data?.subscriptionLifecycle === false ? <p>Plan cancellation is currently unavailable.</p>
       : transitions.data ? <div><OperationButton variant="outline" onClick={() => setOpened(true)}>Schedule cancellation</OperationButton></div>
       : <p role="status">Checking scheduled plan changes…</p>}
-    <TaskDialog opened={opened && !pending} onClose={close} busy={busy} headingEyebrow="BILLING"
+    <TaskDialog opened={opened && !pending} onClose={requestClose} busy={busy} headingEyebrow="BILLING"
       title={preview ? "Confirm move to Free" : "Schedule plan cancellation"}
       description={previewDate ? `The move to Free will be scheduled for ${dateLabel(previewDate)}. Paid features remain available until that date.` : "Your paid features remain available through the current term."}
-      footer={<><OperationButton variant="outline" onClick={close} disabled={busy}>Keep current plan</OperationButton>
+      footer={<><OperationButton variant="outline" onClick={requestClose} disabled={busy}>Keep current plan</OperationButton>
         <OperationButton onClick={() => void next()} loading={busy} disabled={busy || reason.trim().length < 8}>{preview ? "Confirm cancellation" : "Review cancellation"}</OperationButton></>}>
       <div className="queue-stack">
         <ConfigurationInput label="Reason for cancellation" value={reason} minLength={8} maxLength={500}
@@ -254,5 +266,9 @@ function Cancellation({ path, token, activePaidTerm, subscriptionId, paidThrough
         {failure && <OperationAlert color="red">{failure}</OperationAlert>}
       </div>
     </TaskDialog>
+    <QueueConfirmation opened={opened && discardOpen} eyebrow="BILLING"
+      title="Discard cancellation draft?" description="Your entered reason will be discarded. Your current plan will stay in place."
+      cancelLabel="Keep editing" confirmLabel="Discard draft"
+      onClose={() => setDiscardOpen(false)} onConfirm={resetCancellation} />
   </OperationPanel>;
 }
