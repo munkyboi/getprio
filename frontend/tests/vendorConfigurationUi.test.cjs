@@ -22,6 +22,18 @@ test('location save keeps canonical identity and retries hours through the opera
  assert.match(source,/async function saveLocation\(\)/);assert.match(source,/vendorDashboardOperations\.saveLocation\(/);assert.match(source,/vendorDashboardOperations\.saveLocationHours\(/);assert.match(source,/locationResponse\.location\.slug/);assert.match(source,/catch \(saveError\)/);
 });
 
+test('location Booking arrival shares the matched booking entitlement for display and save',()=>{
+ const source=require('node:fs').readFileSync(require('node:path').join(__dirname,'../src/pages/VendorDashboardPage.tsx'),'utf8');
+ assert.match(source,/const bookingSettingsAllowed = effectiveEntitlementsQuery\.isSuccess && !effectiveEntitlementsQuery\.isPlaceholderData && effectiveEntitlementsQuery\.data\?\.clientTenantSlug === selectedTenantSlug && effectiveEntitlementsQuery\.data\?\.entitlements\?\.serviceBookingAccess === true/);
+ const editor=source.slice(source.indexOf('data-location-tab="queue"'),source.indexOf('title="Operating hours"'));
+ assert.match(editor,/\{bookingSettingsAllowed && \(\s*<ConfigurationSection\s+title="Booking arrival"[\s\S]*?<\/ConfigurationSection>\s*\)\}\s*<ConfigurationSection\s+title="Service timing"/);
+ for (const field of ['customerSelfCheckInEnabled', 'serviceTimingEnabled']) {
+  assert.match(editor,new RegExp(String.raw`const checked = event\.currentTarget\.checked;\s*setLocationForm\(\(current\) => \(\{\s*\.\.\.current,\s*${field}: checked`));
+ }
+ const save=source.slice(source.indexOf('async function saveLocation()'),source.indexOf('const locationResponse = await vendorDashboardOperations.saveLocation('));
+ assert.match(save,/\.\.\.\(bookingSettingsAllowed \? \{ customerSelfCheckInEnabled: locationForm\.customerSelfCheckInEnabled \} : \{\}\),\s*serviceTimingEnabled: locationForm\.serviceTimingEnabled/);
+});
+
 test('resource requirements cannot save against unavailable service or pool metadata',()=>{
  const {validResourceEditor}=require('../src/components/VendorResourceConfigurationForms.tsx');
  const data={pools:[{id:'pool',capacity:2}],services:[{id:'service',name:'Court'}]};
