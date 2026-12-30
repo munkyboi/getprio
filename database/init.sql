@@ -52,6 +52,7 @@ DROP TABLE IF EXISTS platform_help_center_state CASCADE;
 DROP TABLE IF EXISTS platform_help_center_revisions CASCADE;
 DROP TABLE IF EXISTS platform_release_readiness_evidence CASCADE;
 DROP TABLE IF EXISTS billing_events CASCADE;
+DROP TABLE IF EXISTS tenant_billing_profiles CASCADE;
 DROP TABLE IF EXISTS usage_credit_disputes CASCADE;
 DROP TABLE IF EXISTS usage_credit_refunds CASCADE;
 DROP TABLE IF EXISTS usage_credit_lots CASCADE;

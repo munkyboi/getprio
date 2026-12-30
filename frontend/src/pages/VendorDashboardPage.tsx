@@ -202,6 +202,7 @@ import RichCampaignDescription from "../components/RichCampaignDescription";
 import StyledQRCode, { getStyledQRCodeCanvas } from "../components/StyledQRCode";
 
 import VendorQueueLifecycleTray from "../vendor/QueueLifecycleTray";
+import VendorBillingManagement from "../components/VendorBillingManagement";
 import VendorCapacityPanel from "../components/VendorCapacityPanel";
 import TicketScannerModal, { isExpiredArrivalPassError } from "../components/TicketScannerModal";
 import * as vendorDashboardBookings from "../api/vendorDashboardBookings";
@@ -5208,7 +5209,7 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
     setPaidPlanDialogOnly(false);
   }
 
-  function openRenewalDialog() {
+  function openRenewalDialog(paymentMethod: ManualSubscriptionPaymentMethod = "qrph") {
     if (!canRenewManually || !renewalSubscription || busyAction) return;
     setPlanDialogOpen(false);
     setPaidPlanDialogOnly(false);
@@ -5217,7 +5218,7 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
       tenantSlug: selectedTenantSlug,
       subscriptionId: renewalSubscription.id,
       interval: renewalSubscription.billingInterval === "annual" ? "annual" : "monthly",
-      paymentMethod: "qrph"
+      paymentMethod
     });
   }
 
@@ -8968,7 +8969,7 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
                         <AccountBadge variant="light">Paid through {formatDate(subscription.currentPeriodEnd)}</AccountBadge>
                         {canRenewManually ? (
                           <AccountButton className="neura-primary-button" disabled={Boolean(busyAction)}
-                            onClick={openRenewalDialog} w={{ base: "100%", sm: "fit-content" }}>
+                            onClick={() => openRenewalDialog()} w={{ base: "100%", sm: "fit-content" }}>
                             Renew subscription
                           </AccountButton>
                         ) : null}
@@ -8994,7 +8995,7 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
                     <AccountText className="neura-label">Billing</AccountText>
                     <AccountTitle order={3}>Billing details</AccountTitle>
                     <AccountText c="dimmed" size="sm">
-                      Review the server-owned billing record and operational capacity for this workspace.
+                      Manage subscription payments and billing information for this workspace.
                     </AccountText>
                   </div>
                   {isFreeSubscription ? (
@@ -9011,7 +9012,7 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
                         <OperationMetric
                           label="Current plan"
                           value={subscription.planName}
-                          detail={plan ? getPlanPriceDisplay(plan) : "Plan pricing"}
+                          detail={plan ? `Current plan rate: ${getPlanPriceDisplay(plan, subscription.billingInterval === "annual" ? "annual" : "monthly")}` : "Current subscription"}
                         />
                         <OperationMetric label="Billing interval" value={subscription.billingInterval} detail="Subscription cadence" />
                         <OperationMetric label="Provider" value={subscription.provider} detail="Payment processor" />
@@ -9031,6 +9032,21 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
                       This workspace has no billing record yet. Choose a plan from the Subscription tab to begin.
                     </AccountAlert>
                   )}
+                  <VendorBillingManagement
+                    key={`${selectedTenantSlug}:${subscription?.id || "none"}`}
+                    tenantSlug={selectedTenantSlug} token={token || ""}
+                    subscriptionId={subscription?.id}
+                    paidThrough={subscription?.currentPeriodEnd}
+                    activePaidTerm={Boolean(subscription?.status === "active" && subscription.planSlug !== "free" && subscription.billingMode !== "automatic" && toTimestamp(subscription.currentPeriodEnd) > Date.now())}
+                    canRenew={canRenewManually}
+                    onChoosePayment={method => {
+                      if (canRenewManually) openRenewalDialog(method);
+                      else {
+                        setBillingPaymentMethod(method);
+                        openPlanDialog(true);
+                      }
+                    }}
+                  />
                 </AccountStack>}
               </ConfigTabsContent>
             ) : null}

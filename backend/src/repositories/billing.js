@@ -1,3 +1,4 @@
+const manualMethods = require("../../../shared/manualSubscriptionPayments.json");
 const db = require("../config/db");
 const { monthlyAllowancePeriod } = require("../services/entitlementResolver");
 const { findPlanBySlug } = require("../services/subscriptionPlans");
@@ -116,6 +117,49 @@ async function getActiveSubscriptionByTenantId(tenantId, options = {}) {
   );
 
   return mapSubscription(result.rows[0]);
+}
+
+async function listSubscriptionTransactions(tenantId, { page, status }, options = {}) {
+  const pageSize = 20;
+  const { rows } = await buildQueryClient(options.client).query(
+    `SELECT id, plan_slug, amount_cents, currency, status, created_at,
+            metadata->>'billingInterval' AS billing_interval,
+            metadata->>'paymentMethod' AS payment_method
+       FROM billing_checkout_sessions
+      WHERE tenant_id = $1
+        AND ($2 = 'all' OR ($2 = 'paid' AND status = 'paid') OR ($2 = 'unpaid' AND status <> 'paid'))
+      ORDER BY created_at DESC, id DESC LIMIT $3 OFFSET $4`,
+    [String(tenantId), status, pageSize + 1, (page - 1) * pageSize]
+  );
+  const items = rows.slice(0, pageSize).map(row => ({
+    id: String(row.id),
+    planSlug: row.plan_slug,
+    billingInterval: ["monthly", "annual"].includes(row.billing_interval) ? row.billing_interval : null,
+    paymentMethod: row.payment_method && Object.hasOwn(manualMethods, row.payment_method) ? row.payment_method : null,
+    amountCents: row.amount_cents,
+    currency: row.currency,
+    status: row.status,
+    createdAt: row.created_at
+  }));
+  return { items, page, hasMore: rows.length > pageSize };
+}
+
+async function getBillingProfile(tenantId, options = {}) {
+  const { rows } = await buildQueryClient(options.client).query(
+    "SELECT details FROM tenant_billing_profiles WHERE tenant_id = $1", [String(tenantId)]
+  );
+  return rows[0]?.details || {};
+}
+
+async function saveBillingProfile(tenantId, profile, options = {}) {
+  const { rows } = await buildQueryClient(options.client).query(
+    `INSERT INTO tenant_billing_profiles (tenant_id, details)
+     VALUES ($1, $2::jsonb)
+     ON CONFLICT (tenant_id) DO UPDATE SET details = EXCLUDED.details, updated_at = NOW()
+     RETURNING details`,
+    [String(tenantId), JSON.stringify(profile)]
+  );
+  return rows[0].details;
 }
 
 async function createCheckoutSession(data, options = {}) {
@@ -529,6 +573,9 @@ async function updateTenantSubscription(subscriptionId, changes, options = {}) {
 
 module.exports = {
   getActiveSubscriptionByTenantId,
+  listSubscriptionTransactions,
+  getBillingProfile,
+  saveBillingProfile,
   createCheckoutSession,
   updateCheckoutSessionProviderData,
   findCheckoutSessionByProviderId,

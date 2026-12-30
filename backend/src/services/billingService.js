@@ -185,6 +185,16 @@ async function assertPaidReviewAccess(tenantId) {
   }
 }
 
+function toHostedCheckoutBilling(profile) {
+  const { name, email, line1, line2, city, state, postalCode, country } = profile;
+  const address = Object.fromEntries(Object.entries({ line1, line2, city, state, postal_code: postalCode, country }).filter(([, value]) => value));
+  return {
+    ...(name ? { name } : {}),
+    ...(email ? { email } : {}),
+    ...(Object.keys(address).length ? { address } : {})
+  };
+}
+
 async function createPayMongoCheckout({
   tenant,
   user,
@@ -237,6 +247,7 @@ async function createPayMongoCheckout({
       ? plan.price.annualAmountCents
       : plan.price.monthlyAmountCents;
 
+  const billing = toHostedCheckoutBilling(await billingRepository.getBillingProfile(tenant._id));
   const checkout = await billingRepository.createCheckoutSession({
     tenantId: tenant._id,
     planSlug: plan.slug,
@@ -288,6 +299,7 @@ async function createPayMongoCheckout({
         send_email_receipt: true,
         show_description: true,
         show_line_items: true,
+        ...(Object.keys(billing).length ? { billing } : {}),
         success_url: successUrl,
         cancel_url: cancelUrl
       }
