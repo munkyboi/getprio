@@ -138,24 +138,25 @@ async function consumeBaseWithClient(input, client) {
   };
 }
 
-// Policy windows are JavaScript Dates; align retained SQL rollout timestamps at
-// millisecond precision without rewriting the original periods or allocations.
+// Scoped reads match the same subscription/start bucket as consume and reserve.
+// A renewal can adjust the end of this bucket without moving its allocations.
+// Align retained SQL timestamps with the resolver's millisecond precision.
 async function getCapacity(tenantId, options = {}) {
   const client = options.client || db.pool;
   const result = await client.query(
     `SELECT ua.resource_key,
             COALESCE(SUM(CASE WHEN aa.source_type = 'base'
               AND (($2::bigint IS NULL AND sap.period_start <= NOW() AND sap.period_end > NOW())
-                OR (sap.subscription_id=$2 AND date_trunc('milliseconds',sap.period_start)=date_trunc('milliseconds',$3::timestamptz) AND date_trunc('milliseconds',sap.period_end)=date_trunc('milliseconds',$4::timestamptz)))
+                OR (sap.subscription_id=$2 AND date_trunc('milliseconds',sap.period_start)=date_trunc('milliseconds',$3::timestamptz)))
               THEN CASE WHEN ao.signed_units < 0 THEN -aa.units ELSE aa.units END ELSE 0 END), 0)::INTEGER AS base_used,
-            COALESCE(SUM(CASE WHEN aa.source_type = 'credit' AND ($2::bigint IS NULL OR (sap.subscription_id=$2 AND date_trunc('milliseconds',sap.period_start)=date_trunc('milliseconds',$3::timestamptz) AND date_trunc('milliseconds',sap.period_end)=date_trunc('milliseconds',$4::timestamptz))) THEN CASE WHEN ao.signed_units < 0 THEN -aa.units ELSE aa.units END ELSE 0 END), 0)::INTEGER AS credit_used
+            COALESCE(SUM(CASE WHEN aa.source_type = 'credit' AND ($2::bigint IS NULL OR (sap.subscription_id=$2 AND date_trunc('milliseconds',sap.period_start)=date_trunc('milliseconds',$3::timestamptz))) THEN CASE WHEN ao.signed_units < 0 THEN -aa.units ELSE aa.units END ELSE 0 END), 0)::INTEGER AS credit_used
      FROM usage_accounts ua
      LEFT JOIN allowance_operations ao ON ao.usage_account_id = ua.id
      LEFT JOIN allowance_allocations aa ON aa.operation_id = ao.id
      LEFT JOIN subscription_allowance_periods sap ON sap.id = COALESCE(aa.allowance_period_id, ao.allowance_period_id)
      WHERE ua.tenant_id = $1
      GROUP BY ua.resource_key`,
-    [tenantId, options.subscriptionId || null, options.periodStart || null, options.periodEnd || null]
+    [tenantId, options.subscriptionId || null, options.periodStart || null]
   );
   const lots = await client.query(
     `SELECT resource_key,
@@ -172,9 +173,9 @@ async function getCapacity(tenantId, options = {}) {
      JOIN usage_accounts ua ON ua.id=awc.usage_account_id
      JOIN subscription_allowance_periods sap ON sap.id=awc.allowance_period_id
      WHERE ua.tenant_id=$1 AND (($2::bigint IS NULL AND sap.period_start <= NOW() AND sap.period_end > NOW())
-                OR (sap.subscription_id=$2 AND date_trunc('milliseconds',sap.period_start)=date_trunc('milliseconds',$3::timestamptz) AND date_trunc('milliseconds',sap.period_end)=date_trunc('milliseconds',$4::timestamptz)))
+                OR (sap.subscription_id=$2 AND date_trunc('milliseconds',sap.period_start)=date_trunc('milliseconds',$3::timestamptz)))
      ORDER BY ua.resource_key, awc.threshold_percent`,
-    [tenantId, options.subscriptionId || null, options.periodStart || null, options.periodEnd || null]
+    [tenantId, options.subscriptionId || null, options.periodStart || null]
   );
   return { usage: result.rows, credits: lots.rows, warnings: warnings.rows };
 }

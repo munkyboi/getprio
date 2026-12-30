@@ -1,4 +1,5 @@
 const db = require("../config/db");
+const { monthlyAllowancePeriod } = require("../services/entitlementResolver");
 const { findPlanBySlug } = require("../services/subscriptionPlans");
 
 function buildQueryClient(client) {
@@ -264,6 +265,87 @@ async function lockActivationSubscriptions(tenantId, options) {
   }
 }
 
+async function assertManualRenewalAvailable(tenantId, subscription, options = {}) {
+  if (subscription.metadata?.billingMode === "automatic" || subscription.providerSubscriptionId) {
+    throw Object.assign(new Error("Manage this recurring subscription before paying manually."), {
+      statusCode: 409, code: "SUBSCRIPTION_RENEWAL_RECURRING"
+    });
+  }
+  if (!normalizeTimestampMetadata(subscription.currentPeriodEnd)) {
+    throw Object.assign(new Error("This subscription needs a paid-through date before it can be renewed."), {
+      statusCode: 409, code: "SUBSCRIPTION_RENEWAL_PERIOD_REQUIRED"
+    });
+  }
+  const transition = await buildQueryClient(options.client).query(
+    `SELECT 1 FROM subscription_transitions
+     WHERE tenant_id = $1 AND from_subscription_id = $2 AND status IN ('scheduled', 'pending_payment')
+     LIMIT 1`,
+    [String(tenantId), String(subscription._id)]
+  );
+  if (transition.rows.length) {
+    throw Object.assign(new Error("Resolve the scheduled plan change before renewing this subscription."), {
+      statusCode: 409, code: "SUBSCRIPTION_TRANSITION_PENDING"
+    });
+  }
+}
+
+function addRenewalMonths(anchor, months) {
+  const end = new Date(anchor);
+  const anchorDay = end.getUTCDate();
+  end.setUTCDate(1);
+  end.setUTCMonth(end.getUTCMonth() + months);
+  const lastDay = new Date(Date.UTC(end.getUTCFullYear(), end.getUTCMonth() + 1, 0)).getUTCDate();
+  end.setUTCDate(Math.min(anchorDay, lastDay));
+  return end;
+}
+
+async function renewManualSubscription(current, data, options) {
+  const previous = mapSubscription(current);
+  await assertManualRenewalAvailable(data.tenantId, previous, options);
+  const paidThrough = new Date(previous.currentPeriodEnd);
+  const confirmedAt = data.currentPeriodStart;
+  const keepCurrentPeriod = paidThrough > confirmedAt;
+  const extensionStart = keepCurrentPeriod ? paidThrough : confirmedAt;
+  const extensionEnd = addRenewalMonths(extensionStart, data.billingInterval === "annual" ? 12 : 1);
+
+  // Renewal preserves the subscription ID used by the current allowance ledger.
+  const queryClient = options.client;
+  const result = await queryClient.query(
+    `UPDATE tenant_subscriptions SET provider = $2, provider_checkout_session_id = $3,
+       billing_interval = $4, current_period_start = $5, current_period_end = $6,
+       metadata = COALESCE(metadata, '{}'::jsonb) || $7::jsonb, updated_at = NOW()
+     WHERE id = $1 AND tenant_id = $8 RETURNING *`,
+    [previous._id, data.provider, data.providerCheckoutSessionId, data.billingInterval,
+      keepCurrentPeriod ? previous.currentPeriodStart : confirmedAt, extensionEnd,
+      JSON.stringify(data.metadata || {}), String(data.tenantId)]
+  );
+  if (keepCurrentPeriod) {
+    const priorWindow = monthlyAllowancePeriod(previous, confirmedAt);
+    const nextWindow = monthlyAllowancePeriod({ ...previous, currentPeriodEnd: extensionEnd }, confirmedAt);
+    if (priorWindow.start && nextWindow.start?.getTime() === priorWindow.start.getTime() && nextWindow.end > priorWindow.end) {
+      await queryClient.query(
+        `UPDATE subscription_allowance_periods SET period_end = $3
+         WHERE subscription_id = $1 AND date_trunc('milliseconds', period_start) = $2::timestamptz
+           AND period_end < $3`,
+        [previous._id, priorWindow.start, nextWindow.end]
+      );
+    }
+  }
+  await queryClient.query(
+    `INSERT INTO subscription_transitions
+       (tenant_id, from_subscription_id, from_plan_slug, to_plan_slug, transition_type, status,
+        reason, effective_at, completed_at, metadata)
+     VALUES ($1,$2,$3,$3,'admin_resolution','effective','Provider-confirmed one-time renewal',NOW(),NOW(),$4::jsonb)`,
+    [String(data.tenantId), previous._id, previous.planSlug, JSON.stringify({
+      kind: "manual_renewal", toSubscriptionId: previous._id, provider: data.provider,
+      providerCheckoutSessionId: data.providerCheckoutSessionId,
+      previousPaidThrough: paidThrough.toISOString(), extensionStart: extensionStart.toISOString(),
+      paidThrough: extensionEnd.toISOString()
+    })]
+  );
+  return mapSubscription(result.rows[0]);
+}
+
 async function activateTenantSubscription(data, options = {}) {
   const queryClient = buildQueryClient(options.client);
   const currentResult = await lockActivationSubscriptions(data.tenantId, options);
@@ -271,8 +353,15 @@ async function activateTenantSubscription(data, options = {}) {
   const current = currentResult.rows[0] || null;
   if (current && ["past_due", "unpaid", "suspended"].includes(current.status)) throw Object.assign(new Error("Restricted subscriptions require provider recovery before a plan change."), { statusCode: 409, code: "SUBSCRIPTION_RESTRICTED" });
   const expectedSubscriptionId = data.expectedSubscriptionId ? String(data.expectedSubscriptionId) : null;
-  if ((current ? String(current.id) : null) !== expectedSubscriptionId || (current && data.expectedPlanSlug && current.plan_slug !== data.expectedPlanSlug)) {
+  const periodChanged = current && data.expectedSubscriptionPeriodEnd !== undefined
+    && normalizeTimestampMetadata(current.current_period_end) !== data.expectedSubscriptionPeriodEnd;
+  if ((current ? String(current.id) : null) !== expectedSubscriptionId
+      || (current && data.expectedPlanSlug && current.plan_slug !== data.expectedPlanSlug) || periodChanged) {
     throw Object.assign(new Error("The subscription changed after checkout began. The paid checkout requires reconciliation before activation."), { statusCode: 409, code: "SUBSCRIPTION_REVISION_CONFLICT" });
+  }
+  if (data.manualRenewal && current?.plan_slug === data.planSlug) {
+    if (!options.client) throw new Error("Manual subscription renewal requires a transaction client.");
+    return renewManualSubscription(current, data, options);
   }
   await queryClient.query(
     `
@@ -447,6 +536,7 @@ module.exports = {
   markCheckoutSessionPaid,
   recordBillingEvent,
   activateTenantSubscription,
+  assertManualRenewalAvailable,
   listSubscriptions,
   createTenantSubscription,
   updateTenantSubscription

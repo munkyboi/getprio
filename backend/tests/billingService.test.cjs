@@ -154,7 +154,7 @@ test("billing service creates checkout, syncs payment, and handles non-subscript
   assert.equal(fetchCalls.length >= 1, true);
 });
 
-test("billing service creates a QRPh-only checkout for manual subscription payments", async () => {
+test("manual checkout sends only the selected supported PayMongo method, defaulting to QR Ph", async () => {
   let checkoutRequest;
   global.fetch = async (_url, options = {}) => {
     checkoutRequest = JSON.parse(options.body);
@@ -170,21 +170,30 @@ test("billing service creates a QRPh-only checkout for manual subscription payme
   };
 
   const service = buildService();
-  const checkout = await service.createPayMongoCheckout({
-    tenant: { _id: "tenant-1", slug: "demo", name: "Demo" },
-    user: { _id: "user-1" },
-    planSlug: "economical",
-    billingInterval: "annual",
-    billingMode: "manual",
-    paymentMethod: "qrph",
-    requestOrigin: "https://client.example.test"
-  });
+  for (const [selected, expected] of [[undefined, "qrph"], ["qrph", "qrph"], ["gcash", "gcash"],
+    ["grab_pay", "grab_pay"], ["paymaya", "paymaya"]]) {
+    const checkout = await service.createPayMongoCheckout({
+      tenant: { _id: "tenant-1", slug: "demo", name: "Demo" },
+      user: { _id: "user-1" },
+      planSlug: "economical",
+      billingInterval: "annual",
+      billingMode: "manual",
+      paymentMethod: selected,
+      requestOrigin: "https://client.example.test"
+    });
+    assert.deepEqual(checkoutRequest.data.attributes.payment_method_types, [expected]);
+    assert.equal(checkoutRequest.data.attributes.metadata.billingMode, "manual");
+    assert.equal(checkoutRequest.data.attributes.metadata.paymentMethod, expected);
+    assert.equal(checkout.checkoutSession.billingMode, "manual");
+    assert.equal(checkout.checkoutSession.paymentMethod, expected);
+  }
 
-  assert.deepEqual(checkoutRequest.data.attributes.payment_method_types, ["qrph"]);
-  assert.equal(checkoutRequest.data.attributes.metadata.billingMode, "manual");
-  assert.equal(checkoutRequest.data.attributes.metadata.paymentMethod, "qrph");
-  assert.equal(checkout.checkoutSession.billingMode, "manual");
-  assert.equal(checkout.checkoutSession.paymentMethod, "qrph");
+  for (const invalid of ["card", "maya", "grabpay", ["gcash"]]) {
+    await assert.rejects(service.createPayMongoCheckout({
+      tenant: { _id: "tenant-1", slug: "demo" }, user: { _id: "user-1" }, planSlug: "economical",
+      billingInterval: "monthly", billingMode: "manual", paymentMethod: invalid
+    }), { statusCode: 400, code: "PAYMENT_METHOD_INVALID" });
+  }
 });
 
 test("billing service rejects automatic recurring checkout until PayMongo subscriptions are enabled", async () => {
@@ -206,6 +215,8 @@ test("billing service rejects automatic recurring checkout until PayMongo subscr
 
 test("manual QRPh checkout can renew the currently active plan", async () => {
   let checkoutRequest;
+  let checkoutMetadata;
+  let subscriptionStatus = "active";
   global.fetch = async (_url, options = {}) => {
     checkoutRequest = JSON.parse(options.body);
     return {
@@ -221,13 +232,23 @@ test("manual QRPh checkout can renew the currently active plan", async () => {
 
   const service = buildService({
     "../repositories/billing": {
-      getActiveSubscriptionByTenantId: async () => ({ _id: "subscription-1", planSlug: "economical", status: "active" }),
-      createCheckoutSession: async (data) => ({ _id: "checkout-renewal-1", status: "pending", ...data }),
+      getActiveSubscriptionByTenantId: async () => ({
+        _id: "subscription-1", planSlug: "economical", status: subscriptionStatus,
+        currentPeriodEnd: new Date("2026-12-31T08:00:00.000Z")
+      }),
+      assertManualRenewalAvailable: async (tenantId, subscription) => {
+        assert.equal(tenantId, "tenant-1");
+        assert.equal(subscription._id, "subscription-1");
+      },
+      createCheckoutSession: async (data) => {
+        checkoutMetadata = data.metadata;
+        return { _id: "checkout-renewal-1", status: "pending", ...data };
+      },
       updateCheckoutSessionProviderData: async (_id, data) => ({ _id: "checkout-renewal-1", status: "pending", planSlug: "economical", amountCents: 1000, currency: "PHP", metadata: data.metadata, ...data })
     }
   });
 
-  await service.createPayMongoCheckout({
+  const createCheckout = () => service.createPayMongoCheckout({
     tenant: { _id: "tenant-1", slug: "demo", name: "Demo" },
     user: { _id: "user-1" },
     planSlug: "economical",
@@ -237,7 +258,20 @@ test("manual QRPh checkout can renew the currently active plan", async () => {
     requestOrigin: "https://client.example.test"
   });
 
-  assert.deepEqual(checkoutRequest.data.attributes.payment_method_types, ["qrph"]);
+  await createCheckout();
+  const provider = checkoutRequest.data.attributes;
+  assert.deepEqual(provider.payment_method_types, ["qrph"]);
+  const renewalReturn = new URL(provider.success_url);
+  assert.equal(renewalReturn.pathname, "/dashboard/account");
+  assert.equal(renewalReturn.searchParams.get("business"), "demo");
+  assert.equal(renewalReturn.searchParams.get("checkout"), "checkout-renewal-1");
+  assert.equal(checkoutMetadata.expectedSubscriptionId, "subscription-1");
+  assert.equal(checkoutMetadata.expectedSubscriptionPeriodEnd, "2026-12-31T08:00:00.000Z");
+
+  subscriptionStatus = "expired";
+  await createCheckout();
+  assert.equal(checkoutMetadata.expectedSubscriptionId, null);
+  assert.equal(new URL(checkoutRequest.data.attributes.cancel_url).searchParams.get("business"), "demo");
 });
 
 test("review controls reject Free and inactive subscriptions and allow active paid plans", async () => {

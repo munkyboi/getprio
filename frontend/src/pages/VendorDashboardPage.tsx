@@ -1,3 +1,4 @@
+import manualSubscriptionPayments from "../../../shared/manualSubscriptionPayments.json";
 import { BookingTableToolbar, defaultColumns, columnLabels, type BookingColumn } from "../vendor/booking/BookingTableToolbar";
 import { defaultBookingTableFilters, readBookingTableFilters, writeBookingTableFilters, type BookingTableFilters } from "../vendor/booking/bookingTableFilters";
 import "../vendor/historyClientsLayout.css";
@@ -157,6 +158,7 @@ import { BookingCalendar } from "../vendor/booking/BookingCalendar";
 import { GuestPaymentProofForm } from "../vendor/booking/GuestPaymentProofForm";
 import type {
   BillingOverviewResponse,
+  ManualSubscriptionPaymentMethod,
   CreateWalkInTicketRequest,
   QueueCurrentTicket,
   QueueListTicket,
@@ -242,6 +244,13 @@ import { getQueueCustomerFullNameLabel } from "../utils/queueNames";
 import { getPlanHighlights, getPlanPriceDisplay } from "../utils/subscriptionPlans";
 import { checkServiceSlugAvailability } from "../api/vendorDashboardCatalog";
 import { checkCounterSlugAvailability } from "../api/vendorDashboardOperations";
+
+const manualPaymentOptions = (Object.keys(manualSubscriptionPayments) as ManualSubscriptionPaymentMethod[])
+  .map(value => ({ value, label: manualSubscriptionPayments[value] }));
+
+function isManualPaymentMethod(value: string | null): value is ManualSubscriptionPaymentMethod {
+  return value !== null && Object.hasOwn(manualSubscriptionPayments, value);
+}
 
 const dashboardSections = new Set(["overview", "queue", "locations", "tenants", "services", "bookings", "staff", "clients", "history", "reports", "ratings", "settings", "account"]);
 const RECORDED_INTERVAL_TICKET_LIMIT = 30;
@@ -2426,12 +2435,17 @@ function VendorDashboardContent() {
   const [busyAction, setBusyAction] = useState("");
   const [planDialogOpen, setPlanDialogOpen] = useState(false);
   const [paidPlanDialogOnly, setPaidPlanDialogOnly] = useState(false);
+  const [renewalSelection, setRenewalSelection] = useState<{
+    tenantSlug: string; subscriptionId: string; interval: "monthly" | "annual"; paymentMethod: ManualSubscriptionPaymentMethod;
+  } | null>(null);
+  const [renewalError, setRenewalError] = useState("");
+  const checkoutStarting = useRef(false);
   const [businessProfileTheme, setBusinessProfileTheme] = useState<PublicBoardThemeSettings>(defaultPublicBoardTheme);
   const [profilePreviewMode, setProfilePreviewMode] = useState<"light" | "dark">("light");
   const [profileBackgroundFile, setProfileBackgroundFile] = useState<File | null>(null);
   const [profileLogoFile, setProfileLogoFile] = useState<File | null>(null);
   const [billingInterval, setBillingInterval] = useState<"monthly" | "annual">("monthly");
-  const [billingPaymentMode, setBillingPaymentMode] = useState<"manual" | "automatic">("manual");
+  const [billingPaymentMethod, setBillingPaymentMethod] = useState<ManualSubscriptionPaymentMethod>("qrph");
   const [selectedCounterSlug, setSelectedCounterSlug] = useState("");
   const [scannerTarget, setScannerTarget] = useState<{ ticketId: string; counterSlug: string | null; tenantSlug: string; locationQuery: string; ticketNumber: string } | null>(null);
 
@@ -2562,6 +2576,14 @@ function VendorDashboardContent() {
   const { dashboardBootstrapQuery, billingOverviewQuery, periodUsageQuery, effectiveEntitlementsQuery, activeSubscription, currentPlan, effectiveEntitlements, tenantPlan, bookingSettingsAllowed } = useVendorAccessQueries({
     token, selectedTenantSlug, selectedLocationSlug, locationQuery: bootstrapLocationQuery, isOwner, isAdmin, requiresMfaEnrollment, selectedTenantRole, currentSection, accountTab, user,
   });
+  const scopedBilling = billingOverviewQuery.data?.clientTenantSlug === selectedTenantSlug ? billingOverviewQuery.data : null;
+  const renewalSubscription = scopedBilling?.subscription;
+  const renewalPlan = scopedBilling?.plans.find(plan => plan.slug === renewalSubscription?.planSlug);
+  const canRenewManually = Boolean((isOwner || isAdmin) && renewalSubscription?.currentPeriodEnd
+    && (renewalSubscription.status === "active" || renewalSubscription.status === "expired")
+    && renewalSubscription.billingMode !== "automatic" && renewalPlan?.checkoutEnabled && renewalPlan.slug !== "free");
+  const activeRenewal = canRenewManually && renewalSelection?.tenantSlug === selectedTenantSlug
+    && renewalSelection.subscriptionId === renewalSubscription?.id ? renewalSelection : null;
   const { queueTypeQuery, queueTypeConfiguration, queueTypeBusy, setQueueTypeBusy, setQueueSetupRead, intakeMode, resourceBlockReason } = useVendorQueueConfiguration({
     token, selectedTenantSlug, selectedLocationSlug, requiresMfaEnrollment, effectiveEntitlementsQuery, tenantPlan,
   });
@@ -2978,13 +3000,20 @@ function VendorDashboardContent() {
     const params = new URLSearchParams(location.search);
     const billingStatus = params.get("billing");
     const checkoutId = params.get("checkout");
+    const returnTenantSlug = params.get("business");
+    // A renewal return carries the business explicitly. Wait for that verified workspace to be selected.
+    if (returnTenantSlug && returnTenantSlug !== selectedTenantSlug) return;
+    function clearCheckoutReturn() {
+      for (const key of ["billing", "plan", "checkout"]) params.delete(key);
+      navigate({ pathname: location.pathname, search: params.toString(), hash: location.hash }, { replace: true });
+    }
 
     if (billingStatus === "cancelled") {
       showInfoNotification(
         "Checkout cancelled",
         "No changes were made to your subscription."
       );
-      navigate(location.pathname, { replace: true });
+      clearCheckoutReturn();
       return;
     }
 
@@ -2995,7 +3024,7 @@ function VendorDashboardContent() {
     let active = true;
     setError("");
     showInfoNotification(
-      "Payment received",
+      "Checking payment",
       "Confirming your subscription..."
     );
     setBusyAction("billing-sync");
@@ -3006,20 +3035,23 @@ function VendorDashboardContent() {
           return;
         }
 
-        setBilling(data.billing);
-        queryClient.setQueryData(
-          ["vendor-dashboard-billing", token, selectedTenantSlug],
-          data.billing
-        );
+        const scopedBilling = { ...data.billing, clientTenantSlug: selectedTenantSlug };
+        setBilling(scopedBilling);
+        queryClient.setQueryData(["vendor-dashboard-billing", token, selectedTenantSlug], scopedBilling);
         if (data.paid) {
-          showSuccessNotification("Subscription activated", "Your plan is now active.");
+          void queryClient.invalidateQueries({ queryKey: ["vendor-dashboard-effective-entitlements", token, selectedTenantSlug] });
+          void queryClient.invalidateQueries({ queryKey: ["vendor-period-usage", user?.id, token, selectedTenantSlug] });
+          const paidThrough = data.billing.subscription?.currentPeriodEnd;
+          showSuccessNotification("Payment confirmed", paidThrough
+            ? `Your plan is paid through ${formatDate(paidThrough)}.`
+            : "Your plan is now active.");
         } else {
           showInfoNotification(
             "Payment pending",
             "Payment is still being confirmed. Your plan will update shortly."
           );
         }
-        navigate(location.pathname, { replace: true });
+        clearCheckoutReturn();
       })
       .catch((syncError) => {
         if (active) {
@@ -3035,7 +3067,7 @@ function VendorDashboardContent() {
     return () => {
       active = false;
     };
-  }, [location.pathname, location.search, navigate, queryClient, selectedTenantSlug, token, showInfoNotification, showSuccessNotification]);
+  }, [location.hash, location.pathname, location.search, navigate, queryClient, selectedTenantSlug, token, user?.id, showInfoNotification, showSuccessNotification]);
 
   useEffect(() => {
     if (!selectedTenantSlug || !selectedLocationSlug || !token) {
@@ -4993,21 +5025,30 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
     }
   }
 
-  async function handleStartCheckout(planSlug: Exclude<SubscriptionPlanSlug, "free">) {
+  async function handleStartCheckout(
+    planSlug: Exclude<SubscriptionPlanSlug, "free">,
+    interval = billingInterval,
+    paymentMethod = billingPaymentMethod
+  ) {
+    if (checkoutStarting.current || busyAction) return;
+    checkoutStarting.current = true;
     setError("");
+    setRenewalError("");
     setBusyAction(`checkout:${planSlug}`);
 
     try {
       const data = await vendorDashboardBilling.startCheckout(token, selectedTenantSlug, {
         planSlug,
-        billingInterval,
-        billingMode: billingPaymentMode,
-        paymentMethod: billingPaymentMode === "manual" ? "qrph" : "card"
+        billingInterval: interval,
+        billingMode: "manual",
+        paymentMethod
       });
       window.location.href = data.checkoutSession.checkoutUrl;
     } catch (checkoutError) {
-      setError(getErrorMessage(checkoutError));
+      if (activeRenewal) setRenewalError(getErrorMessage(checkoutError));
+      else setError(getErrorMessage(checkoutError));
       setBusyAction("");
+      checkoutStarting.current = false;
     }
   }
 
@@ -5167,6 +5208,55 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
     setPaidPlanDialogOnly(false);
   }
 
+  function openRenewalDialog() {
+    if (!canRenewManually || !renewalSubscription || busyAction) return;
+    setPlanDialogOpen(false);
+    setPaidPlanDialogOnly(false);
+    setRenewalError("");
+    setRenewalSelection({
+      tenantSlug: selectedTenantSlug,
+      subscriptionId: renewalSubscription.id,
+      interval: renewalSubscription.billingInterval === "annual" ? "annual" : "monthly",
+      paymentMethod: "qrph"
+    });
+  }
+
+  function renderRenewalDialog() {
+    if (!activeRenewal || !renewalSubscription || !renewalPlan || renewalPlan.slug === "free") return null;
+    const planSlug = renewalPlan.slug;
+    const submitting = busyAction === `checkout:${planSlug}`;
+    const dismiss = () => setRenewalSelection(null);
+    return (
+      <TaskDialog opened onClose={dismiss} busy={submitting} headingEyebrow="BILLING"
+        title={`Renew ${renewalSubscription.planName}`}
+        description="Make a one-time payment. Any unused paid time carries forward."
+        footer={<>
+          <OperationButton variant="outline" onClick={dismiss} disabled={submitting}>Cancel</OperationButton>
+          <OperationButton onClick={() => void handleStartCheckout(planSlug, activeRenewal.interval, activeRenewal.paymentMethod)}
+            disabled={Boolean(busyAction)} loading={submitting}>Continue to checkout</OperationButton>
+        </>}>
+        <ConfigurationScope busy={submitting}>
+          <div className="ops-stack">
+            <p className="ops-muted">Paid through {formatDate(renewalSubscription.currentPeriodEnd)}</p>
+            <ConfigurationSelect label="Billing interval"
+              data={[{ value: "monthly", label: "Monthly" }, { value: "annual", label: "Annual" }]}
+              value={activeRenewal.interval}
+              onChange={value => {
+                if (value === "monthly" || value === "annual") setRenewalSelection({ ...activeRenewal, interval: value });
+              }} />
+            <ConfigurationSelect label="Payment method" data={manualPaymentOptions} value={activeRenewal.paymentMethod}
+              onChange={value => {
+                if (isManualPaymentMethod(value)) setRenewalSelection({ ...activeRenewal, paymentMethod: value });
+              }} />
+            <OperationMetric label="Renewal price" detail="One-time payment"
+              value={getPlanPriceDisplay(renewalPlan, activeRenewal.interval)} />
+            {renewalError ? <p className="ops-muted" role="alert">{renewalError}</p> : null}
+          </div>
+        </ConfigurationScope>
+      </TaskDialog>
+    );
+  }
+
   function renderPlanCards({ paidOnly = false } = {}) {
     if (billingOverviewQuery.isPending) {
       return <AccountText c="dimmed">Plans are loading.</AccountText>;
@@ -5197,9 +5287,12 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
     return (
       <AccountStack gap="md">
         <ConfigurationSelect label="Billing interval" data={[{value:"monthly",label:"Monthly"},{value:"annual",label:"Annual"}]} value={billingInterval} onChange={value=>{if(value) setBillingInterval(value as "monthly" | "annual");}} />
-        <ConfigurationSelect label="Payment method" description="Automatic recurring payments are not available yet." data={[{value:"manual",label:"Manual via QRPh"},{value:"automatic",label:"Automatic recurring",disabled:true}]} value={billingPaymentMode} onChange={value=>{if(value) setBillingPaymentMode(value as "manual" | "automatic");}} />
+        <ConfigurationSelect label="Payment method" data={manualPaymentOptions} value={billingPaymentMethod}
+          onChange={value => {
+            if (isManualPaymentMethod(value)) setBillingPaymentMethod(value);
+          }} />
         <AccountAlert color="blue" variant="light" icon={<IconInfoCircle size={18} />}>
-          Manual QRPh payments require a new payment each month or year. Automatic recurring payments will be available after PayMongo subscription billing is enabled for this account.
+          Each payment covers one billing period. Renew manually when you need another period.
         </AccountAlert>
         <AccountGrid
           className="subscription-plan-grid"
@@ -5228,13 +5321,15 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
                 ) : plan.checkoutEnabled ? (
                   <AccountButton
                     className={plan.slug === "pro" ? "neura-primary-button" : "neura-secondary-button"}
-                    disabled={busyAction === `checkout:${plan.slug}`}
+                    disabled={Boolean(busyAction) || (plan.slug === renewalSubscription?.planSlug && !canRenewManually)}
                     mt="auto"
                     onClick={() => {
-                      if (plan.slug !== "free") void handleStartCheckout(plan.slug);
+                      if (plan.slug === renewalSubscription?.planSlug) openRenewalDialog();
+                      else if (plan.slug !== "free") void handleStartCheckout(plan.slug);
                     }}
                   >
-                    {busyAction === `checkout:${plan.slug}` ? "Opening..." : "Choose plan via QRPh"}
+                    {busyAction === `checkout:${plan.slug}` ? "Opening..."
+                      : plan.slug === renewalSubscription?.planSlug ? "Renew subscription" : "Choose plan"}
                   </AccountButton>
                 ) : (
                   <AccountButton disabled mt="auto" variant="default">
@@ -5826,7 +5921,7 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
             <p className="v:text-sm">
               {activeSubscription.status} via {activeSubscription.provider}
               {activeSubscription.currentPeriodEnd
-                ? ` | Renews ${formatDate(activeSubscription.currentPeriodEnd)}`
+                ? ` | Paid through ${formatDate(activeSubscription.currentPeriodEnd)}`
                 : ""}
             </p>
             {currentPlan?.included.slice(0, 6).map((item) => (
@@ -8853,7 +8948,7 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
                   <AccountGroup justify="space-between" align="flex-start">
                     <div>
                       <AccountText className="neura-label">Subscription</AccountText>
-                      <AccountTitle order={3}>{renderActivePlanName()}</AccountTitle>
+                      <AccountTitle order={3}>{activeSubscription ? renderActivePlanName() : subscription?.planName || "No active plan"}</AccountTitle>
                       <AccountText c="dimmed" size="sm">
                         {subscription
                           ? `${subscription.status} plan access for ${snapshot?.tenant.name || selectedTenantSlug}.`
@@ -8869,13 +8964,21 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
                         Upgrade to paid plan
                       </AccountButton>
                     ) : subscription?.currentPeriodEnd ? (
-                      <AccountBadge variant="light">Renews {formatDate(subscription.currentPeriodEnd)}</AccountBadge>
+                      <AccountGroup gap="sm">
+                        <AccountBadge variant="light">Paid through {formatDate(subscription.currentPeriodEnd)}</AccountBadge>
+                        {canRenewManually ? (
+                          <AccountButton className="neura-primary-button" disabled={Boolean(busyAction)}
+                            onClick={openRenewalDialog} w={{ base: "100%", sm: "fit-content" }}>
+                            Renew subscription
+                          </AccountButton>
+                        ) : null}
+                      </AccountGroup>
                     ) : null}
                   </AccountGroup>
                   <AccountGrid cols={1}>
                     {renderPeriodTicketUsage()}
                   </AccountGrid>
-                  {!activeSubscription ? <div>{renderPlanCards()}</div> : !isFreeSubscription ? (
+                  {!activeSubscription && !canRenewManually ? <div>{renderPlanCards()}</div> : !isFreeSubscription ? (
                     <AccountButton onClick={() => openPlanDialog()} variant="light" w={{ base: "100%", sm: "fit-content" }}>
                       Review available plans
                     </AccountButton>
@@ -8913,12 +9016,15 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
                         <OperationMetric label="Billing interval" value={subscription.billingInterval} detail="Subscription cadence" />
                         <OperationMetric label="Provider" value={subscription.provider} detail="Payment processor" />
                         <OperationMetric
-                          label="Current period"
+                          label="Paid through"
                           value={subscription.currentPeriodEnd ? formatDate(subscription.currentPeriodEnd) : "Open-ended"}
-                          detail={subscription.currentPeriodEnd ? "Period end" : "No scheduled renewal"}
+                          detail={subscription.billingMode === "manual" ? "Manual payment" : "Period end"}
                         />
                       </AccountGrid>
-                      <VendorCapacityPanel key={selectedTenantSlug} tenantSlug={selectedTenantSlug} token={token || ""} />
+                      <VendorCapacityPanel
+                        key={`${selectedTenantSlug}:${subscription.id}:${subscription.status}:${toTimestamp(subscription.currentPeriodEnd)}`}
+                        tenantSlug={selectedTenantSlug} token={token || ""}
+                      />
                     </>
                   ) : (
                     <AccountAlert color="blue" variant="light">
@@ -10413,6 +10519,7 @@ function getDismissedAlertStorageKey(tenantSlug: string, locationSlug: string | 
       />}
       dialogs={<>
       {renderPlanDialog()}
+      {renderRenewalDialog()}
       {!locationSlug ? renderLocationDialog() : null}
           <VendorDashboardLocationConfirmation opened={Boolean(locationLeaveAction)} draft={locationLeaveDraft.current} setDraft={setLocationForm} setAction={setLocationLeaveAction} action={locationLeaveAction} canLeaveFeature={canLeaveFeature} />
       <VendorDashboardServiceConfirmation opened={Boolean(serviceLeaveAction)} draft={serviceLeaveDraft.current} setDraft={setServiceForm} setAction={setServiceLeaveAction} action={serviceLeaveAction} canLeaveFeature={canLeaveFeature} busy={Boolean(busyAction)} />
